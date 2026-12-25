@@ -1,0 +1,472 @@
+/* ==========================================================================
+   TANDEM — CYANOTYPE DESIGN TOKENS
+   Art direction 01: a compiler's drafting table.
+   Field Cobalt is the ground of loud moments; Structure Ink carries quiet ones;
+   Signal Chalk is type and line; Exception Oxide is reserved for the few marks
+   that must never be confused with anything else.
+   ========================================================================== */
+
+@font-face {
+  font-family: "Anton";
+  src: url("fonts/Anton-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("fonts/IBMPlexMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("fonts/IBMPlexMono-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("fonts/IBMPlexMono-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("fonts/IBMPlexMono-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* ---- Role colours: the four names that define the brand ---------------- */
+  --cy-field: #1D46E6;          /* Field Cobalt — loud ground, primary action */
+  --cy-ink: #070A0F;            /* Structure Ink — quiet ground, type on cobalt */
+  --cy-chalk: #E9EEF0;          /* Signal Chalk — type, rules, light line */
+  --cy-oxide: #9C1B2F;          /* Exception Oxide — one mark, never a field */
+
+  /* ---- Derived cobalt family -------------------------------------------- */
+  --cy-field-hover: #355CF6;
+  --cy-field-pressed: #1538C4;
+  --cy-field-deep: #102A9C;
+  --cy-field-soft: rgba(29, 70, 230, 0.16);
+  --cy-field-line: rgba(112, 138, 255, 0.45);
+  --cy-cobalt-text: #7089FF;    /* cobalt that is safe as small text on Ink */
+
+  /* ---- Derived oxide family --------------------------------------------- */
+  --cy-oxide-hover: #B7253D;
+  --cy-oxide-pressed: #781224;
+  --cy-oxide-soft: rgba(156, 27, 47, 0.2);
+  --cy-oxide-text: #FF7F93;     /* oxide that is safe as small text on Ink */
+
+  /* ---- Derived chalk / neutral family ----------------------------------- */
+  --cy-chalk-90: rgba(233, 238, 240, 0.9);
+  --cy-chalk-70: rgba(233, 238, 240, 0.7);
+  --cy-chalk-dim: #C4CFD7;
+  --cy-steel: #8C9AAA;          /* secondary copy on Ink */
+  --cy-steel-dim: #5D6C7F;      /* tertiary copy, placeholders */
+  --cy-chalk-soft: rgba(233, 238, 240, 0.08);
+  --cy-chalk-softer: rgba(233, 238, 240, 0.04);
+
+  /* ---- Surfaces (only on Structure Ink) --------------------------------- */
+  --cy-surface-0: #070A0F;
+  --cy-surface-1: #0D121B;
+  --cy-surface-2: #141B27;
+  --cy-surface-3: #1C2636;
+  --cy-surface-4: #263246;
+
+  /* ---- Lines, borders, scrims ------------------------------------------- */
+  --cy-line: rgba(233, 238, 240, 0.14);
+  --cy-line-strong: rgba(233, 238, 240, 0.34);
+  --cy-line-bright: rgba(233, 238, 240, 0.6);
+  --cy-scrim: rgba(7, 10, 15, 0.82);
+  --cy-plate: rgba(233, 238, 240, 0.04);
+  --cy-selection-bg: #1D46E6;
+  --cy-selection-fg: #E9EEF0;
+
+  /* ---- Focus ------------------------------------------------------------ */
+  --cy-focus: #E9EEF0;
+  --cy-focus-on-field: #070A0F;
+  --cy-focus-halo: rgba(233, 238, 240, 0.28);
+  --cy-focus-width: 2px;
+  --cy-focus-offset: 2px;
+
+  /* ---- Semantic aliases (components use these, not raw hues) ------------ */
+  --cy-bg: var(--cy-ink);
+  --cy-fg: var(--cy-chalk);
+  --cy-fg-muted: var(--cy-steel);
+  --cy-fg-faint: var(--cy-steel-dim);
+  --cy-text-link: var(--cy-chalk);
+  --cy-text-link-hover: var(--cy-cobalt-text);
+  --cy-success: var(--cy-cobalt-text);
+  --cy-warning: var(--cy-oxide-text);
+  --cy-danger: var(--cy-oxide);
+  --cy-danger-text: var(--cy-oxide-text);
+  --cy-info: var(--cy-cobalt-text);
+
+  /* ---- Type families ----------------------------------------------------- */
+  --cy-font-display: "Anton", Impact, "Arial Narrow", sans-serif;
+  --cy-font-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+
+  /* ---- Type scale (fluid where a page needs it) -------------------------- */
+  --cy-text-display-1: clamp(4.25rem, 8.2vw, 7.5rem);
+  --cy-text-display-2: clamp(3.25rem, 6.2vw, 5.5rem);
+  --cy-text-display-3: clamp(2.5rem, 4.6vw, 4rem);
+  --cy-text-display-4: clamp(2rem, 3.2vw, 2.75rem);
+  --cy-text-display-5: 2rem;
+  --cy-text-title: 1.625rem;
+  --cy-text-body-lg: 1.125rem;
+  --cy-text-body: 0.9375rem;   /* 15px — the mono reading size */
+  --cy-text-sm: 0.8125rem;     /* 13px */
+  --cy-text-xs: 0.75rem;       /* 12px */
+  --cy-text-label: 0.75rem;    /* 12px, tracked uppercase */
+  --cy-text-code: 0.875rem;    /* 14px */
+
+  --cy-leading-display: 0.9;
+  --cy-leading-title: 1.12;
+  --cy-leading-body: 1.6;
+  --cy-leading-label: 1.2;
+  --cy-leading-code: 1.65;
+
+  --cy-tracking-display: -0.01em;
+  --cy-tracking-tight: -0.005em;
+  --cy-tracking-label: 0.12em;
+  --cy-tracking-wide: 0.18em;
+  --cy-tracking-mono: 0;
+
+  --cy-weight-regular: 400;
+  --cy-weight-medium: 500;
+  --cy-weight-semibold: 600;
+  --cy-weight-bold: 700;
+
+  /* ---- Spacing (4px base) ------------------------------------------------ */
+  --cy-space-0: 0;
+  --cy-space-1: 0.25rem;
+  --cy-space-2: 0.5rem;
+  --cy-space-3: 0.75rem;
+  --cy-space-4: 1rem;
+  --cy-space-5: 1.25rem;
+  --cy-space-6: 1.5rem;
+  --cy-space-7: 2rem;
+  --cy-space-8: 2.5rem;
+  --cy-space-9: 3rem;
+  --cy-space-10: 4rem;
+  --cy-space-11: 5rem;
+  --cy-space-12: 6rem;
+  --cy-space-13: 8rem;
+  --cy-space-14: 10rem;
+
+  /* ---- Layout ------------------------------------------------------------ */
+  --cy-container: 80rem;         /* 1280px content */
+  --cy-container-wide: 90rem;    /* 1440px wide */
+  --cy-container-narrow: 44rem;  /* prose */
+  --cy-gutter: clamp(1rem, 3.6vw, 3rem);
+  --cy-grid-columns: 12;
+  --cy-grid-gap: 1.5rem;
+  --cy-section-gap: clamp(4rem, 9vw, 8rem);
+  --cy-measure: 70ch;
+
+  /* ---- Borders & radii --------------------------------------------------- */
+  --cy-border-1: 1px;
+  --cy-border-2: 2px;
+  --cy-border-3: 3px;
+  --cy-border-4: 4px;
+  --cy-radius-0: 0;
+  --cy-radius-xs: 2px;
+  --cy-radius-sm: 4px;
+  --cy-radius-pill: 999px;
+
+  /* ---- Elevation: plates and rules, never soft shadows ------------------- */
+  --cy-elevation-0: none;
+  --cy-elevation-1: 0 0 0 1px var(--cy-line);                 /* rule + border */
+  --cy-elevation-2: 0 0 0 1px var(--cy-line-strong);          /* raised plate */
+  --cy-elevation-plate: 6px 6px 0 0 var(--cy-field);          /* print misregistration */
+  --cy-elevation-plate-chalk: 6px 6px 0 0 var(--cy-chalk);
+  --cy-elevation-plate-oxide: 6px 6px 0 0 var(--cy-oxide);
+  --cy-elevation-plate-size: 6px;
+
+  /* ---- Motion ------------------------------------------------------------ */
+  --cy-duration-instant: 90ms;
+  --cy-duration-snap: 140ms;
+  --cy-duration-quick: 200ms;
+  --cy-duration-base: 280ms;
+  --cy-duration-slow: 420ms;
+  --cy-duration-cinematic: 700ms;
+
+  --cy-ease-snap: cubic-bezier(0.2, 0.9, 0.15, 1);      /* decisive settle */
+  --cy-ease-out: cubic-bezier(0.16, 1, 0.3, 1);         /* expo-out feel */
+  --cy-ease-in: cubic-bezier(0.55, 0, 1, 0.45);         /* accelerate into a cut */
+  --cy-ease-in-cut: cubic-bezier(0.7, 0, 0.9, 0.35);    /* the cut itself */
+  --cy-ease-inout: cubic-bezier(0.65, 0, 0.35, 1);
+  --cy-ease-linear: linear;
+
+  --cy-press-scale: 0.97;
+  --cy-cut-enter-y: 10px;
+  --cy-cut-leave-y: -6px;
+  --cy-cut-enter-scale: 0.992;
+  --cy-cut-leave-scale: 1.012;
+
+  /* ---- Symbol / chart roles ---------------------------------------------- */
+  --cy-chart-grid: var(--cy-line);
+  --cy-chart-1: var(--cy-chalk);       /* neutral series */
+  --cy-chart-2: var(--cy-cobalt-text); /* secondary series / accent line */
+  --cy-chart-win: var(--cy-oxide);     /* exceptional mark — the two wins */
+  --cy-chart-muted: rgba(233, 238, 240, 0.25);
+
+  /* ---- Code / terminal --------------------------------------------------- */
+  --cy-code-bg: #070A0F;
+  --cy-code-surface: #0D121B;
+  --cy-code-border: var(--cy-line);
+  --cy-code-fg: var(--cy-chalk);
+  --cy-code-keyword: var(--cy-cobalt-text);
+  --cy-code-string: var(--cy-chalk);
+  --cy-code-number: var(--cy-oxide-text);
+  --cy-code-comment: var(--cy-steel-dim);
+  --cy-code-function: var(--cy-chalk-dim);
+  --cy-code-punctuation: var(--cy-steel);
+  --cy-code-prompt: var(--cy-cobalt-text);
+  --cy-code-selection: rgba(29, 70, 230, 0.35);
+
+  /* ---- Z-index ----------------------------------------------------------- */
+  --cy-z-base: 1;
+  --cy-z-sticky: 100;
+  --cy-z-nav: 200;
+  --cy-z-backdrop: 800;
+  --cy-z-modal: 900;
+  --cy-z-toast: 1000;
+  --cy-z-tooltip: 1100;
+}
+
+/* ---- Keyframes that belong to the system -------------------------------- */
+@keyframes cy-cut-enter {
+  from { opacity: 0; transform: translateY(var(--cy-cut-enter-y)) scale(var(--cy-cut-enter-scale)); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes cy-cut-leave {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to   { opacity: 0; transform: translateY(var(--cy-cut-leave-y)) scale(var(--cy-cut-leave-scale)); }
+}
+@keyframes cy-stamp {
+  0%   { opacity: 0; transform: scale(1.08) rotate(-1.2deg); }
+  60%  { opacity: 1; transform: scale(0.985) rotate(0.2deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0); }
+}
+@keyframes cy-progress-indeterminate {
+  0%   { transform: translateX(-120%); }
+  100% { transform: translateX(420%); }
+}
+@keyframes cy-pulse {
+  0%, 100% { opacity: 0.55; }
+  50%      { opacity: 1; }
+}
+
+/* ---- Motion utilities ---------------------------------------------------- */
+.cy-cut-enter { animation: cy-cut-enter var(--cy-duration-snap) var(--cy-ease-snap) both; }
+.cy-cut-leave { animation: cy-cut-leave var(--cy-duration-snap) var(--cy-ease-in-cut) both; }
+.cy-stamp { animation: cy-stamp var(--cy-duration-quick) var(--cy-ease-snap) both; }
+
+.cy-snap {
+  transition:
+    transform var(--cy-duration-snap) var(--cy-ease-snap),
+    background-color var(--cy-duration-snap) var(--cy-ease-snap),
+    border-color var(--cy-duration-snap) var(--cy-ease-snap),
+    color var(--cy-duration-snap) var(--cy-ease-snap),
+    opacity var(--cy-duration-snap) var(--cy-ease-snap);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --cy-duration-instant: 0.01ms;
+    --cy-duration-snap: 0.01ms;
+    --cy-duration-quick: 0.01ms;
+    --cy-duration-base: 0.01ms;
+    --cy-duration-slow: 0.01ms;
+    --cy-duration-cinematic: 0.01ms;
+    --cy-press-scale: 1;
+    --cy-cut-enter-y: 0;
+    --cy-cut-leave-y: 0;
+    --cy-cut-enter-scale: 1;
+    --cy-cut-leave-scale: 1;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---- Reset-ish base that a page can opt into ----------------------------- */
+html { box-sizing: border-box; }
+*, *::before, *::after { box-sizing: inherit; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--cy-bg);
+  color: var(--cy-fg);
+  font-family: var(--cy-font-mono);
+  font-size: var(--cy-text-body);
+  line-height: var(--cy-leading-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+::selection { background: var(--cy-selection-bg); color: var(--cy-selection-fg); }
+
+:where(a) {
+  color: var(--cy-text-link);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+  transition: color var(--cy-duration-snap) var(--cy-ease-snap),
+              text-decoration-color var(--cy-duration-snap) var(--cy-ease-snap);
+}
+:where(a:hover) { color: var(--cy-text-link-hover); }
+
+:where(h1, h2, h3, h4, h5, h6, p, figure, blockquote, dl, dd) { margin: 0; }
+:where(button, input, select, textarea) { font: inherit; color: inherit; }
+:where(img, svg) { display: block; max-width: 100%; }
+:where(table) { border-collapse: collapse; border-spacing: 0; }
+:where(ul, ol) { margin: 0; padding: 0; list-style: none; }
+
+/* ---- Typography helpers -------------------------------------------------- */
+.cy-display-1, .cy-display-2, .cy-display-3, .cy-display-4 {
+  font-family: var(--cy-font-display);
+  font-weight: 400;
+  line-height: var(--cy-leading-display);
+  letter-spacing: var(--cy-tracking-display);
+  text-transform: uppercase;
+  text-wrap: balance;
+}
+.cy-display-1 { font-size: var(--cy-text-display-1); }
+.cy-display-2 { font-size: var(--cy-text-display-2); }
+.cy-display-3 { font-size: var(--cy-text-display-3); }
+.cy-display-4 { font-size: var(--cy-text-display-4); }
+
+.cy-eyebrow {
+  font-family: var(--cy-font-mono);
+  font-size: var(--cy-text-label);
+  font-weight: var(--cy-weight-semibold);
+  line-height: var(--cy-leading-label);
+  letter-spacing: var(--cy-tracking-label);
+  text-transform: uppercase;
+  color: var(--cy-fg-muted);
+}
+.cy-mono-lg { font-size: var(--cy-text-body-lg); line-height: 1.55; }
+.cy-mono-sm { font-size: var(--cy-text-sm); }
+.cy-mono-xs { font-size: var(--cy-text-xs); }
+.cy-muted { color: var(--cy-fg-muted); }
+.cy-faint { color: var(--cy-fg-faint); }
+.cy-tabular { font-variant-numeric: tabular-nums; }
+.cy-on-field { color: var(--cy-ink); }
+.cy-on-ink { color: var(--cy-chalk); }
+
+/* ---- Layout helpers ------------------------------------------------------ */
+.cy-container {
+  width: min(100% - (2 * var(--cy-gutter)), var(--cy-container));
+  margin-inline: auto;
+}
+.cy-container--wide { max-width: var(--cy-container-wide); }
+.cy-container--narrow { max-width: var(--cy-container-narrow); }
+
+.cy-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--cy-grid-columns), minmax(0, 1fr));
+  gap: var(--cy-grid-gap);
+}
+.cy-span-2 { grid-column: span 2; }
+.cy-span-3 { grid-column: span 3; }
+.cy-span-4 { grid-column: span 4; }
+.cy-span-5 { grid-column: span 5; }
+.cy-span-6 { grid-column: span 6; }
+.cy-span-8 { grid-column: span 8; }
+.cy-span-12 { grid-column: span 12; }
+@media (max-width: 900px) {
+  .cy-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .cy-span-2, .cy-span-3 { grid-column: span 3; }
+  .cy-span-4, .cy-span-5, .cy-span-6, .cy-span-8 { grid-column: span 6; }
+}
+
+.cy-rule { height: 1px; border: 0; background: var(--cy-line); margin: 0; }
+.cy-rule--strong { background: var(--cy-line-strong); }
+.cy-rule--cobalt { background: var(--cy-field); height: 2px; }
+.cy-rule--oxide { background: var(--cy-oxide); height: 2px; }
+
+/* ---- Registration devices ------------------------------------------------- */
+.cy-cropmarks { position: relative; }
+.cy-cropmarks::before,
+.cy-cropmarks::after {
+  content: "";
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+  border-color: var(--cy-line-bright);
+  border-style: solid;
+}
+.cy-cropmarks::before { top: -1px; left: -1px; border-width: 2px 0 0 2px; }
+.cy-cropmarks::after { bottom: -1px; right: -1px; border-width: 0 2px 2px 0; }
+
+.cy-ruler {
+  height: 12px;
+  background-image:
+    repeating-linear-gradient(to right, var(--cy-line-strong) 0 1px, transparent 1px 12px),
+    repeating-linear-gradient(to right, var(--cy-line-bright) 0 1px, transparent 1px 60px);
+  background-size: auto 6px, auto 12px;
+  background-position: left bottom, left bottom;
+  background-repeat: repeat-x;
+  opacity: 0.72;
+}
+
+.cy-regmark {
+  --cy-reg-size: 96px;
+  width: var(--cy-reg-size);
+  height: var(--cy-reg-size);
+  position: relative;
+  border: 1.5px solid var(--cy-line-bright);
+  border-radius: 50%;
+  flex: none;
+}
+.cy-regmark::before,
+.cy-regmark::after {
+  content: "";
+  position: absolute;
+  background: var(--cy-line-bright);
+}
+.cy-regmark::before { top: 50%; left: -14%; right: -14%; height: 1.5px; transform: translateY(-50%); }
+.cy-regmark::after { left: 50%; top: -14%; bottom: -14%; width: 1.5px; transform: translateX(-50%); }
+.cy-regmark > span {
+  position: absolute; inset: 12%;
+  display: grid; place-items: center;
+  border: 1px dashed var(--cy-line-strong);
+  border-radius: 50%;
+  font-family: var(--cy-font-display);
+  font-size: calc(var(--cy-reg-size) * 0.24);
+  line-height: 1;
+  color: var(--cy-fg);
+}
+.cy-regmark--on-field { border-color: var(--cy-ink); }
+.cy-regmark--on-field::before, .cy-regmark--on-field::after { background: var(--cy-ink); }
+.cy-regmark--on-field > span { border-color: rgba(7, 10, 15, 0.5); color: var(--cy-ink); }
+
+/* ---- Utility: visually hidden but available to assistive tech ------------ */
+.cy-visually-hidden {
+  position: absolute !important;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0);
+  white-space: nowrap; border: 0;
+}
+
+/* ---- Skip link ------------------------------------------------------------ */
+.cy-skip-link {
+  position: fixed; top: 8px; left: 8px; z-index: var(--cy-z-toast);
+  background: var(--cy-chalk); color: var(--cy-ink);
+  padding: 10px 14px; font-weight: 600;
+  transform: translateY(-160%);
+  transition: transform var(--cy-duration-snap) var(--cy-ease-snap);
+}
+.cy-skip-link:focus { transform: translateY(0); outline: var(--cy-focus-width) solid var(--cy-focus); outline-offset: 2px; }
