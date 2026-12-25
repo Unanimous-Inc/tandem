@@ -1,6 +1,6 @@
 ---
-title: "Strings"
-description: "UTF-8 text counted in code points: the string surface, template literals, value conversion, and the Builder buffer."
+title: "Strings and code points"
+description: "UTF-8 text counted in code points: every string method with a working example, bytes, graphemes, the Builder buffer and template literals."
 section: "Language"
 order: 3
 ---
@@ -14,32 +14,101 @@ and `graphemes()` expose the byte, code-point and grapheme views.
 ```tandem
 const s = "héllo";
 println(s.length, s.byteLength(), s.toUpperCase());   // 5 6 HÉLLO
-println(s.codePointAt(1), s.at(-1), s.slice(0, 2));
-println(`hi ${s}`.length, "abc".padStart(5, "."));
+println(s.codePointAt(1), s.at(-1), s.slice(0, 2));   // 233 o hé
+println(`hi ${s}`.length, "abc".padStart(5, "."));     // 8 ..abc
 ```
 
-## The string surface
+## Code points, bytes and graphemes
 
-| Group | Members |
-| --- | --- |
-| Case and trim | `toUpperCase toLowerCase trim trimStart trimEnd` |
-| Search | `includes startsWith endsWith indexOf lastIndexOf search` |
-| Slicing | `slice substring substr at` |
-| Split and join | `split concat repeat` |
-| Characters and codes | `charAt charCodeAt codePointAt codePoints graphemes byteLength` |
-| Replacement | `replace replaceAll` |
-| Padding | `padStart padEnd` |
-| Matching | `match matchAll` |
-| Unicode hygiene | `normalize isWellFormed toWellFormed` |
-| Conversion | `toString valueOf` |
+A string index answers a one-code-point string, not a byte. `héllo` has 5 code
+points and 6 UTF-8 bytes, and the combining sequence `e` + U+0301 has 2 code
+points but one grapheme cluster (UAX #29).
 
-Case conversion covers ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic.
-`char` is a subtype of `string`, written as a one-code-point string literal.
+```tandem
+const s = "héllo";
+println(s.length, s.byteLength());                          // 5 6
+println("e\u0301".length, "e\u0301".graphemes().length);    // 2 1
+println("abc".codePoints());                                // [ 97, 98, 99 ]
+println(s[1], s.at(-2));                                    // é l
+```
 
-Recorded divergence: there is no coercion, so `charCodeAt` does not coerce a
-non-number index. `"AB".charCodeAt("1")` answers the **first** character here
-(the reference answers the second), because a non-number index is answered the
-way `NaN` is rather than converted from a string.
+`byteLength()` counts UTF-8 bytes; `codePoints()` answers the code-point
+numbers; `codePointAt(i)` answers the number at code-point position `i`;
+`graphemes()` answers the UAX #29 grapheme clusters.
+
+### Costs
+
+- `s.length` is O(1) for an ASCII string and O(bytes) otherwise.
+- `s[i]` is O(1) for an ASCII string. Otherwise it decodes from the previous
+  lookup in the same string, so a forward walk is O(1) per step and only a
+  backward jump to an earlier index costs a rescan.
+- A loop written as `for (let i = 0; i < s.length; i++) s[i]` is linear for
+  ASCII text and for a forward walk.
+- Concatenation allocates a new buffer; only the narrow `s += e` shape appends
+  in place.
+
+The string header carries an ASCII flag and a `(code point index, byte offset)`
+pair. Neither changes semantics: the flag is a fast path, and the pair is a
+starting point for a forward decode.
+
+## Every string method
+
+Every example below is a working expression; the value after the arrow is what
+the compiler prints.
+
+| Method | What it does | Example and result |
+| --- | --- | --- |
+| `toUpperCase()` | Upper-cases | `"héllo".toUpperCase()` → `"HÉLLO"` |
+| `toLowerCase()` | Lower-cases | `"HÉLLO".toLowerCase()` → `"héllo"` |
+| `trim()` | Removes both ends' whitespace | `"  hi  ".trim()` → `"hi"` |
+| `trimStart()` | Removes leading whitespace | `"  hi  ".trimStart()` → `"hi  "` |
+| `trimEnd()` | Removes trailing whitespace | `"  hi  ".trimEnd()` → `"  hi"` |
+| `slice(start, end?)` | Code-point slice; negative positions count from the end | `"hello".slice(1, 4)` → `"ell"`, `"hello".slice(-2)` → `"lo"` |
+| `substring(start, end?)` | Slice, swapping the endpoints when `start` is greater | `"hello".substring(4, 1)` → `"ell"` |
+| `substr(start, length?)` | Slice by start and length | `"hello".substr(1, 3)` → `"ell"` |
+| `at(i)` | One code point, negative from the end, `undefined` past either end | `"hello".at(1)` → `"e"`, `"hello".at(-2)` → `"l"`, `"hello".at(9)` → `undefined` |
+| `includes(part)` | Substring test | `"banana".includes("nan")` → `true` |
+| `startsWith(part)` | Prefix test | `"banana".startsWith("ba")` → `true` |
+| `endsWith(part)` | Suffix test | `"banana".endsWith("na")` → `true` |
+| `indexOf(part)` | First code-point index, or `-1` | `"banana".indexOf("na")` → `2` |
+| `lastIndexOf(part)` | Last code-point index, or `-1` | `"banana".lastIndexOf("na")` → `4` |
+| `search(re)` | First match index, or `-1` | `"banana".search(/an/)` → `1` |
+| `split(sep)` | Array of pieces | `"a,b,c".split(",")` → `[ 'a', 'b', 'c' ]` |
+| `charAt(i)` | One code point, or `""` past the end | `"abc".charAt(1)` → `"b"` |
+| `charCodeAt(i)` | The code point number | `"abc".charCodeAt(1)` → `98` |
+| `codePointAt(i)` | The code point number at position `i` | `"héllo".codePointAt(1)` → `233` |
+| `replace(pattern, text)` | First replacement | `"aaa".replace("a", "b")` → `"baa"` |
+| `replaceAll(pattern, text)` | Every replacement | `"aaa".replaceAll("a", "b")` → `"bbb"` |
+| `repeat(n)` | The string repeated `n` times | `"ab".repeat(3)` → `"ababab"` |
+| `concat(part)` | Appends and answers a new string | `"ab".concat("cd")` → `"abcd"` |
+| `padStart(len, pad?)` | Pads on the left to `len` | `"7".padStart(3, "0")` → `"007"` |
+| `padEnd(len, pad?)` | Pads on the right to `len` | `"7".padEnd(3, ".")` → `"7.."` |
+| `match(re)` | The match result, with captures | `"a1 b22".match(/\d+/g)` → `[ '1', '22' ]` |
+| `matchAll(re)` | Every match as an iterator | `[..."a1 b22".matchAll(/\d+/g)].length` → `2` |
+| `normalize(form?)` | Unicode normalization (`"NFC"`, `"NFD"`, …) | `"e\u0301".normalize("NFC")` → `"é"` |
+| `isWellFormed()` | Whether the UTF-16 view is well formed | `"abc".isWellFormed()` → `true` |
+| `toWellFormed()` | Replaces lone surrogates with U+FFFD | `"abc".toWellFormed()` → `"abc"` |
+| `toString()` | The string itself | `"abc".toString()` → `"abc"` |
+| `valueOf()` | The string itself | `"abc".valueOf()` → `"abc"` |
+| `byteLength()` | UTF-8 byte count | `"héllo".byteLength()` → `6` |
+| `codePoints()` | Array of code-point numbers | `"abc".codePoints()` → `[ 97, 98, 99 ]` |
+| `graphemes()` | Array of UAX #29 grapheme clusters | `"e\u0301".graphemes().length` → `1` |
+
+Statics on `String` are `String.fromCharCode(...)`, `String.fromCodePoint(...)`
+and `String.raw(...)`. Case conversion covers ASCII, Latin-1, Latin Extended-A,
+Greek and Cyrillic. `char` is a subtype of `string`, written as a one-code-point
+string literal.
+
+### The `charCodeAt` divergence
+
+There is no coercion, so `charCodeAt` does not coerce a non-number index.
+`"AB".charCodeAt("1")` answers the **first** character here (`65`; the reference
+answers the second, `66`), because a non-number index is answered the way `NaN`
+is rather than converted from a string.
+
+```tandem
+println("AB".charCodeAt("1"), "AB".charCodeAt(1));   // 65 66
+```
 
 ## Template literals
 
@@ -52,6 +121,13 @@ const name = "world";
 const n = 2;
 println(`hello ${name}, ${n + 1} lines
 in one template`);
+```
+
+Output:
+
+```text
+hello world, 3 lines
+in one template
 ```
 
 ## Converting a value to text
@@ -70,6 +146,20 @@ one conversion, so they cannot disagree with each other.
 - A join treats a nullish element as an empty field: `[1, null, 2].join(",")`
   is `"1,,2"` and `String([null])` is `""`, while `String(null)` is `"null"`.
   `String(array)` is the join, at every depth.
+
+```tandem
+class Point {
+  x: f64;
+  constructor(self: Point, x: f64) { self.x = x; }
+  toString(self: Point): string { return "(" + self.x + ")"; }
+}
+println(String(new Point(2)));              // (2)
+println("point: " + new Point(3));          // point: (3)
+const o = { toString: () => 42 };
+println(String(o));                         // 42
+println([1, null, 2].join(","));            // 1,,2
+println("[" + String([null]) + "]", String(null), "x" + null);   // [] null xnull
+```
 
 `println` is not part of this: it is the inspection printer and shows the
 representation, so `println(obj)` displays the object's fields even when the
@@ -91,9 +181,9 @@ without an array in between.
 ```tandem
 const b = new Builder();
 b.append("ab").append("cd");
-println(b.len(), b.toString());
+println(b.len(), b.toString());        // 4 abcd
 const text = b.take();
-println(text, b.len());
+println(text, b.len());                // abcd 0
 ```
 
 ```tandem
@@ -103,17 +193,24 @@ const joined = parts.take();   // "abcdabcdabcd", length 12
 parts.len();                   // 0
 ```
 
+### When `Builder` is faster
+
 A builder has an inline 32-byte first block; when the text outgrows it, the
 bytes move to a normal string block whose capacity doubles (64, 128, …), so
-appends are amortised constant. `length` and indexing are O(1) for ASCII text;
+appends are amortised constant and a counted loop of literal appends reserves
+once and writes at a cursor. `length` and indexing are O(1) for ASCII text;
 otherwise a forward walk is O(1) per step and a backward jump rescans.
-Concatenation allocates a new buffer; only the narrow `s += e` shape appends in
-place.
+Concatenation allocates a new buffer each time; only the narrow `s += e` shape
+appends in place. The buffer's flags are kept per append: an ASCII piece never
+sets the ASCII flag back on a non-ASCII buffer, and the code-point count is
+folded alongside it, so `length` and `charCodeAt` on the result are right
+without a scan.
 
 ## Details from the notes
 
-`docs/string-semantics.md` records the design: string headers carry an ASCII
-flag and a (code-point index, byte offset) pair, neither of which changes
-semantics — the flag is only a fast path and the pair is only a starting point
-for a forward decode. `docs/uri-encoding.md` covers `encodeURI`,
-`encodeURIComponent`, `decodeURI` and `decodeURIComponent`.
+`docs/string-semantics.md` records the conversion and cost rules above and the
+cached-header design; `docs/uri-encoding.md` covers `encodeURI`,
+`encodeURIComponent`, `decodeURI` and `decodeURIComponent`. See
+[Types and numbers](/docs/language/types-and-numbers) for `char` and numeric
+annotations, and [Arrays, Map and Set](/docs/language/arrays-and-collections)
+for `split()`'s array result and the iteration protocol.

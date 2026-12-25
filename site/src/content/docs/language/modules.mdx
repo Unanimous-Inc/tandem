@@ -1,6 +1,6 @@
 ---
 title: "Modules and packages"
-description: "One file per module: exports, imports, live bindings, type aliases, dynamic import, and how package specifiers resolve."
+description: "One file per module: export and import forms, live bindings, dynamic import, package specifiers, the loki layout, and local package resolution with tandem pkg."
 section: "Language"
 order: 11
 ---
@@ -9,6 +9,7 @@ order: 11
 
 Every file is a module. Top-level declarations can be exported; paths are
 relative to the importing file, and `.tdm` is added when an extension is absent.
+A file's top level may use `await` and `export`.
 
 ## Exporting
 
@@ -23,6 +24,8 @@ export default fn version(): string { return "1.0"; }
 ```
 
 ## Importing and re-exporting
+
+A file imported from `./lib/geometry.tdm`:
 
 ```tandem
 import version from "./lib/geometry.tdm";       // default export
@@ -55,7 +58,7 @@ promise with `Cannot find module '…'`.
 - Each module is compiled once and initialised once, in dependency order,
   before the importer runs; cycles are allowed. Top-level code may use `await`.
 - A namespace object is created once per module and is a plain object. Exported
-  `let` bindings are live: a module and its importers see the same variable.
+  `let` bindings are **live**: a module and its importers see the same variable.
 - An exported type alias is a name, not a value: usable in annotations
   (`import { Id }`, `geo.Id`), refused as a value. It is the one export a
   namespace object does not carry.
@@ -65,10 +68,47 @@ promise with `Cannot find module '…'`.
 - `export * from` forwards every named export except `default`; an explicit
   export of the same name wins.
 
+A worked pair of files (put the first at `lib/geometry.tdm`):
+
+```tandem
+// lib/geometry.tdm
+export const PI: f64 = 3.14159;
+export fn area(r: f64): f64 { return PI * r * r; }
+export class Vec { x: f64 = 0; }
+export let made = 0;
+export type Id = f64;
+export default fn version(): string { return "1.0"; }
+export fn bump(): void { made = made + 1; }
+```
+
+```tandem
+// app.tdm, beside lib/
+import version from "./lib/geometry.tdm";
+import { area, Vec, made, bump } from "./lib/geometry.tdm";
+import { area as circleArea } from "./lib/geometry.tdm";
+import * as geo from "./lib/geometry.tdm";
+
+const v = new Vec();
+println(version(), circleArea(2), geo.PI, v.x);
+println(made);
+bump();
+println(made, geo.made);
+```
+
+Output:
+
+```text
+1.0 12.56636 3.14159 0
+0
+1 1
+```
+
 ## Package specifiers
 
-A bare specifier — no `/` in it and not starting with `.` — is a package name,
-never a file beside the importer. Everything with a slash is a file.
+A specifier in `import ... from "..."` is one of two things, decided by its
+shape. A **bare** specifier — no `/` in it, and not starting with `.` — is a
+package name; it never falls back to a file next to the importer. Everything
+with a slash is a file.
 
 | Specifier | Names | Resolved |
 | --- | --- | --- |
@@ -82,12 +122,16 @@ import { connect } from "redis";
 import { greet } from "greeter.tdm";   // the same package
 ```
 
-The compiler reads the same prefix `loki` writes: `$LOKI_PREFIX`, or
-`$HOME/.loki` when it is unset. A package checked out beside the consumer also
-resolves: from the importing file's directory upward, `<dir>/vendor/<name>/`
-then `<dir>/<name>/`, if either holds a `package.tdm`.
+### Where packages live
 
-```
+`loki` installs a package as a directory under the prefix, and the compiler
+reads the same prefix `loki` writes: **`$LOKI_PREFIX`**, or `$HOME/.loki` when
+it is unset. That variable is read while compiling, not while running. A
+package checked out beside the consumer resolves too: from the importing
+file's directory upward, `<dir>/vendor/<name>/` and then `<dir>/<name>/`, if
+either holds a `package.tdm`.
+
+```text
 $LOKI_PREFIX/lib/redis/
   package.tdm           name = "redis"
                         entry = "src/lib.tdm"
@@ -95,20 +139,46 @@ $LOKI_PREFIX/lib/redis/
   ...
 ```
 
-The bare name resolves to the module the package's own `package.tdm` declares
-with `entry`. A manifest without `entry`, or an `entry` naming a missing file,
-is refused with a message naming the key or path. An uninstalled package is
-refused with a message naming the searched directories and the install command.
+The bare name resolves to the module that the package's own `package.tdm`
+declares with **`entry`**. The importing file never needs to know the package's
+internal layout, and the compiler never guesses it: a manifest without `entry`
+is refused naming the key and the file, and an `entry` naming a missing file is
+refused naming the path it tried. An uninstalled package is refused with a
+message naming the directories searched and the command that installs it.
 
-The compiler keeps no index and no lockfile of its own and does no version
-selection: it reads `<prefix>/lib/<name>/package.tdm` directly. See
-[`docs/modules.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/modules.md).
+`docs/modules.md` records the resolution rules. The compiler keeps no index and
+no lockfile of its own: it reads `<prefix>/lib/<name>/package.tdm` directly and
+does no version selection — the manifest's `require` is `loki`'s, and whatever
+`loki` installed is what resolves.
 
 ## Local packages in the tree
 
-`tandem pkg <dir>` resolves a local package and prints its load order; `tandem
-run` compiles the entry with the dependency initialised first.
+A package is a directory with a `package.tdm` manifest:
+
+```text
+name  = "geometry"
+entry = "src/main.tdm"
+deps  = ["./vendor/units", "../shared"]
+```
+
+`tandem pkg <dir>` resolves a local package and prints the load order:
+dependencies first, in a depth-first post-order over the `deps` list, then the
+package itself. A package reached twice is loaded once. Errors name the path
+that led there, and a cycle is reported as a dependency cycle.
 
 ```sh
 bin/tandem pkg examples/packages/geometry
 ```
+
+```text
+units    /home/me/tandem/examples/packages/units/main.tdm
+geometry /home/me/tandem/examples/packages/geometry/main.tdm
+```
+
+`tandem run <dir>`, `tandem build <dir>` and `tandem check <dir>` accept the
+directory too and use the entry module. The driver generates a module that
+imports each package's entry in resolved order and then the program's own, so
+module initialisers run dependencies-first. There is no registry, no network
+and no version solving. See [tooling](/docs/tooling/tooling) for the `pkg`
+command and [`docs/modules.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/modules.md)
+for the specifier rules.

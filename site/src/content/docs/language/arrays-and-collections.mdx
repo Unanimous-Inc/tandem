@@ -1,6 +1,6 @@
 ---
-title: "Arrays and collections"
-description: "Arrays, Map and Set: their surfaces, bounds checks, callback shapes, and the SameValueZero key rule both collections share."
+title: "Arrays, Map and Set"
+description: "Array methods with working examples, bounds and range errors, at(-1), growth, Map and Set with SameValueZero keys, and the iteration protocol."
 section: "Language"
 order: 4
 ---
@@ -13,20 +13,6 @@ An array is `T[]`, or a fixed tuple `[A, B]`; a tuple is an array. Index reads
 and writes are bounds-checked. A write beyond `length` is a range error, not an
 append — `push` and `unshift` grow the array, and `at(-1)` reads from the end.
 
-| Surface | Members |
-| --- | --- |
-| Grow and shrink | `push pop shift unshift splice fill` |
-| Transform | `map filter flatMap flat concat slice` |
-| Fold | `reduce reduceRight forEach` |
-| Search | `includes indexOf lastIndexOf find findIndex findLast findLastIndex some every` |
-| Order | `sort reverse toSorted toReversed toSpliced` |
-| Text and copies | `join toString toLocaleString with copyWithin` |
-| Statics | `Array.isArray`, `Array.from`, `Array.fromAsync`, `Array.of` |
-
-`sort` sorts in place, with an optional `(a, b) => f64` comparator.
-`toSorted`, `toReversed`, `toSpliced` and `with` return new arrays. Callbacks
-are Tandem functions.
-
 ```tandem
 const xs = [3, 1, 2];
 xs.push(4);
@@ -35,6 +21,83 @@ println(xs.length, xs.at(-1), xs.slice(1, 3).join(","));
 println(xs.map((n: f64): f64 => n * 2).filter((n: f64): boolean => n > 2).join(","));
 println(xs.toSorted().join(","), xs.toSorted().includes(2));
 ```
+
+Output:
+
+```text
+5 4 3,1
+6,4,8
+0,1,2,3,4 true
+```
+
+### Bounds and range errors
+
+`xs[i]` reads and writes within `0` to `length - 1`. Anything else, including a
+negative index and an index equal to `length`, stops the program with a range
+error. Use `at(i)` for a negative offset, and `push`/`unshift`/`splice` to
+grow.
+
+```tandem
+const xs = [1, 2, 3];
+println(xs.at(-1), xs.at(10));   // 3 undefined
+```
+
+```text
+Range error: array index 5 is out of bounds for an array of length 3
+Range error: array index -1 is out of bounds for an array of length 3
+Range error: array index 3 is out of bounds for an array of length 3
+```
+
+The first is `xs[5]`, the second `xs[-1]`, and the third `xs[3] = 4` on a
+three-element array. The error names the index and the current length and
+carries the source location.
+
+### Array methods
+
+| Method | What it returns | Example |
+| --- | --- | --- |
+| `push(v)` | the new length; grows in place | `[1, 2].push(3)` → `3` |
+| `pop()` | the removed last element | `[1, 2].pop()` → `2` |
+| `shift()` | the removed first element | `[1, 2].shift()` → `1` |
+| `unshift(v)` | the new length; grows in place | `[1, 2].unshift(0)` → `3` |
+| `splice(start, count, ...items)` | array of the removed elements | `[0, 2, 3].splice(1, 2)` → `[ 2, 3 ]` |
+| `fill(v)` | the array, every slot set | `[1, 2, 3].fill(9)` → `[ 9, 9, 9 ]` |
+| `copyWithin(target, start)` | the array, with a copied region | `[1, 2, 3, 4].copyWithin(0, 2)` → `[ 3, 4, 3, 4 ]` |
+| `map(f)` | new array of `f(value, index, array)` | `[1, 2].map((n: f64): f64 => n * 2)` → `[ 2, 4 ]` |
+| `filter(f)` | new array of elements `f` accepts | `[1, 2, 3].filter((n: f64): boolean => n > 1)` → `[ 2, 3 ]` |
+| `flatMap(f)` | new array, one level flattened | `[1, 2].flatMap((n: f64): f64[] => [n, n])` → `[ 1, 1, 2, 2 ]` |
+| `flat(n?)` | new array with `n` levels unfolded | `[[1, [2]]].flat(1.9)` → length `2`; `.flat(Infinity)` → length `3` |
+| `concat(x)` | new array with `x` appended | `[1].concat([2, 3])` → `[ 1, 2, 3 ]` |
+| `slice(start, end?)` | new array of the range | `[0, 2, 3].slice(1, 3)` → `[ 2, 3 ]` |
+| `reduce(f, init?)` | the folded value | `[1, 2, 3].reduce((a: f64, b: f64): f64 => a + b)` → `6` |
+| `reduceRight(f, init?)` | the fold from the right | `[1, 2, 3].reduceRight((a: f64, b: f64): f64 => a * 10 + b)` → `321` |
+| `forEach(f)` | `undefined`; runs `f` per element | `let t = 0; [1, 2].forEach((n: f64): void => { t += n; })` |
+| `includes(v)` | whether a value is present | `[1, 2, 3].includes(2)` → `true` |
+| `indexOf(v)` | first index, or `-1` | `[1, 2, 3].indexOf(2)` → `1` |
+| `lastIndexOf(v)` | last index, or `-1` | `[1, 2, 3].lastIndexOf(2)` → `1` |
+| `find(f)` | first value `f` accepts | `[1, 2, 3].find((n: f64): boolean => n > 1)` → `2` |
+| `findIndex(f)` | index of the first value `f` accepts | `[3, 1, 2].findIndex((n: f64): boolean => n > 1)` → `0` |
+| `findLast(f)` | last value `f` accepts | `[3, 1, 2].findLast((n: f64): boolean => n < 3)` → `2` |
+| `findLastIndex(f)` | index of the last value `f` accepts | `[1, 2, 3].findLastIndex((n: f64): boolean => n < 3)` → `1` |
+| `some(f)` | whether any element is accepted | `[1, 2, 3].some((n: f64): boolean => n === 2)` → `true` |
+| `every(f)` | whether every element is accepted | `[1, 2, 3].every((n: f64): boolean => n > 0)` → `true` |
+| `sort(cmp?)` | the array, sorted in place | `[10, 9, 1].sort().join(",")` → `"1,10,9"`; with `(a, b) => a - b` → `"1,9,10"` |
+| `reverse()` | the array, reversed in place | `[1, 2, 3].reverse()` → `[ 3, 2, 1 ]` |
+| `toSorted(cmp?)` | new sorted array | `[3, 1, 2].toSorted()` → `[ 1, 2, 3 ]` |
+| `toReversed()` | new reversed array | `[1, 2, 3].toReversed()` → `[ 3, 2, 1 ]` |
+| `toSpliced(start, count, ...items)` | new spliced array | `[1, 2, 3].toSpliced(1, 1, 8)` → `[ 1, 8, 3 ]` |
+| `with(index, value)` | new array with one slot replaced | `[1, 2, 3].with(1, 9)` → `[ 1, 9, 3 ]` |
+| `join(sep?)` | text, elements joined | `[1, 2].join(",")` → `"1,2"` |
+| `toString()` | the join | `[1, 2].toString()` → `"1,2"` |
+| `toLocaleString()` | the join with no locale argument | `[1, 2].toLocaleString()` → `"1,2"` |
+| `Array.isArray(v)` | whether `v` is an array | `Array.isArray([1])` → `true` |
+| `Array.from(x)` | array from any walkable value | `Array.from("abc")` → length `3` |
+| `Array.fromAsync(x)` | promise of an array; awaits each element | `await Array.fromAsync([1, 2])` → `[ 1, 2 ]` |
+| `Array.of(...xs)` | array of the arguments | `Array.of(1, 2)` → `[ 1, 2 ]` |
+
+`sort` with no comparator sorts by string order, so `[10, 9, 1]` becomes
+`1,10,9`; pass `(a, b) => a - b` for numeric order. `toSorted`, `toReversed`,
+`toSpliced` and `with` return new arrays and leave the receiver alone.
 
 ### Callback shapes
 
@@ -45,11 +108,15 @@ println(xs.toSorted().join(","), xs.toSorted().includes(2));
 
 The folds do not receive an index. This is a deliberate deviation from
 JavaScript, recorded in [`docs/arrays.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/arrays.md).
-An empty array reduced with no initial value is a panic, not a throwable:
-`Reduce of empty array with no initial value`. An initial value of a different
-type from the elements is allowed. `flat()` unfolds one level; `flat(n)`
-unfolds `n` levels, with `flat(0)` and negative depths copying without
-unfolding and `flat(Infinity)` unfolding every level.
+An empty array reduced with no initial value is a panic, not a throwable; the
+program ends with `Reduce of empty array with no initial value`. An initial
+value of a different type from the elements is allowed. Neither fold mutates
+the array.
+
+`flat()` unfolds one level; `flat(n)` unfolds `n` levels, with `flat(0)` and a
+negative depth copying without unfolding, `flat(Infinity)` unfolding every
+level, and a fractional depth truncating toward zero the way an index does
+(`flat(1.9)` is one level).
 
 ## Map and Set
 
@@ -57,7 +124,7 @@ unfolding and `flat(Infinity)` unfolding every level.
 numbers are the same key when they are equal, with NaN equal to itself and -0
 equal to 0; a string key compares by bytes; everything else by identity. The
 order is insertion order, an overwrite keeps a key's place, and a delete closes
-the gap.
+the gap, so a key that is deleted and added again moves to the end.
 
 ```tandem
 const m = new Map();
@@ -73,7 +140,8 @@ m.get(0);       // 1 -- one key, not two
 | `Set` | `add has delete clear values keys entries forEach size union intersection difference symmetricDifference isSubsetOf isSupersetOf isDisjointFrom` |
 
 Both are walkable: a `Map` walks its entries as `[k, v]`, and a `Set` walks its
-values. The key rule is in
+values. `keys()`, `values()` and `entries()` answer iterators with `next()`,
+not arrays, so spread them when you need an array. The key rule is in
 [`docs/collections.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/collections.md).
 
 ```tandem
@@ -86,7 +154,32 @@ set.add(3);
 println(m.get("a"), m.size, set.size, set.has(2), [...set.union(new Set([4]))].join(","));
 ```
 
-## Walking
+Output:
+
+```text
+a 1
+b 2
+1 2 3 true 1,2,3,4
+```
+
+Set operations answer new sets: `intersection`, `difference`,
+`symmetricDifference`, and the three predicates `isSubsetOf`, `isSupersetOf` and
+`isDisjointFrom`.
+
+```tandem
+const set = new Set([1, 2, 3]);
+println([...set.intersection(new Set([2, 3, 4]))].join(","));      // 2,3
+println([...set.difference(new Set([2]))].join(","));              // 1,3
+println([...set.symmetricDifference(new Set([3, 4]))].join(","));  // 1,2,4
+println(set.isSubsetOf(new Set([1, 2, 3, 4])));                    // true
+const m = Map.groupBy([1, 2, 3], (n: f64): string => n % 2 === 0 ? "even" : "odd");
+println(m.get("odd").join(","));                                   // 1,3
+```
+
+`Object.groupBy` answers an object, whose keys are strings and follow the
+property rules instead; `Map.groupBy` keeps the callback's own key value.
+
+## Walking and destructuring
 
 A value is walkable for `for..of`, spread and array patterns when it is an
 array, a string (by code point), a `Map` (entries), a `Set`, a coroutine, an
@@ -94,17 +187,33 @@ iterator, or an instance of a class declaring `iterate(): any` that returns
 anything walkable. A value that cannot be walked stops with `is not iterable`.
 See [Control flow](/docs/language/control-flow) for the loop forms.
 
-## What arrays do and do not do
+```tandem
+class Countdown {
+  from: f64;
+  constructor(self: Countdown, n: f64) { self.from = n; }
+  iterate(self: Countdown): any { return [self.from, self.from - 1]; }
+}
+const [x, y, z] = new Countdown(2);
+println(x, y, z);                       // 2 1 undefined
+const [first, second] = new Set(["a", "b"]);
+println(first, second);                 // a b
+const [[k, v]] = new Map<string, f64>([["a", 1]]);
+println(k, v);                          // a 1
+```
 
+- Destructuring reads any iterable — array, string by code point, `Map`, `Set`,
+  generator, `iterate()` — pulls only the slots it names, binds `undefined` for
+  missing slots, and applies defaults (`const [a, b = 10] = [1]` gives `1` and
+  `10`). Rest binds an array (or object) of the rest.
+- Indexing is separate: `xs[5]` on a three-element array is a range error, not a
+  destructuring read.
+- `delete obj[key]` clears an array slot to `undefined`; `key in arr` still
+  tests the index and the length is unchanged.
 - Array element types are tracked: reads, iteration and the element-preserving
   methods keep the element type, and `push`/`unshift`/`fill`/index assignment
   are checked against it. A value that reaches an array as `any` can still
   change what it holds, so annotated arrays keep their run-time checks.
-- Destructuring reads any iterable — array, string by code point, `Map`, `Set`,
-  generator, `iterate()` — pulls only the slots it names, binds `undefined` for
-  missing slots, and applies defaults (`const [a, b = 10] = [1]` gives `1` and
-  `10`). Rest binds an array (or object) of the rest. Indexing is separate:
-  `xs[5]` on a three-element array is a range error, not a destructuring read.
-- `delete obj[key]` clears an array slot; `key in arr` tests an index.
-- `Object.groupBy` answers an object, whose keys are strings and follow the
-  property rules instead.
+- Array patterns read iterables through the same protocol as `for..of`, so a
+  class with `iterate()` can be destructured; see
+  [Coroutines and generators](/docs/language/coroutines-and-generators) for
+  pulling values from a generator with a pattern.

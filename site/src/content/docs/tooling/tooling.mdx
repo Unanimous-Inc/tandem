@@ -1,6 +1,6 @@
 ---
 title: "Source tools: fmt, lint, check, repl and pkg"
-description: "The five commands that read Tandem source without building a program, plus tandem update and run argument forwarding."
+description: "The five commands that read Tandem source without building a program — fmt, lint, check, repl and pkg — with worked examples, plus tandem update and run argument forwarding."
 section: "Tooling"
 order: 1
 ---
@@ -19,15 +19,16 @@ bin/tandem pkg   <package-dir>...
 
 ## `tandem fmt` — the canonical printer
 
-The formatter is a printer over the **token stream**, not the syntax tree.
+The formatter is a printer over the **token stream**, not over the syntax tree.
 Tokens are re-emitted in source order with canonical spacing and indentation;
 nothing is rewritten, reordered or desugared.
 
 - Nothing the parser lowers can be lost: object spread, `for...in` and
   destructuring are token sequences here, so they print as written.
-- Literals are copied from the source bytes, including regular expressions and
-  template literal interpolations.
-- A semicolon is mandatory in the language, so a line break can never change
+- Literals are copied from the source bytes. The formatter copies the bytes
+  between the quotes, and does the same for regular expressions and template
+  literals, interpolations included.
+- A semicolon is mandatory in this language, so a line break can never change
   what a program means and the layout is free to move.
 
 | Rule | Canonical form |
@@ -47,69 +48,167 @@ nothing is rewritten, reordered or desugared.
 | Blank lines | kept, runs collapsed to one |
 | End of file | exactly one newline |
 
-A literal is printed on one line when it fits in **100 columns measured at its
-own indentation**, and one element per line otherwise. A call's argument list
-and a function's parameter list follow the same rule, and the callee counts
-toward the width. The rule is recursive and local, and a trailing comma is never
-kept.
+A literal — an array or an object — is printed on one line when it fits in
+**100 columns measured at its own indentation**, and one element per line
+otherwise. A call's argument list and a function's parameter list follow the
+same rule, and the callee counts towards the width. The rule is recursive and
+local: a nested literal or call is decided at its own indent, so a broken array
+of small objects keeps each object inline. A trailing comma is never kept.
 
 Out of scope, measured on the tree (28 files, 14 lines over 100 columns, longest
 124): control-flow heads (`if`, `while`, `for`), operator chains, template
 literal text, and a long prefix before a construct that fits.
 
-Formatting is a **fixed point**: a second run changes nothing.
+Formatting is a **fixed point**: the output of one run is canonical, so a
+second run changes nothing.
 
-```sh
-bin/tandem fmt --check src/        # exit 1 lists the files that are not canonical
-bin/tandem fmt --check .           # 0 when every source is canonical, 1 when one would change
-bin/tandem fmt --check --strict .  # 2 as well, if any path does not parse
+### Worked example: `fmt --check`
+
+A file laid out by hand:
+
+```tandem
+fn f( x:f64 ):f64{
+return x+1;
+}
+const y=f(2);
+println(y);
 ```
 
+```sh
+$ bin/tandem fmt --check messy.tdm
+messy.tdm: not formatted
+$ echo $?
+1
+```
+
+The message goes to stderr and the exit status is 1, naming each file that would
+change. `tandem fmt messy.tdm` rewrites it once:
+
+```tandem
+fn f(x: f64): f64 {
+  return x + 1;
+}
+const y = f(2);
+println(y);
+```
+
+A second `fmt --check` is silent and exits 0.
+
+### Flags and non-sources
+
+| Flag | Does |
+| --- | --- |
+| `--check` | write nothing; exit 1 if any file is not formatted |
+| `--strict` | a file that does not parse is an error, not a skip |
+| `-h`, `--help` | show the usage |
+
 `package.tdm` is a manifest, not a source, and the directory walk skips it by
-name. A file that does not parse is named on stderr with `(skipped: not a Tandem
-source)` and is never written; it does not change the exit status unless
-`--strict` is given. `tandem fmt` is deliberately not configurable.
+name. A file that does not parse is named on stderr with the compiler's own
+diagnostic and the words `(skipped: not a Tandem source)`; it is never written
+to and does not change the exit status, unless `--strict` is given:
+
+```text
+$ bin/tandem fmt --check unterminated.tdm
+unterminated.tdm:1:11: Unterminated string: expected a closing '"' before the end of the file (skipped: not a Tandem source)
+$ echo $?
+0
+
+$ bin/tandem fmt --check --strict unterminated.tdm
+unterminated.tdm:1:11: Unterminated string: expected a closing '"' before the end of the file
+$ echo $?
+2
+```
+
+`tandem fmt` is deliberately not configurable. There is one style, it is the
+one the tree is written in, and there is no table of options to disagree about.
 
 ## `tandem check` — typecheck without a build
 
-`check` runs the front end and the analyser and stops before code generation.
-It writes no `.ll`, invokes no backend and links nothing.
+`check` runs the front end and the analyser and stops before code generation. It
+writes no `.ll`, invokes no backend and links nothing.
 
 ```sh
-bin/tandem check src/main.tdm    # exit 1 on any diagnostic, nothing written
+$ bin/tandem check ok.tdm
+$ echo $?
+0
 ```
 
-The message is the one `build` would print, character for character. On the
-machine the docs measured, a ~300-line program typechecks in a few milliseconds
-against a few hundred for a `build`. It is the editor-facing command.
+A clean file is silent. The message on failure is the one `build` would print,
+character for character, because it comes from the same code:
+
+```sh
+$ bin/tandem check badtype.tdm
+badtype.tdm:1:8: Unknown type 'number'
+$ echo $?
+1
+```
+
+What differs from `build` is the cost: a build serialises the module and invokes
+the backend and linker, and `check` does neither. It is the editor-facing
+command: fast enough for every save, and silent when there is nothing to say.
 
 ## `tandem lint` — five mistakes that typecheck
 
+A type checker proves a program consistent with its annotations. These five
+mistakes are consistent and still wrong, so they are warnings:
+
 | Code | What it catches | Why it is a mistake |
 | --- | --- | --- |
-| `unused-binding` | a `let`, `const`, parameter, loop variable or function nothing reads | the name is dead weight |
-| `unreachable-code` | a statement after `return`, `throw`, `break` or `continue` in the same block | it never runs; hoisted declarations are exempt |
-| `self-assignment` | `x = x`, `this.x = this.x` | it does nothing |
+| `unused-binding` | a `let`, `const`, parameter, loop variable or function nothing reads | the name is dead weight, or the author meant to use it |
+| `unreachable-code` | a statement after `return`, `throw`, `break` or `continue` in the same block | it never runs. Hoisted declarations are exempt |
+| `self-assignment` | `x = x`, `this.x = this.x` | it does nothing, and it is usually a typo for the other side |
 | `empty-catch` | `catch (e) { }` | it swallows the error silently |
-| `shadowed-name` | a local that hides a **parameter** or a **module-level** name | the reader almost always meant something else |
+| `shadowed-name` | a local that hides a **parameter** of its function, or a **module-level** name | in these two positions the reader almost always meant something else |
 
-Shadowing is deliberately narrow: only parameters and module-level bindings are
-reported. Bindings whose name begins with `_` are never reported as unused.
+Shadowing is deliberately narrow. Reusing a name in a sibling scope, or in a
+nested function, is ordinary code and is not reported; only a parameter and a
+module-level binding are, because both are visible to the whole function that
+shadows them. Bindings whose name begins with `_` are never reported as unused:
+an underscore is how this language says "deliberately not used".
 
-```sh
-bin/tandem lint examples/
-# src/main.tdm:12:3: warning: 'total' is never used [unused-binding]
-# src/main.tdm:31:3: warning: unreachable: this statement follows a return, throw, break or continue [unreachable-code]
+### Worked example: `lint --deny`
+
+```tandem
+fn sum(xs: f64[]): f64 {
+  let total = 0;
+  for (const x of xs) { total += x; }
+  return total;
+  total += 1;
+}
+fn main(): void {
+  const total = sum([1, 2]);
+  let x = 1;
+  x = x;
+  try { throw new Error("x"); } catch (e) { }
+}
 ```
 
-Warnings only. The exit status is 0 even with warnings; `--deny` makes a
-warning-bearing run exit 1.
+```text
+$ bin/tandem lint lintme.tdm
+lintme.tdm:5:3: warning: unreachable: this statement follows a return, throw, break or continue [unreachable-code]
+lintme.tdm:7:1: warning: 'main' is never used [unused-binding]
+lintme.tdm:8:3: warning: 'total' is never used [unused-binding]
+lintme.tdm:10:5: warning: self-assignment: this statement assigns a value to itself [self-assignment]
+lintme.tdm:11:3: warning: empty catch: the error is swallowed and nothing is recorded [empty-catch]
+$ echo $?
+0
+```
+
+Warnings only: the exit status is 0 even when there are warnings, so a lint run
+over a tree that is not clean yet does not break a script. `--deny` makes a
+warning-bearing run exit 1, for the place in CI where it should:
+
+```sh
+$ bin/tandem lint --deny lintme.tdm > /dev/null; echo $?
+1
+```
+
+The linter runs after the analyser, because "nothing reads this name" is a
+question only the analyser can answer, and before it for the structural rules,
+because analysis deletes the unreachable statements it would otherwise report.
+A file that does not analyse is reported the way a build would report it.
 
 ## `tandem repl` — a line at a time
-
-There is no interpreter in this compiler and the REPL does not add one. Each
-line is compiled **with the session in front of it**, the whole program is run,
-and everything the replay printed is discarded.
 
 ```text
 $ bin/tandem repl
@@ -117,13 +216,25 @@ $ bin/tandem repl
 > rows.length
 3
 > rows.map((v) => v * 2)
-[2, 4, 6]
+[ 2, 4, 6 ]
 > :quit
 ```
 
-Commands: `:help`, `:reset` (forget the session), `:quit`. A line costs a
-compile, and side effects outside the process repeat because the session is
-replayed.
+There is no interpreter in this compiler and the REPL does not add one. Each
+line is compiled **with the session in front of it**, the whole program is run,
+and everything the replay printed is discarded. The value of an expression is
+printed by `println`, which is the same value formatter the language uses — an
+array, a class instance and a cycle print exactly as they do in a program.
+
+Commands: `:help`, `:reset` (forget the session), `:quit`. Two honest
+limitations, both a consequence of compiling rather than interpreting:
+
+- A line costs a compile. The runtime's object cache makes it about one backend
+  invocation; it is not instant.
+- Side effects outside the process repeat. The session is replayed to rebuild
+  the environment, so a line that writes a file writes it again on every later
+  line. Output is suppressed, side effects are not: keep them out of
+  initialisers.
 
 ## `tandem pkg` — a local package directory
 
@@ -135,18 +246,34 @@ entry = "src/main.tdm"
 deps  = ["./vendor/units", "../shared"]
 ```
 
-```sh
-$ bin/tandem pkg examples/app
-units   /home/me/examples/vendor/units/src/main.tdm
-shared  /home/me/examples/shared/src/main.tdm
-geometry        /home/me/examples/app/src/main.tdm
+```text
+$ bin/tandem pkg examples/packages/geometry
+units    /home/me/tandem/examples/packages/units/main.tdm
+geometry /home/me/tandem/examples/packages/geometry/main.tdm
 ```
 
-The order is a depth-first post-order over the dependency list: every
-dependency is initialised before the package that names it, and a package
-reached twice is loaded once. There is no registry, no network and no version
-solving. `tandem run <dir>`, `tandem build <dir>` and `tandem check <dir>` use
-the entry module.
+The order is a depth-first post-order over the dependency list, taken in the
+order the manifest names it: every dependency is initialised before the package
+that names it, and a package reached twice is loaded once. That is the whole
+feature — there is no registry, no network and no version solving, by design
+(manifesto §IX: a package manager is not this language's problem).
+
+Errors name the path that led there:
+
+```text
+package.tdm:3: cannot find package '../nothere'
+package.tdm:3: dependency cycle: /app -> /libb -> /app
+```
+
+`tandem run <dir>`, `tandem build <dir>` and `tandem check <dir>` accept the
+directory too and use the entry module. To give the load order a meaning in a
+language that compiles whole programs, the driver generates a module that
+imports each package's entry in resolved order and then the program's own, so
+module initialisers run dependencies-first.
+
+| Flag | Does |
+| --- | --- |
+| `-h`, `--help` | show the usage |
 
 ## `tandem update` — put a release in place of this install
 
@@ -155,17 +282,32 @@ tandem update --check    # prints installed and latest; exit 1 when they differ
 tandem update            # download, verify SHA256SUMS, swap compiler and runtime
 ```
 
-`--version <v>` installs a named release, `--dry-run` prints the plan and
-writes nothing, and `--force` reinstalls a current version. The archive is
-hashed against the release's `SHA256SUMS` before anything is written. The swap
-is two renames with the previous compiler kept at `<binary>.old`; a compiler
-owned by a package manager (Homebrew, dpkg, pacman) is refused and the owning
-command is named. `TANDEM_UPDATE_SITE` points the command at a mirror.
+`tandem update --check` prints both versions and exits 1 when they differ, 0
+when the install is current or newer than the latest release, and 2 when the
+latest release cannot be asked for — offline, or a host that does not answer —
+with one sentence saying so and no stack trace. `--version <v>` installs a named
+release, `--dry-run` prints the plan and writes nothing, and `--force` reinstalls
+a version that is already current.
+
+The archive is hashed against the `SHA256SUMS` of that same release before
+anything is written, and a mismatch refuses the update and leaves the installed
+compiler alone. The swap itself is two renames — runtime sources first, the
+compiler second — so the compiler is never missing from the tree, and the
+previous binary stays at `<binary>.old`. A journal in the install directory
+means an update interrupted between the two renames is repaired by the next
+`tandem update` rather than left as a half-install.
+
+A compiler that a package manager owns is refused, with the command that owns it
+named: `brew upgrade tandem` for Homebrew, `sudo apt install --only-upgrade
+tandem` for a dpkg package, `sudo pacman -Syu tandem` (or `yay -Syu tandem` for
+the AUR package) for pacman, and a note to download the new file for an
+AppImage. `TANDEM_UPDATE_SITE` points the command at a mirror laid out like
+GitHub's release page.
 
 ## `tandem run` — the program's own arguments
 
-Everything after the script path belongs to the program; `--` ends the
-driver's own options.
+Everything after the script path belongs to the program; `--` ends the driver's
+own options.
 
 ```sh
 tandem run app.tdm                    # argv is []
@@ -175,3 +317,7 @@ tandem run -O1 app.tdm -- a b         # argv is ["a", "b"], built at -O1
 
 A program's `-g` is the program's, not the compiler's: `tandem run app.tdm -g`
 forwards `-g` and does not turn on debug info.
+
+See [`docs/tooling.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/tooling.md)
+for the full notes, and [Debugging a Tandem program](/docs/tooling/debugging)
+for the compiler's debug flags.
