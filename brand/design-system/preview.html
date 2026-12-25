@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tandem — Cyanotype design system</title>
+  <meta name="description" content="The Cyanotype design system for Tandem: four inks, two typefaces, hard rules and registration marks.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="components.css">
+  <style>
+    /* Documentation frame only — everything inside .docs is the system preview. */
+    html { scroll-behavior: smooth; }
+    body { background: var(--cy-ink); }
+    .docs-hero {
+      position: relative;
+      background: var(--cy-field);
+      color: var(--cy-ink);
+      padding: clamp(56px, 9vw, 104px) 0 clamp(44px, 6vw, 72px);
+      overflow: hidden;
+    }
+    .docs-hero::after {
+      content: "";
+      position: absolute; inset: 0;
+      background-image: radial-gradient(rgba(7,10,15,.22) 1px, transparent 1.2px);
+      background-size: 10px 10px;
+      mask-image: linear-gradient(90deg, transparent 42%, #000 100%);
+      -webkit-mask-image: linear-gradient(90deg, transparent 42%, #000 100%);
+      pointer-events: none;
+    }
+    .docs-hero__inner { position: relative; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) 150px; gap: 32px; align-items: end; }
+    .docs-hero .cy-eyebrow { color: rgba(7,10,15,.74); }
+    .docs-hero h1 { font-family: var(--cy-font-display); font-weight: 400; font-size: clamp(3.6rem, 8.4vw, 7.2rem); line-height: .88; letter-spacing: -.015em; text-transform: uppercase; margin: 18px 0 22px; max-width: 13ch; }
+    .docs-hero__lead { max-width: 52ch; font-size: var(--cy-text-body); line-height: 1.65; color: rgba(7,10,15,.82); }
+    .docs-hero__meta { display: flex; flex-wrap: wrap; gap: 10px 26px; margin-top: 28px; padding-top: 18px; border-top: 1px solid rgba(7,10,15,.38); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+    .docs-hero__meta span { display: inline-flex; align-items: center; gap: 8px; }
+    .docs-hero__meta b { font-weight: 600; }
+    .docs-hero .cy-regmark { --cy-reg-size: 132px; justify-self: end; }
+    @media (max-width: 760px) { .docs-hero__inner { grid-template-columns: 1fr; } .docs-hero .cy-regmark { display: none; } }
+
+    .docs-toc { border-bottom: 1px solid var(--cy-line); background: var(--cy-ink); }
+    .docs-toc__inner { display: flex; gap: 22px; overflow-x: auto; padding: 14px 0; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; }
+    .docs-toc a { color: var(--cy-steel); text-decoration: none; white-space: nowrap; }
+    .docs-toc a:hover { color: var(--cy-chalk); }
+
+    .docs-layout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 56px; padding: 56px 0 96px; }
+    .docs-side { position: sticky; top: 24px; align-self: start; display: grid; gap: 4px; max-height: calc(100vh - 48px); overflow-y: auto; }
+    .docs-side__label { font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--cy-steel-dim); margin-bottom: 8px; }
+    .docs-side a { display: flex; gap: 10px; padding: 5px 0; color: var(--cy-steel); text-decoration: none; font-size: 12px; line-height: 1.35; }
+    .docs-side a:hover { color: var(--cy-chalk); }
+    .docs-side a span { color: var(--cy-steel-dim); font-variant-numeric: tabular-nums; width: 18px; flex: none; }
+    .docs-side a.is-current { color: var(--cy-chalk); }
+    .docs-side a.is-current span { color: var(--cy-cobalt-text); }
+    @media (max-width: 1000px) { .docs-layout { grid-template-columns: 1fr; gap: 0; } .docs-side { display: none; } }
+
+    .docs-section { padding: 0 0 72px; scroll-margin-top: 20px; }
+    .docs-section + .docs-section { border-top: 1px solid var(--cy-line); padding-top: 56px; }
+    .docs-sec-head { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 18px; align-items: start; margin-bottom: 10px; }
+    .docs-sec-num { font-family: var(--cy-font-display); font-size: 2.4rem; line-height: .9; color: var(--cy-cobalt-text); letter-spacing: 0; }
+    .docs-sec-title { font-family: var(--cy-font-display); font-weight: 400; font-size: clamp(2rem, 3.6vw, 3.1rem); line-height: .94; text-transform: uppercase; letter-spacing: -.005em; }
+    .docs-lead { color: var(--cy-steel); max-width: 68ch; font-size: 14px; line-height: 1.7; margin: 0 0 22px 82px; }
+    @media (max-width: 700px) { .docs-sec-head { grid-template-columns: 1fr; gap: 8px; } .docs-lead { margin-left: 0; } }
+
+    .docs-demo { border: 1px solid var(--cy-line); background: var(--cy-ink); padding: 26px; border-radius: var(--cy-radius-xs); }
+    .docs-demo--surface { background: var(--cy-surface-1); }
+    .docs-demo + .docs-demo { margin-top: 16px; }
+    .docs-label { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--cy-steel-dim); margin-bottom: 12px; }
+    .docs-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+    .docs-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+    .docs-stack { display: grid; gap: 14px; }
+    .docs-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+    .docs-row--between { justify-content: space-between; }
+    .docs-note { color: var(--cy-steel); font-size: 12px; line-height: 1.6; margin-top: 12px; max-width: 74ch; }
+    .docs-note code, .docs-lead code { background: var(--cy-surface-2); border: 1px solid var(--cy-line); padding: 1px 5px; color: var(--cy-chalk); font-size: .92em; }
+    @media (max-width: 780px) { .docs-grid-2, .docs-grid-3 { grid-template-columns: 1fr; } .docs-demo { padding: 18px; } }
+
+    /* palette */
+    .docs-swatches { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--cy-line); }
+    .docs-swatch { display: grid; }
+    .docs-swatch + .docs-swatch { border-left: 1px solid var(--cy-line); }
+    .docs-swatch__chip { height: 124px; border-bottom: 1px solid var(--cy-line); display: flex; align-items: flex-end; padding: 10px; font-family: var(--cy-font-display); font-size: 22px; line-height: .9; letter-spacing: .01em; }
+    .docs-swatch__meta { padding: 12px 12px 14px; display: grid; gap: 4px; background: var(--cy-surface-1); }
+    .docs-swatch__name { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--cy-chalk); }
+    .docs-swatch__hex { font-size: 12px; color: var(--cy-cobalt-text); }
+    .docs-swatch__use { font-size: 11px; color: var(--cy-steel); line-height: 1.5; }
+    .docs-surfaces { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--cy-line); border-top: 0; }
+    .docs-surface { padding: 12px; display: grid; gap: 8px; font-size: 11px; color: var(--cy-steel); }
+    .docs-surface + .docs-surface { border-left: 1px solid var(--cy-line); }
+    .docs-surface i { display: block; height: 44px; border: 1px solid var(--cy-line); }
+    .docs-surface b { color: var(--cy-chalk-dim); font-weight: 500; font-size: 11px; }
+    @media (max-width: 780px) { .docs-swatches { grid-template-columns: 1fr 1fr; } .docs-swatch:nth-child(3) { border-left: 0; } .docs-swatch:nth-child(n+3) { border-top: 1px solid var(--cy-line); } .docs-surfaces { grid-template-columns: 1fr 1fr; } .docs-surface { border-top: 1px solid var(--cy-line); } }
+
+    /* type */
+    .docs-specimen { border: 1px solid var(--cy-line); padding: 26px; display: grid; gap: 18px; }
+    .docs-specimen__display { font-family: var(--cy-font-display); font-size: clamp(3rem, 7vw, 6rem); line-height: .88; letter-spacing: -.015em; text-transform: uppercase; }
+    .docs-specimen__row { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 18px; align-items: baseline; padding-top: 14px; border-top: 1px solid var(--cy-line); }
+    .docs-specimen__row:first-of-type { border-top: 0; padding-top: 0; }
+    .docs-specimen__key { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--cy-steel-dim); }
+    .docs-specimen__val { min-width: 0; }
+    .docs-specimen__val .cy-display-2 { font-size: clamp(2.2rem, 4.4vw, 3.8rem); }
+    .docs-specimen__val .cy-display-3 { font-size: clamp(1.8rem, 3vw, 2.6rem); }
+    .docs-specimen__val .cy-display-4 { font-size: clamp(1.5rem, 2.2vw, 2rem); }
+    .docs-type-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 0; border: 1px solid var(--cy-line); margin-top: 16px; }
+    .docs-type-pair > div { padding: 20px; }
+    .docs-type-pair > div + div { border-left: 1px solid var(--cy-line); }
+    .docs-type-pair h3 { font-family: var(--cy-font-display); font-weight: 400; font-size: 2.2rem; line-height: .95; text-transform: uppercase; margin-top: 8px; }
+    .docs-type-pair p { margin-top: 8px; color: var(--cy-steel); font-size: 13px; line-height: 1.65; }
+    @media (max-width: 700px) { .docs-type-pair { grid-template-columns: 1fr; } .docs-type-pair > div + div { border-left: 0; border-top: 1px solid var(--cy-line); } .docs-specimen__row { grid-template-columns: 1fr; gap: 4px; } }
+
+    /* space / grid / marks */
+    .docs-space-scale { display: grid; gap: 6px; }
+    .docs-space-row { display: grid; grid-template-columns: 128px minmax(0, 1fr) 56px; gap: 14px; align-items: center; font-size: 11px; color: var(--cy-steel); }
+    .docs-space-bar { height: 10px; background: var(--cy-field); min-width: 2px; }
+    .docs-grid-demo { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 8px; }
+    .docs-grid-demo i { height: 68px; background: var(--cy-field-soft); border: 1px solid var(--cy-field-line); display: grid; place-items: center; font-style: normal; font-size: 10px; color: var(--cy-cobalt-text); }
+    .docs-rules { display: grid; gap: 14px; }
+    .docs-rule-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 16px; align-items: center; font-size: 11px; color: var(--cy-steel); }
+    .docs-marks { display: grid; grid-template-columns: 150px 150px minmax(0, 1fr); gap: 28px; align-items: center; }
+    .docs-cropbox { width: 140px; height: 100px; border: 1px dashed var(--cy-line-strong); padding: 12px; font-size: 10px; color: var(--cy-steel-dim); letter-spacing: .1em; text-transform: uppercase; }
+    .docs-marks-stack { display: grid; gap: 12px; }
+    @media (max-width: 780px) { .docs-marks { grid-template-columns: 1fr; } .docs-rule-row { grid-template-columns: 1fr; gap: 4px; } .docs-space-row { grid-template-columns: 92px minmax(0, 1fr) 48px; } }
+
+    /* elevation motion */
+    .docs-plates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+    .docs-plate { border: 1px solid var(--cy-line-strong); background: var(--cy-surface-1); padding: 16px; min-height: 112px; display: grid; gap: 6px; align-content: start; font-size: 11px; color: var(--cy-steel); }
+    .docs-plate b { color: var(--cy-chalk); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; font-weight: 600; }
+    .docs-plate--cobalt { box-shadow: var(--cy-elevation-plate); }
+    .docs-plate--chalk { box-shadow: var(--cy-elevation-plate-chalk); }
+    .docs-plate--oxide { box-shadow: var(--cy-elevation-plate-oxide); }
+    .docs-motion-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .docs-motion-table th { text-align: left; padding: 8px 10px 8px 0; font-size: 10px; letter-spacing: .12em; text-transform: uppercase; color: var(--cy-steel-dim); border-bottom: 1px solid var(--cy-line); }
+    .docs-motion-table td { padding: 9px 10px 9px 0; border-bottom: 1px solid var(--cy-line); color: var(--cy-steel); }
+    .docs-motion-table td:first-child { color: var(--cy-chalk); white-space: nowrap; }
+    .docs-motion-stage { border: 1px solid var(--cy-line); padding: 18px; margin-bottom: 16px; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+    .docs-motion-chip { background: var(--cy-field); color: var(--cy-ink); padding: 14px 20px; font-family: var(--cy-font-display); font-size: 24px; line-height: 1; text-transform: uppercase; }
+    @media (max-width: 780px) { .docs-plates { grid-template-columns: 1fr; } }
+
+    /* state matrices */
+    .docs-states { display: grid; grid-template-columns: repeat(auto-fit, minmax(148px, 1fr)); gap: 0; background: var(--cy-ink); border: 1px solid var(--cy-line); }
+    .docs-state { box-shadow: 0 0 0 1px var(--cy-line); background: var(--cy-ink); padding: 16px 14px 14px; display: grid; gap: 10px; align-content: start; min-height: 86px; }
+    .docs-state > .docs-label { margin-bottom: 0; font-size: 9px; letter-spacing: .12em; }
+    .docs-state--surface { background: var(--cy-surface-1); }
+    .docs-state__center { display: flex; align-items: center; justify-content: center; min-height: 40px; }
+    .docs-state__center--start { justify-content: flex-start; }
+
+    /* forms */
+    .docs-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 26px; }
+    .docs-form__wide { grid-column: 1 / -1; }
+    @media (max-width: 780px) { .docs-form { grid-template-columns: 1fr; } }
+
+    /* chart */
+    .docs-chart { border: 1px solid var(--cy-line); padding: 22px 22px 14px; }
+    .docs-chart__head { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: baseline; margin-bottom: 16px; }
+    .docs-chart__title { font-family: var(--cy-font-display); font-size: 1.5rem; text-transform: uppercase; line-height: 1; }
+    .docs-chart__meta { font-size: 11px; color: var(--cy-steel); letter-spacing: .06em; text-transform: uppercase; }
+    .docs-chart__bars { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 8px; align-items: end; height: 150px; border-bottom: 1px solid var(--cy-line-strong); padding-top: 16px; }
+    .docs-chart__bar { background: var(--cy-chart-muted); min-height: 4px; }
+    .docs-chart__bar--win { background: var(--cy-oxide); }
+    .docs-chart__bar--alt { background: var(--cy-cobalt-text); }
+    .docs-chart__axis { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 8px; padding-top: 8px; font-size: 9px; color: var(--cy-steel-dim); text-align: center; letter-spacing: .04em; }
+    .docs-chart__legend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 16px; font-size: 11px; color: var(--cy-steel); }
+    .docs-chart__legend span { display: inline-flex; align-items: center; gap: 6px; }
+    .docs-chart__legend i { width: 10px; height: 10px; display: inline-block; }
+
+    /* logo */
+    .docs-on-field { background: var(--cy-field); color: var(--cy-ink); padding: 28px; border-radius: var(--cy-radius-xs); display: grid; gap: 18px; }
+    .docs-logos { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .docs-logo-cell { border: 1px solid var(--cy-line); padding: 26px; display: grid; place-items: center; min-height: 140px; }
+    .docs-logo-cell--field { background: var(--cy-field); border-color: var(--cy-field); }
+    .docs-file-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+    .docs-file-cell { border: 1px solid var(--cy-line); padding: 16px; display: grid; gap: 12px; justify-items: start; font-size: 11px; color: var(--cy-steel); }
+    .docs-file-cell img { max-width: 100%; height: auto; }
+    .docs-file-cell--dark { background: var(--cy-ink); }
+    @media (max-width: 780px) { .docs-logos, .docs-file-row { grid-template-columns: 1fr; } }
+
+    /* footer in preview */
+    .docs-end { border-top: 1px solid var(--cy-line); padding: 28px 0 48px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--cy-steel-dim); }
+    .docs-halftone { height: 84px; background-color: var(--cy-field); background-image: radial-gradient(rgba(7,10,15,.55) 1.2px, transparent 1.3px); background-size: 8px 8px; border: 1px solid var(--cy-field); }
+    .docs-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  </style>
+</head>
+<body>
+<a class="cy-skip-link" href="#main">Skip to the style guide</a>
+
+<header>
+  <nav class="cy-navbar" aria-label="Style guide">
+    <a class="cy-navbar__brand" href="#top" aria-label="Tandem Cyanotype style guide home">
+      <span class="cy-logo cy-logo--sm">
+        <svg class="cy-logo__mark" viewBox="0 0 38 28" aria-hidden="true">
+          <rect width="38" height="28" fill="#1D46E6"/>
+          <rect x="7" y="6" width="24" height="5" fill="#E9EEF0"/>
+          <rect x="16" y="13" width="15" height="5" fill="#E9EEF0"/>
+          <rect x="7" y="21" width="5" height="3" fill="#9C1B2F"/>
+        </svg>
+        <span class="cy-logo__name">Tandem</span>
+      </span>
+    </a>
+    <div class="cy-navbar__links">
+      <a class="cy-navbar__link" href="#palette">Palette</a>
+      <a class="cy-navbar__link" href="#type">Type</a>
+      <a class="cy-navbar__link" href="#buttons">Components</a>
+      <a class="cy-navbar__link" href="#patterns">Patterns</a>
+    </div>
+    <span class="cy-navbar__spacer"></span>
+    <span class="cy-navbar__version">v4.13.0</span>
+    <span class="cy-badge cy-badge--cobalt">Cyanotype 01</span>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="docs-hero" id="top">
+    <div class="cy-container cy-container--wide docs-hero__inner">
+      <div>
+        <p class="cy-eyebrow">Tandem · Design system · Brand › design-system</p>
+        <h1>Cyanotype</h1>
+        <p class="docs-hero__lead">A compiler's drawing sheet: four inks, two typefaces, hard rules and registration marks. Field Cobalt for the loud ground, Structure Ink for the quiet one, Signal Chalk for type and line, Exception Oxide for the single mark that must never be missed.</p>
+        <div class="docs-hero__meta">
+          <span><b>4</b> inks</span>
+          <span><b>2</b> typefaces</span>
+          <span><b>12</b> columns</span>
+          <span><b>0</b> soft shadows</span>
+          <span><b>v4.13.0</b> · MIT</span>
+        </div>
+      </div>
+      <div class="cy-regmark cy-regmark--on-field" aria-hidden="true"><span>T</span></div>
+    </div>
+  </section>
+
+  <div class="docs-toc">
+    <div class="cy-container cy-container--wide docs-toc__inner">
+      <a href="#palette">01 Palette</a>
+      <a href="#type">02 Typography</a>
+      <a href="#space">03 Space &amp; marks</a>
+      <a href="#depth">04 Elevation &amp; motion</a>
+      <a href="#buttons">05 Buttons</a>
+      <a href="#forms">06 Forms</a>
+      <a href="#tabs">07 Tabs &amp; segment</a>
+      <a href="#badges">08 Badges</a>
+      <a href="#data">09 Progress &amp; stats</a>
+      <a href="#code">10 Code &amp; terminal</a>
+      <a href="#table">11 Table</a>
+      <a href="#cards">12 Cards &amp; callouts</a>
+      <a href="#patterns">13 Navigation &amp; feedback</a>
+      <a href="#logo">14 Logo</a>
+    </div>
+  </div>
+
+  <div class="cy-container cy-container--wide docs-layout">
+    <aside class="docs-side" aria-label="Sections">
+      <span class="docs-side__label">Contents</span>
+      <a href="#palette"><span>01</span> Palette</a>
+      <a href="#type"><span>02</span> Typography</a>
+      <a href="#space"><span>03</span> Space, grid, marks</a>
+      <a href="#depth"><span>04</span> Elevation &amp; motion</a>
+      <a href="#buttons"><span>05</span> Buttons</a>
+      <a href="#forms"><span>06</span> Fields &amp; choices</a>
+      <a href="#tabs"><span>07</span> Tabs &amp; segment</a>
+      <a href="#badges"><span>08</span> Badges</a>
+      <a href="#data"><span>09</span> Progress &amp; stats</a>
+      <a href="#code"><span>10</span> Code &amp; terminal</a>
+      <a href="#table"><span>11</span> Table</a>
+      <a href="#cards"><span>12</span> Cards &amp; callouts</a>
+      <a href="#patterns"><span>13</span> Navigation &amp; feedback</a>
+      <a href="#logo"><span>14</span> Logo</a>
+      <a href="#prose"><span>15</span> Prose &amp; rules</a>
+    </aside>
+
+    <div>
+      <!-- 01 PALETTE -->
+      <section class="docs-section" id="palette">
+        <div class="docs-sec-head"><span class="docs-sec-num">01</span><h2 class="docs-sec-title">The four inks</h2></div>
+        <p class="docs-lead">Four named colours define the brand; everything else is a derived state or a surface on Structure Ink. One accent per composition, Oxide only as the exception.</p>
+        <div class="docs-swatches">
+          <div class="docs-swatch">
+            <div class="docs-swatch__chip" style="background:var(--cy-field);color:var(--cy-ink);">Field Cobalt</div>
+            <div class="docs-swatch__meta"><span class="docs-swatch__name">--cy-field</span><span class="docs-swatch__hex">#1D46E6</span><span class="docs-swatch__use">Loud ground, primary action, selected tab. Ink type on top.</span></div>
+          </div>
+          <div class="docs-swatch">
+            <div class="docs-swatch__chip" style="background:var(--cy-ink);color:var(--cy-chalk);border-left:1px solid var(--cy-line);">Structure Ink</div>
+            <div class="docs-swatch__meta"><span class="docs-swatch__name">--cy-ink</span><span class="docs-swatch__hex">#070A0F</span><span class="docs-swatch__use">Quiet ground of every page and every quiet scene.</span></div>
+          </div>
+          <div class="docs-swatch">
+            <div class="docs-swatch__chip" style="background:var(--cy-chalk);color:var(--cy-ink);">Signal Chalk</div>
+            <div class="docs-swatch__meta"><span class="docs-swatch__name">--cy-chalk</span><span class="docs-swatch__hex">#E9EEF0</span><span class="docs-swatch__use">Type, rules, registration marks, measurement lines.</span></div>
+          </div>
+          <div class="docs-swatch">
+            <div class="docs-swatch__chip" style="background:var(--cy-oxide);color:var(--cy-chalk);">Exception Oxide</div>
+            <div class="docs-swatch__meta"><span class="docs-swatch__name">--cy-oxide</span><span class="docs-swatch__hex">#9C1B2F</span><span class="docs-swatch__use">One exception mark: winner, destructive action, error.</span></div>
+          </div>
+        </div>
+        <div class="docs-surfaces">
+          <div class="docs-surface"><i style="background:var(--cy-surface-0);"></i><b>surface-0</b><span>#070A0F</span></div>
+          <div class="docs-surface"><i style="background:var(--cy-surface-1);"></i><b>surface-1</b><span>#0D121B</span></div>
+          <div class="docs-surface"><i style="background:var(--cy-surface-2);"></i><b>surface-2</b><span>#141B27</span></div>
+          <div class="docs-surface"><i style="background:var(--cy-surface-3);"></i><b>surface-3</b><span>#1C2636</span></div>
+          <div class="docs-surface"><i style="background:var(--cy-surface-4);"></i><b>surface-4</b><span>#263246</span></div>
+        </div>
+        <p class="docs-note">Small text on Ink uses the safe aliases <code>--cy-cobalt-text</code> (#7089FF) and <code>--cy-oxide-text</code> (#FF7F93). Raw <code>--cy-field</code> and <code>--cy-oxide</code> are grounds and marks. No gradients, no cream or off-white page grounds, no second accent.</p>
+      </section>
+
+      <!-- 02 TYPE -->
+      <section class="docs-section" id="type">
+        <div class="docs-sec-head"><span class="docs-sec-num">02</span><h2 class="docs-sec-title">Two typefaces, no third</h2></div>
+        <p class="docs-lead">Anton for display only, uppercase. IBM Plex Mono for body, labels, controls and code. Loaded from the local <code>fonts/</code> folder.</p>
+        <div class="docs-specimen">
+          <div class="docs-specimen__display">Ship the compiler.<br>Not the demo.</div>
+          <div class="docs-specimen__row">
+            <span class="docs-specimen__key">Display 2 · Anton</span>
+            <div class="docs-specimen__val"><span class="cy-display-2">Compile to native</span></div>
+          </div>
+          <div class="docs-specimen__row">
+            <span class="docs-specimen__key">Display 3 · Anton</span>
+            <div class="docs-specimen__val"><span class="cy-display-3">Types are real numbers</span></div>
+          </div>
+          <div class="docs-specimen__row">
+            <span class="docs-specimen__key">Display 4 · Anton</span>
+            <div class="docs-specimen__val"><span class="cy-display-4">Runtime, built in C</span></div>
+          </div>
+          <div class="docs-specimen__row">
+            <span class="docs-specimen__key">Eyebrow · mono 12</span>
+            <div class="docs-specimen__val"><span class="cy-eyebrow">Section 03 — Benchmark</span></div>
+          </div>
+          <div class="docs-specimen__row">
+            <span class="docs-specimen__key">Body · mono 15</span>
+            <div class="docs-specimen__val" style="max-width:66ch;color:var(--cy-chalk-dim);">A small, TypeScript-flavoured language that compiles to native code. The compiler emits LLVM IR; the runtime — values, strings, arrays, closures, classes, coroutines, promises and the event loop — is linked into every program.</div>
+          </div>
+          <div class="docs-specimen__row">
+            <span class="docs-specimen__key">Small · mono 13</span>
+            <div class="docs-specimen__val" style="color:var(--cy-steel);font-size:var(--cy-text-sm);line-height:1.65;">Reads from <code>main</code>, not the 4.13.0 tag; the numeric width names are unreleased and the 4.13.0 binary accepts only <code>number</code>.</div>
+          </div>
+          <div class="docs-specimen__row">
+            <span class="docs-specimen__key">Code · mono 14</span>
+            <div class="docs-specimen__val" style="font-size:var(--cy-text-code);line-height:var(--cy-leading-code);"><span class="tok-key">const</span> order = <span class="tok-key">new</span> <span class="tok-type">Order</span>();</div>
+          </div>
+        </div>
+        <div class="docs-type-pair">
+          <div>
+            <span class="docs-label">Display — Anton</span>
+            <h3>Tight, loud, one idea per line</h3>
+            <p>Line-height 0.9, tracking −0.01em, always uppercase. Never used below a card title and never for paragraphs.</p>
+          </div>
+          <div>
+            <span class="docs-label">Text — IBM Plex Mono</span>
+            <h3 style="font-family:var(--cy-font-mono);font-size:1.05rem;line-height:1.5;letter-spacing:0;text-transform:none;font-weight:500;">Everything a person reads or operates</h3>
+            <p>15px reading size, 70ch measure, labels tracked to 0.12em. Tabular numerals on all data.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 03 SPACE / GRID / MARKS -->
+      <section class="docs-section" id="space">
+        <div class="docs-sec-head"><span class="docs-sec-num">03</span><h2 class="docs-sec-title">Space, grid, rules, registration</h2></div>
+        <p class="docs-lead">A 4px spacing scale, a 12-column grid, 1px rules and drafting marks. Structure comes from lines, never from shadow.</p>
+        <div class="docs-demo">
+          <div class="docs-label">Spacing scale · 4px base</div>
+          <div class="docs-space-scale">
+            <div class="docs-space-row"><span>--cy-space-1 · 4px</span><span><span class="docs-space-bar" style="width:var(--cy-space-1);"></span></span><span>4</span></div>
+            <div class="docs-space-row"><span>--cy-space-2 · 8px</span><span><span class="docs-space-bar" style="width:var(--cy-space-2);"></span></span><span>8</span></div>
+            <div class="docs-space-row"><span>--cy-space-3 · 12px</span><span><span class="docs-space-bar" style="width:var(--cy-space-3);"></span></span><span>12</span></div>
+            <div class="docs-space-row"><span>--cy-space-4 · 16px</span><span><span class="docs-space-bar" style="width:var(--cy-space-4);"></span></span><span>16</span></div>
+            <div class="docs-space-row"><span>--cy-space-6 · 24px</span><span><span class="docs-space-bar" style="width:var(--cy-space-6);"></span></span><span>24</span></div>
+            <div class="docs-space-row"><span>--cy-space-8 · 40px</span><span><span class="docs-space-bar" style="width:var(--cy-space-8);"></span></span><span>40</span></div>
+            <div class="docs-space-row"><span>--cy-space-10 · 64px</span><span><span class="docs-space-bar" style="width:var(--cy-space-10);"></span></span><span>64</span></div>
+            <div class="docs-space-row"><span>--cy-space-13 · 128px</span><span><span class="docs-space-bar" style="width:var(--cy-space-13);"></span></span><span>128</span></div>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">12-column grid · 24px gap · collapses to 6 columns at ≤900px</div>
+          <div class="docs-grid-demo" aria-hidden="true">
+            <i>1</i><i>2</i><i>3</i><i>4</i><i>5</i><i>6</i><i>7</i><i>8</i><i>9</i><i>10</i><i>11</i><i>12</i>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Rules · 1px system lines</div>
+          <div class="docs-rules">
+            <div class="docs-rule-row"><span>--cy-line</span><hr class="cy-rule"></div>
+            <div class="docs-rule-row"><span>--cy-line-strong</span><hr class="cy-rule cy-rule--strong"></div>
+            <div class="docs-rule-row"><span>--cy-line-bright · border</span><div style="height:1px;background:var(--cy-line-bright);"></div></div>
+            <div class="docs-rule-row"><span>--cy-rule--cobalt</span><hr class="cy-rule cy-rule--cobalt"></div>
+            <div class="docs-rule-row"><span>--cy-rule--oxide</span><hr class="cy-rule cy-rule--oxide"></div>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Drafting marks</div>
+          <div class="docs-marks">
+            <div class="docs-cropbox cy-cropmarks">crop<br>marks</div>
+            <div class="cy-regmark" aria-hidden="true"><span>T</span></div>
+            <div class="docs-marks-stack">
+              <div class="cy-ruler" aria-hidden="true"></div>
+              <div class="cy-divider-labelled">registration</div>
+              <div class="docs-halftone" aria-hidden="true"></div>
+              <span class="docs-note" style="margin-top:0;">Halftone is texture on fields, never behind running text.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 04 DEPTH & MOTION -->
+      <section class="docs-section" id="depth">
+        <div class="docs-sec-head"><span class="docs-sec-num">04</span><h2 class="docs-sec-title">Elevation &amp; motion</h2></div>
+        <p class="docs-lead">Depth is a rule or a misregistration plate, never a soft shadow. Motion is a cut: fast, decisive, settled with an ease-snap.</p>
+        <div class="docs-demo">
+          <div class="docs-plates">
+            <div class="docs-plate"><b>Rule</b><span>1px --cy-line. The default separation.</span></div>
+            <div class="docs-plate docs-plate--cobalt"><b>Plate · Cobalt</b><span>6px offset. Cards, dialogs, toasts.</span></div>
+            <div class="docs-plate docs-plate--chalk"><b>Plate · Chalk</b><span>6px offset. High-emphasis light plate.</span></div>
+          </div>
+          <p class="docs-note">One plate per viewport. Oxide plate only for the exception, and never behind body copy.</p>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-motion-stage">
+            <div class="docs-motion-chip" id="motion-chip">Cut enter</div>
+            <button class="cy-btn cy-btn--secondary cy-btn--sm" id="replay-motion" type="button">Replay</button>
+          </div>
+          <table class="docs-motion-table">
+            <thead><tr><th>Token</th><th>Value</th><th>Use</th></tr></thead>
+            <tbody>
+              <tr><td>--cy-duration-instant</td><td>90ms</td><td>Press feedback, micro-states</td></tr>
+              <tr><td>--cy-duration-snap</td><td>140ms</td><td>Hover, focus, the default</td></tr>
+              <tr><td>--cy-duration-quick</td><td>200ms</td><td>Toast entry, stamp</td></tr>
+              <tr><td>--cy-duration-base</td><td>280ms</td><td>Panels, reveals</td></tr>
+              <tr><td>--cy-duration-cinematic</td><td>700ms</td><td>Film only, never product UI</td></tr>
+              <tr><td>--cy-ease-snap</td><td>cubic-bezier(.2,.9,.15,1)</td><td>Decision and settle</td></tr>
+              <tr><td>--cy-ease-in-cut</td><td>cubic-bezier(.7,0,.9,.35)</td><td>Exits</td></tr>
+            </tbody>
+          </table>
+          <p class="docs-note">All durations collapse to 0.01ms under <code>prefers-reduced-motion: reduce</code>; the preview above replays the cut-enter animation on request.</p>
+        </div>
+      </section>
+
+      <!-- 05 BUTTONS -->
+      <section class="docs-section" id="buttons">
+        <div class="docs-sec-head"><span class="docs-sec-num">05</span><h2 class="docs-sec-title">Buttons</h2></div>
+        <p class="docs-lead">Mono, uppercase, 40px minimum target. One primary action per view; danger uses Oxide and is never the default.</p>
+        <div class="docs-demo">
+          <div class="docs-label">Variants</div>
+          <div class="docs-row">
+            <button class="cy-btn cy-btn--primary" type="button">Run the example</button>
+            <button class="cy-btn cy-btn--secondary" type="button">Read the docs</button>
+            <button class="cy-btn cy-btn--ghost" type="button">Copy command</button>
+            <button class="cy-btn cy-btn--danger" type="button">Delete file</button>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Sizes &amp; icons</div>
+          <div class="docs-row">
+            <button class="cy-btn cy-btn--primary cy-btn--sm" type="button">Small</button>
+            <button class="cy-btn cy-btn--primary" type="button">Medium</button>
+            <button class="cy-btn cy-btn--primary cy-btn--lg" type="button">Large</button>
+            <button class="cy-btn cy-btn--secondary cy-btn--icon" type="button" aria-label="Search">
+              <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5"/></svg>
+            </button>
+            <div class="cy-btn-group cy-btn-group--joined">
+              <button class="cy-btn cy-btn--secondary cy-btn--sm" type="button">Left</button>
+              <button class="cy-btn cy-btn--secondary cy-btn--sm" type="button">Middle</button>
+              <button class="cy-btn cy-btn--secondary cy-btn--sm" type="button">Right</button>
+            </div>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">States — forced classes mirror real :hover, :focus-visible, :active and disabled</div>
+          <div class="docs-states">
+            <div class="docs-state"><span class="docs-label">Primary · default</span><div class="docs-state__center"><button class="cy-btn cy-btn--primary" type="button">Install</button></div></div>
+            <div class="docs-state"><span class="docs-label">Primary · hover</span><div class="docs-state__center"><button class="cy-btn cy-btn--primary is-hover" type="button">Install</button></div></div>
+            <div class="docs-state"><span class="docs-label">Primary · focus</span><div class="docs-state__center"><button class="cy-btn cy-btn--primary is-focus" type="button">Install</button></div></div>
+            <div class="docs-state"><span class="docs-label">Primary · active</span><div class="docs-state__center"><button class="cy-btn cy-btn--primary is-active" type="button">Install</button></div></div>
+            <div class="docs-state"><span class="docs-label">Primary · disabled</span><div class="docs-state__center"><button class="cy-btn cy-btn--primary" type="button" disabled>Install</button></div></div>
+          </div>
+          <div class="docs-states" style="margin-top:1px;">
+            <div class="docs-state"><span class="docs-label">Secondary · default</span><div class="docs-state__center"><button class="cy-btn cy-btn--secondary" type="button">Docs</button></div></div>
+            <div class="docs-state"><span class="docs-label">Secondary · hover</span><div class="docs-state__center"><button class="cy-btn cy-btn--secondary is-hover" type="button">Docs</button></div></div>
+            <div class="docs-state"><span class="docs-label">Secondary · focus</span><div class="docs-state__center"><button class="cy-btn cy-btn--secondary is-focus" type="button">Docs</button></div></div>
+            <div class="docs-state"><span class="docs-label">Secondary · active</span><div class="docs-state__center"><button class="cy-btn cy-btn--secondary is-active" type="button">Docs</button></div></div>
+            <div class="docs-state"><span class="docs-label">Secondary · disabled</span><div class="docs-state__center"><button class="cy-btn cy-btn--secondary" type="button" aria-disabled="true">Docs</button></div></div>
+          </div>
+          <div class="docs-states" style="margin-top:1px;">
+            <div class="docs-state"><span class="docs-label">Ghost · default</span><div class="docs-state__center"><button class="cy-btn cy-btn--ghost" type="button">Copy</button></div></div>
+            <div class="docs-state"><span class="docs-label">Ghost · hover</span><div class="docs-state__center"><button class="cy-btn cy-btn--ghost is-hover" type="button">Copy</button></div></div>
+            <div class="docs-state"><span class="docs-label">Ghost · focus</span><div class="docs-state__center"><button class="cy-btn cy-btn--ghost is-focus" type="button">Copy</button></div></div>
+            <div class="docs-state"><span class="docs-label">Ghost · active</span><div class="docs-state__center"><button class="cy-btn cy-btn--ghost is-active" type="button">Copy</button></div></div>
+            <div class="docs-state"><span class="docs-label">Ghost · disabled</span><div class="docs-state__center"><button class="cy-btn cy-btn--ghost" type="button" disabled>Copy</button></div></div>
+          </div>
+          <div class="docs-states" style="margin-top:1px;">
+            <div class="docs-state"><span class="docs-label">Danger · default</span><div class="docs-state__center"><button class="cy-btn cy-btn--danger" type="button">Delete</button></div></div>
+            <div class="docs-state"><span class="docs-label">Danger · hover</span><div class="docs-state__center"><button class="cy-btn cy-btn--danger is-hover" type="button">Delete</button></div></div>
+            <div class="docs-state"><span class="docs-label">Danger · focus</span><div class="docs-state__center"><button class="cy-btn cy-btn--danger is-focus" type="button">Delete</button></div></div>
+            <div class="docs-state"><span class="docs-label">Danger · active</span><div class="docs-state__center"><button class="cy-btn cy-btn--danger is-active" type="button">Delete</button></div></div>
+            <div class="docs-state"><span class="docs-label">Danger · disabled</span><div class="docs-state__center"><button class="cy-btn cy-btn--danger" type="button" disabled>Delete</button></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 06 FORMS -->
+      <section class="docs-section" id="forms">
+        <div class="docs-sec-head"><span class="docs-sec-num">06</span><h2 class="docs-sec-title">Fields &amp; choices</h2></div>
+        <p class="docs-lead">44px controls, 2px radius, Ink surfaces and Chalk line focus. Errors carry a glyph and an inset oxide rule, not colour alone.</p>
+        <div class="docs-demo docs-demo--surface">
+          <div class="docs-form">
+            <div class="cy-field-group">
+              <label class="cy-label" for="f-name">Project name</label>
+              <input class="cy-field" id="f-name" type="text" placeholder="tandem-hello" value="tandem-hello">
+              <span class="cy-hint">Lowercase letters, digits and hyphens.</span>
+            </div>
+            <div class="cy-field-group">
+              <label class="cy-label" for="f-target">Target</label>
+              <div class="cy-select-wrap">
+                <select class="cy-field cy-select" id="f-target">
+                  <option>x86-64 Linux</option>
+                  <option>Apple silicon</option>
+                  <option>Intel macOS</option>
+                </select>
+              </div>
+              <span class="cy-hint">Matches Tandem's supported build targets.</span>
+            </div>
+            <div class="cy-field-group">
+              <label class="cy-label" for="f-search">Search the docs</label>
+              <div class="cy-search-wrap">
+                <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 10.5 14 14" stroke="currentColor" stroke-width="1.5"/></svg>
+                <input class="cy-field cy-search" id="f-search" type="search" placeholder="Flags, tools, types…">
+                <kbd>/</kbd>
+              </div>
+            </div>
+            <div class="cy-field-group">
+              <div class="cy-label-row"><label class="cy-label" for="f-invalid">Output path</label><span class="cy-label__optional">Required</span></div>
+              <input class="cy-field is-error" id="f-invalid" type="text" value="/usr/local/../bin/" aria-invalid="true" aria-describedby="f-invalid-err">
+              <span class="cy-error" id="f-invalid-err">Path contains a parent traversal.</span>
+            </div>
+            <div class="cy-field-group docs-form__wide">
+              <div class="cy-label-row"><label class="cy-label" for="f-note">Release note</label><span class="cy-counter" id="f-note-count">0 / 180</span></div>
+              <textarea class="cy-field cy-textarea" id="f-note" maxlength="180" rows="4" placeholder="One sentence on what changed, in plain words."></textarea>
+            </div>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Field states</div>
+          <div class="docs-states">
+            <div class="docs-state"><span class="docs-label">Default</span><div class="docs-state__center docs-state__center--start"><input class="cy-field" type="text" placeholder="tandem-hello" aria-label="Default field"></div></div>
+            <div class="docs-state"><span class="docs-label">Hover</span><div class="docs-state__center docs-state__center--start"><input class="cy-field is-hover" type="text" value="tandem-hello" aria-label="Hover field"></div></div>
+            <div class="docs-state"><span class="docs-label">Focus</span><div class="docs-state__center docs-state__center--start"><input class="cy-field is-focus" type="text" value="tandem-hello" aria-label="Focus field"></div></div>
+            <div class="docs-state"><span class="docs-label">Disabled</span><div class="docs-state__center docs-state__center--start"><input class="cy-field" type="text" value="tandem-hello" aria-label="Disabled field" disabled></div></div>
+            <div class="docs-state"><span class="docs-label">Error</span><div class="docs-state__center docs-state__center--start"><input class="cy-field is-error" type="text" value="/usr/local/../bin/" aria-label="Error field" aria-invalid="true"></div></div>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Choices &amp; toggles</div>
+          <div class="docs-grid-2">
+            <div class="docs-stack">
+              <label class="cy-choice"><input class="cy-check" type="checkbox" checked><span class="cy-choice__text">Run the formatter <span class="cy-choice__hint">Rewrite sources canonically.</span></span></label>
+              <label class="cy-choice"><input class="cy-check" type="checkbox"><span class="cy-choice__text">Print LLVM IR <span class="cy-choice__hint">Write the matching .ll next to the binary.</span></span></label>
+              <label class="cy-choice"><input class="cy-check" type="checkbox" data-indeterminate><span class="cy-choice__text">Build all examples <span class="cy-choice__hint">Some examples do not target this machine.</span></span></label>
+              <label class="cy-choice"><input class="cy-check" type="checkbox" disabled><span class="cy-choice__text"><span class="cy-muted">Include unreleased widths</span> <span class="cy-choice__hint">Unavailable in 4.13.0.</span></span></label>
+            </div>
+            <div class="docs-stack">
+              <label class="cy-choice"><input class="cy-radio" type="radio" name="target-radio" checked><span class="cy-choice__text">Compiler only <span class="cy-choice__hint">bin/tandem</span></span></label>
+              <label class="cy-choice"><input class="cy-radio" type="radio" name="target-radio"><span class="cy-choice__text">Compiler + runtime <span class="cy-choice__hint">lib/tandem/runtime</span></span></label>
+              <label class="cy-choice"><input class="cy-radio" type="radio" name="target-radio" disabled><span class="cy-choice__text"><span class="cy-muted">WebAssembly</span> <span class="cy-choice__hint">Not a Tandem target.</span></span></label>
+              <div class="docs-row" style="margin-top:4px;">
+                <label class="cy-choice"><input class="cy-toggle" type="checkbox" checked><span class="cy-choice__text">Telemetry off</span></label>
+                <label class="cy-choice"><input class="cy-toggle" type="checkbox"><span class="cy-choice__text">Verbose</span></label>
+                <label class="cy-choice"><input class="cy-toggle" type="checkbox" disabled><span class="cy-choice__text" style="color:var(--cy-steel-dim);">Experimental</span></label>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Choice states — forced</div>
+          <div class="docs-states">
+            <div class="docs-state"><span class="docs-label">Check · off</span><div class="docs-state__center"><span class="cy-check" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Check · on</span><div class="docs-state__center"><span class="cy-check is-checked" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Check · focus</span><div class="docs-state__center"><span class="cy-check is-focus" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Check · disabled</span><div class="docs-state__center"><span class="cy-check is-disabled" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Radio · off</span><div class="docs-state__center"><span class="cy-radio" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Radio · on</span><div class="docs-state__center"><span class="cy-radio is-checked" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Radio · focus</span><div class="docs-state__center"><span class="cy-radio is-focus" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Radio · disabled</span><div class="docs-state__center"><span class="cy-radio is-disabled" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Toggle · off</span><div class="docs-state__center"><span class="cy-toggle" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Toggle · on</span><div class="docs-state__center"><span class="cy-toggle is-on" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Toggle · focus</span><div class="docs-state__center"><span class="cy-toggle is-focus" aria-hidden="true"></span></div></div>
+            <div class="docs-state"><span class="docs-label">Toggle · on focus</span><div class="docs-state__center"><span class="cy-toggle is-on is-focus" aria-hidden="true"></span></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 07 TABS & SEGMENT -->
+      <section class="docs-section" id="tabs">
+        <div class="docs-sec-head"><span class="docs-sec-num">07</span><h2 class="docs-sec-title">Tabs &amp; segmented control</h2></div>
+        <p class="docs-lead">Tabs switch views inside a page and mark the active tab with a cobalt rule; a segmented control picks a mode. Both are keyboard operable and announce selection.</p>
+        <div class="docs-demo" data-tabs>
+          <div class="cy-tabs" role="tablist" aria-label="Example views">
+            <button class="cy-tab" role="tab" id="tab-run" aria-controls="panel-run" aria-selected="true">Run</button>
+            <button class="cy-tab" role="tab" id="tab-build" aria-controls="panel-build" aria-selected="false">Build</button>
+            <button class="cy-tab" role="tab" id="tab-ir" aria-controls="panel-ir" aria-selected="false">IR <span class="cy-tab__count">LLVM</span></button>
+            <button class="cy-tab" role="tab" id="tab-repl" aria-controls="panel-repl" aria-selected="false" disabled>REPL</button>
+          </div>
+          <div class="cy-tab-panel" role="tabpanel" id="panel-run" aria-labelledby="tab-run">Compile and run in one step: <code>bin/tandem run examples/01-hello.tdm</code>.</div>
+          <div class="cy-tab-panel" role="tabpanel" id="panel-build" aria-labelledby="tab-build" hidden>Write a native binary: <code>bin/tandem build examples/01-hello.tdm -o hello</code>.</div>
+          <div class="cy-tab-panel" role="tabpanel" id="panel-ir" aria-labelledby="tab-ir" hidden>Print the LLVM IR the compiler emits before clang sees it.</div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Segmented · density</div>
+          <div class="cy-segment" role="group" aria-label="Density">
+            <button class="cy-segment__btn" type="button" aria-pressed="false">Quiet</button>
+            <button class="cy-segment__btn" type="button" aria-pressed="true">Default</button>
+            <button class="cy-segment__btn" type="button" aria-pressed="false">Loud</button>
+            <button class="cy-segment__btn" type="button" disabled>Film</button>
+          </div>
+          <div class="docs-states" style="margin-top:18px;">
+            <div class="docs-state"><span class="docs-label">Default</span><div class="docs-state__center"><span class="cy-segment__btn" aria-hidden="true">Run</span></div></div>
+            <div class="docs-state"><span class="docs-label">Hover</span><div class="docs-state__center"><span class="cy-segment__btn is-hover" aria-hidden="true">Run</span></div></div>
+            <div class="docs-state"><span class="docs-label">Focus</span><div class="docs-state__center"><span class="cy-segment__btn is-focus" aria-hidden="true">Run</span></div></div>
+            <div class="docs-state"><span class="docs-label">Selected</span><div class="docs-state__center"><span class="cy-segment__btn is-active" aria-hidden="true">Run</span></div></div>
+            <div class="docs-state"><span class="docs-label">Disabled</span><div class="docs-state__center"><span class="cy-segment__btn is-disabled" aria-hidden="true">Run</span></div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 08 BADGES -->
+      <section class="docs-section" id="badges">
+        <div class="docs-sec-head"><span class="docs-sec-num">08</span><h2 class="docs-sec-title">Badges</h2></div>
+        <p class="docs-lead">Compact mono labels for version, status and metadata. Cobalt means the product's own mark, Oxide only an exception, muted for neutral facts.</p>
+        <div class="docs-demo">
+          <div class="docs-row">
+            <span class="cy-badge cy-badge--cobalt">v4.13.0</span>
+            <span class="cy-badge cy-badge--cobalt cy-badge--dot">MIT</span>
+            <span class="cy-badge cy-badge--chalk">docs at main</span>
+            <span class="cy-badge cy-badge--oxide cy-badge--dot">exception</span>
+            <span class="cy-badge">outline</span>
+            <span class="cy-badge cy-badge--muted">x86-64</span>
+            <span class="cy-badge cy-badge--outline-cobalt">no install step</span>
+            <span class="cy-badge cy-badge--cobalt cy-badge--lg">Compiler + runtime</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 09 PROGRESS & STATS -->
+      <section class="docs-section" id="data">
+        <div class="docs-sec-head"><span class="docs-sec-num">09</span><h2 class="docs-sec-title">Progress &amp; stat blocks</h2></div>
+        <p class="docs-lead">Hard-edged meters; Anton figures with mono labels. Only measured numbers appear, with their condition in the meta line.</p>
+        <div class="docs-demo">
+          <div class="docs-grid-2">
+            <div class="cy-progress"><div class="cy-progress__meta"><span>Build · 17 units</span><span class="cy-progress__value">64%</span></div><div class="cy-progress__track"><div class="cy-progress__bar" style="--cy-value:64%;"></div></div></div>
+            <div class="cy-progress"><div class="cy-progress__meta"><span>Release download</span><span class="cy-progress__value">82%</span></div><div class="cy-progress__track"><div class="cy-progress__bar" style="--cy-value:82%;"></div></div></div>
+            <div class="cy-progress cy-progress--segmented"><div class="cy-progress__meta"><span>Install archive</span><span class="cy-progress__value">75%</span></div><div class="cy-progress__track"><div class="cy-progress__bar" style="--cy-value:75%;"></div></div></div>
+            <div class="cy-progress cy-progress--danger"><div class="cy-progress__meta"><span>Test run</span><span class="cy-progress__value">36% · failing</span></div><div class="cy-progress__track"><div class="cy-progress__bar" style="--cy-value:36%;"></div></div></div>
+            <div class="cy-progress cy-progress--chalk"><div class="cy-progress__meta"><span>Fetch checksums</span><span class="cy-progress__value">100%</span></div><div class="cy-progress__track"><div class="cy-progress__bar" style="--cy-value:100%;"></div></div></div>
+            <div class="cy-progress cy-progress--indeterminate"><div class="cy-progress__meta"><span>Compiling</span><span class="cy-progress__value">working</span></div><div class="cy-progress__track"><div class="cy-progress__bar"></div></div></div>
+          </div>
+        </div>
+        <div class="docs-demo docs-demo--surface">
+          <div class="docs-grid-3">
+            <div class="cy-stat">
+              <span class="cy-stat__label">Geomean · wall clock</span>
+              <span class="cy-stat__value">2.08×</span>
+              <span class="cy-stat__meta">Tandem against C <span class="cy-stat__delta cy-stat__delta--info">22 rows</span></span>
+            </div>
+            <div class="cy-stat">
+              <span class="cy-stat__label">Rows at or under 1.00× C</span>
+              <span class="cy-stat__value">2<span style="font-size:.45em;color:var(--cy-steel);"> / 22</span></span>
+              <span class="cy-stat__meta">Measured with a 50 ms floor</span>
+            </div>
+            <div class="cy-stat">
+              <span class="cy-stat__label">bintree · 16×4</span>
+              <span class="cy-stat__value cy-stat__value--oxide">0.71×</span>
+              <span class="cy-stat__meta">22.1 ms vs 30.9 ms in C <span class="cy-stat__delta cy-stat__delta--win">C-held row</span></span>
+            </div>
+          </div>
+          <p class="docs-note">Claim rule: these are the only figures the site may show, with the 50 ms floor and the docs revision (9a51f9a) named. Never write "faster than C".</p>
+        </div>
+      </section>
+
+      <!-- 10 CODE & TERMINAL -->
+      <section class="docs-section" id="code">
+        <div class="docs-sec-head"><span class="docs-sec-num">10</span><h2 class="docs-sec-title">Code &amp; terminal</h2></div>
+        <p class="docs-lead">Ink code plates with one rule, a filename header and a copy control. Terminal output shown here is captured from Tandem 4.13.0.</p>
+        <div class="docs-demo">
+          <div class="cy-code">
+            <div class="cy-code__bar">
+              <span class="cy-code__bar-title"><span class="cy-code__lang">Tandem</span><span class="cy-code__bar-name">src/greet.tdm</span></span>
+              <button class="cy-copy" type="button" data-copy-target="code-greet">Copy</button>
+            </div>
+            <pre id="code-greet"><code><span class="tok-com">// Compile to a native binary; no VM, no runtime package.</span>
+<span class="tok-key">fn</span> <span class="tok-fn">greet</span>(name: <span class="tok-type">string</span>): <span class="tok-type">void</span> {
+  <span class="tok-fn">println</span>(<span class="tok-str">"Hello, "</span> + name + <span class="tok-str">"!"</span>);
+}
+
+<span class="tok-key">const</span> n = <span class="tok-num">2</span> + <span class="tok-num">3</span> * <span class="tok-num">4</span>;   <span class="tok-com">// 14</span>
+<span class="tok-fn">greet</span>(<span class="tok-str">"Tandem"</span>);</code></pre>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="cy-term">
+            <div class="cy-term__bar">
+              <span class="cy-term__dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="cy-term__bar-title">~/tandem</span>
+              <span class="cy-term__bar-meta">tandem 4.13.0</span>
+            </div>
+            <div class="cy-term__body">
+              <div class="cy-term__line"><span class="cy-term__prompt">$</span> <span class="cy-term__cmd">tandem run examples/01-hello.tdm</span></div>
+              <span class="cy-term__out">Hello, Tandem!</span>
+              <span class="cy-term__out">2 + 3 * 4 = 14</span>
+              <span class="cy-term__out">7 / 2 = 3.5 and 7 % 2 = 1</span>
+              <span class="cy-term__out">Hello, world!</span>
+              <span class="cy-term__out">5 w WORLD</span>
+              <div class="cy-term__line"><span class="cy-term__prompt">$</span> <span class="cy-term__dim">tandem --version</span></div>
+              <span class="cy-term__out"><span class="cy-term__ok">tandem 4.13.0</span></span>
+              <div class="cy-term__line"><span class="cy-term__prompt">$</span><span class="cy-term__cursor" aria-hidden="true"></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Install · one line, verified checksum</div>
+          <div class="cy-code">
+            <div class="cy-code__bar">
+              <span class="cy-code__bar-title"><span class="cy-code__lang">Shell</span><span class="cy-code__bar-name">Linux x86-64</span></span>
+              <button class="cy-copy" type="button" data-copy-target="code-install">Copy</button>
+            </div>
+            <pre id="code-install"><code>curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <!-- 11 TABLE -->
+      <section class="docs-section" id="table">
+        <div class="docs-sec-head"><span class="docs-sec-num">11</span><h2 class="docs-sec-title">Table</h2></div>
+        <p class="docs-lead">Tabular mono, rules between rows, right-aligned figures. The two rows Tandem wins are Oxide; everything else is neutral.</p>
+        <div class="docs-demo">
+          <div class="cy-table-wrap">
+            <table class="cy-table">
+              <caption>Benchmark excerpt · wall clock · 50 ms floor · docs at 9a51f9a</caption>
+              <thead>
+                <tr><th scope="col">Benchmark</th><th scope="col" class="cy-num">Tandem</th><th scope="col" class="cy-num">C</th><th scope="col" class="cy-num">Ratio</th><th scope="col">Note</th></tr>
+              </thead>
+              <tbody>
+                <tr class="is-selected">
+                  <td class="cy-strong">bintree 16×4</td>
+                  <td class="cy-num">22.1 ms</td>
+                  <td class="cy-num">30.9 ms</td>
+                  <td class="cy-num cy-win">0.71×</td>
+                  <td><span class="cy-badge cy-badge--oxide cy-badge--dot">C-held</span></td>
+                </tr>
+                <tr>
+                  <td class="cy-strong">bintree 14×2</td>
+                  <td class="cy-num">2.76 ms</td>
+                  <td class="cy-num">3.49 ms</td>
+                  <td class="cy-num cy-win">0.79×</td>
+                  <td><span class="cy-badge cy-badge--oxide cy-badge--dot">C-held</span></td>
+                </tr>
+                <tr>
+                  <td>other 20 rows</td>
+                  <td class="cy-num">—</td>
+                  <td class="cy-num">—</td>
+                  <td class="cy-num">&gt; 1.00×</td>
+                  <td><span class="cy-badge cy-badge--muted">not shown</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="docs-note">Geomean across all 22 rows: 2.08× C. The table deliberately shows the two rows Tandem holds plus the aggregate, not a cherry-picked subset: 2 of 22 rows at or under 1.00× C.</p>
+        </div>
+      </section>
+
+      <!-- 12 CARDS & CALLOUTS -->
+      <section class="docs-section" id="cards">
+        <div class="docs-sec-head"><span class="docs-sec-num">12</span><h2 class="docs-sec-title">Cards &amp; callouts</h2></div>
+        <p class="docs-lead">Cards are rules and plates; callouts announce a condition with a glyph, a slug and a coloured left rule.</p>
+        <div class="docs-demo">
+          <div class="docs-grid-3">
+            <article class="cy-card">
+              <div class="cy-card__top"><span class="cy-card__kicker">Install</span><span class="cy-badge cy-badge--muted">Linux</span></div>
+              <h3 class="cy-card__title">One line, verified</h3>
+              <p class="cy-card__body">The installer pulls the latest release archive and checks it against the release SHA256SUMS before it writes anything.</p>
+              <hr class="cy-card__rule">
+              <div class="cy-card__footer"><span>4.13.0</span><button class="cy-btn cy-btn--secondary cy-btn--sm" type="button">Copy</button></div>
+            </article>
+            <article class="cy-card cy-card--field">
+              <div class="cy-card__top"><span class="cy-card__kicker">Field plate</span><span class="cy-badge cy-badge--chalk">Cobalt</span></div>
+              <h3 class="cy-card__title">Compile to native</h3>
+              <p class="cy-card__body">The compiler emits LLVM IR; clang turns it into an executable and the C runtime links into every program.</p>
+              <hr class="cy-card__rule">
+              <div class="cy-card__footer"><span>LLVM · clang</span><span>MIT</span></div>
+            </article>
+            <article class="cy-card cy-card--interactive is-hover" tabindex="0">
+              <span class="cy-card__accent" aria-hidden="true"></span>
+              <div class="cy-card__top"><span class="cy-card__kicker">Interactive · hover</span><span class="cy-badge cy-badge--outline-cobalt">Docs</span></div>
+              <h3 class="cy-card__title">Five source tools</h3>
+              <p class="cy-card__body">fmt, lint, check, repl and pkg — described in docs/tooling.md and checked by the case suite.</p>
+              <hr class="cy-card__rule">
+              <div class="cy-card__footer"><span>docs/tooling.md</span><span>→</span></div>
+            </article>
+          </div>
+          <div class="docs-grid-3" style="margin-top:18px;">
+            <div class="cy-card cy-card--raised"><span class="cy-card__kicker">Raised plate</span><p class="cy-card__body">1px strong border plus the 6px Cobalt plate. One per viewport.</p></div>
+            <div class="cy-card cy-card--selected"><span class="cy-card__kicker">Selected</span><p class="cy-card__body">Cobalt border and an inset rule mark the chosen card without a fill.</p></div>
+            <div class="cy-card cy-card--oxide"><span class="cy-card__accent" aria-hidden="true"></span><span class="cy-card__kicker">Oxide accent</span><p class="cy-card__body">Reserved for an exception card: the only Oxide mark in the view.</p></div>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-stack">
+            <div class="cy-callout"><span class="cy-callout__icon" aria-hidden="true">i</span><div><span class="cy-callout__title">Info</span>The docs in the repository describe <code>main</code>, the tree after 4.13.0, not the 4.13.0 tag.</div></div>
+            <div class="cy-callout cy-callout--note"><span class="cy-callout__icon" aria-hidden="true">—</span><div><span class="cy-callout__title">Note</span>The numeric width names are unreleased; the 4.13.0 binary accepts only <code>number</code>.</div></div>
+            <div class="cy-callout cy-callout--warn"><span class="cy-callout__icon" aria-hidden="true">!</span><div><span class="cy-callout__title">Wording</span>Say "2.08× geomean against C, 2 of 22 rows at or under 1.00×". Never say "faster than C".</div></div>
+            <div class="cy-callout cy-callout--success"><span class="cy-callout__icon" aria-hidden="true">✓</span><div><span class="cy-callout__title">Verified</span>The installer checks the archive against the release's SHA256SUMS.</div></div>
+            <div class="cy-callout cy-callout--field"><span class="cy-callout__icon" aria-hidden="true">→</span><div><span class="cy-callout__title">On Cobalt</span>Use Ink type and Ink icons when a callout sits on a Field Cobalt ground.</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 13 NAVIGATION, FEEDBACK -->
+      <section class="docs-section" id="patterns">
+        <div class="docs-sec-head"><span class="docs-sec-num">13</span><h2 class="docs-sec-title">Navigation &amp; feedback</h2></div>
+        <p class="docs-lead">The same navbar in Ink and Field Cobalt, a footer, breadcrumbs, pagination, tooltip, dialog and toast.</p>
+        <div class="docs-demo" style="padding:0;overflow:hidden;">
+          <nav class="cy-navbar" aria-label="Ink navigation example">
+            <span class="cy-navbar__brand"><span class="cy-logo cy-logo--sm"><svg class="cy-logo__mark" viewBox="0 0 38 28" aria-hidden="true"><rect width="38" height="28" fill="#1D46E6"/><rect x="7" y="6" width="24" height="5" fill="#E9EEF0"/><rect x="16" y="13" width="15" height="5" fill="#E9EEF0"/><rect x="7" y="21" width="5" height="3" fill="#9C1B2F"/></svg><span class="cy-logo__name">Tandem</span></span></span>
+            <div class="cy-navbar__links">
+              <a class="cy-navbar__link is-active" href="#patterns">Overview</a>
+              <a class="cy-navbar__link" href="#table">Benchmark</a>
+              <a class="cy-navbar__link" href="#code">Docs</a>
+            </div>
+            <span class="cy-navbar__spacer"></span>
+            <span class="cy-navbar__version">v4.13.0</span>
+            <button class="cy-btn cy-btn--primary cy-btn--sm" type="button">Install</button>
+          </nav>
+          <div style="background:var(--cy-field);">
+            <nav class="cy-navbar cy-navbar--field" aria-label="Field navigation example">
+              <span class="cy-navbar__brand"><span class="cy-logo cy-logo--sm cy-logo--on-field"><svg class="cy-logo__mark" viewBox="0 0 38 28" aria-hidden="true"><rect width="38" height="28" fill="#070A0F"/><rect x="7" y="6" width="24" height="5" fill="#E9EEF0"/><rect x="16" y="13" width="15" height="5" fill="#E9EEF0"/><rect x="7" y="21" width="5" height="3" fill="#9C1B2F"/></svg><span class="cy-logo__name">Tandem</span></span></span>
+              <div class="cy-navbar__links">
+                <a class="cy-navbar__link is-active" href="#patterns">Overview</a>
+                <a class="cy-navbar__link" href="#table">Benchmark</a>
+                <a class="cy-navbar__link" href="#code">Docs</a>
+              </div>
+              <span class="cy-navbar__spacer"></span>
+              <button class="cy-btn cy-btn--primary cy-btn--sm" type="button">Install</button>
+            </nav>
+          </div>
+        </div>
+        <p class="docs-note">At ≤760px the links collapse and the menu button appears; the field variant switches to Ink type automatically.</p>
+
+        <div class="docs-demo">
+          <div class="docs-label">Breadcrumb</div>
+          <nav aria-label="Breadcrumb">
+            <ol class="cy-breadcrumb">
+              <li><a href="#patterns">Tandem</a></li>
+              <li><a href="#code">Docs</a></li>
+              <li><span aria-current="page">Flags</span></li>
+            </ol>
+          </nav>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Pagination</div>
+          <nav class="cy-pagination" aria-label="Pagination example">
+            <button class="cy-page cy-page--wide" type="button" aria-disabled="true">← Prev</button>
+            <button class="cy-page" type="button" aria-current="page">1</button>
+            <button class="cy-page" type="button">2</button>
+            <button class="cy-page" type="button">3</button>
+            <span class="cy-page cy-page--ellipsis" aria-hidden="true">…</span>
+            <button class="cy-page" type="button">12</button>
+            <button class="cy-page cy-page--wide" type="button">Next →</button>
+          </nav>
+          <div class="docs-states" style="margin-top:18px;">
+            <div class="docs-state"><span class="docs-label">Default</span><div class="docs-state__center"><button class="cy-page" type="button">4</button></div></div>
+            <div class="docs-state"><span class="docs-label">Hover</span><div class="docs-state__center"><button class="cy-page is-hover" type="button">4</button></div></div>
+            <div class="docs-state"><span class="docs-label">Focus</span><div class="docs-state__center"><button class="cy-page is-focus" type="button">4</button></div></div>
+            <div class="docs-state"><span class="docs-label">Current</span><div class="docs-state__center"><button class="cy-page is-current" type="button">4</button></div></div>
+            <div class="docs-state"><span class="docs-label">Disabled</span><div class="docs-state__center"><button class="cy-page is-disabled" type="button">4</button></div></div>
+          </div>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Tooltip</div>
+          <div class="docs-row" style="padding:64px 0 8px 56px;">
+            <span class="cy-tooltip is-open">
+              <button class="cy-btn cy-btn--secondary cy-btn--sm" type="button">Open tooltip</button>
+              <span class="cy-tooltip__bubble" role="tooltip">Checked against the release's SHA256SUMS.</span>
+            </span>
+            <span class="cy-tooltip">
+              <button class="cy-btn cy-btn--ghost cy-btn--sm" type="button">Hover or focus</button>
+              <span class="cy-tooltip__bubble" role="tooltip">Focus and hover both reveal the tooltip.</span>
+            </span>
+          </div>
+        </div>
+
+        <div class="docs-demo">
+          <div class="docs-label">Dialog · static state and live control</div>
+          <div class="cy-modal-demo">
+            <div class="cy-modal-demo__backdrop" aria-hidden="true"></div>
+            <div class="cy-dialog" role="dialog" aria-modal="false" aria-labelledby="static-dialog-title">
+              <div class="cy-dialog__panel">
+                <div class="cy-dialog__header">
+                  <h3 class="cy-dialog__title" id="static-dialog-title">Install Tandem</h3>
+                  <button class="cy-dialog__close" type="button" aria-label="Close dialog">&times;</button>
+                </div>
+                <div class="cy-dialog__body">
+                  <p>The installer writes the compiler to <code>/usr/local</code>, or <code>~/.local</code> when that path is not writable.</p>
+                  <div class="cy-code cy-code--wrap">
+                    <div class="cy-code__bar"><span class="cy-code__bar-title"><span class="cy-code__lang">Shell</span></span></div>
+                    <pre><code>curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh</code></pre>
+                  </div>
+                </div>
+                <div class="cy-dialog__footer">
+                  <button class="cy-btn cy-btn--ghost" type="button">Cancel</button>
+                  <button class="cy-btn cy-btn--primary" type="button">Copy command</button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="docs-row" style="margin-top:16px;">
+            <button class="cy-btn cy-btn--secondary" type="button" id="open-dialog">Open live dialog</button>
+            <button class="cy-btn cy-btn--ghost" type="button" id="show-toast">Show live toast</button>
+          </div>
+          <dialog class="cy-dialog" id="live-dialog" aria-labelledby="live-dialog-title">
+            <div class="cy-dialog__panel">
+              <div class="cy-dialog__header">
+                <h3 class="cy-dialog__title" id="live-dialog-title">Run the example</h3>
+                <button class="cy-dialog__close" type="button" aria-label="Close dialog" data-close-dialog>&times;</button>
+              </div>
+              <div class="cy-dialog__body">
+                <p>Compile and run the hello example in one step. The 4.13.0 binary is the installed one.</p>
+                <div class="cy-term">
+                  <div class="cy-term__bar"><span class="cy-term__dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="cy-term__bar-title">~/tandem</span></div>
+                  <div class="cy-term__body"><div class="cy-term__line"><span class="cy-term__prompt">$</span> <span class="cy-term__cmd">tandem run examples/01-hello.tdm</span></div></div>
+                </div>
+              </div>
+              <div class="cy-dialog__footer">
+                <button class="cy-btn cy-btn--ghost" type="button" data-close-dialog>Close</button>
+                <button class="cy-btn cy-btn--primary" type="button" data-close-dialog>Done</button>
+              </div>
+            </div>
+          </dialog>
+        </div>
+        <div class="docs-demo">
+          <div class="docs-label">Toasts</div>
+          <div class="docs-stack" style="max-width:460px;">
+            <div class="cy-toast cy-toast--success" role="status">
+              <span class="cy-toast__icon" aria-hidden="true">✓</span>
+              <div class="cy-toast__content"><span class="cy-toast__title">Copied</span><span>Install command is on the clipboard.</span></div>
+              <button class="cy-toast__dismiss" type="button" aria-label="Dismiss">&times;</button>
+            </div>
+            <div class="cy-toast cy-toast--warn" role="alert">
+              <span class="cy-toast__icon" aria-hidden="true">!</span>
+              <div class="cy-toast__content"><span class="cy-toast__title">Checksum mismatch</span><span>The archive did not match SHA256SUMS. Nothing was installed.</span><button class="cy-toast__action" type="button">Retry download</button></div>
+              <button class="cy-toast__dismiss" type="button" aria-label="Dismiss">&times;</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="docs-demo" style="padding:0;overflow:hidden;">
+          <footer class="cy-footer" style="border-top:0;">
+            <div class="cy-container">
+              <div class="cy-footer__grid">
+                <div class="cy-footer__brand">
+                  <span class="cy-logo"><svg class="cy-logo__mark" viewBox="0 0 38 28" aria-hidden="true"><rect width="38" height="28" fill="#1D46E6"/><rect x="7" y="6" width="24" height="5" fill="#E9EEF0"/><rect x="16" y="13" width="15" height="5" fill="#E9EEF0"/><rect x="7" y="21" width="5" height="3" fill="#9C1B2F"/></svg><span class="cy-logo__stack"><span class="cy-logo__name">Tandem</span><span class="cy-logo__sub">Compile to native</span></span></span>
+                  <p class="cy-footer__tagline">A small, TypeScript-flavoured language that compiles to native code. MIT licensed.</p>
+                  <span class="cy-badge cy-badge--muted">v4.13.0</span>
+                </div>
+                <div class="cy-footer__col">
+                  <span class="cy-footer__heading">Product</span>
+                  <a class="cy-footer__link" href="#patterns">Overview</a>
+                  <a class="cy-footer__link" href="#code">Install</a>
+                  <a class="cy-footer__link" href="#table">Benchmark</a>
+                </div>
+                <div class="cy-footer__col">
+                  <span class="cy-footer__heading">Docs</span>
+                  <a class="cy-footer__link" href="#patterns">Language</a>
+                  <a class="cy-footer__link" href="#patterns">Tooling</a>
+                  <a class="cy-footer__link" href="#patterns">Flags</a>
+                </div>
+                <div class="cy-footer__col">
+                  <span class="cy-footer__heading">Repository</span>
+                  <a class="cy-footer__link" href="https://github.com/Unanimous-Inc/tandem">GitHub</a>
+                  <a class="cy-footer__link" href="https://github.com/Unanimous-Inc/tandem/releases">Releases</a>
+                  <a class="cy-footer__link" href="https://github.com/Unanimous-Inc/tandem/blob/main/LICENSE">License</a>
+                </div>
+              </div>
+              <div class="cy-footer__bottom">
+                <span>© <span data-year>2026</span> Unanimous Inc. — Tandem is MIT licensed.</span>
+                <span class="cy-footer__meta"><span>Cyanotype 01</span><span>Anton · IBM Plex Mono</span><span>No gradients</span></span>
+              </div>
+            </div>
+          </footer>
+        </div>
+      </section>
+
+      <!-- 14 LOGO -->
+      <section class="docs-section" id="logo">
+        <div class="docs-sec-head"><span class="docs-sec-num">14</span><h2 class="docs-sec-title">Logo lockup</h2></div>
+        <p class="docs-lead">Two offset bars on a square plate, with a single Oxide registration tick. The mark carries the brand when there is no room for the name.</p>
+        <div class="docs-demo">
+          <div class="docs-logos">
+            <div class="docs-logo-cell">
+              <span class="cy-logo">
+                <svg class="cy-logo__mark" viewBox="0 0 38 28" aria-hidden="true">
+                  <rect width="38" height="28" fill="#1D46E6"/>
+                  <rect x="7" y="6" width="24" height="5" fill="#E9EEF0"/>
+                  <rect x="16" y="13" width="15" height="5" fill="#E9EEF0"/>
+                  <rect x="7" y="21" width="5" height="3" fill="#9C1B2F"/>
+                </svg>
+                <span class="cy-logo__stack"><span class="cy-logo__name">Tandem</span><span class="cy-logo__sub">Compile to native</span></span>
+              </span>
+            </div>
+            <div class="docs-logo-cell docs-logo-cell--field">
+              <span class="cy-logo cy-logo--on-field">
+                <svg class="cy-logo__mark" viewBox="0 0 38 28" aria-hidden="true">
+                  <rect width="38" height="28" fill="#070A0F"/>
+                  <rect x="7" y="6" width="24" height="5" fill="#E9EEF0"/>
+                  <rect x="16" y="13" width="15" height="5" fill="#E9EEF0"/>
+                  <rect x="7" y="21" width="5" height="3" fill="#9C1B2F"/>
+                </svg>
+                <span class="cy-logo__stack"><span class="cy-logo__name">Tandem</span><span class="cy-logo__sub">Compile to native</span></span>
+              </span>
+            </div>
+          </div>
+          <div class="docs-row" style="margin-top:22px;gap:22px;">
+            <span class="cy-logomark"><svg viewBox="0 0 38 28" aria-hidden="true"><rect x="7" y="6" width="24" height="5" fill="currentColor"/><rect x="16" y="13" width="15" height="5" fill="currentColor"/><rect x="7" y="21" width="5" height="3" fill="#9C1B2F"/></svg></span>
+            <span class="cy-logo cy-logo--md"><svg class="cy-logo__mark" viewBox="0 0 38 28" aria-hidden="true"><rect width="38" height="28" fill="#1D46E6"/><rect x="7" y="6" width="24" height="5" fill="#E9EEF0"/><rect x="16" y="13" width="15" height="5" fill="#E9EEF0"/><rect x="7" y="21" width="5" height="3" fill="#9C1B2F"/></svg><span class="cy-logo__name">Tandem</span></span>
+            <span class="cy-logo cy-logo--sm"><svg class="cy-logo__mark" viewBox="0 0 38 28" aria-hidden="true"><rect width="38" height="28" fill="#1D46E6"/><rect x="7" y="6" width="24" height="5" fill="#E9EEF0"/><rect x="16" y="13" width="15" height="5" fill="#E9EEF0"/><rect x="7" y="21" width="5" height="3" fill="#9C1B2F"/></svg><span class="cy-logo__name">Tandem</span></span>
+          </div>
+        </div>
+        <div class="docs-file-row">
+          <div class="docs-file-cell docs-file-cell--dark"><img src="logo.svg" width="260" height="52" alt="Tandem logo on Structure Ink"><span>logo.svg — for Ink grounds</span></div>
+          <div class="docs-file-cell" style="background:var(--cy-field);border-color:var(--cy-field);"><img src="logo-on-field.svg" width="260" height="52" alt="Tandem logo on Field Cobalt"><span style="color:rgba(7,10,15,.7);">logo-on-field.svg — for Cobalt grounds</span></div>
+          <div class="docs-file-cell docs-file-cell--dark"><img src="favicon.svg" width="48" height="48" alt="Tandem favicon"><span>favicon.svg — 64px mark</span></div>
+        </div>
+      </section>
+
+      <!-- 15 PROSE -->
+      <section class="docs-section" id="prose">
+        <div class="docs-sec-head"><span class="docs-sec-num">15</span><h2 class="docs-sec-title">Prose &amp; the rules of the sheet</h2></div>
+        <p class="docs-lead">Long-form copy stays at 15px mono, 70ch, with 1px rules separating ideas. The rules below are the whole system in eight lines.</p>
+        <div class="docs-demo">
+          <div class="cy-prose">
+            <p>Tandem compiles a small, TypeScript-flavoured language to native code. <strong>The compiler and the runtime are both written in C</strong>: the compiler emits LLVM IR, <code>clang -O3</code> turns it into an executable, and the runtime — values, strings, arrays, closures, classes, coroutines, promises and the event loop — is linked into every program.</p>
+            <p>This page is the living reference for the Cyanotype system. It is intentionally local: no web fonts, no CDN, no build step. Open <code>preview.html</code> from a checkout and every component, state and token is on one sheet.</p>
+          </div>
+        </div>
+        <div class="docs-demo docs-demo--surface">
+          <div class="docs-grid-2">
+            <div class="docs-stack">
+              <span class="cy-eyebrow" style="color:var(--cy-cobalt-text);">Do</span>
+              <ul class="docs-stack" style="gap:10px;color:var(--cy-steel);font-size:13px;">
+                <li>— Put one loud cobalt moment per page or sequence.</li>
+                <li>— Use rules, borders and the offset plate for depth.</li>
+                <li>— Pair every benchmark figure with its condition.</li>
+                <li>— Keep the four inks and two typefaces unchanged.</li>
+              </ul>
+            </div>
+            <div class="docs-stack">
+              <span class="cy-eyebrow" style="color:var(--cy-oxide-text);">Don't</span>
+              <ul class="docs-stack" style="gap:10px;color:var(--cy-steel);font-size:13px;">
+                <li>— Add a gradient, soft shadow or off-white page ground.</li>
+                <li>— Use Oxide as decoration or a second accent.</li>
+                <li>— Set paragraphs in Anton or headlines in mono.</li>
+                <li>— Write "faster than C" from a geomean alone.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <div class="docs-end">
+        <span>Tandem — Cyanotype design system · preview.html</span>
+        <span>v4.13.0 · MIT · local fonts only</span>
+      </div>
+    </div>
+  </div>
+</main>
+
+<div class="cy-toaster" id="toaster" aria-live="polite" aria-atomic="true"></div>
+<script src="preview.js"></script>
+</body>
+</html>
