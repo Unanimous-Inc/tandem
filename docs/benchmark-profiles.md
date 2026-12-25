@@ -81,9 +81,10 @@ the untimed generator).
   2048` reads 67.48M against the C twin's 67.53M. What remains is the double
   induction counter itself. The row fill that pushes into both rolling rows now
   reserves both arrays once and stores without a capacity test (register entry
-  after 4.13.0): `levenshtein-rows 8 x4000` 13.86M -> 10.99M (-20.7%, 2.33x ->
-  1.85x C), and the smaller sizes take -2.8% to -10.7%; the large rows are
-  unchanged because the fill is fixed per call. The small-row remaining cost is
+  after 4.13.0): against its parent `69dc64a`, `levenshtein-rows 8 x4000`
+  14.28M -> 12.13M (-15.1%, 2.40x -> 2.04x C), `rows 32 x300` -7.0% and
+  `rows 128 x20` -1.6%; the large rows are unchanged because the fill is fixed
+  per call (80.41M at that parent, 1.19x C). The small-row remaining cost is
   the two `number[]` allocations, the two `length` calls and the per-outer
   inner-loop guard.
 - **collection (flat 2.86x at every size).** Three callbacks per element

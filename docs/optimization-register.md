@@ -74,17 +74,20 @@ verified and what happened. "Done" means code + test + docs in this tree.
   loop for the one case a count above 16M refuses. Numeric receivers also skip
   the all-strings clear on the generic push path, since their payload was
   flagged numbers at creation and the clear is a no-op. **Measured** on beasted
-  at this branch's head (clang 23.1.7, both sides `-O2`, three interleaved
-  reps, load 12.2-12.7): `levenshtein-rows 8 x4000` 13,858,618 -> 10,993,835
-  (**-20.7%**, 2.33x -> 1.85x C), `rows 32 x300` 7,678,653 -> 6,859,925
-  (-10.7%), `rows 128 x20` 6,670,018 -> 6,482,323 (-2.8%), `rows 512`
-  5,544,233 -> 5,501,744 (-0.8%), `rows 2048` 67,474,759 -> 67,346,440
-  (-0.2%); `matrix 8 x4000` 23,366,849 -> 22,953,295 (-1.8%) and `batch`
-  11,894,139 -> 11,601,180 (-2.5%). The remaining small-row overhead is the
-  two array allocations, the per-outer-iteration inner guard, and the two
-  `length` calls, each measured and left for its own change. Case 2311 pins
-  an existing buffer, `<=`, a fractional bound, no iterations, three
-  receivers, the same receiver twice, and the all-strings join.
+  against the branch's parent `69dc64a` (clang 23.1.7, both sides `-O2`, three
+  interleaved reps): `levenshtein-rows 8 x4000` 14,281,315 -> 12,126,234
+  (**-15.1%**, 2.40x -> 2.04x C), `rows 32 x300` 8,512,616 -> 7,914,374
+  (-7.0%), `rows 128 x20` 7,672,337 -> 7,547,229 (-1.6%), `rows 512`
+  6,448,830 -> 6,419,087 (-0.5%), `rows 2048` 80,411,290 -> 80,333,919
+  (-0.1%); `batch` 11,803,790 -> 11,626,367 (-1.5%). The matrix rows use a
+  single `push` and change by under 0.2% (the numeric clear skip). The large
+  rows read 80.41M at the parent (they were 67.47M at `85fdd57`, before the
+  main merges in between); this change leaves them alone. The remaining
+  small-row overhead is the two array allocations, the per-outer-iteration
+  inner guard, and the two `length` calls, each measured and left for its own
+  change. Case 2311 pins an existing buffer, `<=`, a fractional bound, no
+  iterations, three receivers, the same receiver twice, and the all-strings
+  join.
 
 - **The Levenshtein cell stops paying a guard test and two conversions per
   character** — after 4.13.0. The emitted cell reads `a[i - 1] === b[j - 1]`.
