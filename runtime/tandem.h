@@ -183,14 +183,15 @@ enum { TANDEM_HOST_TAGS_COUNT = (int)(sizeof TANDEM_HOST_TAGS / sizeof TANDEM_HO
 static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
 static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
 static inline bool is_int(Value v) { return (v >> 48) == 0x7FFB; }
-// A raw double is any pattern outside the tag space; 0x7FFC..0x7FFF are NaN
-// patterns and answer as the canonical NaN when a double is read.
 static inline bool is_double(Value v) {
     uint64_t t = v >> 48;
-    return t != 0x7FF9 && t != 0x7FFA && t != 0x7FFB;
+    return t < 0x7FF9 || t > 0x7FFB;
 }
 // A number for readers that do not care which side of the tag an int lives on.
-static inline bool is_num(Value v) { return is_int(v) || is_double(v); }
+static inline bool is_num(Value v) {
+    uint64_t t = v >> 48;
+    return t != 0x7FF9 && t != 0x7FFA;
+}
 static inline int64_t to_int(Value v) {
     return (int64_t)(v << 16) >> 16;
 }
@@ -208,14 +209,6 @@ static inline Value from_double(double d) {
 }
 static inline double to_double(Value v) {
     if (is_int(v)) return (double)to_int(v);
-    // An unknown tag inside the NaN range reads as the one canonical NaN.
-    uint64_t t = v >> 48;
-    if (t >= 0x7FF8 && t <= 0x7FFF) {
-        double d;
-        uint64_t c = CANON_NAN;
-        memcpy(&d, &c, 8);
-        return d;
-    }
     double d;
     memcpy(&d, &v, 8);
     return d;

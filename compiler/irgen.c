@@ -135,6 +135,7 @@ typedef struct {
     struct {
         Sym *sym;
         char *len;   // i32
+        char *len64; // the same length as an i64
         char *len_d; // the same length as a double
         char *data;  // Value *
         long minoff; // lowest subscript offset from the loop counter
@@ -5282,6 +5283,8 @@ static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body, Sym *var) {
         emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, arr, OFF_ARR_LEN);
         char *len = tmp(f);
         emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        char *len64 = tmp(f);
+        emit(f, "%s = zext i32 %s to i64", len64, len);
         char *len_d = tmp(f);
         emit(f, "%s = uitofp i32 %s to double", len_d, len);
         char *data_slot = tmp(f);
@@ -5291,6 +5294,7 @@ static void hoist_array_headers(IRGen *g, FnEmitter *f, Node *body, Sym *var) {
         int at = f->nheaders++;
         f->headers[at].sym = sym;
         f->headers[at].len = len;
+        f->headers[at].len64 = len64;
         f->headers[at].len_d = len_d;
         f->headers[at].data = data;
         f->headers[at].minoff = uses[i].minoff;
@@ -5808,13 +5812,14 @@ static bool index_is_guarded(FnEmitter *f, Node *e) {
 
 // The hoisted header for this access, or false when the loop could not prove
 // one and the caller has to load it.
-static bool hoisted_header(FnEmitter *f, Node *e, char **len, char **len_d,
-                           char **data) {
+static bool hoisted_header(FnEmitter *f, Node *e, char **len, char **len64,
+                           char **len_d, char **data) {
     Node *obj = e->as.index.object;
     if (!obj || obj->kind != N_NAME || !obj->as.name.sym) return false;
     for (int i = f->nheaders - 1; i >= 0; i--) {
         if (f->headers[i].sym != obj->as.name.sym) continue;
         *len = f->headers[i].len;
+        *len64 = f->headers[i].len64;
         *len_d = f->headers[i].len_d;
         *data = f->headers[i].data;
         return true;
@@ -6006,6 +6011,9 @@ static void shadow_var_push(IRGen *g, FnEmitter *f, Node *loop) {
     if (!init || init->kind != N_DECL || !init->as.decl.sym) return;
     Sym *sym = init->as.decl.sym;
     if (sym->captured || sym->needsGlobal) return;
+    // A known-int counter is already an untagged i64 slot; a shadow i64 copy
+    // would only duplicate its increment and reload it inside the body.
+    if (sym->knownInt) return;
     Node *start = init->as.decl.init;
     if (!start) return;
     bool whole_start = start->kind == N_NUM
@@ -6880,8 +6888,8 @@ static bool index_is_proven(FnEmitter *f, Node *e) {
 
 static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
     char *arr = as_ptr(f, boxed);
-    char *len = NULL, *len_d = NULL, *data = NULL;
-    bool hoisted = hoisted_header(f, e, &len, &len_d, &data);
+    char *len = NULL, *len64 = NULL, *len_d = NULL, *data = NULL;
+    bool hoisted = hoisted_header(f, e, &len, &len64, &len_d, &data);
     if (index_is_proven(f, e) || index_is_guarded(f, e)) {
         if (!hoisted) {
             char *data_slot = tmp(f);
@@ -6925,8 +6933,10 @@ static Val emit_array_read(IRGen *g, FnEmitter *f, const char *boxed, Node *e) {
         i = index_val.reg;
         char *non_negative = tmp(f);
         emit(f, "%s = icmp sge i64 %s, 0", non_negative, i);
-        char *len64 = tmp(f);
-        emit(f, "%s = zext i32 %s to i64", len64, len);
+        if (!len64) {
+            len64 = tmp(f);
+            emit(f, "%s = zext i32 %s to i64", len64, len);
+        }
         char *below = tmp(f);
         emit(f, "%s = icmp slt i64 %s, %s", below, i, len64);
         char *in_domain = tmp(f);
@@ -6990,8 +7000,8 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
                              Val index_val, Val value, Ty *idx_ty, int line,
                              int col) {
     char *arr = as_ptr(f, boxed);
-    char *len = NULL, *len_d = NULL, *data = NULL;
-    bool hoisted = hoisted_header(f, target, &len, &len_d, &data);
+    char *len = NULL, *len64 = NULL, *len_d = NULL, *data = NULL;
+    bool hoisted = hoisted_header(f, target, &len, &len64, &len_d, &data);
     if (index_is_guarded(f, target)) {
         char *ii = NULL;
         if (!shadow_index(f, target->as.index.index, &ii)) {
@@ -7024,8 +7034,10 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
         i = index_val.reg;
         char *non_negative = tmp(f);
         emit(f, "%s = icmp sge i64 %s, 0", non_negative, i);
-        char *len64 = tmp(f);
-        emit(f, "%s = zext i32 %s to i64", len64, len);
+        if (!len64) {
+            len64 = tmp(f);
+            emit(f, "%s = zext i32 %s to i64", len64, len);
+        }
         char *below = tmp(f);
         emit(f, "%s = icmp slt i64 %s, %s", below, i, len64);
         char *in_domain = tmp(f);
