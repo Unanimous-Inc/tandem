@@ -1,0 +1,126 @@
+---
+title: "The command line"
+description: "Every tandem command — run, build, ir, asm, check, fmt, lint, repl, pkg, test, exports, update — and the full flag table."
+section: "Start here"
+order: 4
+---
+
+`tandem` is one binary with a small set of commands. `tandem --help` prints the
+flag list below; `tests/docs.sh` compares the two, so a flag added to the
+compiler without a row here fails the build.
+
+## Commands
+
+| Command | Does |
+| --- | --- |
+| `tandem run file.tdm [-- args]` | compile to a native binary and run it |
+| `tandem build file.tdm [-o out]` | write a native binary |
+| `tandem ir file.tdm` | print the LLVM IR |
+| `tandem asm file.tdm` | print the assembly |
+| `tandem check file.tdm` | typecheck only; write and link nothing |
+| `tandem fmt [--check] [--strict] [paths]` | rewrite sources canonically |
+| `tandem lint [paths]` | report warnings such as unused names and unreachable code |
+| `tandem repl` | one line at a time; `:quit` leaves |
+| `tandem pkg <dir>` | resolve a local package and its load order |
+| `tandem test [--watch]` | run the case files |
+| `tandem exports lib.so` | print a built library's surface |
+| `tandem update [--check]` | fetch and install the latest release |
+| `tandem version` | print the version |
+
+## Flags
+
+| Flag | Does |
+| --- | --- |
+| `-o <path>` | output path for `build` (default: the input name without `.tdm`) |
+| `-O0` | no optimisation |
+| `-O1` | the cheap passes |
+| `-O2` | the standard set |
+| `-O3` | the default |
+| `-g` | the runtime's debug information in the binary, for gdb |
+| `--keep` | leave the generated `.ll` next to the binary |
+| `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
+| `--lib-path <d>` | add a library search directory, recorded in the rpath |
+| `--shared` | `build` writes a loadable library instead of an executable |
+| `-h`, `--help` | this message |
+
+`fmt`, `lint`, `pkg` and `test` have flags of their own: `tandem fmt -h` and so
+on print them.
+
+## Common runs
+
+```sh
+bin/tandem run   examples/01-hello.tdm            # compile and run
+bin/tandem build examples/01-hello.tdm -o hello   # native binary
+./hello
+
+bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
+bin/tandem asm   examples/01-hello.tdm            # print the assembly
+
+bin/tandem fmt   examples/                        # rewrite sources canonically
+bin/tandem fmt --check examples/                  # exit 1 if any file would change
+bin/tandem fmt --check --strict .                 # also 2 if any path does not parse
+bin/tandem lint  examples/                        # warnings: unused, unreachable, ...
+bin/tandem check examples/01-hello.tdm            # typecheck only, write nothing
+bin/tandem repl                                   # a line at a time, :quit leaves
+bin/tandem pkg   examples/packages/geometry       # a local package and its load order
+```
+
+The five source tools — `fmt`, `lint`, `check`, `repl` and `pkg` — are
+described in [`docs/tooling.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/tooling.md).
+
+## Debugging a build
+
+`tandem build -g` puts the runtime's debug information in the binary, so gdb
+can name and show the runtime code around your program:
+
+```sh
+bin/tandem build -g examples/01-hello.tdm -o hello
+gdb ./hello
+(gdb) break main
+(gdb) run
+(gdb) next        # steps through the runtime's own lines
+(gdb) list
+(gdb) backtrace   # runtime frames carry file:line
+```
+
+The limit is your own source: the whole program is one `tandem_entry` function
+with no debug metadata, so a backtrace shows it as `tandem_entry ()` with no
+line. The Tandem file and line come from the runtime's error messages —
+`prog.tdm:12:5: Type error: …` — not from gdb. A plain build carries no debug
+sections at all. On macOS, `-g` also runs `dsymutil` and the debug information
+lives in `hello.dSYM` next to the binary, where lldb reads it.
+
+## Tests and benchmarks
+
+```sh
+make test        # the case suite, then the tooling checks
+make examples    # all thirteen example programs
+make bench       # native against hand-written C
+```
+
+The suite is one `.tdm` program per case, several hundred of them.
+`./tests/tooling.sh --case-count` prints the total from the tree.
+`benchmarks/bench-fast.sh` repeats each benchmark and reports the fastest run,
+which is steadier than `make bench` when the machine is busy.
+
+| Command | Does |
+| --- | --- |
+| `make test-docs` | compile every Tandem block in the docs and compare the keyword, type and flag lists with the binary |
+| `make test-pool` | the worker pool's unit tests |
+| `make test-pool-tsan` | the same under ThreadSanitizer |
+| `make test-guard` | the stack-overflow guard's unit tests (part of `make test`) |
+
+## Environment
+
+| Variable | Does |
+| --- | --- |
+| `TANDEM_CC` | names the compiler used for generated code |
+| `TANDEM_RUNTIME` | the directory holding the runtime sources if they are not next to the binary |
+| `TANDEM_JOBS` | how many backend processes to use |
+| `TANDEM_LD` | picks the linker: `lld`, `bfd`, `gold`, a path, or `native` for clang's own choice |
+| `TANDEM_WORKERS` | sizes the runtime's native worker pool (`auto` by default, or `1`..`64`) |
+| `TANDEM_WORKERS_MAX` | caps the automatic pool size |
+
+See [`docs/tooling.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/tooling.md)
+for the source tools' options and [`docs/worker-pool.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/worker-pool.md)
+for the worker pool.

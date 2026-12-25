@@ -1,0 +1,149 @@
+---
+title: "Functions and classes"
+description: "Functions, classes with an explicit receiver parameter, interfaces, generics, and object literals."
+section: "The language"
+order: 5
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+## Functions
+
+```tandem
+fn add(a: f64, b: f64): f64 { return a + b; }
+const mul = (a: f64, b: f64): f64 => a * b;
+const square = n => n * n;                       // one parameter, no parens
+fn greet(name: string, greeting: string = "Hello"): string {
+  return greeting + ", " + name;
+}
+fn tag(label: string, suffix?: string): string { // optional parameter
+  return suffix === undefined ? label : label + suffix;
+}
+fn total(...values: f64[]): f64 {                // rest parameter
+  let sum = 0;
+  for (const v of values) { sum += v; }
+  return sum;
+}
+class Point { x: f64 = 0; y: f64 = 0; }
+fn dist({ x, y }: Point): f64 { return Math.abs(x) + Math.abs(y); }
+fn head([first, ...rest]: f64[]): f64 { return first; }
+println(add(1, 2), mul(2, 4), square(5), tag("x"));
+println(greet(greeting: "Hi", name: "Ada"));     // named arguments after positional
+println(total(...[1, 2, 3]), dist(new Point()), head([9, 8]));
+```
+
+- Function declarations are hoisted within their block (mutual recursion
+  works). A named function expression (`fn self(n) { … }`) can call itself. A
+  return type may be omitted and inferred from the returned expressions.
+- Named arguments may follow positional ones. A callback may declare fewer
+  parameters than its function type passes; the extra arguments are ignored.
+- A parameter may be a destructuring pattern in any parameter list (fn, arrow,
+  method, constructor); it is typed by its annotation, or inferred from call
+  sites, and binds `let` names. A rest parameter and an optional parameter
+  cannot be patterns.
+- Generics: `fn id<T>(x: T): T`, `T extends f64`, inference from call arguments
+  or explicit (`id<f64>(3)`); generic arrows `<T>(x: T): T => x`; generic
+  classes and interfaces below.
+- Every statement ends with `;`; blocks use braces.
+
+## Classes
+
+The receiver is an **ordinary first parameter typed as the declaring class**;
+the call site omits it and the body reaches members through its name (`self` by
+convention). There is no `this` and no `super.field` keyword form. A member
+whose first parameter is not the declaring class binds no instance. A nested
+function inside a method does not see the receiver unless it takes it as a
+parameter.
+
+```tandem
+interface Named { name(): string; id?: f64; }   // method contract + optional field
+
+abstract class Shape implements Named {
+  static count: f64 = 0;                        // static field
+  nameText: string = "shape";
+  constructor(self: Shape, n: string) { self.nameText = n; Shape.count++; }
+  abstract area(self: Shape): f64;              // no body; subclasses must implement
+  name(self: Shape): string { return self.nameText; }
+  get label(self: Shape): string { return "[" + self.nameText + "]"; }
+  set label(self: Shape, v: string) { self.nameText = v; }
+  describe(self: Shape): string { return self.name() + ": " + self.area(); }
+  static make(): Shape { return new Rect(1, 1); }
+}
+
+class Rect extends Shape {
+  w: f64;
+  h: f64;
+  constructor(self: Rect, w: f64, h: f64) {
+    super("rect");                              // must be the first statement
+    self.w = w;
+    self.h = h;
+  }
+  area(self: Rect): f64 { return self.w * self.h; }
+  describe(self: Rect): string { return super.describe() + "!"; }
+}
+
+const r = new Rect(2, 3);
+const named: Named = r;
+println(r.label, r.describe(), named.name(), r is Shape, Shape.count);
+```
+
+- Fields have an optional type and initialiser; initialisers run in declaration
+  order before the constructor body (after `super(...)`). A class with no
+  constructor gets an empty one; a derived class without one forwards all
+  arguments to its parent.
+- A method call is direct unless some class in the program overrides it, then
+  it dispatches on the instance's class. `abstract` classes cannot be
+  instantiated; concrete classes must implement every inherited abstract method.
+- `private`, `protected`, `public` (default) control fields, methods, accessors
+  and constructors; a member implementing an interface must be public. A
+  subclass may shadow a field (both slots exist).
+- Classes may be declared inside functions/blocks and capture that scope.
+  Methods may be `async`, generators (`*name()`), or taken as values
+  (`const f = r.area;`). `String(instance)` calls a user `toString()`;
+  `JSON.stringify` writes the fields.
+
+## Interfaces
+
+An interface is a compile-time contract (`implements` checks every member and
+its type) and a run-time check for interface-typed values: a matching class
+instance or object literal carrying the declared members passes, an optional
+member may be absent, and a `method` member may be a field holding a function.
+
+## Generics
+
+Generics on functions, methods, classes and interfaces are erased at run time.
+They are inferred from arguments or written explicitly; members of a generic
+class are typed through the receiver's arguments; base clauses carry them
+(`extends Base<f64>`, `implements Has<string>`).
+
+```tandem
+fn id<T>(x: T): T { return x; }
+class Box<T> {
+  value: T;
+  constructor(self: Box<T>, v: T) { self.value = v; }
+  get(self: Box<T>): T { return self.value; }
+  map<U>(self: Box<T>, f: (v: T) => U): Box<U> { return new Box<U>(f(self.value)); }
+}
+interface Pair<A, B> { first: A; second: B; }
+const b: Box<f64> = new Box<f64>(1);
+const c = new Box("hi");
+println(id<f64>(3), b.map((n: f64): string => String(n)).get(), c.get());
+```
+
+## Object literals
+
+An object literal has an exact structural type: reads are typed and adding an
+undeclared property is an error. `o["k"]` indexes by string; `{ ...a, b: 1 }`
+spreads; `{ x }` is shorthand. Use `any` for a dynamic bag.
+
+```tandem
+const point = { x: 1, y: 2 };
+point.x = 5;
+const tagged = { ...point, z: 3 };
+const maybe: any = { a: 1 };
+const v = maybe.a ?? 0;        // nullish fallback
+const w = maybe?.a;            // undefined when absent
+const has = "a" in maybe;      // property/key test
+delete tagged.x;               // remove a property
+println(point["x"], tagged.z, v, w, has);
+```

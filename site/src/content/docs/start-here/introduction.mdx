@@ -1,0 +1,101 @@
+---
+title: "Introduction"
+description: "What Tandem is: a TypeScript-flavoured language that compiles ahead of time through LLVM IR and `clang -O3` into a native binary with a C runtime linked in."
+section: "Start here"
+order: 1
+---
+
+*Docs status:* these pages document `main` — the tree after the Tandem 4.13.0
+release, not the 4.13.0 tag. The numeric width names (`i8`..`u64`, `f64`),
+`char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts
+only `number` (it answers `Unknown type 'f64'` for the new names), so a program
+that uses the widths or `char` needs a compiler built from this tree.
+
+Tandem is a small, TypeScript-flavoured language compiled ahead of time: source
+to LLVM IR, `clang -O3` to a native binary, with a C runtime linked in — GC,
+strings, arrays, classes, coroutines, promises, the event loop, sockets, HTTP
+and crypto. The compiler and the runtime are both written in C. One file is one
+module, and annotations are enforced statically where provable and at run time
+where not.
+
+```
+source -> tokens -> AST -> analysis -> LLVM IR -> clang -O3 -> executable
+          lexer.c  parser.c  analyze.c   irgen.c   build.c
+```
+
+## Hello, Tandem
+
+```tandem
+println("Hello, Tandem!");
+println("2 + 3 * 4 =", 2 + 3 * 4);
+println("7 / 2 =", 7 / 2, "and 7 % 2 =", 7 % 2);
+```
+
+It reads like TypeScript and compiles like C. Classes name their receiver as an
+ordinary first parameter instead of `this`:
+
+```tandem
+class Order {
+  items: string[] = [];
+  total: f64 = 0;
+
+  add(self: Order, name: string, price: f64): void {
+    self.items.push(name);
+    self.total += price;
+  }
+
+  get count(self: Order): f64 { return self.items.length; }
+}
+
+const order = new Order();
+order.add("book", 30);
+order.add("lamp", 62);
+println(order.count + " items, total " + order.total);   // 2 items, total 92
+```
+
+Run it with:
+
+```sh
+tandem run hello.tdm
+```
+
+## Where to go next
+
+| If you want | Read |
+| --- | --- |
+| To install Tandem and build it | [Install](/docs/start-here/install) |
+| A guided first program | [Your first program](/docs/start-here/first-program) |
+| Every command and flag | [The command line](/docs/start-here/cli) |
+| The TypeScript differences, first | [Differences from TypeScript](/docs/language/differences-from-typescript) |
+| An exact answer from the compiler | [Diagnostics](/docs/language/diagnostics) |
+
+## Source of truth
+
+The pages in this site are written from the repository's own documents, and
+every `tandem` sample on them compiles against the compiler in the tree:
+
+- [`SPEC.md`](https://github.com/Unanimous-Inc/tandem/blob/spec/model-first-spec/SPEC.md) — the model-first specification; `make test-docs` compiles every Tandem block in it.
+- [`README.md`](https://github.com/Unanimous-Inc/tandem/blob/main/README.md) — the manual: language, commands, flags, built-ins.
+- [`MANIFESTO.md`](https://github.com/Unanimous-Inc/tandem/blob/main/MANIFESTO.md) — the position behind the manual.
+- [`docs/`](https://github.com/Unanimous-Inc/tandem/tree/main/docs) — design notes: strings, arrays, collections, modules, borrow checking, defer, tooling, benchmarks.
+- [`Unanimous-Inc/tandem`](https://github.com/Unanimous-Inc/tandem) — the repository, MIT licensed.
+
+## The short version
+
+- **Native by construction.** No interpreter, no VM, no package manager: the
+  compiler emits LLVM IR and `clang -O3` links the runtime into the binary.
+- **Ten numeric widths.** `i8 u8 i16 u16 i32 u32 i64 u64 f64`, plus `char`.
+  Overflow is checked where a value crosses a typed boundary.
+- **Strings are UTF-8, counted in code points.** `length`, indexing, iteration
+  and position methods all count code points.
+- **Receiver first.** Methods take the instance as their first parameter
+  (`area(self: Rect): f64`); calls omit it, and there is no `this`.
+- **Automatically managed, with manual buffers when you want them.** A
+  conservative mark-and-sweep GC, plus `memory.alloc`/`memory.free` with
+  ownership, move and borrow checks.
+- **Coroutines, async, and a real event loop.** Generators, `async`/`await`,
+  promises, timers, sockets, HTTP and filesystem calls in the same language.
+
+The rest of the documentation follows the language in the same order as
+`SPEC.md`: numbers, declarations, functions, control flow, classes, coroutines,
+strings, arrays, modules, memory, diagnostics, and the standard library.

@@ -1,0 +1,114 @@
+---
+title: "Modules and packages"
+description: "One file per module: exports, imports, live bindings, type aliases, dynamic import, and how package specifiers resolve."
+section: "The language"
+order: 10
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+Every file is a module. Top-level declarations can be exported; paths are
+relative to the importing file, and `.tdm` is added when an extension is absent.
+
+## Exporting
+
+```tandem
+// library file
+export const PI: f64 = 3.14159;
+export fn area(r: f64): f64 { return PI * r * r; }
+export class Vec { x: f64 = 0; }
+export let made = 0;
+export type Id = f64;
+export default fn version(): string { return "1.0"; }
+```
+
+## Importing and re-exporting
+
+```tandem
+import version from "./lib/geometry.tdm";       // default export
+import { area, Vec } from "./lib/geometry.tdm"; // named exports
+import { area as circleArea } from "./lib/geometry.tdm";
+import * as geo from "./lib/geometry.tdm";      // namespace object
+import "./lib/geometry.tdm";                    // side effects only
+export { Vec };                                 // re-export an import
+export { area } from "./lib/geometry.tdm";
+export * from "./lib/geometry.tdm";             // every named export except default
+export * as geo2 from "./lib/geometry.tdm";
+const mod = await import("./lib/geometry.tdm"); // dynamic: a promise of the namespace
+```
+
+## Dynamic import
+
+```tandem
+const geo = await import("./lib/geometry.tdm");   // dynamic import
+const name = "./lib/geometry.tdm";
+const same = await import(name);                   // specifier from a value
+```
+
+A string literal is resolved and compiled in like a static import. Any other
+expression is resolved at run time, with the same path rules, against the
+modules that are already part of the program; an unknown module rejects the
+promise with `Cannot find module '…'`.
+
+## The rules
+
+- Each module is compiled once and initialised once, in dependency order,
+  before the importer runs; cycles are allowed. Top-level code may use `await`.
+- A namespace object is created once per module and is a plain object. Exported
+  `let` bindings are live: a module and its importers see the same variable.
+- An exported type alias is a name, not a value: usable in annotations
+  (`import { Id }`, `geo.Id`), refused as a value. It is the one export a
+  namespace object does not carry.
+- An imported name and a declared name share one scope, so importing a duplicate
+  is a compile error; `as` keeps both. Two modules may hold the same private
+  name, and an import never resolves to one.
+- `export * from` forwards every named export except `default`; an explicit
+  export of the same name wins.
+
+## Package specifiers
+
+A bare specifier — no `/` in it and not starting with `.` — is a package name,
+never a file beside the importer. Everything with a slash is a file.
+
+| Specifier | Names | Resolved |
+| --- | --- | --- |
+| `"redis"`, `"redis.tdm"` | an installed package | its entry module, under the loki prefix |
+| `"./lib/x.tdm"`, `"../x"` | a file | relative to the importing file |
+| `"/abs/x.tdm"` | a file | as written |
+| `"redis/src/main.tdm"` | a file | relative to the importing file |
+
+```text
+import { connect } from "redis";
+import { greet } from "greeter.tdm";   // the same package
+```
+
+The compiler reads the same prefix `loki` writes: `$LOKI_PREFIX`, or
+`$HOME/.loki` when it is unset. A package checked out beside the consumer also
+resolves: from the importing file's directory upward, `<dir>/vendor/<name>/`
+then `<dir>/<name>/`, if either holds a `package.tdm`.
+
+```
+$LOKI_PREFIX/lib/redis/
+  package.tdm           name = "redis"
+                        entry = "src/lib.tdm"
+  src/lib.tdm
+  ...
+```
+
+The bare name resolves to the module the package's own `package.tdm` declares
+with `entry`. A manifest without `entry`, or an `entry` naming a missing file,
+is refused with a message naming the key or path. An uninstalled package is
+refused with a message naming the searched directories and the install command.
+
+The compiler keeps no index and no lockfile of its own and does no version
+selection: it reads `<prefix>/lib/<name>/package.tdm` directly. See
+[`docs/modules.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/modules.md).
+
+## Local packages in the tree
+
+`tandem pkg <dir>` resolves a local package and prints its load order; `tandem
+run` compiles the entry with the dependency initialised first.
+
+```sh
+bin/tandem pkg examples/packages/geometry
+```

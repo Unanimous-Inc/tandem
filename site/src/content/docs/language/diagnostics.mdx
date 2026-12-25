@@ -1,0 +1,123 @@
+---
+title: "Diagnostics"
+description: "The exact compiler answers for common mistakes — type boundaries, the receiver, names, arguments, ranges, ownership, and uncaught errors."
+section: "The language"
+order: 12
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+The compiler's messages are part of the contract, so the documents quote them
+verbatim. `tandem check` reports compile-time diagnostics without writing or
+linking; runtime faults carry a `file:line:col:` location. The table is the one
+in `SPEC.md` §11.
+
+| Code | Compiler says |
+| --- | --- |
+| `let n: u8 = 256;` | `Type error: 'n' expects u8 but the value 256 is out of range` |
+| `let x: i64 = 7 / 2;` | `Type error: 'x' expects i64 but the value 3.5 is out of range` |
+| `let c: char = "ab";` | `Type error: 'c' expects char but the text is 2 code points` |
+| `this.x` in a method | `'this' is not a keyword in tandem: a class member names its receiver as its first parameter, 'fn area(self: Shape)', and the body writes 'self'` |
+| `const x = 1; x = 2;` | `Cannot assign to const 'x'` |
+| unknown name | `Undefined variable 'nope'` |
+| `let n: number = 1;` | `Unknown type 'number'` (same for `f32`) |
+| `f(1, 2)` on a 1-param fn | `'f' expects at most 1 argument but got 2` |
+| `new Shape()` on an abstract class | `Cannot instantiate abstract class 'Shape'` |
+| `p.x = "s"` on a `f64` field | `Type error: field 'x' of class 'P' expects f64 but got string` |
+| `let xs = [1]; const bad: any = xs; xs.padStart(2)` at run time | `Type error: array has no method 'padStart'` |
+| `for (const x of 5)` | `Type error: number is not iterable` |
+| `xs[5]` on a 3-element array | `Range error: array index 5 is out of bounds for an array of length 3` |
+| moving a manual buffer twice | `Use after move: 'buf' has already been moved` |
+| freeing a manual buffer twice | `Double free: 'buf' has already been freed` |
+| uncaught `throw` | `file.tdm:3:3: Uncaught exception: <value>`, exit status 1 |
+| unbounded recursion | `file.tdm:12:5: Stack overflow`, exit status 1 |
+
+## Type boundaries
+
+Every annotation is checked where a value crosses it — a binding, an argument,
+a return, a field, an element — with a sentence naming the type and the value.
+The three refusals `SPEC.md` shows are:
+
+```tandem-refused
+let n: u8 = 256;   // Type error: 'n' expects u8 but the value 256 is out of range
+```
+
+```tandem-refused
+let x: i64 = 7 / 2;   // Type error: 'x' expects i64 but the value 3.5 is out of range
+```
+
+```tandem-refused
+let c: char = "ab";   // Type error: 'c' expects char but the text is 2 code points
+```
+
+`/` always answers `f64`, so `7 / 2` is `3.5` and an integer binding of it is
+refused. `char` holds one Unicode scalar; two code points are refused rather
+than truncated. A wrong type on a field reads
+`Type error: field 'x' of class 'P' expects f64 but got string`.
+
+## The receiver
+
+`this` is not a keyword. Each class member names its receiver as its first
+parameter, typed as the declaring class, and the body writes that name
+(`self` by convention):
+
+```tandem-refused
+class P { x: f64 = 1; get(self: P): f64 { return this.x; } }
+```
+
+The compiler's answer explains the fix in the message itself: `'this' is not a
+keyword in tandem: a class member names its receiver as its first parameter,
+'fn area(self: Shape)', and the body writes 'self'`.
+
+## Names, types and arguments
+
+- Assigning to a `const` gives `Cannot assign to const 'x'`; an unknown name
+  gives `Undefined variable 'nope'`.
+- `number` and `f32` are not type names: both give `Unknown type 'number'` /
+  `Unknown type 'f32'`.
+- Passing too many arguments gives `'f' expects at most 1 argument but got 2`.
+- Instantiating an abstract class gives `Cannot instantiate abstract class
+  'Shape'`.
+
+## Runtime faults
+
+Range errors, bad operands and ownership errors are not catchable exceptions:
+they stop the program and name the source location. An array index outside
+`0..length-1` is:
+
+```
+Range error: array index 5 is out of bounds for an array of length 3
+```
+
+A method a value does not have, reached through `any`, is
+`Type error: array has no method 'padStart'`. Walking a number is
+`Type error: number is not iterable`.
+
+## Ownership
+
+Moving a manual buffer twice reports `Use after move: 'buf' has already been
+moved`; freeing it twice reports `Double free: 'buf' has already been freed`.
+Reading or writing a freed buffer is a `Use after free` error, and an offset
+outside the block is an out-of-bounds error. See [Memory](/docs/language/memory).
+
+## Uncaught exceptions and stack overflow
+
+An uncaught `throw` prints the location and the value, then exits with status 1:
+
+```
+examples/boom.tdm:3:3: Uncaught exception: { code: 7, msg: 'bad' }
+```
+
+An uncaught `Error` prints its stack instead, starting with the location:
+
+```
+Uncaught exception: Error: disk full
+  at examples/boom.tdm:3:3
+```
+
+Unbounded recursion is reported the same way, as `file.tdm:12:5: Stack
+overflow`, and exits with status 1. The report ends the run — the overflowed
+stack is not rewound — so a program that must survive one has to bound its
+recursion itself.
+
+See [Exceptions](/docs/language/exceptions) for the catchable side of errors.

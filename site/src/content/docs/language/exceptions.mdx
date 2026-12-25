@@ -1,0 +1,107 @@
+---
+title: "Exceptions and defer"
+description: "The built-in `Error` class, throw/try/catch/finally, and `defer` for cleanup that runs on every exit path."
+section: "The language"
+order: 7
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+## try, catch, finally
+
+`throw` accepts any value; `catch` may omit its parameter; `finally` runs on
+every exit (including `return`, `break` and `continue`), and a `return` or
+`throw` inside it overrides the exit. Runtime faults — range errors, bad
+operands, ownership errors — are not catchable exceptions: they stop the
+program.
+
+A caught bare value is exactly what was thrown, from `throw "text"` to an object
+literal; `e is Error` is what separates an `Error` from a bare value. An async
+function that lets an exception escape rejects its promise, and awaiting that
+promise re-raises it.
+
+## The `Error` class
+
+`Error` is the one built-in error class: `new Error(message?)` has fields
+`message`, `name`, `stack` and `cause`.
+
+- `.message` is what the constructor was given, coerced the way `String`
+  coerces it; no message at all is `""`.
+- `.name` defaults to the class actually constructed, so a subclass is named
+  after itself, and it is an ordinary writable field.
+- `.stack` is `"Name: message"`, then the line that constructed the error in the
+  compiler's `file:line:col` form, then the frames the runtime can name.
+- `String(e)`, `e + ""`, `println(e)` and an uncaught report all give
+  `Name: message`, and `e.toString()` is the same text. `Error.isError(v)` tests
+  one.
+
+Subclasses: `TypeError RangeError SyntaxError ReferenceError EvalError URIError
+AggregateError`. A subclass overrides the name and adds fields:
+
+```tandem
+class NotFound extends Error {
+  path: string;
+  constructor(self: NotFound, path: string) {
+    super("no such file: " + path);
+    self.path = path;
+  }
+}
+try {
+  throw new NotFound("/etc/motd");
+} catch (err) {
+  if (err is Error) { println(err.name); }       // NotFound
+  if (err is NotFound) { println(err.path); }    // narrowed
+  println(String(err));                          // NotFound: no such file: /etc/motd
+} finally {
+  println("always runs");
+}
+```
+
+An uncaught exception names the source location of the statement that raised
+it, then exits with status 1:
+
+```
+examples/boom.tdm:3:3: Uncaught exception: { code: 7, msg: 'bad' }
+```
+
+An uncaught `Error` prints its stack instead, which already starts with the
+location:
+
+```
+Uncaught exception: Error: disk full
+  at examples/boom.tdm:3:3
+```
+
+## defer
+
+`defer stmt;` or `defer { … }` runs at the exit of the block that directly
+contains it, on every path — fall-through, `return`, `break`, `continue` and
+exception unwinding — in reverse order of registration. A `defer` runs only
+when its statement was reached, so one inside a loop body runs at the end of
+each iteration. A `return`, `throw`, `break` or `continue` inside a deferred
+statement overrides the exit in flight, exactly like `finally`.
+
+```tandem
+fn withBuffer(): f64 {
+  const buf = memory.alloc(8);
+  defer memory.free(buf);          // runs on return, throw or normal exit
+  memory.write(buf, 0, 65);
+  return memory.read(buf, 0);
+}
+println(withBuffer());
+```
+
+Ordering is last in, first out: `defer println("first"); defer println("second");`
+prints `second`, then `first`.
+
+## Ownership and defer
+
+The ownership checker understands deferred frees: a buffer freed by a `defer`
+is still usable for the rest of the block, is considered freed after it, and a
+free that happens twice (explicitly and by a defer, or by two defers) is a
+compile-time error where the paths prove it. A `defer` in a conditional branch
+applies only to that branch's state, so a buffer counts as freed afterwards
+only when every path freed it. The run-time checks remain the backstop.
+
+See [`docs/defer.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/defer.md)
+for the exit-path and ownership rules in full.

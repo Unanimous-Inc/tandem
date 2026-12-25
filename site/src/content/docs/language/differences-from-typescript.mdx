@@ -1,0 +1,113 @@
+---
+title: "Differences from TypeScript"
+description: "Everything that differs from TypeScript, the traps worth knowing first, and the pages that cover each one in full."
+section: "The language"
+order: 1
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+If you know TypeScript, this is the fastest way in: the table states what
+differs, and the notes below explain the traps the table only names. Every
+sample on this page compiles with the compiler in the tree unless it is fenced
+`tandem-refused`, which marks a block that must fail.
+
+## The table
+
+| Area | Tandem |
+| --- | --- |
+| Numeric types | Ten widths: `i8 u8 i16 u16 i32 u32 i64 u64 f64` plus `char` (one Unicode scalar, written as a one-code-point string literal). No `number`, no `f32`. |
+| Literals | An integer literal is `i64` (exact up to 2^53; larger is a compile error). A fraction or exponent makes it `f64`. `_` may separate digits. |
+| Division | `/` always answers `f64`: `7 / 2` is `3.5` and cannot be bound to an integer. |
+| Promotion | Binary arithmetic on two widths answers their common width. Widening is implicit; narrowing is a compile error. `Math.*` answers `f64`. |
+| Overflow | Checked where a value crosses a typed boundary — binding, argument, return, field, element — with an `out of range` error. Arithmetic itself neither checks nor wraps. |
+| Receiver | No `this`. The receiver is an explicit first parameter typed as the class: `area(self: Rect): f64`. Calls omit it. `super.m()` calls the parent method. |
+| `instanceof` | None. `x is C` tests a class and narrows. |
+| `typeof` | None. `kind x` answers `"number"` (every numeric width), `"string"`, `"boolean"`, `"object"` (null), `"undefined"`. |
+| Iteration | No `Symbol`. The protocol is a method `iterate(): any` returning any walkable value. |
+| Generics | `new Box<f64>(1)`, `<T>(x: T) => x`; erased at run time. |
+| Names | 31 reserved keywords only. Modifiers (`abstract interface enum type defer delete mut as from default static get set private protected public extends implements`) and operator words (`kind`, `is`) are contextual and usable as names. |
+| Arrays | Index reads and writes are bounds-checked; a write beyond `length` is a range error, not an append (`push`/`unshift` grow). `at(-1)` reads from the end. |
+| Strings | UTF-8, but `length`, indexing, iteration and position methods count code points. |
+| Exceptions | `throw` accepts any value; runtime faults (range, bad operand, ownership) are not catchable. |
+| JS habits that still hold | `===`, `??`, `?.`, `...`, destructuring, arrows, template literals, `try/catch/finally`, getters/setters, `async`/`await`, regex literals, `Map`/`Set` (SameValueZero keys), `JSON`, `Math`, `Object.keys`, `Array.from`, `setTimeout`/`setInterval`. |
+
+## Traps worth knowing first
+
+### No `number`, and ten widths instead
+
+`number` is not a type name and neither is `f32`. An integer literal is `i64`;
+a fraction or exponent makes it `f64`. An annotation is enforced at every
+boundary, and a value that does not fit is refused:
+
+```tandem-refused
+let n: u8 = 256;   // Type error: 'n' expects u8 but the value 256 is out of range
+```
+
+```tandem-refused
+let x: i64 = 7 / 2;   // Type error: 'x' expects i64 but the value 3.5 is out of range
+```
+
+`/` answers `f64` for every operand, including two integers. `let x: i64 = 7 / 2;`
+is refused; write `let half: f64 = 7 / 2;` for `3.5`. Arithmetic itself neither
+checks nor wraps — overflow is caught where a value crosses a typed boundary.
+See [Types and numbers](/docs/language/types-and-numbers).
+
+### The receiver, not `this`
+
+A method's receiver is an ordinary first parameter typed as the declaring
+class; the body reaches members through its name, `self` by convention. There is
+no `this` keyword, and `this.x` gets a message that says so:
+
+```tandem-refused
+class P { x: f64 = 1; get(self: P): f64 { return this.x; } }
+```
+
+`super.m()` calls the parent method; a nested function inside a method does not
+see the receiver unless it takes it as a parameter of its own. See
+[Functions and classes](/docs/language/functions-and-classes).
+
+### Conditionals instead of `instanceof` and `typeof`
+
+`x is C` tests a class and narrows the value to `C`; `kind x` answers a string
+type name. Narrowing also follows `if (kind x === "string")`, `"k" in x`,
+`x !== null`, `&&`, and a branch that never falls through. The interface check
+is structural: a class instance or an object literal carrying the declared
+members passes.
+
+### Iteration is a method name
+
+There is no `Symbol`, so a class is walkable by declaring `iterate(): any`, and
+that single protocol serves `for..of`, spread, array destructuring and
+`Array.from`. A value that cannot be walked stops with `is not iterable`.
+
+### Strings count code points
+
+Strings are UTF-8, and `length`, indexing, iteration and position-taking
+methods count code points. `byteLength()`, `codePoints()`, `codePointAt(i)` and
+`graphemes()` expose the byte, code-point and grapheme views. To build text in
+a loop, use the built-in `Builder` rather than repeated `+`. See
+[Strings](/docs/language/strings).
+
+### Arrays grow only through methods
+
+Index reads and writes are bounds-checked against the current `length`;
+`xs[xs.length] = v` is a range error, not an append. `push`/`unshift` grow;
+`at(-1)` reads from the end; `toSorted`, `toReversed`, `toSpliced` and `with`
+return new arrays. See [Arrays and collections](/docs/language/arrays-and-collections).
+
+### Modules are files
+
+One file is one module; a file's top level may use `await` and `export`. Imports
+are relative to the importing file, `.tdm` is added when an extension is absent,
+each module is compiled and initialised once, cycles are allowed, and exported
+`let` bindings are live. An imported name and a declared name share one scope.
+See [Modules](/docs/language/modules).
+
+### The compiler's exact words
+
+The messages are part of the contract, so the docs quote them at the places
+they are triggered. [`SPEC.md`](https://github.com/Unanimous-Inc/tandem/blob/spec/model-first-spec/SPEC.md)
+enumerates them; [Diagnostics](/docs/language/diagnostics) lists each one with
+the explanation. The recurring ones are `out of range`,
+`'this' is not a keyword in tandem`, `Use after move` and `Range error: …`.
