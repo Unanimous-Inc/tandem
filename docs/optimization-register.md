@@ -438,6 +438,30 @@ rediscover them.
   loop leaves about 2x, so narrowing an element cannot pay for a run-time kind;
   it needs the kind known statically before the access.
 
+  **The static-kind follow-up, and what the first pass measured.** Theo funded
+  one time-boxed pass: narrow slots only where the compiler proves the element
+  kind (or a loop specialisation on the kind), boxed otherwise, with the stop
+  written in -- if no single row reaches instructions parity on
+  `levenshtein-rows 2048` or `collection 1M`, drop it. The narrowest design was
+  priced two ways before a line of compiler code was written. A static kind
+  that emits direct slot access and nothing else is exactly today's boxed double
+  access for an `f64[]` array (8-byte slots, one load), so parity there is a
+  null change, and for an `i32[]` array it still cannot pay: the arithmetic in
+  the loop is double, so every element is `fptosi`/`sitofp` converted at the
+  slot. Priced with the same DP written in C at `cc -O2` (`int` slots, double
+  locals and double adds, no bounds or tag checks -- an upper bound for any
+  Tandem lowering of it): **85.2M instructions against main's 67.4M on
+  `levenshtein-rows 2048`, 1.26x**, so no static-kind slot layout reaches
+  parity while the arithmetic stays double.
+
+  **And the row's wall gap is not in the array layout at all.** `levenshtein-rows
+  2048` at main `36e78c25` is 16.3 ms in 67.4M instructions against C's 4.7 ms
+  in 63.3M: the same instruction count, but **1.26M branch misses against C's
+  5,026** (cache misses 26.6k against 8.3k). The mispredicts are the
+  data-dependent select of `a[i - 1] === b[j - 1] ? 0 : 1` lowered to a branch,
+  not the slot width. A narrower element cannot take that row; a branchless
+  boolean piece can.
+
 - **Three ways to stop allocating a key string, and why none of them shipped**
   (December 2026). After #360 the key build was 426 instructions, of which 6 was
   the copies, and the remaining allocation was measured by swapping the allocator
