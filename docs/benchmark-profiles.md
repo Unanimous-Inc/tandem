@@ -85,7 +85,9 @@ the untimed generator).
   1.85x C), and the smaller sizes take -2.8% to -10.7%; the large rows are
   unchanged because the fill is fixed per call. The small-row remaining cost is
   the two `number[]` allocations, the two `length` calls and the per-outer
-  inner-loop guard.
+  inner-loop guard. An empty `number[]` now starts at 16 slots (register entry
+  after 4.13.0): `rows 8 x4000` 12.13M -> 11.05M (-8.9%, 2.04x -> 1.86x C),
+  with the larger rows unchanged.
 - **collection (flat 2.86x at every size).** Three callbacks per element
   through `tandem_arr_method`, each a boxed `i64 f(i64, i32, i64...)` call,
   plus `String(x)` allocating a `Str` per element. The fast `call3` direct arm
