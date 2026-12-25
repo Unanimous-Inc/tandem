@@ -1,0 +1,222 @@
+// The router: path patterns, method dispatch and middleware, on the runtime's
+// own HTTP server. A framework's first piece is a way to say which handler
+// answers which request, and what runs around every handler before it does.
+//
+// A pattern is a path in segments: a literal matches itself, `:name` matches
+// one non-empty segment and captures it, and a trailing `*name` matches the
+// rest of the path (including none) and captures it under that name. Captured
+// text is percent-decoded once, so `/users/a%20b` and `/users/a b` are the
+// same route and a `%2F` in a segment stays inside that segment.
+//
+// Dispatch is by method: an exact match is preferred, `HEAD` falls back to a
+// `GET` route, a path with no handler under that method is a 405 whose `Allow`
+// names the methods it does have, and `OPTIONS` answers 204 with that same
+// header. A path no route matches goes to the not-found handler, or a plain
+// 404 when none was set.
+//
+// Middleware is `(req, next) => answer`: `next()` runs the rest of the chain
+// and answers what the route answered (a promise included), so a layer can
+// read the answer before returning it, or answer itself and never call next.
+
+import * as http from "../net/http.tdm";
+
+export class Route {
+  method: string = "GET";
+  pattern: string = "/";
+  handler: fn;
+  segments: string[] = [];
+
+  constructor(self: Route, method: string, pattern: string, handler: fn) {
+    self.method = method;
+    self.pattern = pattern;
+    self.handler = handler;
+    self.segments = splitPath(pattern);
+  }
+}
+
+// A path as its segments. "/" is no segments, "/a/b" is ["a", "b"], and a
+// trailing slash is its own empty segment, so "/a/" and "/a" are different
+// routes rather than one route with two spellings.
+fn splitPath(path: string): string[] {
+  const out: string[] = [];
+  if (path === "/") return out;
+  const start = path.startsWith("/") ? 1 : 0;
+  for (const part of path.slice(start).split("/")) out.push(part);
+  return out;
+}
+
+fn decodeSegment(segment: string): string {
+  return http.urlDecodeComponent(segment);
+}
+
+// The captured parameters when the path fits the route, or null when it does
+// not. Literals are compared decoded, so a pattern written in UTF-8 and a
+// request that percent-encoded the same text agree.
+fn matchRoute(route: Route, segments: string[]): any {
+  const params = new Map<string, string>();
+  const pattern = route.segments;
+  let i = 0;
+  while (i < pattern.length) {
+    const part = pattern[i];
+    if (part.startsWith("*")) {
+      const name = part.length > 1 ? part.slice(1) : "wildcard";
+      const rest: string[] = [];
+      for (let k = i; k < segments.length; k++) rest.push(decodeSegment(segments[k]));
+      params.set(name, rest.join("/"));
+      return params;
+    }
+    if (i >= segments.length) return null;
+    if (part.startsWith(":")) {
+      if (segments[i].length === 0) return null;
+      params.set(part.slice(1), decodeSegment(segments[i]));
+    } else if (part !== segments[i] && decodeSegment(part) !== decodeSegment(segments[i])) {
+      return null;
+    }
+    i++;
+  }
+  if (segments.length !== pattern.length) return null;
+  return params;
+}
+
+export class Router {
+  routes: Route[] = [];
+  layers: fn[] = [];
+  missing: fn | null = null;
+
+  // A layer wraps every request that reaches the router, in registration
+  // order: the first `use` is the outermost.
+  use(self: Router, layer: fn): Router {
+    self.layers.push(layer);
+    return self;
+  }
+
+  add(self: Router, method: string, pattern: string, handler: fn): Router {
+    const upper = method.toUpperCase();
+    if (!pattern.startsWith("/")) {
+      throw new Error("router: a pattern must start with \"/\" (got " + pattern + ")");
+    }
+    const segments = splitPath(pattern);
+    for (let i = 0; i < segments.length; i++) {
+      const part = segments[i];
+      if (part.startsWith(":") || part.startsWith("*")) {
+        const name = part.slice(1);
+        if (name.indexOf(":") >= 0 || name.indexOf("*") >= 0) {
+          throw new Error("router: \"" + part + "\" mixes parameter syntax; a segment is one name");
+        }
+        if (part.startsWith(":") && name.length === 0) {
+          throw new Error("router: a parameter segment needs a name");
+        }
+        if (part.startsWith("*") && i !== segments.length - 1) {
+          throw new Error("router: a wildcard must be the last segment (got " + pattern + ")");
+        }
+      } else if (part.indexOf(":") >= 0 || part.indexOf("*") >= 0) {
+        throw new Error("router: \"" + part + "\" has parameter syntax inside a literal");
+      }
+    }
+    for (const existing of self.routes) {
+      if (existing.method === upper && existing.pattern === pattern) {
+        throw new Error("router: " + upper + " " + pattern + " is already registered");
+      }
+    }
+    self.routes.push(new Route(upper, pattern, handler));
+    return self;
+  }
+
+  get(self: Router, pattern: string, handler: fn): Router {
+    return self.add("GET", pattern, handler);
+  }
+
+  post(self: Router, pattern: string, handler: fn): Router {
+    return self.add("POST", pattern, handler);
+  }
+
+  put(self: Router, pattern: string, handler: fn): Router {
+    return self.add("PUT", pattern, handler);
+  }
+
+  patch(self: Router, pattern: string, handler: fn): Router {
+    return self.add("PATCH", pattern, handler);
+  }
+
+  delete(self: Router, pattern: string, handler: fn): Router {
+    return self.add("DELETE", pattern, handler);
+  }
+
+  head(self: Router, pattern: string, handler: fn): Router {
+    return self.add("HEAD", pattern, handler);
+  }
+
+  options(self: Router, pattern: string, handler: fn): Router {
+    return self.add("OPTIONS", pattern, handler);
+  }
+
+  notFound(self: Router, handler: fn): Router {
+    self.missing = handler;
+    return self;
+  }
+
+  // The function to hand `http.create`. It is a closure over this router, so
+  // the server and the router live the same length of time.
+  handler(self: Router): fn {
+    const router = self;
+    return (req) => router.handle(req);
+  }
+
+  handle(self: Router, req: http.Request): any {
+    return self.step(req, 0);
+  }
+
+  private step(self: Router, req: http.Request, index: f64): any {
+    if (index >= self.layers.length) return self.dispatch(req);
+    const layer = self.layers[index] as fn;
+    const router = self;
+    return layer(req, () => router.step(req, index + 1));
+  }
+
+  private dispatch(self: Router, req: http.Request): any {
+    const segments = splitPath(req.path);
+    const method = req.method.toUpperCase();
+    let exact: Route | null = null;
+    let exactParams: any = null;
+    let fallback: Route | null = null;
+    let fallbackParams: any = null;
+    const allowed: string[] = [];
+    for (const route of self.routes) {
+      const params = matchRoute(route, segments);
+      if (params === null) continue;
+      if (allowed.indexOf(route.method) < 0) {
+        allowed.push(route.method);
+        if (route.method === "GET" && allowed.indexOf("HEAD") < 0) allowed.push("HEAD");
+      }
+      if (exact === null && route.method === method) {
+        exact = route;
+        exactParams = params;
+      } else if (fallback === null && method === "HEAD" && route.method === "GET") {
+        fallback = route;
+        fallbackParams = params;
+      }
+    }
+    if (exact !== null) return callRoute(exact, req, exactParams);
+    if (fallback !== null) return callRoute(fallback, req, fallbackParams);
+    if (allowed.length > 0) {
+      const allow = allowed.join(", ");
+      if (method === "OPTIONS") {
+        const res = new http.Response(204);
+        res.set("allow", allow);
+        return res;
+      }
+      const res = new http.Response(405, "method not allowed");
+      res.set("allow", allow);
+      return res;
+    }
+    if (self.missing !== null) return (self.missing as fn)(req);
+    return new http.Response(404, "not found");
+  }
+}
+
+// The second argument is the route context: `params` (a Map of captured
+// segments), `route`, `method` and `path`.
+fn callRoute(route: Route, req: http.Request, params: any): any {
+  const ctx: any = { params: params, route: route, method: req.method, path: req.path };
+  return (route.handler as fn)(req, ctx);
+}
