@@ -7,11 +7,15 @@
 #                                a name that matches no group is an error
 #
 # Groups:
-#   version   the "Docs status" line names the version in VERSION, the commit
-#             it was checked at is one this tree's history contains, and every
-#             three-part version number in README.md is that same version --
-#             docs/*.md are not scanned, because they quote old versions by
-#             design (docs/versioning.md, docs/benchmark-results.md)
+#   version   the "Docs status" line names the version in VERSION and which
+#             tree it describes (the release itself, or main after it), the
+#             commit it was checked at is one this tree's history contains,
+#             and every three-part version number in README.md is that same
+#             version -- docs/*.md are not scanned, because they quote old
+#             versions by design (docs/versioning.md, docs/benchmark-results.md).
+#             When the README's primitive types differ from the tag
+#             v<VERSION>'s README, the line must say the newer names are
+#             unreleased and that the document is main, not the release.
 #   keywords  the keyword list in README.md is exactly the compiler's, both
 #             directions
 #   types     the primitive type names in README.md are exactly the names the
@@ -238,16 +242,18 @@ group_version() {
     fi
 
     status_text=$(sed -n "${line},$((line + 4))p" "$readme" | tr '\n' ' ')
-    claimed_version=$(printf '%s\n' "$status_text" | sed -n 's/.*documents Tandem \([0-9][0-9.]*\).*/\1/p')
     actual_version=$(tr -d '[:space:]' < "$root/VERSION")
-    if [ -z "$claimed_version" ]; then
-        bad "$name: the status line names no version" \
-            "README.md:$line does not read like \`**Docs status:** documents Tandem <version>, checked against <commit>\`"
-    elif [ "$claimed_version" != "$actual_version" ]; then
-        bad "$name: the status line names a version the tree is not" \
-            "README.md:$line says Tandem $claimed_version; VERSION says $actual_version"
+    documented_tree=""
+    if printf '%s\n' "$status_text" | grep -q "documents Tandem $actual_version\b"; then
+        documented_tree=release
+        ok "$name: the status line names the Tandem $actual_version release"
+    elif printf '%s\n' "$status_text" | grep -q 'documents `main`' &&
+         printf '%s\n' "$status_text" | grep -q "$actual_version"; then
+        documented_tree=main
+        ok "$name: the status line names main after Tandem $actual_version"
     else
-        ok "$name: the status line names Tandem $actual_version"
+        bad "$name: the status line names no version" \
+            "README.md:$line does not read like \`**Docs status:** documents Tandem <version>, checked against <commit>\`, or \`documents \\\`main\\\`\` after <version>"
     fi
 
     # The status line is where the version is stated; the install example is
@@ -265,6 +271,33 @@ group_version() {
             "README.md:$at ($(sed -n "${at}p" "$readme" | sed 's/^[[:space:]]*//' | cut -c1-72)) -- this tree's version is $actual_version"
     done < <(grep -nEo '(^|[^0-9.])[0-9]+\.[0-9]+\.[0-9]+([^0-9.]|$)' "$readme")
     [ "$stray" -eq 0 ] && ok "$name: every version number in README.md is $actual_version"
+
+    # The tag's README is the list the released binary answers for. When this
+    # README's primitive types differ from it, this document describes main
+    # and has to say so and call the newer names unreleased -- the pairing
+    # that broke was main's types presented under the release's version, and
+    # a cold author's 4.13.0 binary refusing `f64`.
+    if [ -n "$documented_tree" ] &&
+       git -C "$root" rev-parse -q --verify "refs/tags/v$actual_version" >/dev/null 2>&1; then
+        git -C "$root" show "v$actual_version:README.md" > "$work/tag-readme.md" 2>/dev/null || : > "$work/tag-readme.md"
+        if [ -s "$work/tag-readme.md" ]; then
+            fenced_after "$readme" '### Primitive types' | cut -f2 |
+                tr -s ' \t' '\n' | grep -v '^$' | tr -d '`,;' | sort -u > "$work/doc-types-here.txt"
+            fenced_after "$work/tag-readme.md" '### Primitive types' | cut -f2 |
+                tr -s ' \t' '\n' | grep -v '^$' | tr -d '`,;' | sort -u > "$work/doc-types-tag.txt"
+            if ! cmp -s "$work/doc-types-here.txt" "$work/doc-types-tag.txt"; then
+                if [ "$documented_tree" = release ]; then
+                    bad "$name: README claims the Tandem $actual_version release but its primitive types are not the tag's" \
+                        "README.md's primitive types differ from v$actual_version:README.md, which is what the released binary accepts"
+                elif printf '%s\n' "$status_text" | grep -q 'unreleased'; then
+                    ok "$name: the primitive types are ahead of v$actual_version and the status line calls them unreleased"
+                else
+                    bad "$name: the primitive types are ahead of v$actual_version and the status line does not say so" \
+                        "README.md's primitive types differ from v$actual_version:README.md; the status line must call the newer names unreleased"
+                fi
+            fi
+        fi
+    fi
 
     claimed_commit=$(printf '%s\n' "$status_text" | grep -oE '`[0-9a-f]{7,40}`' | tr -d '`' | head -1)
     if [ -z "$claimed_commit" ]; then
