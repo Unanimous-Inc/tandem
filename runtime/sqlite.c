@@ -461,7 +461,7 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
                 tandem_throw(tandem_error_new("sqlite.exec expects a SQL string"));
                 return V_UNDEF;
             }
-            if (refuse_sql_keyword_case("sqlite.exec", as_str(a1)->data)) return V_UNDEF;
+            if (refuse_sql_keyword_case("sqlite.exec", str_view(a1)->data)) return V_UNDEF;
             char *err = NULL;
             int rc = sqlite3_exec(db, str_view(a1)->data, NULL, NULL, &err);
             if (rc != SQLITE_OK) {
@@ -487,7 +487,7 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
                 tandem_throw(tandem_error_new("sqlite.prepare expects a SQL string"));
                 return V_UNDEF;
             }
-            if (refuse_sql_keyword_case("sqlite.prepare", as_str(a1)->data)) return V_UNDEF;
+            if (refuse_sql_keyword_case("sqlite.prepare", str_view(a1)->data)) return V_UNDEF;
             sqlite3_stmt *stmt = NULL;
             int rc = sqlite3_prepare_v2(db, str_view(a1)->data, -1, &stmt, NULL);
             if (rc != SQLITE_OK) {

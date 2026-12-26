@@ -707,7 +707,6 @@ char *tandem_dyn_manifest_in_file(const char *path);
 // Offsets the compiler relies on, in runtime/layout.h so that the literal
 // encoding in compiler/irgen.c reads the same numbers.
 
-static inline Str *as_str(Value v) { return (Str *)to_ptr(v); }
 static inline Arr *as_arr(Value v) { return (Arr *)to_ptr(v); }
 static inline Cell *as_cell(Value v) { return (Cell *)to_ptr(v); }
 static inline Fn *as_fn(Value v) { return (Fn *)to_ptr(v); }
