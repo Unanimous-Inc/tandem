@@ -1,0 +1,176 @@
+# Tandem in the browser: WebAssembly target and playground
+
+This is the design note for the wasm32 build of Tandem and the playground that
+runs a Tandem program in a page. It records what v1 covers, what it refuses,
+which target it uses, and why the compile step is hosted rather than running
+inside the browser.
+
+## Scope of v1
+
+**Runs in the browser**
+
+- numbers (`+`, `-`, `*`, `/`, `%`, comparisons, `Math`)
+- strings (indexing, `length`, slicing, concatenation, methods)
+- arrays, maps, sets, objects
+- classes, fields, methods, `new`
+- functions, closures, recursion
+- errors (`throw`, `try`/`catch`, typed runtime errors)
+- `print` / `println` to the page's output pane
+
+**Not in v1**
+
+- sockets and HTTP (`net`, `fetch`, WebSocket, DNS)
+- files and directories
+- processes (`spawn`, `exec`, arguments beyond `argv[0]`)
+- OS threads and the worker pool
+- signals and the stack-overflow guard
+- `dlopen` and FFI
+- coroutines, `async`/`await`, promises and timers (the native runtime switches
+  real machine stacks; the browser has no stack switching without JSPI)
+- sqlite, image, tui, crypto and compression formats
+
+A program that reaches for one of those keeps running until the call arrives;
+the stub raises a Tandem error whose message says the subsystem is not
+available in the wasm build. Nothing silently returns a fake value.
+
+**What replaces the missing OS surfaces**
+
+| native surface | wasm v1 |
+| --- | --- |
+| stdout/stderr | WASI `fd_write` (the page's output pane) |
+| `clock`, `Date` | WASI `clock_time_get` |
+| `Math.random` seed, `randomBytes` | WASI `random_get` |
+| files | none in v1; a virtual in-memory filesystem is the planned replacement |
+| network | none in v1; a `fetch` bridge can be added as an import later |
+| threads | single-threaded only; no `wasm32-wasip1-threads` |
+
+## Target: wasm32-wasip1
+
+The target is **WASI preview 1** (`wasm32-wasip1`), not bare
+`wasm32-unknown-unknown` and not wasm64.
+
+- The runtime is C that expects libc (`malloc`, `stdio`, `math`, `setjmp`).
+  WASI preview 1 ships a complete libc sysroot (wasi-sysroot 35), so the
+  language core compiles with small portability changes instead of a
+  hand-written libc.
+- Preview 1 is the most widely supported WASI version: Node's `node:wasi`
+  runs it directly, and a browser needs only a small JS import object (the
+  playground's `wasi-shim.js` implements `fd_write`, `proc_exit`,
+  `clock_time_get`, `random_get`, `args_*`, `environ_*` and a few `fd_*` calls).
+- Bare `wasm32-unknown-unknown` has no libc, which would mean reimplementing
+  allocator, printf and the math library for the runtime first.
+- wasm64 would keep 64-bit pointers and avoid the 32-bit portability edits,
+  but there is no wasi-sysroot for it and engine support is thinner. v1 keeps
+  the documented fixed object offsets of `runtime/layout.h` on wasm32 and pays
+  for it with a few small runtime changes.
+
+Known differences from the native target:
+
+- pointers are 4 bytes (`Fn.code` keeps an 8-byte slot so generated code's
+  fixed offset for `Fn.cells` at 40 still holds); the IR generator emits `i32`
+  for runtime parameters the C prototype types `size_t`
+- no `mmap` (the arena uses `calloc`, which is what WASI's emulated mman does)
+- the conservative GC is disabled in v1: wasm locals can live in wasm
+  registers rather than linear memory, so a stack scan cannot see every live
+  pointer. The arena grows for the life of the page; a reload starts clean.
+- memory is capped at 4 GiB; strings still cap at 1 GiB by the capacity word
+
+## Probe: can the compiler itself build for wasm32?
+
+The compiler is a C program, and a wasm build of it would still have to turn
+Tandem into a runnable module. Its pipeline is:
+
+```
+source -> tokens -> AST -> analysis -> LLVM IR -> clang (compile + link)
+```
+
+`compiler/build.c` forks and executes `clang` (and a linker), reads
+`/proc/self/exe` to find its runtime directory, and relies on `fork`/`execvp`/
+`mkdtemp`/`pipe`. A wasm32 build of the compiler would need:
+
+- a virtual filesystem (no `/proc/self/exe`, no `fork`/`exec`) and a way to
+  invoke the next stage without processes; and
+- **clang and LLVM themselves compiled to wasm** (tens of megabytes plus the
+  wasi-sysroot), because the backend is what turns IR into wasm bytes.
+
+That is possible in principle (the wasm-clang / wasi-sdk route), but it is
+weeks of work, ships a very large page, and the browser module would be
+running a compiler that compiles to the same target it is running on.
+
+## Two architectures and the pick
+
+**A. Compiler in the browser.** Build the compiler for wasm32, bundle clang
+for wasm32 and a sysroot into the page, emit IR, compile it to a wasm module
+inside the page, then instantiate it.
+Cost: compiler process APIs and filesystem have to be virtualised; clang+LLVM
+payload is tens of MB; long first-load and slow compile in the page; every
+compiler test would need a wasm build. Benefit: a static page with no server.
+
+**B. Hosted compile endpoint (chosen).** The page POSTs the Tandem source to a
+small Node server (`playground/server.mjs`). The server runs the ordinary
+native compiler with a new target, `tandem wasm file.tdm -o program.wasm`:
+it emits the same LLVM IR as the native build, retargets the triple to
+`wasm32-unknown-wasip1`, compiles it with clang and links the wasm runtime
+subset. The page receives the wasm bytes and runs them in the browser with a
+small WASI preview 1 JS shim.
+
+Cost: the playground needs a server process that has clang and the wasi
+sysroot, and the source is sent to it; the endpoint should be rate-limited and
+run untrusted code at its own risk (parsing and compilation only, never running
+the program server-side). Benefit: it ships now with one new compiler command
+and a runtime port; the browser side is a few hundred lines with no LLVM; the
+compiled module is the same artifact a future client-side compiler would
+produce, so architecture A can replace the endpoint without touching the page
+or the wasm ABI.
+
+## How the pieces fit
+
+```
+playground/index.html          editor + output pane, calls /compile, instantiates wasm
+playground/wasi-shim.js        wasi_snapshot_preview1 imports for the browser
+playground/server.mjs          serves the page, runs `tandem wasm` on POST /compile
+playground/examples/*.tdm      starter programs (language core only)
+compiler/build.c               build_wasm(): retarget IR, compile runtime subset, link
+runtime/wasm.c                 program entry point + stubs for absent subsystems
+runtime/core.c, tandem.h ...   wasm32 portability edits
+```
+
+The runtime subset linked into every wasm module is `core.c`, `builtins.c`,
+`objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (no-op on wasm) and
+`wasm.c`.
+
+## Building and running the playground
+
+Requirements: clang 23 with the wasm32 target and `wasm-ld`, plus a
+wasi-sysroot 35 and the compiler-rt builtins for `wasm32-unknown-wasip1`.
+
+```sh
+# 1. wasi-sysroot 35 and compiler-rt builtins (once)
+mkdir -p ~/.local/opt/wasi && cd ~/.local/opt/wasi
+curl -LO https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/wasi-sysroot-35.0+m.tar.gz
+tar xzf wasi-sysroot-35.0+m.tar.gz
+curl -LO https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-35/libclang_rt-35.0+m.tar.gz
+tar xzf libclang_rt-35.0+m.tar.gz
+# Make a clang resource dir that carries the wasm builtins next to the host ones.
+cp -r "$(clang-23 -print-resource-dir)" clang-res
+mkdir -p clang-res/lib/wasm32-unknown-wasip1
+cp libclang_rt-35.0+m/wasm32-unknown-wasip1/libclang_rt.builtins.a clang-res/lib/wasm32-unknown-wasip1/
+
+# 2. the compiler
+make -j2 CC=clang-23
+
+# 3. one wasm module
+export TANDEM_WASI_SYSROOT=$HOME/.local/opt/wasi/wasi-sysroot-35.0+m
+export TANDEM_WASI_RESOURCE_DIR=$HOME/.local/opt/wasi/clang-res
+./bin/tandem wasm playground/examples/01-hello.tdm -o /tmp/hello.wasm
+
+# 4. the playground
+node playground/server.mjs 8787
+# open http://127.0.0.1:8787
+```
+
+`TANDEM_WASI_SYSROOT` defaults to `~/.local/opt/wasi/wasi-sysroot-35.0+m`.
+`TANDEM_WASI_RESOURCE_DIR` is only needed when the host clang's own resource
+directory has no `lib/wasm32-unknown-wasip1/libclang_rt.builtins.a` (Debian's
+clang 23 does not). Run a module without a browser through the same shim in
+Node with a loader if needed, or simply open the page.

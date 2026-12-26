@@ -11,9 +11,13 @@
 #include <math.h>
 #include <assert.h>
 #include <unistd.h>
+#if !defined(__wasm__)
 #include <setjmp.h>
+#endif
 #include <limits.h>
+#if !defined(__wasm__)
 #include <sys/mman.h>
+#endif
 
 // ---- arena allocator and garbage collector ------------------------------
 //
@@ -347,12 +351,24 @@ void tandem_gc_mark(Value v) {
 
 static void scan_stack_range(char *low, char *high) {
     if (!low || !high || low >= high) return;
+#if defined(__wasm__)
+    // wasm32 pointers and uintptr_t are four bytes. A tagged Value stored on
+    // the stack still has its pointer in the low half (little-endian), so a
+    // four-byte stride finds both raw pointers and tagged values.
+    uintptr_t lo = ((uintptr_t)low + 3u) & ~(uintptr_t)3u;
+    for (char *p = (char *)lo; p + 4 <= high; p += 4) {
+        uint32_t w;
+        memcpy(&w, p, 4);
+        mark_word(w);
+    }
+#else
     uintptr_t lo = ((uintptr_t)low + 7u) & ~(uintptr_t)7u;
     for (char *p = (char *)lo; p + 8 <= high; p += 8) {
         uintptr_t w;
         memcpy(&w, p, 8);
         mark_word(w);
     }
+#endif
 }
 
 // Drains the mark stack: scans every marked block's words, and the saved
@@ -384,6 +400,14 @@ static void drain_marks(void) {
         // loop's own bookkeeping is most of what an all-numbers block costs.
         // Eight is slower (a stack array the compiler does not unroll), and
         // hoisting the size out of the condition is slower again.
+#if defined(__wasm__)
+        for (size_t off = 0; off + 4 <= b->size; off += 4) {
+            uint32_t w;
+            memcpy(&w, payload + off, 4);
+            mark_word(w);
+        }
+        continue;
+#endif
         size_t off = 0;
         for (; off + 32 <= b->size; off += 32) {
             uintptr_t a, c, d, e;
@@ -448,11 +472,20 @@ static void sweep(void) {
 }
 
 static void gc_collect(void) {
+#if defined(__wasm__)
+    // The conservative collector scans C stacks for pointer-shaped words. On
+    // wasm32 locals otherwise held in wasm registers are not in linear memory,
+    // so a collection could free a live object. v1 never collects: a browser
+    // playground program is small and short-lived, and the virtual memory of
+    // the page bounds it.
+    return;
+#endif
     if (!gc_enabled || gc_running) return;
     stat_gc_runs++;
     gc_running = true;
     mark_len = 0;
 
+#if !defined(__wasm__)
     // The register file: setjmp spills the callee-saved registers, which are
     // exactly the ones that can hold a live pointer across a call.
     {
@@ -465,6 +498,7 @@ static void gc_collect(void) {
             mark_word(w);
         }
     }
+#endif
 
     // Caches may hold the only reference to an object: drop them.
     tandem_gc_clear_caches();
@@ -542,6 +576,15 @@ Value tandem_mem_stats(void) {
 static void arena_new_chunk(size_t want) {
     size_t size = 64u << 20;
     while (size < want) size *= 2;
+#if defined(__wasm__)
+    // wasm32 has one linear memory and no mmap: calloc grows it and hands
+    // back zeroed pages, which is what the mmap path below asked for.
+    void *mem = calloc(1, size);
+    if (!mem) {
+        fprintf(stderr, "Tandem: out of memory\n");
+        exit(1);
+    }
+#else
     void *mem = mmap(NULL, size, PROT_READ | PROT_WRITE,
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (mem == MAP_FAILED) {
@@ -551,6 +594,7 @@ static void arena_new_chunk(size_t want) {
             exit(1);
         }
     }
+#endif
     Chunk *c = (Chunk *)malloc(sizeof(Chunk));
     if (!c) {
         fprintf(stderr, "Tandem: out of memory\n");

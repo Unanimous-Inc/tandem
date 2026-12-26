@@ -1,0 +1,42 @@
+// The language core that runs in v1 of the wasm build: numbers, strings,
+// arrays, maps, classes and errors. No files, no network, no processes.
+
+println("numbers:", 2 + 3 * 4, 7 / 2, Math.floor(9.8));
+
+const name = "Tandem";
+println("strings:", name.length, name.toUpperCase(), name[0]);
+
+const xs: f64[] = [3, 1, 4, 1, 5];
+xs.push(9);
+println("array:", xs.length, xs[2], xs.join("-"));
+
+const scores = new Map();
+scores.set("ada", 36);
+scores.set("linus", 28);
+println("map:", scores.get("ada"), scores.has("linus"), scores.size);
+
+class Point {
+  x: f64 = 0;
+  y: f64 = 0;
+
+  constructor(self: Point, x: f64, y: f64) {
+    self.x = x;
+    self.y = y;
+  }
+
+  norm(self: Point): f64 {
+    return Math.sqrt(self.x * self.x + self.y * self.y);
+  }
+}
+
+const p = new Point(3, 4);
+println("class:", p.x, p.y, p.norm());
+
+try {
+  throw new Error("something failed");
+} catch (e) {
+  println("caught:", e.message);
+}
+
+fn fib(n: f64): f64 { return n < 2 ? n : fib(n - 1) + fib(n - 2); }
+println("fib(20):", fib(20));

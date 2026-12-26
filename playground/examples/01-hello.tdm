@@ -1,0 +1,2 @@
+// The smallest Tandem program that runs in the browser playground.
+println("Hello, Tandem — from WebAssembly!");

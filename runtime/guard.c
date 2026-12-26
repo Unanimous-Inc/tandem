@@ -25,6 +25,13 @@
 #define _GNU_SOURCE
 #include "tandem.h"
 
+#if defined(__wasm__)
+// wasm has no signals and no alternate stack: there is nothing to guard and
+// a stack overflow traps the module instead of running a handler.
+void tandem_install_stack_guard(void) {}
+void tandem_guard_set_user_handler(void (*fn)(int)) { (void)fn; }
+#else
+
 #include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
@@ -261,3 +268,4 @@ void tandem_install_stack_guard(void) {
     pthread_once(&guard_once, guard_handlers_install);
     guard_thread_install();
 }
+#endif

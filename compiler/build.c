@@ -845,6 +845,174 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     return status;
 }
 
+// ---- wasm32-wasip1 target ------------------------------------------------
+//
+// The playground compiles with `tandem wasm`: the same IR the native build
+// emits, retargeted to wasm32-wasip1 and linked against the ported runtime
+// subset with clang and the wasi-libc sysroot. The browser only ever sees the
+// finished module, so no clang or LLVM needs to run inside it.
+
+static const char *const WASM_RUNTIME_SOURCES[] = {
+    "core.c", "builtins.c", "objects.c", "regex.c", "unicode.c",
+    "path.c", "guard.c", "wasm.c", NULL
+};
+
+static uint64_t wasm_fnv(uint64_t h, const void *data, size_t n) {
+    const unsigned char *p = (const unsigned char *)data;
+    for (size_t i = 0; i < n; i++) {
+        h ^= p[i];
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+static void retarget_ir_for_wasm(Buf *ir) {
+    const char *needle = "target triple = \"";
+    char *s = ir->data;
+    if (!s) return;
+    char *p = strstr(s, needle);
+    if (!p) return;
+    char *line_end = strchr(p, '\n');
+    if (!line_end) return;
+    static const char replacement[] = "target triple = \"wasm32-unknown-wasip1\"";
+    Buf out;
+    buf_init(&out);
+    buf_add(&out, s, (size_t)(p - s));
+    buf_str(&out, replacement);
+    size_t tail_start = (size_t)(line_end - s);
+    buf_add(&out, s + tail_start, ir->len - tail_start);
+    free(ir->data);
+    *ir = out;
+}
+
+static const char *wasm_sysroot(void) {
+    const char *env = getenv("TANDEM_WASI_SYSROOT");
+    if (env && *env) return env;
+    const char *home = getenv("HOME");
+    if (home && *home) return str_fmt("%s/.local/opt/wasi/wasi-sysroot-35.0+m", home);
+    return "/usr/share/wasi-sysroot";
+}
+
+static const char *wasm_resource_dir(void) {
+    const char *env = getenv("TANDEM_WASI_RESOURCE_DIR");
+    return env && *env ? env : NULL;
+}
+
+int build_wasm(const char *path, const char *out_path, const char *opt, bool keep) {
+    (void)opt;
+    const char *sysroot = wasm_sysroot();
+    const char *res = wasm_resource_dir();
+    const char *dir = runtime_dir();
+    if (access(sysroot, R_OK) != 0) {
+        fprintf(stderr, "tandem: cannot find the WASI sysroot at %s; set TANDEM_WASI_SYSROOT\n", sysroot);
+        return 1;
+    }
+
+    // Each runtime object is cached by the contents of its own source, so
+    // editing one file recompiles only that file.
+    char *root = cache_root();
+    mkdir_p(root);
+    char *objs[RUNTIME_MAX_FILES];
+    int nobjs = 0;
+    for (int i = 0; WASM_RUNTIME_SOURCES[i]; i++) {
+        const char *name = WASM_RUNTIME_SOURCES[i];
+        size_t len = 0;
+        char *text = read_whole(str_fmt("%s/%s", dir, name), &len);
+        if (!text) {
+            fprintf(stderr, "tandem: cannot read runtime/%s\n", name);
+            return 1;
+        }
+        uint64_t h = 1469598103934665603ULL;
+        h = wasm_fnv(h, "wasm-runtime-v1", 15);
+        h = wasm_fnv(h, name, strlen(name));
+        h = wasm_fnv(h, text, len);
+        h = wasm_fnv(h, sysroot, strlen(sysroot));
+        free(text);
+        char *obj = str_fmt("%s/wasm-%.*s-%016" PRIx64 ".o", root,
+                            (int)(strlen(name) - 2), name, h);
+        objs[nobjs++] = obj;
+        if (access(obj, F_OK) == 0) continue;
+        char *src = str_fmt("%s/%s", dir, name);
+        char *tmp = str_fmt("%s.%d", obj, (int)getpid());
+        char *argv[24];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)"--target=wasm32-wasip1";
+        argv[n++] = str_fmt("--sysroot=%s", sysroot);
+        if (res) argv[n++] = str_fmt("-resource-dir=%s", res);
+        argv[n++] = (char *)"-O1";
+        argv[n++] = (char *)"-c";
+        argv[n++] = (char *)"-fno-strict-aliasing";
+        argv[n++] = (char *)"-D_WASI_EMULATED_MMAN";
+        argv[n++] = (char *)"-I";
+        argv[n++] = (char *)dir;
+        argv[n++] = src;
+        argv[n++] = (char *)"-o";
+        argv[n++] = tmp;
+        argv[n] = NULL;
+        if (run(argv) != 0) {
+            unlink(tmp);
+            fprintf(stderr, "tandem: failed to compile runtime/%s for wasm32\n", name);
+            return 1;
+        }
+        if (rename(tmp, obj) != 0) {
+            unlink(tmp);
+            fprintf(stderr, "tandem: cannot cache runtime/%s for wasm32\n", name);
+            return 1;
+        }
+    }
+    objs[nobjs] = NULL;
+
+    extern bool g_wasm_target;
+    Buf ir;
+    buf_init(&ir);
+    g_wasm_target = true;
+    compile_to_ir(path, &ir);
+    g_wasm_target = false;
+    retarget_ir_for_wasm(&ir);
+    char *ir_path = str_fmt("%s.ll", out_path);
+    write_file(ir_path, ir.data ? ir.data : "", ir.len);
+    char *prog_obj = str_fmt("%s.o", out_path);
+
+    int status = 0;
+    {
+        char *argv[24];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)"--target=wasm32-wasip1";
+        argv[n++] = str_fmt("--sysroot=%s", sysroot);
+        if (res) argv[n++] = str_fmt("-resource-dir=%s", res);
+        argv[n++] = (char *)"-O2";
+        argv[n++] = (char *)"-c";
+        argv[n++] = ir_path;
+        argv[n++] = (char *)"-o";
+        argv[n++] = prog_obj;
+        argv[n] = NULL;
+        status = run(argv);
+    }
+    if (status == 0) {
+        char *argv[64];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)"--target=wasm32-wasip1";
+        argv[n++] = str_fmt("--sysroot=%s", sysroot);
+        if (res) argv[n++] = str_fmt("-resource-dir=%s", res);
+        argv[n++] = (char *)"-O2";
+        argv[n++] = prog_obj;
+        for (int i = 0; i < nobjs && n < 56; i++) argv[n++] = objs[i];
+        argv[n++] = (char *)"-o";
+        argv[n++] = (char *)out_path;
+        argv[n++] = (char *)"-lm";
+        argv[n++] = (char *)"-lwasi-emulated-mman";
+        argv[n] = NULL;
+        status = run(argv);
+    }
+    if (!keep) unlink(ir_path);
+    unlink(prog_obj);
+    free(ir.data);
+    return status;
+}
+
 // Print the assembly clang would produce for `path`.
 int emit_assembly(const char *path, const char *opt, Buf *out) {
     Buf ir;

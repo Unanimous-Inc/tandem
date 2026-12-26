@@ -391,7 +391,14 @@ typedef struct {
     Obj h;             // 0
     uint32_t nparams;  // 8
     uint32_t flags;    // 12
+#if defined(__wasm__)
+    // wasm32 pointers are four bytes; the compiler's generated code reads
+    // this slot and the cell array at fixed 64-bit offsets (layout.h), so
+    // the code slot keeps its eight bytes.
+    union { void *code; uint64_t code_slot; }; // 16
+#else
     void *code;        // 16
+#endif
     uint32_t ncells;   // 24
     uint32_t min_args; // 28
     uint32_t max_args; // 32, 0xFFFFFFFF when variadic

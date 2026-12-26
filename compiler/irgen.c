@@ -18,6 +18,10 @@
 // compiled into every binary that has a string literal in it.
 #include "../runtime/layout.h"
 
+// True while generating the wasm32 target: size_t is 32-bit there, so the
+// runtime declarations that take a size_t say i32 and the calls pass one.
+bool g_wasm_target = false;
+
 #define MASK48 0x0000FFFFFFFFFFFFULL
 // Field slots named to the optimiser as non-overlapping (see MK_FIELD).
 #define TBAA_FIELDS 256
@@ -1590,7 +1594,7 @@ static void emit_function(IRGen *g, FnNode *fn, const char *name) {
         // The function is defined ahead of every other function in the module,
         // because a declaration followed by a definition of the same name is a
         // redefinition in the LLVM this tree builds against.
-        declare(g, "tandem_str_new", "i64 (ptr, i64)");
+        declare(g, "tandem_str_new", g_wasm_target ? "i64 (ptr, i32)" : "i64 (ptr, i64)");
         char *lits = tmp(f);
         emit(f, "%s = call i64 @tandem_str_lits(i64 %s)", lits, u64s(V_UNDEF));
         // Imported modules initialise first, deepest dependency first.
@@ -3348,7 +3352,7 @@ static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
     NodeVec *elements = &e->as.block.items;
     bool numbers = numbers_array(e->t) || numbers_array(f->arrayHint);
     declare(g, numbers ? "tandem_array_new_numbers" : "tandem_array_new",
-            "i64 (i64)");
+            g_wasm_target ? "i64 (i32)" : "i64 (i64)");
     bool has_spread = false;
     for (int i = 0; i < elements->len; i++) {
         if (elements->data[i]->kind == N_SPREAD) has_spread = true;
@@ -3356,7 +3360,7 @@ static Val emit_array(IRGen *g, FnEmitter *f, Node *e) {
     char *arr = tmp(f);
     int cap = elements->len > 4 ? elements->len : 4;
     if (elements->len == 0 && numbers) cap = 16;
-    emit(f, "%s = call i64 @%s(i64 %d)", arr,
+    emit(f, g_wasm_target ? "%s = call i64 @%s(i32 %d)" : "%s = call i64 @%s(i64 %d)", arr,
          numbers ? "tandem_array_new_numbers" : "tandem_array_new", cap);
 
     if (has_spread) {
@@ -3445,13 +3449,14 @@ static Argv emit_argv(IRGen *g, FnEmitter *f, NodeVec *args) {
     }
 
     // Dynamic argument list: build a temporary array, then use its storage.
-    declare(g, "tandem_array_new", "i64 (i64)");
+    declare(g, "tandem_array_new", g_wasm_target ? "i64 (i32)" : "i64 (i64)");
     declare(g, "tandem_array_push", "void (i64, i64)");
     declare(g, "tandem_iter_begin", "i64 (i64, i32, i32)");
     declare(g, "tandem_iter_step", "i64 (i64)");
     int cap = args->len * 2 > 8 ? args->len * 2 : 8;
     char *arr = tmp(f);
-    emit(f, "%s = call i64 @tandem_array_new(i64 %d)", arr, cap);
+    emit(f, g_wasm_target ? "%s = call i64 @tandem_array_new(i32 %d)"
+                          : "%s = call i64 @tandem_array_new(i64 %d)", arr, cap);
     for (int i = 0; i < args->len; i++) {
         Node *arg = args->data[i];
         if (arg->kind != N_SPREAD) {
@@ -3656,13 +3661,17 @@ static Val emit_array_map_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     char *data = tmp(f);
     emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
 
-    declare(g, "tandem_array_new", "i64 (i64)");
+    declare(g, "tandem_array_new", g_wasm_target ? "i64 (i32)" : "i64 (i64)");
     declare(g, "tandem_array_all_strings", "i1 (i64)");
     declare(g, "tandem_array_set_all_strings", "void (i64, i1)");
     char *len64 = tmp(f);
     emit(f, "%s = zext i32 %s to i64", len64, len);
     char *out = tmp(f);
-    emit(f, "%s = call i64 @tandem_array_new(i64 %s)", out, len64);
+    if (g_wasm_target) {
+        emit(f, "%s = call i64 @tandem_array_new(i32 %s)", out, len);
+    } else {
+        emit(f, "%s = call i64 @tandem_array_new(i64 %s)", out, len64);
+    }
     char *o = as_ptr(f, out);
     char *odata_slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", odata_slot, o, OFF_ARR_DATA);
@@ -3777,11 +3786,15 @@ static Val emit_array_filter_arrow(IRGen *g, FnEmitter *f, Node *e, char *recv,
     char *data = tmp(f);
     emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
 
-    declare(g, "tandem_array_new", "i64 (i64)");
+    declare(g, "tandem_array_new", g_wasm_target ? "i64 (i32)" : "i64 (i64)");
     char *len64 = tmp(f);
     emit(f, "%s = zext i32 %s to i64", len64, len);
     char *out = tmp(f);
-    emit(f, "%s = call i64 @tandem_array_new(i64 %s)", out, len64);
+    if (g_wasm_target) {
+        emit(f, "%s = call i64 @tandem_array_new(i32 %s)", out, len);
+    } else {
+        emit(f, "%s = call i64 @tandem_array_new(i64 %s)", out, len64);
+    }
     char *o = as_ptr(f, out);
     char *odata_slot = tmp(f);
     emit(f, "%s = getelementptr i8, ptr %s, i64 %d", odata_slot, o, OFF_ARR_DATA);
@@ -8779,11 +8792,18 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
         for (int i = 0; i < g->nstrings; i++) {
             StrConst *s = &g->strings[i];
             if (!s->wide) continue;
-            buf_printf(out,
-                       "  %%lit%d = call i64 @tandem_str_new(ptr getelementptr (i8, "
-                       "ptr @%s, i64 %d), i64 %zu)\n  store i64 %%lit%d, ptr "
-                       "@strv_%s, align 8\n",
-                       i, s->name, STR_HEADER_BYTES, s->len, i, s->name);
+            if (g_wasm_target)
+                buf_printf(out,
+                           "  %%lit%d = call i64 @tandem_str_new(ptr getelementptr (i8, "
+                           "ptr @%s, i64 %d), i32 %zu)\n  store i64 %%lit%d, ptr "
+                           "@strv_%s, align 8\n",
+                           i, s->name, STR_HEADER_BYTES, s->len, i, s->name);
+            else
+                buf_printf(out,
+                           "  %%lit%d = call i64 @tandem_str_new(ptr getelementptr (i8, "
+                           "ptr @%s, i64 %d), i64 %zu)\n  store i64 %%lit%d, ptr "
+                           "@strv_%s, align 8\n",
+                           i, s->name, STR_HEADER_BYTES, s->len, i, s->name);
         }
         buf_printf(out, "  ret i64 %s\n}\n\n", u64s(V_UNDEF));
     }

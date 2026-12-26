@@ -13,7 +13,9 @@
 #include <ctype.h>
 #include <unistd.h>
 #include <errno.h>
+#if !defined(__wasm__)
 #include <sys/ioctl.h>
+#endif
 
 // ---- helpers ------------------------------------------------------------
 
@@ -918,13 +920,15 @@ Value tandem_b_boolean(Value self, int argc, Value a0, Value a1, Value a2,
 }
 
 Value tandem_terminal_size(void) {
-    struct winsize ws;
     int cols = 80, rows = 24;
+#if !defined(__wasm__)
+    struct winsize ws;
     if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 &&
         ws.ws_row > 0) {
         cols = ws.ws_col;
         rows = ws.ws_row;
     }
+#endif
     Value out = tandem_array_new(2);
     tandem_array_push(out, from_double((double)cols));
     tandem_array_push(out, from_double((double)rows));
@@ -933,13 +937,15 @@ Value tandem_terminal_size(void) {
 
 Value tandem_terminal_prop(const char *name, int line, int col) {
     if (strcmp(name, "size") == 0) return tandem_terminal_size();
-    struct winsize ws;
     int cols = 80, rows = 24;
+#if !defined(__wasm__)
+    struct winsize ws;
     if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0 &&
         ws.ws_row > 0) {
         cols = ws.ws_col;
         rows = ws.ws_row;
     }
+#endif
     if (strcmp(name, "columns") == 0) return from_double((double)cols);
     if (strcmp(name, "rows") == 0) return from_double((double)rows);
     if (strcmp(name, "isTTY") == 0) return isatty(STDOUT_FILENO) ? V_TRUE : V_FALSE;
