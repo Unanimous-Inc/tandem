@@ -43,6 +43,7 @@ export class Theme {
   text: Color = Color.hex(0xe8ecf2);
   muted: Color = Color.hex(0x8b94a3);
   accent: Color = Color.hex(0x6aa7ff);
+  warning: Color = Color.hex(0xf0b85a);
   border: Color = Color.hex(0x2f353f);
   radius: f64 = 6;
   spacing: f64 = 8;

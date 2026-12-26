@@ -19,6 +19,16 @@
 
 import { App, Canvas, Color, FrameEvent, KeyEvent, PointerEvent } from "../lib/ui/ui.tdm";
 
+const MARGIN = 24;
+const HEADER = 56;
+const FOOTER = 88;
+const PANEL_TOP = 136;
+const BOX = 64;
+const BOX_INSET = 16;
+const BOX_GAP = 16;
+const NO_KEY = "none yet";
+const HINT = "space  pause    esc  close";
+
 class Options {
   seconds: f64 = 0;
   animate: boolean = true;
@@ -85,31 +95,150 @@ const theme = app.theme;
 const window = app.window("Tandem ui", 720, 460, theme.background.value());
 
 let animating = options.animate;
-let position = 24;
+let position = MARGIN + 24;
 let direction = 1;
-let lastKey = "nothing yet";
+let lastKey = NO_KEY;
+let hasKey = false;
 let clicks = 0;
+let hovered = false;
+let pressed = false;
+let shownStatus = "";
 let shownKey = "";
-let shownCounter = "";
+let shownClicks = "";
 
-fn boxFloor(): f64 {
-  return window.height() - 96;
+fn footerTop(): f64 {
+  return window.height() - FOOTER;
 }
 
-fn drawCounter(canvas: Canvas, text: string): void {
-  canvas.fillRect(canvas.width - 132, 58, 108, 24, theme.surface.value());
-  canvas.text(canvas.width - 24 - canvas.textWidth(text), 62, text, theme.accent.value());
+fn panelLeft(): f64 {
+  return MARGIN;
+}
+
+fn panelRight(): f64 {
+  return window.width() - MARGIN;
+}
+
+fn panelBottom(): f64 {
+  return footerTop() - BOX_GAP;
+}
+
+fn floorY(): f64 {
+  return panelBottom() - 28;
+}
+
+fn boxMin(): f64 {
+  return panelLeft() + 24;
+}
+
+fn boxMax(): f64 {
+  return panelRight() - 24 - BOX;
+}
+
+fn statusText(): string {
+  if (!animating) return "idle";
+  if (stats.rate <= 0) return "starting";
+  return String(Math.round(stats.rate)) + " fps";
+}
+
+fn keyText(): string {
+  return hasKey ? lastKey : NO_KEY;
+}
+
+fn boxColor(): Color {
+  if (pressed) return theme.text;
+  if (!animating) return theme.muted;
+  if (hovered) return theme.accent.mix(theme.text, 0.25);
+  return theme.accent;
 }
 
 fn drawBox(canvas: Canvas): void {
-  const floor = boxFloor();
-  canvas.fillRect(position, floor - 76, 72, 72, theme.accent.value());
-  canvas.fillRect(position + 12, floor - 64, 48, 48, theme.surface.value());
+  const floor = floorY();
+  canvas.fillRect(position, floor - BOX, BOX, BOX, boxColor().value());
+  canvas.fillRect(
+    position + BOX_INSET,
+    floor - BOX + BOX_INSET,
+    BOX - BOX_INSET * 2,
+    BOX - BOX_INSET * 2,
+    theme.background.value()
+  );
 }
 
+// The strip the box sweeps through, its floor line, and the box in its new
+// place. The rest of the panel is painted once.
 fn drawBand(canvas: Canvas): void {
-  const floor = boxFloor();
-  canvas.fillRect(24, floor - 78, canvas.width - 48, 76, theme.background.value());
+  const left = panelLeft() + 1;
+  const width = panelRight() - left - 1;
+  canvas.fillRect(left, floorY() - BOX, width, BOX, theme.surface.value());
+  canvas.fillRect(left, floorY(), width, 1, theme.border.value());
+  drawBox(canvas);
+}
+
+fn drawStage(canvas: Canvas): void {
+  const left = panelLeft();
+  const width = panelRight() - left;
+  const top = PANEL_TOP;
+  const height = panelBottom() - top;
+  canvas.fillRect(left, top, width, height, theme.surface.value());
+  canvas.strokeRect(left, top, width, height, theme.border.value());
+
+  const floor = floorY();
+  canvas.fillRect(left + 1, floor, width - 2, 1, theme.border.value());
+  let tick = left + 24;
+  while (tick < panelRight() - 24) {
+    canvas.fillRect(tick, floor + 1, 1, 5, theme.border.value());
+    tick = tick + 32;
+  }
+}
+
+fn drawStatus(canvas: Canvas): void {
+  const text = statusText();
+  const width = canvas.textWidth(text);
+  const x = canvas.width - MARGIN - width;
+  const color = animating ? theme.accent.value() : theme.muted.value();
+  canvas.fillRect(canvas.width - MARGIN - 96, 12, 96, 32, theme.surface.value());
+  canvas.fillRect(x - 16, 25, 6, 6, color);
+  canvas.text(x, 22, text, color);
+}
+
+fn drawHeader(canvas: Canvas): void {
+  canvas.fillRect(0, 0, canvas.width, HEADER, theme.surface.value());
+  canvas.fillRect(0, HEADER, canvas.width, 1, theme.border.value());
+  canvas.text(MARGIN, 14, "Tandem ui", theme.text.value(), 2);
+  drawStatus(canvas);
+}
+
+fn drawKey(canvas: Canvas): void {
+  const top = footerTop();
+  canvas.fillRect(MARGIN, top + 42, 168, 20, theme.surface.value());
+  const color = hasKey ? theme.text.value() : theme.muted.value();
+  canvas.text(MARGIN, top + 42, keyText(), color);
+}
+
+fn drawClicks(canvas: Canvas): void {
+  const top = footerTop();
+  canvas.fillRect(200, top + 42, 120, 20, theme.surface.value());
+  canvas.text(200, top + 42, String(clicks), theme.text.value());
+}
+
+fn drawState(canvas: Canvas): void {
+  const top = footerTop();
+  canvas.fillRect(344, top + 42, 120, 20, theme.surface.value());
+  const color = animating ? theme.accent.value() : theme.warning.value();
+  canvas.text(344, top + 42, animating ? "running" : "paused", color);
+}
+
+fn drawFooter(canvas: Canvas): void {
+  const top = footerTop();
+  canvas.fillRect(0, top, canvas.width, FOOTER, theme.surface.value());
+  canvas.fillRect(0, top, canvas.width, 1, theme.border.value());
+  const label = theme.muted.value();
+  canvas.text(MARGIN, top + 18, "key", label);
+  canvas.text(200, top + 18, "clicks", label);
+  canvas.text(344, top + 18, "state", label);
+  canvas.text(canvas.width - MARGIN - canvas.textWidth(HINT), top + 18, HINT, label);
+  drawKey(canvas);
+  drawClicks(canvas);
+  drawState(canvas);
 }
 
 window.onPaint(
@@ -117,36 +246,22 @@ window.onPaint(
     stats.count();
     canvas.clear(theme.background.value());
 
-    canvas.fillRect(0, 0, canvas.width, 52, theme.surface.value());
-    canvas.fillRect(0, 52, canvas.width, 1, theme.border.value());
-
-    canvas.text(24, 14, "Tandem ui", theme.text.value(), 2);
-    canvas.text(24, 62, "one X11 window, drawn by tandem over a socket", theme.muted.value());
+    drawHeader(canvas);
+    canvas.text(MARGIN, 72, "one X11 window, drawn by tandem over a socket", theme.text.value());
     canvas.text(
-      24,
-      86,
+      MARGIN,
+      96,
       "no GTK, no Qt, no SDL, no Skia: the requests are built in tandem",
       theme.muted.value()
     );
 
-    const floor = boxFloor();
-    canvas.fillRect(24, floor, canvas.width - 48, 1, theme.border.value());
-    canvas.fillRect(24, floor + 1, canvas.width - 48, 1, theme.border.value());
-
+    drawStage(canvas);
     drawBox(canvas);
+    drawFooter(canvas);
 
-    shownKey = "key: " + lastKey;
-    canvas.text(24, floor + 14, shownKey, theme.text.value());
-    canvas.text(24, floor + 38, "clicks: " + String(clicks), theme.muted.value());
-    canvas.text(
-      24,
-      floor + 62,
-      "escape or the close button leaves; space pauses",
-      theme.muted.value()
-    );
-
-    shownCounter = String(Math.round(stats.rate)) + " fps";
-    drawCounter(canvas, shownCounter);
+    shownStatus = statusText();
+    shownKey = keyText();
+    shownClicks = String(clicks);
   }
 );
 
@@ -157,38 +272,43 @@ window.onFrame(
     const canvas = window.canvas;
     drawBand(canvas);
     position = position + direction * 4;
-    const limit = window.width() - 24 - 72;
+    const limit = boxMax();
     if (position > limit) {
       position = limit;
       direction = -1;
     }
-    if (position < 24) {
-      position = 24;
+    const origin = boxMin();
+    if (position < origin) {
+      position = origin;
       direction = 1;
     }
     drawBox(canvas);
-    const counter = String(Math.round(stats.rate)) + " fps";
-    if (counter !== shownCounter) {
-      shownCounter = counter;
-      drawCounter(canvas, counter);
+
+    const status = statusText();
+    if (status !== shownStatus) {
+      shownStatus = status;
+      drawStatus(canvas);
     }
-    const key = "key: " + lastKey;
+    const key = keyText();
     if (key !== shownKey) {
       shownKey = key;
-      canvas.fillRect(24, boxFloor() + 14, 320, 18, theme.background.value());
-      canvas.text(24, boxFloor() + 14, shownKey, theme.text.value());
+      drawKey(canvas);
+    }
+    const count = String(clicks);
+    if (count !== shownClicks) {
+      shownClicks = count;
+      drawClicks(canvas);
     }
   }
 );
 
 window.onKey(
   (event: KeyEvent): boolean => {
+    hasKey = true;
     lastKey = event.key;
-    if (event.text.length > 0) lastKey = lastKey + " (" + event.text + ")";
-    if (event.key === "Space") {
-      animating = !animating;
-      window.requestFrame();
-    }
+    if (event.text.length > 0 && event.text !== " ") lastKey = lastKey + " (" + event.text + ")";
+    if (event.key === "Space") animating = !animating;
+    window.requestFrame();
     return true;
   }
 );
@@ -196,8 +316,18 @@ window.onKey(
 window.onPointer(
   (event: PointerEvent): void => {
     if (event.kind === "down") {
+      pressed = true;
       clicks = clicks + 1;
       window.requestFrame();
+    } else if (event.kind === "up") {
+      pressed = false;
+      window.requestFrame();
+    } else if (event.kind === "move") {
+      const inside = event.x >= position && event.x < position + BOX && event.y >= floorY() - BOX && event.y < floorY();
+      if (inside !== hovered) {
+        hovered = inside;
+        window.requestFrame();
+      }
     }
   }
 );
