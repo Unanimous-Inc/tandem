@@ -53,14 +53,10 @@ The honest picture, taken from the benchmark table, the limits and the roadmap:
   not part of function signatures (stages 4-5 are a sketch).
 - **The FFI is scalar-first**: no variadic C functions, no structs by value or
   by pointer, no C callbacks into Tandem, no byte-buffer-with-length type.
-- **Platforms**: Linux x86-64, macOS arm64 and macOS x86_64. Windows users are
-  pointed to WSL; there is no Windows artefact.
+- **Platforms**: Linux x86-64, macOS arm64 and macOS x86_64.
 - **Modules and packages**: one file is one module; `tandem pkg` resolves a
   local `package.tdm` dependency graph with no registry, no network and no
   version solving. `lib/` and `std/` are Tandem source imported by path.
-- **Versions**: Tandem is a rolling release like Arch — no LTS, the latest
-  release is the supported one, older installs are unsupported. `tandem update`
-  or `brew upgrade tandem` gets you current.
 - **Not included**: `Symbol`, prototypes, property descriptors that hide
   fields, object freezing; those are recorded as deliberate divergences in
   [`docs/reference-divergences.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/reference-divergences.md).

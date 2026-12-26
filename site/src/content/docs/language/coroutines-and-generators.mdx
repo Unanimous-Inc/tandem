@@ -92,10 +92,12 @@ async function is `'await' is only allowed inside an async function`.
 
 ## Delegating: `yield*`
 
-`yield* other` delegates to another walkable value — usually another generator.
-Each value `other` yields is yielded by the outer generator, and the value
-`other` returns becomes the value of the `yield*` expression. `yield*` also
-accepts an array, so a generator can splice a fixed list into its stream.
+`yield* other` delegates to another generator (a coroutine handle) or to an
+array. Each value `other` yields is yielded by the outer generator, and the
+value `other` returns becomes the value of the `yield*` expression. An array is
+yielded element by element and the `yield*` expression answers `undefined`.
+Anything else is refused at run time with
+`Type error: 'yield*' expects a coroutine or an array but got …`.
 
 ```tandem
 fn* inner() {

@@ -86,8 +86,8 @@ the compiler prints.
 | `match(re)` | The match result, with captures | `"a1 b22".match(/\d+/g)` → `[ '1', '22' ]` |
 | `matchAll(re)` | Every match as an iterator | `[..."a1 b22".matchAll(/\d+/g)].length` → `2` |
 | `normalize(form?)` | Unicode normalization (`"NFC"`, `"NFD"`, …) | `"e\u0301".normalize("NFC")` → `"é"` |
-| `isWellFormed()` | Whether the UTF-16 view is well formed | `"abc".isWellFormed()` → `true` |
-| `toWellFormed()` | Replaces lone surrogates with U+FFFD | `"abc".toWellFormed()` → `"abc"` |
+| `isWellFormed()` | Whether the string contains no lone surrogate code point | `"abc".isWellFormed()` → `true` |
+| `toWellFormed()` | Replaces lone surrogate code points with U+FFFD | `"abc".toWellFormed()` → `"abc"` |
 | `toString()` | The string itself | `"abc".toString()` → `"abc"` |
 | `valueOf()` | The string itself | `"abc".valueOf()` → `"abc"` |
 | `byteLength()` | UTF-8 byte count | `"héllo".byteLength()` → `6` |

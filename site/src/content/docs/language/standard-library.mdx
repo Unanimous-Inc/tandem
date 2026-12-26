@@ -138,7 +138,7 @@ a%20b%26c
 | --- | --- | --- |
 | `net` | TCP and UDP sockets, name resolution | `listen accept connect send recv sendBytes recvBytes close localPort setTimeout udpBind udpConnect udpSend udpRecv udpSendBytes udpRecvBytes resolve resolveMx resolveTxt resolveSrv shutdown peerAddress localAddress isIP isIPv4 isIPv6 available isConnected socketType listenUnix connectUnix noDelay keepAlive ttl` and buffer calls (sockets are `f64` descriptors, non-blocking, 30 s default timeout) |
 | `http` | HTTP/1.1 client and one-shot server | `request get post put patch delete head listen serve serveOnce urlEncode urlDecode statusText parseCookie header parseSetCookie formatSetCookie` |
-| `https`, `ws` | TLS and WebSockets | `https` uses the system OpenSSL; `ws.connect accept send sendBinary recv ping close isOpen` |
+| `ws` | WebSockets | `ws.connect accept send sendBinary recv ping close isOpen` |
 | `h2` | HTTP/2 | `connect request read close` |
 | `dns` | Name and address lookups | `lookup lookupAsync reverse reverseAsync getServers getDefaultResultOrder setDefaultResultOrder lookupService` |
 | `std/net/http` | A full HTTP/1.1 connection loop written in Tandem | `create`, routing, `Response.json`, … |
@@ -146,8 +146,15 @@ a%20b%26c
 | `std/web/session` | Cookie and server sessions | `SqliteStore`, `MemoryStore`, `FileStore`, `Sessions.fromEnv`, `open` |
 | `std/web/assets` | Static files, ranges, compression, uploads | `new Assets({ root })`, `handle` |
 
-`http` requests take `(url, headers?, body?, options?)` and return
-`{ status statusText headers body url alpn }`. The connection loop a browser
+`http.request(method, url, headers?, body?, options?)` takes the method first;
+`http.get(url, headers?, options?)`, `http.delete(url, headers?, options?)` and
+`http.head(url, headers?, options?)` take no body, and
+`http.post(url, body?, headers?, options?)`,
+`http.put(url, body?, headers?, options?)` and
+`http.patch(url, body?, headers?, options?)` take the body second. Every form
+returns `{ status statusText headers body url alpn }`. There is no `https`
+object: an `https://` URL is handled by `http` with the system OpenSSL when it
+is installed. The connection loop a browser
 needs — the document, stylesheet, script and every image over one or two
 connections — is `std/net/http`. The first-party `std/net` and `std/web`
 libraries are Tandem source imported by path from `std/`.
