@@ -132,35 +132,22 @@ static int run(char *const argv[]);
 // Run a program and wait for it, discarding its output.
 static int run_quiet(char *const argv[]);
 
-// Clang can report a linker with --version and still fail against this
-// host's SDK (a stale ld64.lld on macOS does), so probe with a real link.
-static bool ld_flag_links(const char *flag) {
-    const char *tmp = getenv("TMPDIR");
-    if (!tmp || !*tmp) tmp = "/tmp";
-    char *dir = str_fmt("%s/tandem-ldprobe-XXXXXX", tmp);
-    if (!mkdtemp(dir)) return false;
-    char *src = str_fmt("%s/probe.c", dir);
-    char *bin = str_fmt("%s/probe", dir);
-    FILE *f = fopen(src, "w");
-    if (!f) {
-        rmdir(dir);
-        return false;
-    }
-    fputs("int main(void){return 0;}\n", f);
-    fclose(f);
-    char *argv[] = {(char *)cc_name(), (char *)flag, src, (char *)"-o", bin, NULL};
-    bool ok = run_quiet(argv) == 0;
-    unlink(src);
-    unlink(bin);
-    rmdir(dir);
-    return ok;
-}
+// The probes this compiler runs against the machine are four small clang
+// invocations -- one link per candidate linker, one compile per optional
+// system library -- and they share one launcher so they run at once. One
+// after another they are most of the cost of compiling a small program.
+static int have_sqlite_flag = -1, have_zstd_flag = -1, have_lzma_flag = -1;
+static const char *ld_flag_probe = NULL;
+
+static void probe_environment(void);
 
 // The linker clang is told to drive for the final link. LLD links the same
 // objects in a fraction of the time GNU ld takes, and its output is
 // deterministic, so it is used whenever it is installed. clang maps
 // -fuse-ld=lld to ld64.lld on a Darwin host and to ld.lld on ELF, so the one
-// flag covers both without the driver knowing which platform it is on.
+// flag covers both without the driver knowing which platform it is on. The
+// link is tried for real because clang can report a linker with --version
+// and still fail against this host's SDK (a stale ld64.lld on macOS does).
 //
 // TANDEM_LD overrides the choice: "lld", "bfd", "gold" (or any name clang
 // knows), a path to a linker executable, or "native" for whatever clang picks
@@ -177,22 +164,13 @@ static const char *ld_flag(void) {
         if (env[0] == '/') return flag = str_fmt("--ld-path=%s", env);
         return flag = str_fmt("-fuse-ld=%s", env);
     }
-    // The release carries its own ld.lld, and that one is the linker every
-    // build links through: named outright so a PATH linker cannot win.
-    const char *bundled = toolchain_prog("ld.lld");
-    if (bundled) {
-        char *f = str_fmt("--ld-path=%s", bundled);
-        if (!ld_flag_links(f)) fatal_error("the bundled linker %s did not link a test program", bundled);
-        return flag = f;
+    probe_environment();
+    if (toolchain_prog("ld.lld")) {
+        if (!ld_flag_probe)
+            fatal_error("the bundled linker %s did not link a test program", toolchain_prog("ld.lld"));
+        return flag = ld_flag_probe;
     }
-    const char *probes[] = {"ld.lld", "ld64.lld", NULL};
-    for (int i = 0; probes[i]; i++) {
-        char *argv[] = {(char *)probes[i], (char *)"--version", NULL};
-        if (run_quiet(argv) != 0) continue;
-        if (ld_flag_links("-fuse-ld=lld")) return flag = "-fuse-ld=lld";
-        break;
-    }
-    return NULL;
+    return flag = ld_flag_probe;
 }
 
 // Run a program and wait for it, discarding its output. Used for the probes
@@ -330,83 +308,85 @@ static char *cache_root(void) {
     return str_fmt("/tmp/tandem-cache-%d", (int)getuid());
 }
 
-// Whether this machine can build against the system SQLite. One probe, cached
-// for the life of the compiler process: a tiny program that includes the header
-// and links the library. When it fails, runtime/sqlite.c compiles against its
-// stubs and every other program still builds.
-static bool have_sqlite(void) {
-    static int cached = -1;
-    if (cached >= 0) return cached == 1;
-    cached = 0;
+// Whether this machine can build against the optional system libraries, and
+// whether clang can drive lld, each probed by compiling a tiny program and
+// the answer kept for the life of the compiler process.
+static void probe_environment(void) {
+    if (have_sqlite_flag >= 0) return;
+    static const char *const probe_src[] = {
+        "#include <sqlite3.h>\n"
+        "int main(void) { return sqlite3_libversion_number() > 0 ? 0 : 1; }\n",
+        "#include <zstd.h>\n"
+        "int main(void) { return ZSTD_versionNumber() > 0 ? 0 : 1; }\n",
+        "#include <lzma.h>\n"
+        "int main(void) { return lzma_version_number() > 0 ? 0 : 1; }\n",
+        "int main(void) { return 0; }\n"};
+    // The fourth probe is the linker: the same tiny program linked through
+    // lld, with no library named -- the bundled ld.lld when the release
+    // carries one, at the path it will be named at.
+    const char *bundled = toolchain_prog("ld.lld");
+    const char *ld_arg = bundled ? str_fmt("--ld-path=%s", bundled) : "-fuse-ld=lld";
+    const char *probe_args[4] = {"-lsqlite3", "-lzstd", "-llzma", ld_arg};
+    int *flag[3] = {&have_sqlite_flag, &have_zstd_flag, &have_lzma_flag};
     char *root = cache_root();
     mkdir_p(root);
-    // Unique per process: the test runner compiles several cases at once, and a
-    // shared probe path lets one process unlink the binary another is running,
-    // which reads as "no SQLite" and silently builds the stubs.
-    char *src = str_fmt("%s/sqlite-probe-%d.c", root, (int)getpid());
-    char *bin = str_fmt("%s/sqlite-probe-%d", root, (int)getpid());
-    static const char probe[] =
-        "#include <sqlite3.h>\n"
-        "int main(void) { return sqlite3_libversion_number() > 0 ? 0 : 1; }\n";
-    FILE *f = fopen(src, "wb");
-    if (f) {
-        fwrite(probe, 1, sizeof probe - 1, f);
+    pid_t pids[4] = {-1, -1, -1, -1};
+    char *srcs[4] = {NULL, NULL, NULL, NULL};
+    char *bins[4] = {NULL, NULL, NULL, NULL};
+    for (int i = 0; i < 4; i++) {
+        // Unique per process: the test runner compiles several cases at once,
+        // and a shared probe path lets one process unlink the binary another
+        // is running, which reads as "the library is missing".
+        srcs[i] = str_fmt("%s/probe-%d-%d.c", root, i, (int)getpid());
+        bins[i] = str_fmt("%s/probe-%d-%d", root, i, (int)getpid());
+        FILE *f = fopen(srcs[i], "wb");
+        if (!f) continue;
+        fwrite(probe_src[i], 1, strlen(probe_src[i]), f);
         fclose(f);
-        char *argv[] = {(char *)cc_name(), src, (char *)"-lsqlite3", (char *)"-o",
-                        bin, NULL};
-        if (run_quiet(argv) == 0) cached = 1;
-        unlink(src);
-        unlink(bin);
+        pid_t pid = fork();
+        if (pid == 0) {
+            FILE *devnull = fopen("/dev/null", "w");
+            if (devnull) {
+                dup2(fileno(devnull), 1);
+                dup2(fileno(devnull), 2);
+                fclose(devnull);
+            }
+            char *argv[] = {(char *)cc_name(), srcs[i], (char *)probe_args[i], "-o",
+                            bins[i], NULL};
+            toolchain_child_env(argv[0]);
+            execvp(argv[0], argv);
+            _exit(127);
+        }
+        pids[i] = pid;
     }
-    return cached == 1;
+    for (int i = 0; i < 4; i++) {
+        bool ok = false;
+        if (pids[i] >= 0) {
+            int status = 0;
+            while (waitpid(pids[i], &status, 0) < 0)
+                if (errno != EINTR) break;
+            ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        }
+        if (i < 3) *flag[i] = ok;
+        else if (ok) ld_flag_probe = probe_args[3];
+        unlink(srcs[i]);
+        unlink(bins[i]);
+    }
+}
+
+static bool have_sqlite(void) {
+    probe_environment();
+    return have_sqlite_flag == 1;
 }
 
 static bool have_zstd(void) {
-    static int cached = -1;
-    if (cached >= 0) return cached == 1;
-    cached = 0;
-    char *root = cache_root();
-    mkdir_p(root);
-    char *src = str_fmt("%s/zstd-probe-%d.c", root, (int)getpid());
-    char *bin = str_fmt("%s/zstd-probe-%d", root, (int)getpid());
-    static const char probe[] =
-        "#include <zstd.h>\n"
-        "int main(void) { return ZSTD_versionNumber() > 0 ? 0 : 1; }\n";
-    FILE *f = fopen(src, "wb");
-    if (f) {
-        fwrite(probe, 1, sizeof probe - 1, f);
-        fclose(f);
-        char *argv[] = {(char *)cc_name(), src, (char *)"-lzstd", (char *)"-o",
-                        bin, NULL};
-        if (run_quiet(argv) == 0) cached = 1;
-        unlink(src);
-        unlink(bin);
-    }
-    return cached == 1;
+    probe_environment();
+    return have_zstd_flag == 1;
 }
 
 static bool have_lzma(void) {
-    static int cached = -1;
-    if (cached >= 0) return cached == 1;
-    cached = 0;
-    char *root = cache_root();
-    mkdir_p(root);
-    char *src = str_fmt("%s/lzma-probe-%d.c", root, (int)getpid());
-    char *bin = str_fmt("%s/lzma-probe-%d", root, (int)getpid());
-    static const char probe[] =
-        "#include <lzma.h>\n"
-        "int main(void) { return lzma_version_number() > 0 ? 0 : 1; }\n";
-    FILE *f = fopen(src, "wb");
-    if (f) {
-        fwrite(probe, 1, sizeof probe - 1, f);
-        fclose(f);
-        char *argv[] = {(char *)cc_name(), src, (char *)"-llzma", (char *)"-o",
-                        bin, NULL};
-        if (run_quiet(argv) == 0) cached = 1;
-        unlink(src);
-        unlink(bin);
-    }
-    return cached == 1;
+    probe_environment();
+    return have_lzma_flag == 1;
 }
 
 // Compile the runtime once per source hash; returns the object paths joined
@@ -742,6 +722,13 @@ int build_library(const char *path, const char *out_path, const char *opt, bool 
     return status;
 }
 
+// The compile-fast tier, for `tandem run` and each REPL line: the runtime is
+// linked as its cached objects, compiled once at the level asked, instead of
+// being merged into the program's IR and rewritten by the optimiser alongside
+// it. Merging is what lets the backend inline the runtime's hot paths into the
+// program and what makes a first compile take seconds; `tandem build` keeps it.
+static bool fast_build = false;
+
 // Build `path` into the native binary `out_path`. Returns the clang status.
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     build_set_level(opt);
@@ -772,7 +759,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     // The runtime's IR is linked into the program as one module when the
     // linker can do it, so clang inlines the runtime's hot paths into the
     // user's code. The runtime objects are then not needed.
-    const char *rt_ir = runtime_ir(debug);
+    const char *rt_ir = fast_build ? NULL : runtime_ir(debug);
     char *irs_path[RUNTIME_MAX_FILES];
     split_paths(arena_strdup(rt_ir ? rt_ir : ""), irs_path, RUNTIME_MAX_FILES - 1);
 
@@ -1080,6 +1067,15 @@ int build_wasm(const char *path, const char *out_path, const char *opt, bool kee
     return status;
 }
 
+// The fast tier: the same build with the runtime linked from its cached
+// objects instead of merged IR, for the REPL and for `tandem run`.
+int build_fast(const char *path, const char *out_path, const char *opt) {
+    fast_build = true;
+    int status = build(path, out_path, opt, false, false);
+    fast_build = false;
+    return status;
+}
+
 // Print the assembly clang would produce for `path`.
 int emit_assembly(const char *path, const char *opt, Buf *out) {
     Buf ir;
@@ -1116,30 +1112,111 @@ int emit_assembly(const char *path, const char *opt, Buf *out) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
-// Compile and run. The binary lives in a temporary directory that is removed
-// afterwards; the program's exit status is returned.
+// The content hash a `tandem run` binary is cached under: every source the
+// program is made of, the flags that shape the binary, and the compiler's own
+// identity. An entry is only served to the compiler that would have produced
+// it, so a rebuilt or upgraded compiler starts cold. Returns false when the
+// program has syntax errors: those have been reported and `build` reports them
+// the way it always has.
+static bool run_cache_key(const char *path, const char *opt, bool debug, uint64_t *out) {
+    uint64_t h = 1469598103934665603ULL;
+    hash_bytes(&h, "tandem-run-v1", 14);
+    char exe[PATH_MAX];
+    if (tandem_exe_path(exe, sizeof exe)) {
+        size_t len = 0;
+        char *text = read_whole(exe, &len);
+        if (text) {
+            hash_bytes(&h, text, len);
+            free(text);
+        }
+    }
+    hash_bytes(&h, opt, strlen(opt));
+    if (debug) hash_bytes(&h, "-g", 2);
+    hash_bytes(&h, cc_name(), strlen(cc_name()));
+    hash_bytes(&h, runtime_dir(), strlen(runtime_dir()));
+    for (int i = 0; i < cli_libs.len; i++) {
+        hash_bytes(&h, "lib:", 4);
+        hash_bytes(&h, cli_libs.data[i], strlen(cli_libs.data[i]));
+    }
+    for (int i = 0; i < cli_lib_dirs.len; i++) {
+        hash_bytes(&h, "libpath:", 8);
+        hash_bytes(&h, cli_lib_dirs.data[i], strlen(cli_lib_dirs.data[i]));
+    }
+    Program prog;
+    memset(&prog, 0, sizeof prog);
+    g_err_file = path;
+    module_load(&prog, path, NULL, 0, 0);
+    if (g_parse_errors > 0) return false;
+    for (int i = 0; i < prog.modules.len; i++) {
+        Module *m = prog.modules.data[i];
+        hash_bytes(&h, "src:", 4);
+        hash_bytes(&h, m->path, strlen(m->path));
+        hash_bytes(&h, m->source, strlen(m->source));
+    }
+    *out = h;
+    return true;
+}
+
+// Compile and run. A binary whose content key is already in the cache is run
+// as it is; otherwise the program is built in a temporary directory, the
+// directory is published into the cache when the build succeeded, and it is
+// removed. The program's exit status is returned.
 int run_source(const char *path, const char *opt, bool keep, bool debug, int prog_argc,
                char **prog_argv) {
+    // The program's arguments are its own from the first one on, and the
+    // binary takes argv[0], exactly as it would when run by hand.
+    char **child = calloc((size_t)prog_argc + 2, sizeof(char *));
+    if (!child) fatal_error("out of memory");
+    for (int i = 0; i < prog_argc; i++) child[i + 1] = prog_argv[i];
+
+    uint64_t key = 0;
+    char *pubdir = NULL;
+    char *pub_bin = NULL;
+    if (!keep && run_cache_key(path, opt, debug, &key)) {
+        char *root = cache_root();
+        mkdir_p(root);
+        pubdir = str_fmt("%s/run-%016" PRIx64, root, key);
+        pub_bin = str_fmt("%s/prog", pubdir);
+        if (access(pub_bin, X_OK) == 0) {
+            child[0] = pub_bin;
+            int status = run(child);
+            free(child);
+            return status;
+        }
+        // An existing directory under this key holds nothing runnable yet (a
+        // build that failed or a concurrent one in flight): publish over it,
+        // and fall back to running from the scratch directory if that fails.
+        if (mkdir(pubdir, 0755) != 0 && errno != EEXIST) pubdir = NULL;
+    }
+
     const char *tmp = getenv("TMPDIR");
     if (!tmp || !*tmp) tmp = "/tmp";
-    char *dir = str_fmt("%s/tandem-XXXXXX", tmp);
-    if (!mkdtemp(dir)) fatal_error("cannot create a temporary directory: %s", strerror(errno));
+    char *dir = pubdir ? str_fmt("%s/run-%016" PRIx64 "-XXXXXX", cache_root(), key)
+                       : str_fmt("%s/tandem-XXXXXX", tmp);
+    // Same filesystem as the cache entry, so publishing is a rename.
+    if (!mkdtemp(dir)) {
+        pubdir = NULL;
+        dir = str_fmt("%s/tandem-XXXXXX", tmp);
+        if (!mkdtemp(dir)) fatal_error("cannot create a temporary directory: %s", strerror(errno));
+    }
     char *binary = str_fmt("%s/prog", dir);
+    fast_build = true;
     int status = build(path, binary, opt, keep, debug);
-    if (status == 0) {
-        // The program's arguments are its own from the first one on, and the
-        // binary takes argv[0], exactly as it would when run by hand.
-        char **child = calloc((size_t)prog_argc + 2, sizeof(char *));
-        if (!child) fatal_error("out of memory");
-        child[0] = binary;
-        for (int i = 0; i < prog_argc; i++) child[i + 1] = prog_argv[i];
+    fast_build = false;
+    if (status == 0 && pubdir && rename(dir, pubdir) == 0) {
+        child[0] = pub_bin;
         status = run(child);
         free(child);
+        return status;
+    }
+    if (status == 0) {
+        child[0] = binary;
+        status = run(child);
     }
     // Remove the binary and anything it left next to it.
     unlink(binary);
-    char *ir_path = str_fmt("%s.ll", binary);
-    unlink(ir_path);
+    unlink(str_fmt("%s.ll", binary));
     rmdir(dir);
+    free(child);
     return status;
 }

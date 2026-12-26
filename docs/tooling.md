@@ -231,6 +231,26 @@ would report it.
 
 ---
 
+## `tandem run` — a cached build
+
+`tandem run file.tdm` compiles the program and runs it. The binary is kept in
+the cache under a key of everything that shaped it: the source of the program
+and of every module it imports, the flags, the C compiler and the tandem
+compiler's own bytes. Running the same program again with the same flags runs
+that binary directly, and editing any of those inputs is a new key and a new
+compile.
+
+On a miss, `run` links the runtime from its cached objects at the level asked
+instead of merging the runtime's IR into the program. The merge is `tandem
+build`'s path, because letting the backend optimise the runtime and the
+program together is what inlines the runtime's hot paths into user code; for
+`run` it is what made the first compile of a one-line program take seconds.
+The runtime objects and the machine's library probes are cached too, so once
+that cache is warm a first compile of a small program is a fraction of a
+second.
+
+---
+
 ## `tandem repl` — a line at a time
 
 ```
@@ -255,8 +275,10 @@ Commands: `:help`, `:reset` (forget the session), `:quit`.
 Two honest limitations, both a consequence of compiling rather than
 interpreting:
 
-- **A line costs a compile.** The runtime's object cache makes it about one
-  clang invocation; it is not instant.
+- **A line costs a compile, a fast one.** Each line is built at `-O0` and
+  linked against the runtime's cached objects instead of having the runtime's
+  IR rewritten with it, so a line answers in about a sixth of a second here.
+  It is still a compile, not an interpreter.
 - **Side effects outside the process repeat.** The session is replayed to
   rebuild the environment, so a line that writes a file writes it again on
   every later line. Output is suppressed, side effects are not: keep them out

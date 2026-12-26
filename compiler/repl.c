@@ -16,7 +16,7 @@
 
 #include "ast.h"
 
-int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
+int build_fast(const char *path, const char *out_path, const char *opt);
 
 // Printed by the session program between the replay and the new line. The
 // driver drops everything up to the last copy of it.
@@ -126,7 +126,7 @@ static int compile_session(const char *source, bool quiet) {
             ERR_END(frame);
             status = 1;
         } else {
-            status = build(g_source_path, g_binary_path, "-O1", false, false);
+            status = build_fast(g_source_path, g_binary_path, "-O0");
             ERR_END(frame);
         }
         restore_stderr(saved);
@@ -138,7 +138,7 @@ static int compile_session(const char *source, bool quiet) {
         report_saved_error();
         return 1;
     }
-    status = build(g_source_path, g_binary_path, "-O1", false, false);
+    status = build_fast(g_source_path, g_binary_path, "-O0");
     ERR_END(frame);
     return status;
 }
