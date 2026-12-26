@@ -140,7 +140,7 @@ Tandem is rolling release like Arch: there is no LTS, and the latest release is 
 
 ### 1.8 Requirements
 
-To turn generated code into a binary, Tandem needs a C compiler toolchain:
+To turn generated code into a binary on Linux from a release archive, nothing needs installing: the archive carries its own `clang`, `ld.lld` and the LLVM libraries they load in `toolchain/`, every link goes through that `ld.lld`, and the only system requirement is the C library's development files (`libc6-dev` and `libgcc-13-dev` on Debian and Ubuntu). From a source checkout, or on macOS:
 
 - `clang` (LLVM) to turn generated IR into a binary. On Arch: `sudo pacman -S --needed llvm clang`.
 - `lld` (`ld.lld` on Linux, `ld64.lld` on macOS) if you want the faster link; Tandem asks clang for it when installed and falls back to the system linker otherwise. `TANDEM_LD` overrides the choice.
