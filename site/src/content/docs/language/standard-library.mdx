@@ -1,15 +1,16 @@
 ---
-title: "The standard library"
-description: "The compact standard-library index: built-in functions and globals, host objects, and the built-in classes."
+title: "Standard library"
+description: "Every built-in and host object with its role and main surface: data formats, filesystem, networking, databases, crypto, UI and image codecs, with links to the Library guides."
 section: "Language"
 order: 13
 ---
 
 *Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
 
-Tandem has no package manager in its core: the standard library is linked into
-every program. This page mirrors the standard-library index in `SPEC.md` §12
-and the host-object notes in `docs/*.md`.
+The standard library is linked into every program: there is no package manager
+in its core. This page is the index — one line per module, with its main
+surface — and mirrors the standard-library index in `SPEC.md` §12 and the
+host-object notes in `docs/`. Deeper guides live under [Library guides](#library-guides).
 
 ## Built-in functions and globals
 
@@ -24,94 +25,173 @@ and the host-object notes in `docs/*.md`.
 `cstrFree(c)`, `argv: string[]`, `env` (`get(name)`, `has(name)`, `all()`, and
 `env.HOME`).
 
-## Host objects
+## Core values, text and time
 
-| Object | Surface |
-| --- | --- |
-| `Math` | `floor ceil round trunc abs sqrt pow max min random sign log log2 log10 log1p exp expm1 sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh cbrt hypot fround imul clz32 f16round`; `PI E LN2 SQRT2` |
-| `JSON` | `stringify(value, replacer?, space?)`, `parse(text)` |
-| `Object` | `keys values entries hasOwn assign fromEntries groupBy getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames is isFrozen isSealed isExtensible` |
-| `Array` | `isArray from fromAsync of` |
-| `Promise` | `all allSettled race any try withResolvers resolve reject`; instance `then catch finally` |
-| `Date` | `new Date()`, `new Date(ms)`, `new Date(isoText)`, `new Date(y, m, d?, h?, mi?, s?)` (local time; max six components); statics `now parse UTC toISOString iso monotonicMs duration since`; getters `getTime valueOf getTimezoneOffset getFullYear getMonth getDate getDay getHours getMinutes getSeconds getMilliseconds` and `getUTC*` twins; setters `setTime setFullYear setMonth setDate setHours setMinutes setSeconds setMilliseconds` and `setUTC*` twins; `toISOString toString toUTCString toGMTString toJSON toDateString toTimeString format formatUtc` |
-| `Builder` | `append(s) clear() len() toString() take()` |
-| `Error` | `new Error(message?, options?)`, fields `message name stack cause`, `toString()`, `Error.isError(v)`; subclasses `TypeError RangeError SyntaxError ReferenceError EvalError URIError AggregateError` |
-| `Map` / `Set` | see [Arrays and collections](/docs/language/arrays-and-collections) |
-| `RegExp` | `test exec match matchAll replace split toString`; fields `source flags lastIndex global ignoreCase multiline dotAll sticky unicode` |
-| `memory` | `alloc free read write readString writeString size collect liveBytes stats` |
-| `crypto` | `md5 sha1 sha256 sha512 hash hmac pbkdf2 pbkdf2Sync hkdfSync randomBytes randomHex randomInt uuid randomUUID aesEncrypt aesDecrypt equal timingSafeEqual getHashes getFips setFips` |
-| `base64` | `encode decode encodeUrl decodeUrl` |
-| `gzip`, `zlib` | `gzip.compress/decompress`; `zlib.deflate inflate deflateRaw inflateRaw deflateSync inflateSync deflateRawSync inflateRawSync gzipSync gunzipSync crc32 crc32c` |
-| `stream` | `reader writer read write flush close` |
-| `tar`, `zip` | `read write count entry data find close` |
-| `lz4`, `snappy`, `zstd`, `xz` | `compress decompress` |
-| `csv`, `toml`, `cbor`, `msgpack`, `yaml`, `proto`, `md` | `csv.parse/stringify`, `toml.parse`, `cbor.encode/decode`, `msgpack.encode/decode`, `yaml.parse`, `proto.encode/decode`, `md.toHtml` |
-| `fs` | sync calls with `*Sync` aliases and promise forms (`fs.promises.*` / `*Async`): `readFile readFileBytes writeFile appendFile exists stat lstat access mkdir mkdtemp mkstemp readdir rmdir rm unlink rename copyFile cp realpath readlink symlink link chmod chown lchown utimes lutimes truncate`; descriptors: `open close read readBytes write fstat fsync fdatasync ftruncate fchmod fchown futimes lseek`; plus `fchmodSync futimesSync lutimesSync statfs readv writev glob constants watch watchRead watchClose`; constants `fs.O_RDONLY O_WRONLY O_RDWR O_CREAT O_TRUNC O_NOFOLLOW S_IRWXU R_OK COPYFILE_EXCL` etc. Node-style errors (`ENOENT: …`) |
-| `path` | `join resolve basename dirname extname normalize relative isAbsolute sep delimiter` |
-| `url` | `parse format encode decode encodeComponent decodeComponent searchParams pathToFileURL fileURLToPath` |
-| `URLSearchParams` | `new URLSearchParams(text?)`, `append get getAll set delete has keys values entries forEach toString size` |
-| `net` | `listen accept connect send recv sendBytes recvBytes close localPort setTimeout udpBind udpConnect udpSend udpRecv udpSendBytes udpRecvBytes resolve resolveMx resolveTxt resolveSrv shutdown peerAddress localAddress setBroadcast isIP isIPv4 isIPv6 available isConnected socketType listenUnix connectUnix noDelay setNoDelay keepAlive setKeepAlive ttl setTtl recvBuffer sendBuffer setRecvBuffer setSendBuffer` (sockets are f64 descriptors, non-blocking, 30 s default timeout) |
-| `http` | `request get post put patch delete head listen serve serveOnce urlEncode urlDecode statusText validateHeaderName validateHeaderValue isValidHeaderName isValidHeaderValue dateHeader parseDateHeader parseCookie header parseSetCookie formatSetCookie`; requests take `(url, headers?, body?, options?)` and return `{ status statusText headers body url alpn }`; `https`/`wss` use system OpenSSL |
-| `ws` | `connect accept send sendBinary recv ping close isOpen` |
-| `h2` | `connect request read close` |
-| `dns` | `lookup lookupAsync reverse reverseAsync getServers getDefaultResultOrder setDefaultResultOrder lookupService` |
-| `os` | POSIX/host surface: `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv environ homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid` (109 names; full list in docs/os.md) |
-| `process` | `exit cwd chdir kill spawn wait poll exec signalName signalNumber` |
-| `log` | `debug info warn error setLevel level setFormat setOutput` |
-| `unicode` | `normalize lower upper fold equalFold width truncate` |
-| `terminal` | `size columns rows isTTY` |
-| `tui` | `start stop attached size resize clear text box cursor present feed key mouse restore` |
-| `image` | `decode decodeFile format info size width height create fromRGBA toRGBA getPixel setPixel fill resize crop encode save` |
-| `canvas` | `new width height toImage encode getPixel setPixel save restore translate scale rotate transform setTransform setFill setStroke linearGradient radialGradient setLineWidth setLineJoin setLineCap setMiterLimit setGlobalAlpha beginPath moveTo lineTo quadTo cubicTo arc ellipse closePath rect roundRect fill stroke clip fillRect strokeRect clearRect drawImage loadFont fontInfo fonts setFont setTextAlign setTextBaseline measureText fillText strokeText` |
-| `sqlite` | `open openWith close exec prepare bind bindCount step reset column columnCount columnName columnType columnDeclType columnBlob finalize lastInsertRowid changes errmsg errorCode errorName available version` |
-| `dyn` | `open sym value libs` |
-| `env`, `argv` | built-in host values: `env` is an object of environment strings; `argv` is the program's arguments |
+| Module | Role | Main surface |
+| --- | --- | --- |
+| `Math` | Numeric functions and constants | `floor ceil round trunc abs sqrt pow max min random sign log log2 log10 log1p exp expm1 sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh cbrt hypot fround imul clz32 f16round`; `PI E LN2 SQRT2` |
+| `JSON` | JSON text | `stringify(value, replacer?, space?)`, `parse(text)` |
+| `Object` | Field and descriptor helpers | `keys values entries hasOwn assign fromEntries groupBy getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames is isFrozen isSealed isExtensible` |
+| `Array` | Array statics | `isArray from fromAsync of` |
+| `Date` | Wall-clock and monotonic time | constructors `new Date()`, `new Date(ms)`, `new Date(isoText)`, `new Date(y, m, d?, h?, mi?, s?)`; statics `now parse UTC toISOString iso monotonicMs duration since`; getters/setters; `toISOString toString toUTCString toGMTString toJSON toDateString toTimeString format formatUtc` |
+| `RegExp` | Regular expressions and match results | `test exec match matchAll replace split toString`; fields `source flags lastIndex global ignoreCase multiline dotAll sticky unicode` |
+| `Builder` | Growable text buffer | `append(s) clear() len() toString() take()` |
+| `Error` | Error values | `new Error(message?, options?)`, fields `message name stack cause`, `toString()`, `Error.isError(v)`; subclasses `TypeError RangeError SyntaxError ReferenceError EvalError URIError AggregateError` |
+| `Map` / `Set` | Ordered collections with SameValueZero keys | see [Arrays, Map and Set](/docs/language/arrays-and-collections) |
+| `unicode` | Unicode-aware text operations | `normalize lower upper fold equalFold width truncate` |
+| `base64` | Base64 text | `encode decode encodeUrl decodeUrl` |
+| `crypto` | Hashing, HMAC, key derivation, AES, randomness | `md5 sha1 sha256 sha512 hash hmac pbkdf2 pbkdf2Sync hkdfSync randomBytes randomHex randomInt uuid randomUUID aesEncrypt aesDecrypt equal timingSafeEqual getHashes getFips setFips` |
+| `log` | Leveled logging | `debug info warn error setLevel level setFormat setOutput` |
 
-One call form per host object: `cbor.encode(v)`, `csv.parse(s)`,
-`gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`,
-`proto.encode(v, schema)`, `snappy.compress(s)`, `stream.reader(fd)`,
-`tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`,
-`xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`,
-`zstd.compress(s)`.
+`crypto` is implemented in the runtime with no external library: hashes, HMAC,
+PBKDF2 and AES-256-GCM; `getFips()` reports `0`. Derived keys
+(`pbkdf2Sync`, `hkdfSync`) answer a **hex string** where the reference answers a
+`Buffer`; the streaming and key-object names (`createHash`, `createHmac`,
+`createCipheriv`, `createSign`, `generateKeyPair`, `scrypt`, …) are absent
+rather than faked. `Object.isFrozen`, `Object.isSealed` and
+`Object.isExtensible` are constants: nothing can freeze or seal an object.
 
-## Built-in classes
+## Compressed and structured data
 
-`Map`, `Set`, `Error`, `Date` and `Builder` are built-in classes. `Builder` is
-the growable text buffer; `Set` and `Map` share the SameValueZero key rule the
-reference uses — NaN equals NaN, -0 equals 0, objects by identity — with
-insertion order and live size.
+| Module | Role | Main surface |
+| --- | --- | --- |
+| `gzip`, `zlib` | Compression | `gzip.compress/decompress`; `zlib.deflate inflate deflateRaw inflateRaw deflateSync inflateSync deflateRawSync inflateRawSync gzipSync gunzipSync crc32 crc32c` |
+| `tar`, `zip` | Archives | `read write count entry data find close` |
+| `lz4`, `snappy`, `zstd`, `xz` | Fast and general compression codecs | `compress decompress` |
+| `csv` | CSV | `csv.parse/stringify` |
+| `toml` | TOML | `toml.parse` |
+| `cbor` | CBOR | `cbor.encode/decode` |
+| `msgpack` | MessagePack | `msgpack.encode/decode` |
+| `yaml` | YAML | `yaml.parse` |
+| `proto` | Protobuf | `proto.encode/decode` (takes a schema) |
+| `md` | Markdown | `md.toHtml` |
+| `stream` | Byte streams | `reader writer read write flush close` |
+| `image` | Image codecs and resampling | `decode decodeFile format info size width height create fromRGBA toRGBA getPixel setPixel fill resize crop encode save` |
+| `canvas` | 2D drawing surface | `new`, size and pixel calls, transforms, paths, text, `drawImage`, `loadFont`, `fontInfo`, `fonts`, `encode` |
+| `bson` | BSON, the value layer under `mongo` | `encode`, `decode` (see [Images and data formats](/docs/guides/images-and-data-formats)) |
+
+`zlib.deflate` writes an RFC 1950 stream with an Adler-32 trailer;
+`zlib.deflateRaw` writes the DEFLATE stream alone; `gzip.compress` writes gzip
+bytes. Both inflate forms verify the trailer and throw on a corrupt or
+truncated stream. One call form per module: `cbor.encode(v)`, `csv.parse(s)`,
+`gzip.compress(s)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`,
+`snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`,
+`unicode.normalize(s, "NFC")`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`,
+`zlib.deflate(s)`, `zstd.compress(s)`.
 
 ```tandem
-const b = new Builder();
-b.append("ab").append("cd");
-println(b.len(), b.toString());
-const text = b.take();
-println(text, b.len());
+println(JSON.stringify({ a: 1, b: [2, 3] }));     // {"a":1,"b":[2,3]}
+const enc = base64.encode("hello");
+println(enc, base64.decode(enc));                 // aGVsbG8= hello
+println(csv.stringify([["a", "b"], [1, 2]]).trim());
+println(toml.parse("a = 1").a, yaml.parse("a: 1").a);   // 1 1
+println(crypto.sha256("abc").length, new Date(0).toISOString());
 ```
 
-## Surface notes from the docs
+Output:
 
-The Built-ins list in `SPEC.md` §12 and the notes in `docs/*.md` name the same
-host objects — `Math`, `JSON`,
-`Promise`, `Object`, `Array`, `terminal`, `base64`, `url`, `log`, `unicode`,
-`gzip`, `zlib`, `tar`, `zip`, `lz4`, `snappy`, `zstd`, `xz`, `csv`, `toml`,
-`cbor`, `msgpack`, `yaml`, `proto`, `md`, `stream`, `crypto`, `memory`, `tui`,
-`net`, `http`, `fs`, `os`, `path` and `process` — with `ws`, `h2` and `dns`
-joining in the networking surface, plus the `env` object and the `argv` array.
+```text
+{"a":1,"b":[2,3]}
+aGVsbG8= hello
+a,b
+1,2
+1 1
+64 1970-01-01T00:00:00.000Z
+```
 
-- `crypto` is implemented in the runtime (`runtime/crypto.c`) with no external
-  library: hashes, HMAC, PBKDF2 and AES-256-GCM; `getFips()` reports 0.
-- `zlib.deflate` writes an RFC 1950 stream with an Adler-32 trailer;
-  `zlib.deflateRaw` writes the DEFLATE stream alone; `gzip.compress` writes gzip
-  bytes. Both inflate forms verify the trailer and throw on a corrupt or
-  truncated stream.
-- `Object.isFrozen`, `Object.isSealed` and `Object.isExtensible` are constants;
-  nothing can freeze or seal an object (see
-  [`docs/reference-divergences.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/reference-divergences.md)).
-- `url.pathToFileURL` and `url.fileURLToPath` answer `url.parse`'s object, not a
-  `URL` class.
-- `terminal.size` is `[columns, rows]`, also available as `.columns`, `.rows`
-  and `.isTTY`.
-- The first-party UI library ships in the tree as `lib/ui/`
-  ([`docs/ui.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/ui.md),
-  demo `demos/ui-window.tdm`), imported like any other tandem module.
+## Filesystem and system
+
+| Module | Role | Main surface |
+| --- | --- | --- |
+| `fs` | Synchronous and promise filesystem I/O, descriptors, watching | `readFile readFileBytes writeFile appendFile exists stat lstat access mkdir mkdtemp mkstemp readdir rmdir rm unlink rename copyFile cp realpath readlink symlink link chmod chown lchown utimes lutimes truncate`; descriptors `open close read readBytes write fstat fsync fdatasync ftruncate fchmod fchown futimes lseek`; plus `glob constants watch` and `*Async` / `fs.promises.*` forms; Node-style errors (`ENOENT: …`) |
+| `path` | Path manipulation | `join resolve basename dirname extname normalize relative isAbsolute sep delimiter` |
+| `url` | URL parsing and encoding | `parse format encode decode encodeComponent decodeComponent searchParams pathToFileURL fileURLToPath` |
+| `URLSearchParams` | Query string pairs | `new URLSearchParams(text?)`, `append get getAll set delete has keys values entries forEach toString size` |
+| `os` | POSIX and host process surface | `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv environ homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid` (full list in [`docs/os.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/os.md)) |
+| `process` | The running program: args, streams, children | `exit cwd chdir kill spawn wait poll exec signalName signalNumber` |
+| `terminal` | Terminal geometry | `size columns rows isTTY` |
+| `memory` | Manual buffers and collector statistics | `alloc free read write readString writeString size collect liveBytes stats` |
+| `dyn` | Dynamic libraries | `open sym value libs` |
+| `env`, `argv` | Environment strings and the program's arguments | `env` (`get`, `has`, `all`, `env.HOME`), `argv: string[]` |
+
+`url.pathToFileURL` and `url.fileURLToPath` answer `url.parse`'s object, not a
+`URL` class. `terminal.size` is `[columns, rows]`, also available as
+`.columns`, `.rows` and `.isTTY`. The filesystem's default surface is
+synchronous, and the `*Async` / `fs.promises.*` forms return promises and run
+their syscalls on the runtime's blocking worker pool.
+
+```tandem
+println(path.join("a", "b", "c.tdm"), path.basename("/x/y.txt"), path.extname("y.txt"));
+println(encodeURIComponent("a b&c"));   // a%20b%26c
+```
+
+Output:
+
+```text
+a/b/c.tdm y.txt .txt
+a%20b%26c
+```
+
+## Networking
+
+| Module | Role | Main surface |
+| --- | --- | --- |
+| `net` | TCP and UDP sockets, name resolution | `listen accept connect send recv sendBytes recvBytes close localPort setTimeout udpBind udpConnect udpSend udpRecv udpSendBytes udpRecvBytes resolve resolveMx resolveTxt resolveSrv shutdown peerAddress localAddress isIP isIPv4 isIPv6 available isConnected socketType listenUnix connectUnix noDelay keepAlive ttl` and buffer calls (sockets are `f64` descriptors, non-blocking, 30 s default timeout) |
+| `http` | HTTP/1.1 client and one-shot server | `request get post put patch delete head listen serve serveOnce urlEncode urlDecode statusText parseCookie header parseSetCookie formatSetCookie` |
+| `ws` | WebSockets | `ws.connect accept send sendBinary recv ping close isOpen` |
+| `h2` | HTTP/2 | `connect request read close` |
+| `dns` | Name and address lookups | `lookup lookupAsync reverse reverseAsync getServers getDefaultResultOrder setDefaultResultOrder lookupService` |
+| `std/net/http` | A full HTTP/1.1 connection loop written in Tandem | `create`, routing, `Response.json`, … |
+| `std/net/oauth` | OAuth 2.0 | with `std/web/session` for state and sessions |
+| `std/web/session` | Cookie and server sessions | `SqliteStore`, `MemoryStore`, `FileStore`, `Sessions.fromEnv`, `open` |
+| `std/web/assets` | Static files, ranges, compression, uploads | `new Assets({ root })`, `handle` |
+
+`http.request(method, url, headers?, body?, options?)` takes the method first;
+`http.get(url, headers?, options?)`, `http.delete(url, headers?, options?)` and
+`http.head(url, headers?, options?)` take no body, and
+`http.post(url, body?, headers?, options?)`,
+`http.put(url, body?, headers?, options?)` and
+`http.patch(url, body?, headers?, options?)` take the body second. Every form
+returns `{ status statusText headers body url alpn }`. There is no `https`
+object: an `https://` URL is handled by `http` with the system OpenSSL when it
+is installed. The connection loop a browser
+needs — the document, stylesheet, script and every image over one or two
+connections — is `std/net/http`. The first-party `std/net` and `std/web`
+libraries are Tandem source imported by path from `std/`.
+
+## Databases and key-value stores
+
+| Module | Role | Main surface |
+| --- | --- | --- |
+| `sqlite` | The system SQLite behind handle numbers | `open openWith close exec prepare bind bindCount step reset column columnCount columnName columnType columnDeclType columnBlob finalize lastInsertRowid changes errmsg errorCode errorName available version` |
+| `lib/sql/sql.tdm` | One `Connection` interface several drivers implement | `Connection`, `Statement`, `exec`, prepared statements |
+| `lib/sql/bsqlite.tdm` | The SQLite driver behind `sql` | `open` |
+| `lib/sql/pg.tdm` | PostgreSQL over its own wire protocol | `pg.connect({ host, port, user, password, database })` |
+| `lib/mongo/mongo.tdm` | MongoDB over its own wire protocol, with `bson` | `mongo.connect({ host, port, database })`, `ping`, commands |
+| `lib/kv/kv.tdm` | One `kv.Store` interface several stores implement | `put get`, … |
+| `lib/kv/file.tdm` | Log-backed file store behind `kv` | `open(path, { durable? })`, `put get sync close` |
+
+`sqlite.available()` answers whether this build has SQLite, and `sqlite.version()`
+the library's version string. A program that holds a `sql.Connection` does not
+know which driver it has. The drivers speak their protocols directly in Tandem
+— `pg` and `mongo` have no libpq or libmongoc behind them.
+
+## User interfaces
+
+| Module | Role | Main surface |
+| --- | --- | --- |
+| `tui` | Terminal cell grid: raw mode, alternate screen, key parsing | `start stop attached size resize clear text box cursor present feed key mouse restore` |
+| `lib/ui/` | Native X11 windows, canvas, input, timers, frame loop | `App`, `Canvas`, `Color`, `window`, drawing calls |
+| `lib/opentui/` | Terminal UI widgets built on `tui` | `app input layout markdown progress renderer scrollbox select spinner table tabs textarea` |
+
+The native UI library is written in Tandem and builds its X11 requests itself
+(`lib/ui/x11.tdm`); it wraps no toolkit. The terminal UI host object `tui` owns
+raw mode, the alternate screen, a cell framebuffer and key events.
+
+## Library guides
+
+- [Networking: sockets, HTTP, TLS, WebSockets, DNS and OAuth](/docs/guides/networking)
+- [Filesystem and processes: fs, os and process](/docs/guides/filesystem-and-processes)
+- [SQL and databases: sql, sqlite, pg, mongo, kv and the kv file](/docs/guides/sql-and-databases)
+- [User interfaces: lib/ui and the tui grid](/docs/guides/ui-and-tui)
+- [Images, BSON and data formats](/docs/guides/images-and-data-formats)

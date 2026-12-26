@@ -1,39 +1,61 @@
 ---
-title: "Exceptions and defer"
-description: "The built-in `Error` class, throw/try/catch/finally, and `defer` for cleanup that runs on every exit path."
+title: "Errors and exceptions"
+description: "throw any value, try/catch/finally, the built-in Error class and its fields, runtime faults that are not catchable, and defer cleanup on every exit path."
 section: "Language"
 order: 7
 ---
 
 *Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
 
-## try, catch, finally
+## throw, catch and finally
 
-`throw` accepts any value; `catch` may omit its parameter; `finally` runs on
-every exit (including `return`, `break` and `continue`), and a `return` or
-`throw` inside it overrides the exit. Runtime faults — range errors, bad
-operands, ownership errors — are not catchable exceptions: they stop the
-program.
+`throw` accepts any value — a string, a number, an object literal or an `Error`.
+`catch` may omit its parameter. `finally` runs on every exit, including
+`return`, `break` and `continue`, and a `return` or `throw` inside it overrides
+the exit.
 
-A caught bare value is exactly what was thrown, from `throw "text"` to an object
-literal; `e is Error` is what separates an `Error` from a bare value. An async
-function that lets an exception escape rejects its promise, and awaiting that
-promise re-raises it.
+```tandem
+try { throw "text"; } catch (e) { println(kind e, e); }        // string text
+try { throw { code: 7, msg: "bad" }; } catch (e) { println(e); }  // { code: 7, msg: 'bad' }
+try { throw 42; } catch { println("bare catch"); }             // bare catch
+```
+
+A caught bare value is exactly what was thrown, from `throw "text"` to an
+object literal; `e is Error` is what separates an `Error` from a bare value.
+An async function that lets an exception escape rejects its promise, and
+awaiting that promise re-raises it (see [Async and promises](/docs/language/async-and-promises)).
+
+### Runtime faults are not catchable
+
+Range errors, bad operands and ownership errors are not catchable exceptions:
+they stop the program, naming the source location. `try`/`catch` does not
+intercept them. The full list of messages is in
+[Diagnostics](/docs/language/diagnostics).
 
 ## The `Error` class
 
-`Error` is the one built-in error class: `new Error(message?)` has fields
-`message`, `name`, `stack` and `cause`.
+`Error` is the one built-in error class: `new Error(message?, options?)` has
+fields `message`, `name`, `stack` and `cause`.
 
 - `.message` is what the constructor was given, coerced the way `String`
   coerces it; no message at all is `""`.
 - `.name` defaults to the class actually constructed, so a subclass is named
   after itself, and it is an ordinary writable field.
-- `.stack` is `"Name: message"`, then the line that constructed the error in the
-  compiler's `file:line:col` form, then the frames the runtime can name.
+- `.stack` is `"Name: message"`, then the line that constructed the error in
+  the compiler's `file:line:col` form, then the frames the runtime can name.
+- `.cause` is the `cause` option when one was passed.
 - `String(e)`, `e + ""`, `println(e)` and an uncaught report all give
   `Name: message`, and `e.toString()` is the same text. `Error.isError(v)` tests
   one.
+
+```tandem
+const e = new Error("disk full", { cause: "no space left on device" });
+println(e.message, e.name);     // disk full Error
+println(e.cause);               // no space left on device
+println(String(e), e + "");     // Error: disk full Error: disk full
+println(Error.isError(e), e is Error);   // true true
+println(new Error().message);   // empty line
+```
 
 Subclasses: `TypeError RangeError SyntaxError ReferenceError EvalError URIError
 AggregateError`. A subclass overrides the name and adds fields:
@@ -50,36 +72,64 @@ try {
   throw new NotFound("/etc/motd");
 } catch (err) {
   if (err is Error) { println(err.name); }       // NotFound
-  if (err is NotFound) { println(err.path); }    // narrowed
+  if (err is NotFound) { println(err.path); }    // /etc/motd
   println(String(err));                          // NotFound: no such file: /etc/motd
 } finally {
   println("always runs");
 }
 ```
 
-An uncaught exception names the source location of the statement that raised
+Output:
+
+```text
+NotFound
+/etc/motd
+NotFound: no such file: /etc/motd
+always runs
+```
+
+`Error.stack` and every panic or failed assertion is the error's text, then
+the construction site as `file:line:col`, then one line per function in flight,
+innermost first, with the last frame being the coroutine that was running:
+
+```text
+AppError: below zero
+  at /tmp/app.tdm:5:15
+  at constructor (/tmp/app.tdm:5:15)
+  at inner (/tmp/app.tdm:13:3)
+  at outer (/tmp/app.tdm:18:3)
+```
+
+Each frame lives in the function's own stack slot and the chain hangs off the
+coroutine, so two coroutines suspended in the same `await` produce two separate
+traces. A frame costs five words of the coroutine's stack.
+
+### Uncaught exceptions
+
+An uncaught bare value names the source location of the statement that raised
 it, then exits with status 1:
 
-```
+```text
 examples/boom.tdm:3:3: Uncaught exception: { code: 7, msg: 'bad' }
 ```
 
 An uncaught `Error` prints its stack instead, which already starts with the
 location:
 
-```
+```text
 Uncaught exception: Error: disk full
   at examples/boom.tdm:3:3
+  at tandem_init
 ```
 
 ## defer
 
-`defer stmt;` or `defer { … }` runs at the exit of the block that directly
-contains it, on every path — fall-through, `return`, `break`, `continue` and
-exception unwinding — in reverse order of registration. A `defer` runs only
-when its statement was reached, so one inside a loop body runs at the end of
-each iteration. A `return`, `throw`, `break` or `continue` inside a deferred
-statement overrides the exit in flight, exactly like `finally`.
+`defer stmt;` or `defer { … }` registers a statement to run at the exit of the
+block that directly contains it, on every path — fall-through, `return`,
+`break`, `continue` and exception unwinding — in reverse order of registration.
+A `defer` runs only when its statement was reached, so a `defer` inside a loop
+body runs at the end of each iteration, and a `defer` in an `if` branch runs
+when that branch's block exits.
 
 ```tandem
 fn withBuffer(): f64 {
@@ -91,8 +141,33 @@ fn withBuffer(): f64 {
 println(withBuffer());
 ```
 
-Ordering is last in, first out: `defer println("first"); defer println("second");`
-prints `second`, then `first`.
+`return` computes the return value first, then runs the defers, then returns
+the value. Ordering is last in, first out:
+
+```tandem
+defer println("first");
+defer println("second");
+for (let i = 0; i < 2; i++) {
+  defer println("iter " + i);
+  println("body " + i);
+}
+```
+
+Output:
+
+```text
+body 0
+iter 0
+body 1
+iter 1
+second
+first
+```
+
+Interaction with `try`/`finally` follows nested `finally` rules: the innermost
+scope runs first, a defer inside a `try` body runs before a `catch` handles the
+exception, and a `return`, `throw`, `break` or `continue` executed inside a
+deferred statement overrides the exit that was in flight.
 
 ## Ownership and defer
 
@@ -103,5 +178,10 @@ compile-time error where the paths prove it. A `defer` in a conditional branch
 applies only to that branch's state, so a buffer counts as freed afterwards
 only when every path freed it. The run-time checks remain the backstop.
 
-See [`docs/defer.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/defer.md)
-for the exit-path and ownership rules in full.
+The ownership pass treats a block's deferred statements as a stack applied at
+the end of the block, in reverse order, against the state the block exits with.
+A `defer` that frees an owner still borrowed on some path is reported. See
+[`docs/defer.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/defer.md)
+for the exit-path and ownership rules in full, and
+[Memory and the collector](/docs/language/memory) for the ownership and borrow
+rules themselves.

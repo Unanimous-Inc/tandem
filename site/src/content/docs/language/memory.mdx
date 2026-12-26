@@ -1,6 +1,6 @@
 ---
-title: "Memory"
-description: "Automatic collection, the manual buffer API, single-owner moves, and borrows — with the checks that back each rule."
+title: "Memory and the collector"
+description: "Conservative mark-and-sweep collection, when it runs, cycles and what is not collectable, single-owner moves, borrow checking and the manual buffer API."
 section: "Language"
 order: 10
 ---
@@ -10,27 +10,72 @@ order: 10
 ## Automatic memory
 
 Values are collected automatically by a conservative mark-and-sweep garbage
-collector. Allocations come from an arena, and a collection reclaims what is no
-longer reachable from the program's globals, the C stacks of the program and of
-every coroutine, and the runtime's own state. It never frees a live object; it
-may keep a dead one. Freed blocks are reused, so a program that allocates in a
-long loop stays flat instead of growing.
+collector. Allocations come from an arena of blocks; freed blocks are reused.
 
-- `memory.collect()` forces a collection.
-- `memory.liveBytes()` reports the live set after the last one.
-- `memory.stats()` reports `allocs bytes gcRuns gcFreed live peak blockLookups
-  blockLookupScan`, cumulative for the process. `blockLookups` and
-  `blockLookupScan` are populated only under `TANDEM_GC_STRESS=1`; outside it
-  they read zero, which means *not measured*, never *no interior pointers*.
+- **Roots** are the generated module's globals, the C stacks of the program and
+  of every coroutine, and the runtime's own registered root ranges and
+  functions.
+- **Marking** is iterative over marked blocks and saved coroutine stacks. It
+  never frees a live object, and it may keep a dead one that a stale word still
+  points to.
+- **Sweeping** returns unreachable blocks to the arena's free list, so a
+  program that allocates in a long loop stays flat instead of growing.
+
+`memory.collect()` forces a collection; `memory.liveBytes()` reports the live set
+after the last one; `memory.stats()` reports `allocs bytes gcRuns gcFreed live
+peak blockLookups blockLookupScan`, cumulative for the process. `blockLookups`
+and `blockLookupScan` are populated only under `TANDEM_GC_STRESS=1`; outside it
+they read zero, which means *not measured*, never *no interior pointers*.
+
+```tandem
+const st = memory.stats();
+println(st.allocs >= 0, st.bytes >= 0, st.gcRuns >= 0);   // true true true
+memory.collect();
+println(memory.liveBytes() >= 0);                          // true
+```
+
+### When the collector runs
+
+- Automatically when allocation work crosses the **default threshold of
+  32 MB**; the threshold is raised adaptively from the live set.
+- Whenever your program calls `memory.collect()`.
 - `TANDEM_GC_OFF=1` disables collection; `TANDEM_GC_STRESS=1` collects on every
-  allocation.
+  allocation, for shaking out root bugs.
+
+Cycles are ordinary reachable or unreachable objects to a tracing collector: a
+group of objects that only refer to each other is not reachable from a root and
+is swept. The conservative scan can keep an unreachable object alive while a
+stale word on some stack still looks like a pointer to it; it does not free
+memory that is still in use.
+
+### What is not collectable
+
+- **Manual buffers** from `memory.alloc(size)` are allocated and released
+  explicitly with `memory.free(buf)` and are never collected by the GC.
+- **Addresses owned by C libraries** (`cstring` and `ptr` values a library
+  returned) belong to that library; Tandem keeps the number and never frees or
+  scans it. See [Calling C: the FFI](/docs/language/ffi).
+
+Managed values and manual buffers are ordinary Tandem values and mix freely.
+
+### The collector's costs and its design note
+
+[`docs/gc-evolution.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/gc-evolution.md)
+records the trade-offs of the current design and the alternatives that remain a
+design note only:
+
+- Every collection scans whole stacks word by word, even though most words are
+  numbers.
+- The collector is non-moving, so there is no compaction: fragmentation is
+  possible and allocation is a linear free-list search.
+- There is one collection strategy for every object, young or old.
+
+The recorded options are opt-in precise stack maps, generational collection, a
+compacting collector (which would need precise roots and pinned C buffers), and
+tuning with measurements. The conservative mark-and-sweep collector stays the
+default; `memory.alloc` buffers are already outside the GC.
 
 ## Manual buffers
-
-Manual buffers are separate from managed values: they come from
-`memory.alloc(size)`, are released with `memory.free(buf)`, and are never
-collected by the GC. Managed values and manual buffers are ordinary Tandem
-values and mix freely.
 
 | Call | Does |
 | --- | --- |
@@ -41,19 +86,18 @@ values and mix freely.
 | `memory.readString(buf, offset, length)` | read text |
 | `memory.writeString(buf, offset, text)` | write text |
 | `memory.size(buf)` | the buffer's size |
-| `memory.collect liveBytes stats` | collection and statistics, as above |
+| `memory.collect()` | force a collection |
+| `memory.liveBytes()` | the live set after the last collection |
+| `memory.stats()` | cumulative allocation and collection counters |
 
 ```tandem
-const buf = memory.alloc(1024);   // from the system allocator
-memory.write(buf, 0, 65);
-memory.read(buf, 0);              // 65
-memory.writeString(buf, 4, "hello");
-memory.readString(buf, 4, 5);     // "hello"
-memory.size(buf);                // 1024
-memory.free(buf);                // returned to the allocator
+const buf = memory.alloc(64);
+memory.writeString(buf, 0, "hello");
+println(memory.readString(buf, 0, 5), memory.size(buf));   // hello 64
+memory.free(buf);
 ```
 
-Manual buffer accesses are checked: reading or writing a freed buffer is a
+Manual buffer accesses are checked. Reading or writing a freed buffer is a
 `Use after free` error, freeing twice is a `Double free`, and an offset outside
 the block is out-of-bounds. The header of a freed block is kept for these
 diagnostics (24 bytes per freed block).
@@ -64,8 +108,11 @@ A manual buffer has a single owner. Storing it in another variable, passing it
 to a Tandem function, or returning it **moves** it, and the source cannot be
 used or freed afterwards:
 
-```
-Use after move: 'buf' has already been moved
+```tandem-refused
+fn consume(x: any): f64 { return memory.size(x); }
+const buf = memory.alloc(8);
+println(consume(buf));
+println(memory.size(buf));   // Use after move: 'buf' has already been moved
 ```
 
 Builtins and host methods such as `memory.read` and `println` only borrow. The
@@ -75,28 +122,45 @@ compile-time and conservative; the run-time checks still guard actual frees.
 
 ## Borrows
 
-`&buf` is an explicit shared borrow: `inspect(&buf)` passes the buffer without
-moving it, so the caller keeps ownership. `&mut buf` is an exclusive borrow.
-Shared borrows may coexist; an exclusive one requires no other borrow, and
-moving or freeing an owner while it is borrowed is an error. The `memory`
-builtins borrow implicitly (`read`, `readString` and `size` shared; `write`
-and `writeString` exclusive; `free` is an owning operation).
-
-Borrows are lexical: a temporary borrow ends with its statement, a borrow
-stored in a variable (`const b = &buf;`) lives to the end of the block, branches
-join their states, loops are conservative, and `defer` bodies are replayed at
-block exit. Borrowing a moved or freed buffer is an error. Lifetimes are not yet
-part of function signatures; the remaining work is sketched in
-[`docs/borrow-checking.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/borrow-checking.md).
-
-## A checked write and read
+`&buf` is an explicit shared borrow: passing `&buf` to a function does not move
+the buffer, so the caller keeps ownership. `&mut buf` is an exclusive borrow.
 
 ```tandem
-const buf = memory.alloc(64);
-memory.writeString(buf, 0, "hello");
-println(memory.readString(buf, 0, 5), memory.size(buf));   // hello 64
+const buf = memory.alloc(8);
+fn inspect(x: any): string { return "saw " + String(memory.size(x)); }
+println(inspect(&buf));      // saw 8
+println(memory.size(buf));   // 8
 memory.free(buf);
 ```
+
+- Shared borrows may coexist. An exclusive (`&mut`) borrow requires no other
+  borrow.
+- Reading or using an owner conflicts with an exclusive borrow; moving or
+  freeing one conflicts with any borrow.
+- The `memory` builtins borrow implicitly: `read`, `readString` and `size` are
+  shared, `write` and `writeString` exclusive, and `free` is an owning
+  operation.
+- A temporary borrow ends with its statement. A borrow stored in a variable
+  (`const b = &buf;`) lives to the end of the block. Block exits restore the
+  borrows of the enclosing state; deferred statements run after them.
+- Branches join per-variable states and take the union of borrows; loops are
+  conservative; `defer` bodies are replayed at block exit.
+- Borrowing a moved or freed buffer is an error.
+
+The checker's exact messages:
+
+| Code | Compiler says |
+| --- | --- |
+| freeing while borrowed | `Cannot free 'buf': it is borrowed` |
+| using an owner while mutably borrowed | `Cannot use 'x': it is mutably borrowed` |
+| a second exclusive borrow | `Cannot borrow 'x' mutably: it is already borrowed` |
+
+`docs/borrow-checking.md` records the status: the affine pass (`OWN_LIVE`,
+`OWN_FREED`, `OWN_MOVED` plus per-owner borrow counts) enforces temporary and
+block-scoped borrows. **Lifetimes are lexical** — there is no NLL refinement —
+and **borrows are not part of function signatures**; the remaining stages
+(typed borrows in parameter and return types, then liveness) are a sketch. The
+run-time checks remain the backstop for everything the pass cannot prove.
 
 ## The rules in one place
 
@@ -111,4 +175,8 @@ memory.free(buf);
 | An exclusive borrow with any other borrow | compile time |
 | A `defer` frees the buffer at block exit | ownership pass understands it |
 
-See [Diagnostics](/docs/language/diagnostics) for the exact runtime messages.
+Explicit control is available when a program needs it: `memory.collect()`,
+`memory.liveBytes()`, `memory.stats()`, and the `TANDEM_GC_OFF` /
+`TANDEM_GC_STRESS` environment variables. See
+[Diagnostics](/docs/language/diagnostics) for the exact runtime messages and
+[Errors and exceptions](/docs/language/exceptions) for `defer`.

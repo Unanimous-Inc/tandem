@@ -1,0 +1,397 @@
+---
+title: "Calling C: the FFI"
+description: "extern declarations, linking with --lib and --lib-path, C types across the boundary, cstring conversions, the unsafe block, and dynamic libraries with dyn."
+section: "Language"
+order: 12
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+Tandem can call functions in C libraries directly. The declaration is
+`extern`, the signature is written in C types, and the call is a real C ABI
+call: the compiler converts a Tandem value to the machine type the declaration
+names and converts the answer back. Nothing is boxed on the C side.
+
+## Declaring a function
+
+```tandem
+extern "m" fn cos(x: f64): f64;
+extern "m" fn pow(x: f64, y: f64): f64;
+extern "c" fn strlen(s: cstring): u64;
+extern load "libm.so.6" fn sin(x: f64): f64;
+```
+
+- The string after `extern` is the library. The build passes `-l<name>` to the
+  linker, and the name must be the one the linker knows (`m`, `z`, `sqlite3`,
+  `opus`, ...). `"c"` means the C library, which every program already links
+  against, and adds no flag. A path or soname is passed to the linker as a file
+  with `--lib` instead.
+- `extern load "soname"` binds the symbol **on the first call** through
+  `dlopen`/`dlsym`, so a program that never calls it never needs the library
+  installed, and a missing library is a named error at the call site rather
+  than an unresolved symbol at link time.
+- The C symbol name is the name declared here. There is no renaming form yet.
+- A declaration is only a declaration: it has no body and cannot be used as a
+  value.
+- The calling convention is the platform default: System V AMD64 on Linux
+  x86-64, and the ARM64 AAPCS64 (and x86-64 System V) on macOS. There is no
+  `conv` clause, and a library built with a non-default convention (Windows
+  `stdcall`, `fastcall`) cannot be called. Tandem has no Windows target.
+
+### C types
+
+| Written | C type | Tandem value at the call |
+| --- | --- | --- |
+| `void` | `void` (return only) | `undefined` |
+| `bool` | `_Bool`, one byte | `boolean` |
+| `i8` `i16` `i32` `i64` | signed integers | `number` |
+| `u8` `u16` `u32` `u64` | unsigned integers | `number` |
+| `f32` `f64` | `float`, `double` | `number` |
+| `cstring` | `char *`, NUL-terminated | `cstring` |
+| `ptr` | `void *` | `ptr` |
+
+Integers narrower than 64 bits are converted with a saturating conversion: a
+number the type cannot hold clamps to the type's range instead of being
+undefined behaviour. `i64`/`u64` pass through as a double's integer part, so
+what survives a round trip exactly is the range a double holds exactly
+(±2^53). A C `long` is `i64` on both supported targets.
+
+## Calling it: `unsafe`
+
+A call into C is only allowed inside an `unsafe { }` block. This is a marker,
+not a mode: an `unsafe` block is an ordinary block at run time, and the
+requirement is checked statically. A program that tries to call a C function
+outside one is refused by the checker with the declaration named:
+
+```tandem-refused
+extern "m" fn cos(x: f64): f64;
+const v = cos(0.5);
+```
+
+The message is:
+
+```text
+'cos' is a C function: a call into C is only allowed inside an `unsafe { }` block
+```
+
+Inside the block the program is on its own: a wrong
+pointer, a buffer that is too small or a lifetime that is too short is a C
+mistake with C consequences, and the compiler will not catch it.
+
+## Strings across the boundary
+
+A Tandem string is not a C string: it has a length, it may hold a NUL byte, and
+its bytes are not NUL-terminated. The two conversions are explicit and they
+name their owner:
+
+| Call | Does | Who owns the bytes |
+| --- | --- | --- |
+| `cstr(s)` | allocates a NUL-terminated copy of the string | the caller, until `cstrFree` |
+| `cstrFree(c)` | releases that allocation | — |
+| `cstrText(c)` | copies the bytes up to the NUL into a new Tandem string | the result is an ordinary Tandem string |
+
+- `cstr` refuses a Tandem string that holds a NUL byte: the C side would read a
+  shortened copy, so the program is told instead.
+- `cstrFree` refuses a `cstring` the library returned. Those bytes are the
+  library's, and freeing them is how a double free gets written.
+- A `cstring` that C returned as `NULL` is a `cstring` whose address is null;
+  `cstrText` on it is refused rather than read (`cstrText() on a null cstring:
+  the call answered no text`).
+
+Nothing else converts between the two. Passing a Tandem string where a
+`cstring` is expected is a type error, and the fix is to write `cstr(s)`.
+
+## Memory and ownership
+
+**Tandem owns only what Tandem allocated.**
+
+- A buffer `cstr` allocated is the caller's until `cstrFree`.
+- An address a C library returned (`cstring`, `ptr`) is the library's. Tandem
+  keeps the number, passes it back unchanged, and never frees or scans it. What
+  ends its life is whatever the library's own API says, called explicitly.
+- An address the program passed *into* C (a `cstring`, a `ptr` from `malloc`)
+  must outlive the call that reads it, and must not be freed while the library
+  still holds it. Nothing checks this.
+- No call allocates a Tandem object on the caller's behalf. The only allocation
+  is the one `cstr` performs, on its own line, and the copy `cstrText` makes.
+
+## Linking
+
+| Where | What it does |
+| --- | --- |
+| `extern "z" fn ...` | adds `-lz` to the link command |
+| `tandem build app.tdm --lib z` | adds `-lz` (or the file itself, when the argument contains a `/`) |
+| `tandem build app.tdm --lib-path /opt/lib` | adds `-L/opt/lib` and records it in the binary's rpath |
+
+A `--lib` path is how a static library is named: `--lib vendor/libfoo.a` puts
+the archive on the link line. Every `--lib-path` directory is also passed to
+the linker as an rpath entry, so the binary runs where it was built without
+`LD_LIBRARY_PATH`. A library that is absent at build time fails the link with
+the linker's own message naming it (`cannot find -lz`). A library that was
+linked and is absent at run time is reported by the dynamic loader before
+`main` runs. A library loaded with `extern load` is reported at the first call,
+as a Tandem error naming the library and the symbol, and can be caught.
+
+## A complete worked example
+
+The libm and libc sample in the tree, `examples/ffi/01-libm.tdm`:
+
+```tandem
+extern "m" fn cos(x: f64): f64;
+extern "m" fn pow(x: f64, y: f64): f64;
+extern "m" fn log(x: f64): f64;
+extern "c" fn strlen(s: cstring): u64;
+extern "c" fn toupper(c: i32): i32;
+
+let c = 0.0;
+let p = 0.0;
+let l = 0.0;
+let len = 0;
+let up = 0;
+let name = "";
+
+unsafe {
+  c = cos(0.0);
+  p = pow(2.0, 10.0);
+  l = log(1.0);
+
+  const s = cstr("libm");
+  len = strlen(s);
+  cstrFree(s);
+  name = cstrText(cstr("through cstr/cstrText"));
+  up = toupper(97);
+}
+
+assert(c === 1, "cos(0) == 1");
+assert(p === 1024, "2^10 == 1024");
+assert(l === 0, "ln(1) == 0");
+assert(len === 4, "strlen(\"libm\") == 4");
+assert(up === 65, "toupper('a') == 'A'");
+assert(name === "through cstr/cstrText", "the bytes came back");
+assert(c === Math.cos(0.0), "cos(0) matches Math.cos(0)");
+assert(p === Math.pow(2, 10), "pow matches Math.pow");
+
+println("libm: cos(0)=" + c + " pow(2,10)=" + p + " log(1)=" + l);
+println("libc: strlen(\"libm\")=" + len + " toupper(97)=" + up);
+println("cstring round trip: " + name);
+```
+
+Output:
+
+```text
+libm: cos(0)=1 pow(2,10)=1024 log(1)=0
+libc: strlen("libm")=4 toupper(97)=65
+cstring round trip: through cstr/cstrText
+```
+
+### Linking a library of your own
+
+`scale.c` exports two scalar functions:
+
+```c
+#include <stdint.h>
+double scale(double x, double k) { return x * k; }
+int32_t clamp_i32(int32_t v, int32_t lo, int32_t hi) {
+  if (v < lo) return lo;
+  if (v > hi) return hi;
+  return v;
+}
+```
+
+Compile it as a shared library and link Tandem against it with `--lib-path`
+and `--lib`:
+
+```sh
+cc -shared -fPIC -O2 -o libscale.so scale.c
+bin/tandem build app.tdm --lib-path . --lib scale -o app
+./app
+```
+
+```tandem
+extern "scale" fn scale(x: f64, k: f64): f64;
+extern "scale" fn clamp_i32(v: i32, lo: i32, hi: i32): i32;
+let y = 0.0;
+let c = 0;
+unsafe { y = scale(3.0, 2.5); c = clamp_i32(99, 0, 10); }
+println(y, c);
+```
+
+Output:
+
+```text
+7.5 10
+```
+
+### Loading a library at run time
+
+`extern load` needs no link step. The same `libscale.so`, loaded on first call:
+
+```tandem
+extern load "./libscale.so" fn scale(x: f64, k: f64): f64;
+extern load "libm.so.6" fn sin(x: f64): f64;
+let s = 0.0;
+unsafe { s = sin(0.0) + scale(3.0, 2.5); }
+println(s);
+```
+
+Output:
+
+```text
+7.5
+```
+
+## What is not supported yet
+
+- Variadic C functions (`printf` and friends). Every parameter must be named.
+- Structs by value and by pointer, `repr(C)` layout, bitfields. In progress;
+  until then, pass an opaque `ptr` from a C constructor instead.
+- Function pointers and callbacks from C into Tandem (a context pointer and a
+  Tandem function), which is what an event-driven C library needs.
+- A byte-buffer type with a length in and out (`opus_encode` style). A Tandem
+  `number[]` is 8 bytes an element, so it is not a byte buffer and passing it
+  as one would be silently wrong.
+- Renaming a symbol (`extern "z" fn ... as ...`), and declaring a C global
+  variable.
+
+## Dynamic libraries
+
+A Tandem program can load a compiled Tandem library it was not linked against,
+look up one of its exported symbols, and get something callable — after the
+library's surface has been checked against what the program expected.
+
+```sh
+bin/tandem build --shared greet.tdm -o greet.so   # a loadable library
+bin/tandem exports greet.so                       # its surface, from the file
+```
+
+```tandem
+// greet.tdm
+export fn greet(name: string): string {
+  return "hello, " + name;
+}
+export const VERSION: f64 = 2;
+```
+
+`tandem exports greet.so` prints the manifest the library carries under the
+symbol `tdm_manifest`:
+
+```text
+name greet
+abi 1
+runtime 4.13.0
+exports 2
+fn greet (string) => string
+const VERSION f64
+```
+
+A host program opens it, checks a signature, and calls it:
+
+```tandem
+// host.tdm, in the same directory as greet.so
+const lib = dyn.open("./greet.so");
+const greet = dyn.sym(lib, "greet", "(string) => string");
+println(greet("world"));
+println(dyn.value(lib, "VERSION", "f64"));
+try {
+  dyn.sym(lib, "greet", "(f64) => f64");
+} catch (e) {
+  println(e.code);
+}
+try {
+  dyn.open("./missing.so");
+} catch (e) {
+  println(e.code);
+}
+```
+
+Output:
+
+```text
+hello, world
+2
+ESIG
+ENOPATH
+```
+
+### The surface
+
+`tandem build --shared` turns the entry module's `export`s into the library's
+surface. Nothing else in the module is loadable, and everything the module
+emits is hidden so that two libraries in one process cannot interpose on each
+other's generated names. The loader reads the manifest out of the file *before*
+it loads anything, which turns a wrong library into an error rather than a
+crash:
+
+- `abi` must equal the loader's ABI number; a library that differs is refused
+  with `EABI`.
+- `runtime` is the Tandem version the library was built against. Its **major
+  and minor** must match the program's; a different patch is allowed. A
+  different generation is refused with `EVERSION`.
+
+An exported function must annotate every parameter and its return; an exported
+const must annotate its type. An `async` or generator function cannot be
+exported, a class cannot be exported, and a re-exported namespace cannot be
+exported — export the functions themselves. `dyn.sym(lib, name, expected)`
+checks the signature the library declares against the one the caller states,
+character for character apart from whitespace and parameter names, and answers
+`ESIG` naming both when they differ; the expected signature is optional. The
+callable enforces its stated arity (`EARITY`).
+
+A library is **not** a second runtime: `tandem build --shared` leaves the
+runtime's symbols undefined in the library, and the program that loads it
+exports them. Both sides therefore share one allocator, one collector and one
+exception state.
+
+| Value | How it crosses | Who frees it |
+| --- | --- | --- |
+| f64, boolean, null, undefined | by value, in a register | — |
+| string | a pointer to the same heap object; nothing is copied | the host's collector |
+| array, object literal, class instance | a pointer to the same heap object | the host's collector |
+| closure (either direction) | a pointer to a function value | the host's collector |
+| a throw | the one exception state; a `throw` in the library is caught by the host's `try` | — |
+
+`dyn.open` takes a path or a name. A path — anything with a `/` in it, or
+ending in `.so` or `.dylib` — is used as written, relative to the working
+directory. A name is searched in this order: `TANDEM_PLUGIN_PATH` (colon-
+separated), `./plugins/<name>.so`, `./<name>.so`, `./vendor/<name>/lib/<name>.so`
+then `./vendor/<name>/<name>.so`, and `<the program's directory>/plugins/<name>.so`;
+each directory is tried with `.so` and then `.dylib`. `dyn.libs()` lists what
+is loaded.
+
+Every failure is a `DynError`, an `Error` subclass with a `code` from this
+closed set, so a program handles it with `catch` and a switch on `e.code`:
+
+| code | when |
+| --- | --- |
+| `ENOPATH` | no file at that path, or no candidate answered that name |
+| `ENOMANIFEST` | the file exists and is not a Tandem library |
+| `EABI` | the library's dynamic ABI number is not the loader's |
+| `EVERSION` | the library was built against another runtime generation |
+| `ENOLOAD` | `dlopen` failed, or the library lists an export whose code it does not carry |
+| `ENOSYM` | the library does not export that name |
+| `ESIG` | the export exists with a different signature than expected |
+| `EARITY` | the callable was given the wrong number of arguments |
+
+Handles are immortal: there is no `unload`, and loading the same library twice
+initialises it once. The library's top-level statements run on the first load,
+and a second `dyn.open` of the same file answers a handle to the same image
+with the same state. Source import at run time is out of scope: the binary path
+is the contract. Linux and macOS only: `.so` on Linux, `.dylib` on macOS, and a
+library is not portable between them.
+
+## Dynamic dispatch
+
+Method calls are dispatched separately from the FFI:
+
+- A method call is direct when no class in the program overrides the method
+  (devirtualisation), otherwise dispatched on the instance's real class.
+- Dynamic calls use a one-entry inline cache per call site: last class and
+  resolved method, then a direct code-pointer call on a match.
+- Member reads on `any` or interface-typed values are full runtime calls, and
+  class resolution is a hash plus a name compare.
+- Function values are heap closures in mutable cells.
+
+`docs/dynamic-dispatch.md` records the design note for shape caches,
+polymorphic inline caches, devirtualisation from proven receiver types, and
+constant closure cells; the current dispatch is unchanged and the mode stays
+direct-when-provable, dynamic otherwise.

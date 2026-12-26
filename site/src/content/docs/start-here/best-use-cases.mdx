@@ -1,0 +1,207 @@
+---
+title: "Best use cases and tips"
+description: "What Tandem is good for today and where it is not yet, the idioms that pay off, the traps worth knowing before you write a line, and how to verify quickly."
+section: "Getting started"
+order: 5
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+## What Tandem is good for today
+
+Tandem compiles one file at a time to a native binary with a C runtime linked
+in: values, strings, arrays, classes, coroutines, promises and the event loop,
+plus a standard library that already covers files, sockets, HTTP, TLS,
+WebSockets, SQLite, PostgreSQL via its own wire protocol, MongoDB via its own
+wire protocol, image codecs, a terminal cell grid and native windows. It is a
+good fit when you want a small TypeScript-flavoured program, a single binary,
+and a standard library you do not have to assemble:
+
+- CLI tools and scripts that walk files, spawn children or parse text.
+- Network services: TCP/UDP sockets, an HTTP/1.1 client, a server loop with
+  `std/net/http`, WebSockets, a SQL or key-value store behind a typed interface.
+- Small interactive tools: the `tui` terminal grid or the native `lib/ui`
+  canvas.
+- Pipelines that benefit from generators, `defer` cleanup and checked numeric
+  boundaries.
+
+## Where it is not yet
+
+The honest picture, taken from the benchmark table, the limits and the roadmap:
+
+- **Performance.** On the 22-row benchmark pass (`9a51f9a`, medians of 5
+  interleaved rounds, a 50 ms Tandem floor), **2 of 22 rows are at or under
+  1.00x C**: `bintree` 14x2 at 0.79x and `bintree` 16x4 at 0.71x. The geomean
+  Tandem/C is 2.08x. The 20 rows over 1.00x are named with their reasons in
+  [Benchmarks](/docs/tooling/benchmarks): the Levenshtein rows over the checked
+  character read and boxed call boundary, `nbody` over the boxed numeric ABI,
+  `collection` over closure callbacks, `string-parts` (9.56x) over the C
+  twin's cache-hot buffer against `Builder`, and `map-set` (1.53x). This is not
+  a "faster than C" language; it is a small compiled language whose numbers
+  are published as measured.
+- **The 2027 roadmap is future work, not a promise of today.** The recorded
+  milestones target specialised numeric entry points, unboxed locals and
+  elements, a growable text buffer and byte-index path, aggregate layouts,
+  opt-in precise stack maps, release hardening, a specification and a project
+  shape. Each names the measure that would say it landed. See
+  [Limits, status and roadmap](/docs/tooling/limits-and-status).
+- **Type names on main are unreleased.** The installed 4.13.0 binary accepts
+  only `number`, not `i8`..`u64`, `f64`, `char`, `cstring` or `ptr`. A program
+  written against those names needs a compiler built from this tree.
+- **The collector may retain a dead object** a stale word still points to; it
+  never frees a live one. The borrow checker is lexical and its lifetimes are
+  not part of function signatures (stages 4-5 are a sketch).
+- **The FFI is scalar-first**: no variadic C functions, no structs by value or
+  by pointer, no C callbacks into Tandem, no byte-buffer-with-length type.
+- **Platforms**: Linux x86-64, macOS arm64 and macOS x86_64.
+- **Modules and packages**: one file is one module; `tandem pkg` resolves a
+  local `package.tdm` dependency graph with no registry, no network and no
+  version solving. `lib/` and `std/` are Tandem source imported by path.
+- **Not included**: `Symbol`, prototypes, property descriptors that hide
+  fields, object freezing; those are recorded as deliberate divergences in
+  [`docs/reference-divergences.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/reference-divergences.md).
+
+## Idioms that pay off
+
+### Integer widths and their checked boundaries
+
+On `main`, numeric annotations name a width, widening is implicit, narrowing is
+a compile error, and a value crossing a typed boundary is checked for range.
+Arithmetic itself neither checks nor wraps, so put the annotation where the
+value enters the program and the check happens at that boundary.
+
+```tandem
+let a: i8 = 127;
+let b: i64 = a + 1;            // i8 + i64 -> i64, 128
+let half: f64 = 7 / 2;         // 3.5
+let small: u8 = 255;
+let wide: i64 = small + 100;   // u8 + i64 -> i64, 355 (arithmetic does not wrap)
+let ratio: f64 = wide + 0.5;   // i64 + f64 -> f64
+println(b, half, wide, ratio); // 128 3.5 355 355.5
+```
+
+Remember that `/` always answers `f64`, so `let x: i64 = 7 / 2;` is refused;
+write `let half: f64 = 7 / 2;`. See
+[Types and numbers](/docs/language/types-and-numbers).
+
+### `Builder` for building text
+
+Concatenation allocates a new buffer; only the narrow `s += e` shape appends in
+place. For text assembled from many pieces, `Builder` grows a buffer in place
+and hands the result over without a copy on `take()`:
+
+```tandem
+const parts = new Builder();
+for (let i = 0; i < 3; i++) parts.append("abcd");
+const joined = parts.take();   // "abcdabcdabcd"
+println(joined, parts.len());  // abcdabcdabcd 0
+```
+
+See [Strings and code points](/docs/language/strings).
+
+### Generators for lazy iteration
+
+`fn*` and `yield` produce a sequence one value at a time, and the handle is
+walkable by `for..of`, spread and array patterns. A generator called with
+destructuring runs only as far as the slots you name.
+
+```tandem
+fn* fib(n: f64): any {
+  let a = 0;
+  let b = 1;
+  for (let i = 0; i < n; i++) {
+    yield a;
+    const next = a + b;
+    a = b;
+    b = next;
+  }
+}
+println([...fib(8)].join(", "));   // 0, 1, 1, 2, 3, 5, 8, 13
+```
+
+See [Coroutines and generators](/docs/language/coroutines-and-generators).
+
+### Plain data tables and structs
+
+Classes and object literals have exact structural types, and an array of a
+class type keeps that element type through `map`, `filter` and iteration. Small
+tables of records stay typed all the way through:
+
+```tandem
+class Point {
+  x: f64 = 0;
+  y: f64 = 0;
+}
+const table: Point[] = [new Point(), new Point()];
+table[0].x = 1;
+table[1].x = 2;
+const total = table.reduce((sum: f64, p: Point): f64 => sum + p.x, 0);
+println(total, table.map((p: Point): f64 => p.x + 1).join(","));   // 3 2,3
+```
+
+## Practical tips and traps
+
+- **No `number`, no `f32`.** `let n: number = 1;` is `Unknown type 'number'`.
+  On main use the width names, and remember 4.13.0 accepts only `number`.
+- **Integer literals are `i64`; `/` is `f64`.** `7 / 2` is `3.5`. A fraction or
+  exponent makes a literal `f64`; `_` may separate digits.
+- **Overflow is checked at boundaries only.** A binding, argument, return, field
+  or element is checked; a huge intermediate is not. Put annotations at the
+  boundaries that matter.
+- **The receiver is the first parameter.** There is no `this`; a method is
+  `area(self: Rect): f64` and the call site omits `self`. `this.x` produces a
+  message that explains the rule.
+- **Array writes are bounds-checked.** `xs[xs.length] = v` and `xs[-1]` are
+  range errors, not appends or negative indexing. Grow with `push`, `unshift`
+  or `splice`; read from the end with `at(-1)`.
+- **Strings count code points.** `length` and indexing are code points;
+  `byteLength()`, `codePoints()`, `codePointAt(i)` and `graphemes()` give the
+  other views. `"AB".charCodeAt("1")` answers the first character here (no
+  coercion), unlike the reference.
+- **`catch` sees any thrown value, not runtime faults.** Range errors, bad
+  operands and ownership faults stop the program; they are not catchable.
+- **Semicolons are required**, and every top-level name is module-scoped: an
+  imported name and a declared name share one scope.
+- **A bare import specifier is a package name**, never a file beside the
+  importer; use `./` or `../` for files.
+
+## What costs attempts and what does not
+
+Cheap to check: type names, argument counts, const reassignment, missing
+members, move and borrow errors, and unsupported syntax are reported by
+`tandem check` in milliseconds, without a build or a link. Use it after every
+edit.
+
+What commonly costs an attempt or two if you guess instead of checking:
+
+- writing `number`/`f32` or `this` (both have specific messages that name the
+  fix);
+- binding the result of `/` to an integer type;
+- appending with `xs[xs.length] = v`;
+- expecting `println` to call a `toString` (it is the inspection printer; use
+  `String(v)` or `+` for the conversion);
+- writing a line in the REPL that has external side effects (the session is
+  replayed, so the side effect repeats);
+- a rejected promise with no `await`/`.catch`, which ends the run with
+  `Unhandled rejection: …`.
+
+What does not cost: reading the compiler's message. Messages name the variable,
+the field, the expected and actual types, the range, or the exact operand.
+[Diagnostics](/docs/language/diagnostics) is the table of them.
+
+## Verify quickly
+
+```sh
+bin/tandem check file.tdm        # typecheck only; silent when clean, exit 1 on a diagnostic
+bin/tandem fmt --check file.tdm  # exit 1 and name the file if layout would change
+bin/tandem lint --deny file.tdm  # exit 1 on any warning
+bin/tandem run file.tdm          # compile and run
+```
+
+`check` runs the front end and the analyser and stops before code generation:
+it writes no IR, invokes no backend and links nothing. `fmt --check` confirms
+the canonical layout without writing; `lint --deny` makes the five warnings
+(unused binding, unreachable code, self-assignment, empty catch, shadowed
+parameter or module name) exit 1 for CI. See
+[Source tools](/docs/tooling/tooling) for worked examples of each, and
+[The command line](/docs/start-here/cli) for every flag.

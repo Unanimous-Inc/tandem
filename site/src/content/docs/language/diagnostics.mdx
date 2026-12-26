@@ -98,7 +98,29 @@ A method a value does not have, reached through `any`, is
 Moving a manual buffer twice reports `Use after move: 'buf' has already been
 moved`; freeing it twice reports `Double free: 'buf' has already been freed`.
 Reading or writing a freed buffer is a `Use after free` error, and an offset
-outside the block is an out-of-bounds error. See [Memory](/docs/language/memory).
+outside the block is an out-of-bounds error. See [Memory and the collector](/docs/language/memory).
+
+The borrow checker's verified messages:
+
+| Code | Compiler says |
+| --- | --- |
+| freeing while borrowed | `Cannot free 'buf': it is borrowed` |
+| using an owner while mutably borrowed | `Cannot use 'x': it is mutably borrowed` |
+| a second exclusive borrow | `Cannot borrow 'x' mutably: it is already borrowed` |
+
+## Coroutines, async and C
+
+The context checks and the FFI boundary produce their own sentences:
+
+| Code | Compiler says |
+| --- | --- |
+| `yield` outside a generator | `'yield' is only allowed inside a generator function` |
+| `await` outside an async function | `'await' is only allowed inside an async function` |
+| calling a C function outside `unsafe` | ``'cos' is a C function: a call into C is only allowed inside an `unsafe { }` block`` |
+| `cstrText` on a null `cstring` at run time | `cstrText() on a null cstring: the call answered no text` |
+
+See [Coroutines and generators](/docs/language/coroutines-and-generators) and
+[Calling C: the FFI](/docs/language/ffi).
 
 ## Uncaught exceptions and stack overflow
 
@@ -113,6 +135,14 @@ An uncaught `Error` prints its stack instead, starting with the location:
 ```
 Uncaught exception: Error: disk full
   at examples/boom.tdm:3:3
+  at tandem_init
+```
+
+A rejected promise that nothing awaits or catches is reported as an unhandled
+rejection and ends the run:
+
+```text
+Unhandled rejection: Error: nope
 ```
 
 Unbounded recursion is reported the same way, as `file.tdm:12:5: Stack

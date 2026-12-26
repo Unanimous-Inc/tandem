@@ -1,0 +1,190 @@
+---
+title: "Async and promises"
+description: "Promises and async/await, the Promise statics and their shapes, rejection and catch, top-level await, timers and the one-thread event loop."
+section: "Language"
+order: 9
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+## Promises and async functions
+
+`async fn` declares a function that answers a **promise**; `await` waits for
+one. An `async fn` that returns a value fulfils its promise with that value; a
+plain value passed to `Promise.resolve` counts as already fulfilled.
+
+```tandem
+async fn value(id: f64): string { await delay(1); return "v" + id; }
+const both = await Promise.all([value(1), value(2)]);
+const settled = await Promise.allSettled([value(3)]);
+const first = await Promise.race([value(4)]);
+const ok = await Promise.any([value(5)]);
+const { promise, resolve, reject } = Promise.withResolvers();
+resolve(1);
+println(await promise, both.length, settled.length, first, ok);
+async fn* ticker(n: f64) { for (let i = 0; i < n; i++) { yield i; } }
+for await (const v of ticker(2)) { println(v); }
+```
+
+Output:
+
+```text
+1 2 1 v4 v5
+0
+1
+```
+
+Top-level `await` is allowed in any module, the entry file included.
+
+### The Promise surface
+
+| Member | What it does |
+| --- | --- |
+| `.then(f)` | runs `f` with the fulfilled value and answers a new promise |
+| `.catch(f)` | runs `f` with the rejection reason and answers a new promise |
+| `.finally(f)` | runs `f` on either settlement and passes the settlement through |
+| `Promise.all(xs)` | fulfils with the array of values in input order |
+| `Promise.allSettled(xs)` | waits for every input and answers one `{ status, value }` or `{ status, reason }` per input |
+| `Promise.race(xs)` | settles with the first input to settle |
+| `Promise.any(xs)` | fulfils with the first fulfilment; rejects with an `AggregateError`-shaped object whose `errors` array holds the reasons when everything rejects |
+| `Promise.try(f)` | runs `f` now and turns its answer or throw into a promise |
+| `Promise.withResolvers()` | answers `{ promise, resolve, reject }` for a promise a callback has to settle later |
+| `Promise.resolve(v)` | wraps a value in a fulfilled promise |
+| `Promise.reject(v)` | wraps a value in a rejected promise |
+
+```tandem
+const settled = await Promise.allSettled([Promise.resolve(1), Promise.reject("no")]);
+println(settled.length, settled[0].status, settled[0].value, settled[1].status, settled[1].reason);
+try {
+  await Promise.any([Promise.reject("a"), Promise.reject("b")]);
+} catch (e) {
+  println(e.name, e.errors.length, e.errors[0], e.errors[1]);
+}
+Promise.resolve(1).then((v) => v + 1).then((v) => { println("chain", v); });
+async fn f(): string { return "async"; }
+const out = f();
+println(await out);
+```
+
+Output:
+
+```text
+2 fulfilled 1 rejected no
+AggregateError 2 a b
+chain 2
+```
+
+`delay(ms)` is a built-in promise that fulfils with `undefined` after `ms`; it
+shares the timer heap with `setTimeout`.
+
+## Rejection and catch
+
+An async function that lets an exception escape **rejects its promise**, and
+awaiting that promise re-raises the exception. The same two paths handle it:
+`try`/`catch` around the `await`, or `.catch` on the promise.
+
+```tandem
+async fn boom(): string { throw new Error("nope"); }
+try { await boom(); } catch (e) { println("caught", e.message); }
+const r = await boom().catch((e) => "handled " + String(e));
+println(r);
+```
+
+Output:
+
+```text
+caught nope
+handled Error: nope
+```
+
+A rejected promise that nothing awaits or catches is reported by the runtime
+as an unhandled rejection and ends the run:
+
+```text
+Unhandled rejection: Error: nope
+```
+
+## Timers and the event loop
+
+`setTimeout(fn, ms, ...args)` and `setInterval(fn, ms, ...args)` return numeric
+ids for `clearTimeout` and `clearInterval`. Timers keep the loop alive; they
+share `delay`'s heap, ordered by deadline.
+
+```tandem
+println("start");
+setTimeout(() => { println("timeout"); }, 15);
+const dead = setTimeout(() => { println("never"); }, 15);
+clearTimeout(dead);
+let n = 0;
+const iv = setInterval(() => {
+  n++;
+  println("tick", n);
+  if (n === 2) clearInterval(iv);
+}, 10);
+println("sync");
+println(await delay(40));
+println("end");
+```
+
+Output:
+
+```text
+start
+sync
+tick 1
+timeout
+tick 2
+undefined
+end
+```
+
+`delay(40)` fulfils with `undefined`, so `await delay(40)` prints `undefined`
+when handed to `println`. The cancelled timeout never fires, and the interval
+stops itself after its second tick.
+
+### What the runtime driver does
+
+- A running program has **one event-loop thread** and never runs Tandem code on
+  another thread: the allocator and the conservative collector are not
+  thread-safe, and coroutines are cooperative.
+- Async functions and generators run on their own stacks (256 KB each; 8 MB for
+  the main program), so `await` is a single call into the runtime that suspends
+  the coroutine and hands control to the loop, which resumes it when the
+  promise settles. See
+  [Coroutines and generators](/docs/language/coroutines-and-generators) for the
+  stack model.
+- Blocking libc work is moved off the loop thread by the runtime's worker pool;
+  the promise-shaped filesystem calls (`fs.promises.*` and the `*Async` forms)
+  run their syscalls there, so timers, sockets and other coroutines keep
+  running while the filesystem works. See
+  [`docs/worker-pool.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/worker-pool.md)
+  and [Filesystem and processes](/docs/guides/filesystem-and-processes).
+
+## Async generators
+
+`async fn*` declares an async generator: its body may both `await` and `yield`.
+The handle's `next()` answers a promise, and `for await (… of …)` drives it.
+Arrays and strings work in `for await` too, each element awaited.
+
+```tandem
+async fn* ticker(n: f64) {
+  for (let i = 0; i < n; i++) { await delay(1); yield i; }
+}
+for await (const v of ticker(3)) { println(v); }
+```
+
+Output:
+
+```text
+0
+1
+2
+```
+
+## Errors from async code
+
+An exception thrown inside an async function follows the same rules as the
+rest of the language: the promise rejects, and the awaiting code catches what
+was thrown — a bare string stays a string, an `Error` stays an `Error`. See
+[Errors and exceptions](/docs/language/exceptions) for the `Error` fields and
+for which faults are not catchable.

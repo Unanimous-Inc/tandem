@@ -1,0 +1,256 @@
+---
+title: "Coroutines and generators"
+description: "What a Tandem coroutine is, how fn* and yield work, the generator handle's next/send/return/done, yield* delegation, iteration integration, costs and limits."
+section: "Language"
+order: 8
+---
+
+*Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
+
+## What a coroutine is
+
+A coroutine is a function that can suspend in the middle and be resumed later.
+Tandem coroutines are **stackful**: each generator or async function owns its
+own stack, so `yield` and `await` are single calls into the runtime rather than
+compiler-generated state machines. The call is cooperative — a running program
+has one event-loop thread and never runs Tandem code on another thread.
+
+A generator is the synchronous coroutine you get from `fn*`:
+
+```tandem
+fn* counter(limit: f64) {
+  let i = 0;
+  while (i < limit) { yield i; i++; }
+}
+for (const v of counter(2)) { println(v); }
+```
+
+Calling `counter(2)` does not run the body. It creates a **generator handle**;
+nothing in the body runs until the handle is stepped. Each `yield` suspends at
+that point, hands a value out, and resumes on the next step with the body's
+locals intact.
+
+## The generator handle
+
+Calling a `fn*` function answers a handle with:
+
+| Member | What it does |
+| --- | --- |
+| `next()` | runs to the next `yield` or the end, and answers `{ value, done }` |
+| `send(v)` | resumes at the suspended `yield`; `v` becomes the value of that `yield` expression, and the answer is the next `{ value, done }` |
+| `return(v)` | closes the generator and answers `{ value: v, done: true }` (or `{ value: undefined, done: true }` with no argument) |
+| `done` | a boolean property: `true` once the generator has finished |
+
+`next()` answers an object with two fields, `value` and `done`. The `value` of a
+normal step is the yielded value; when the generator reaches a `return v`, the
+step answers `{ value: v, done: true }`. A generator that falls off the end
+answers `{ value: undefined, done: true }`. Once finished, every later `next()`
+answers `{ value: undefined, done: true }` and `done` stays `true`.
+
+```tandem
+fn* echo() {
+  const a = yield "first";
+  println("got", a);
+  const b = yield "second";
+  println("got", b);
+  return "end";
+}
+const g = echo();
+println(g.next());
+println(g.send("A"));
+println(g.send("B"));
+println(g.done, g.next());
+```
+
+Output:
+
+```text
+{ value: 'first', done: false }
+got A
+{ value: 'second', done: false }
+got B
+{ value: 'end', done: true }
+true { value: undefined, done: true }
+```
+
+```tandem
+fn* nums() { yield 1; yield 2; }
+const it = nums();
+println(it.next());            // { value: 1, done: false }
+println(it.next());            // { value: 2, done: false }
+println(it.next());            // { value: undefined, done: true }
+println(it.done);              // true
+
+const it2 = nums();
+println(it2.return(99));       // { value: 99, done: true }
+println(it2.done);             // true
+```
+
+The context is checked: a `yield` outside a generator is the compile error
+`'yield' is only allowed inside a generator function`, and `await` outside an
+async function is `'await' is only allowed inside an async function`.
+
+## Delegating: `yield*`
+
+`yield* other` delegates to another generator (a coroutine handle) or to an
+array. Each value `other` yields is yielded by the outer generator, and the
+value `other` returns becomes the value of the `yield*` expression. An array is
+yielded element by element and the `yield*` expression answers `undefined`.
+Anything else is refused at run time with
+`Type error: 'yield*' expects a coroutine or an array but got …`.
+
+```tandem
+fn* inner() {
+  yield "i1";
+  yield "i2";
+  return "inner-done";
+}
+fn* outer() {
+  const r = yield* inner();
+  println("delegate gave", r);
+  yield "o2";
+}
+for (const v of outer()) { println("for", v); }
+```
+
+Output:
+
+```text
+for i1
+for i2
+delegate gave inner-done
+for o2
+```
+
+## Iteration integration
+
+Generators are walkable: `for..of`, spread and array patterns drive them
+through the same protocol as arrays, strings, `Map`, `Set`, iterators and
+classes with `iterate(): any`. `for..of` and spread call `next()` until `done`,
+so a `yield` resumed that way receives `undefined`.
+
+```tandem
+fn* counter(limit: f64) {
+  let i = 0;
+  while (i < limit) { yield i; i++; }
+}
+fn* twice(): any { yield* counter(2); }
+const c = counter(3);
+println(c.next(), c.send("ignored"), c.done);
+for (const v of twice()) { println(v); }
+println([...counter(2)].length);
+```
+
+Output:
+
+```text
+{ value: 0, done: false } { value: 1, done: false } false
+0
+1
+2
+2
+```
+
+Array destructuring pulls only the slots it names, so a generator runs to its
+first `yield` and no further:
+
+```tandem
+fn* nums() { yield 1; yield 2; }
+const [first] = nums();
+println(first);          // 1
+const [p, q] = nums();
+println(p, q);           // 1 2
+```
+
+A class method can be a generator, written `*name()`:
+
+```tandem
+class Counter {
+  n: f64;
+  constructor(self: Counter, n: f64) { self.n = n; }
+  *values(self: Counter): any {
+    for (let i = 0; i < self.n; i++) yield i;
+  }
+}
+for (const v of new Counter(2).values()) { println("method", v); }
+```
+
+Output:
+
+```text
+method 0
+method 1
+```
+
+## Generators, async and when to use each
+
+Generators and `async` functions are different tools that share the coroutine
+machinery:
+
+- A generator (`fn*`) yields values to a caller that drives it directly —
+  `next()`, `for..of`, spread. Nothing awaits; there is no promise, and the
+  consumer decides when the next value is produced.
+- An `async fn` returns a promise. `await` suspends until that promise settles,
+  and the event loop resumes the coroutine later. It is for I/O and timers, not
+  for producing a sequence.
+- `async fn*` combines the two: an async generator may both `await` and
+  `yield`, `next()` answers a promise, and `for await (… of …)` drives it. See
+  [Async and promises](/docs/language/async-and-promises).
+
+Use a generator for a lazy sequence — a range, lines of a file held in memory,
+level-order traversal, or a paginated iterator — and an async function when
+the work waits on the outside world.
+
+```tandem
+fn* fib(n: f64): any {
+  let a = 0;
+  let b = 1;
+  for (let i = 0; i < n; i++) {
+    yield a;
+    const next = a + b;
+    a = b;
+    b = next;
+  }
+}
+println([...fib(8)].join(", "));
+
+fn* lines(text: string): any {
+  for (const line of text.split("\n")) { yield line; }
+}
+fn* nonEmpty(text: string): any {
+  for (const line of lines(text)) {
+    if (line.trim().length > 0) { yield* [line.trim()]; }
+  }
+}
+for (const line of nonEmpty("one\n\n  two  \nthree")) { println(line); }
+```
+
+Output:
+
+```text
+0, 1, 1, 2, 3, 5, 8, 13
+one
+two
+three
+```
+
+## Cost and limits
+
+The stack model is recorded in [`docs/coroutine-stacks.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/coroutine-stacks.md):
+
+- Every coroutine owns a stack: **8 MB** for the main program and **256 KB** for
+  each generator or async coroutine. A stack pool reuses them and never shrinks.
+- A deep recursion inside a coroutine hits its smaller stack before the main
+  program would.
+- Because the pool never shrinks, a burst of coroutines leaves the address
+  space high afterwards; one coroutine per connection at 256 KB reserves a lot
+  of virtual memory at high counts.
+- `yield` and `await` are calls into the runtime, not compiler-generated state
+  machines. The one-event-loop-thread, one-stack-per-coroutine model is what
+  keeps the allocator and collector simple.
+- Each call frame costs five words of the coroutine's stack, and an error's
+  stack trace is hung off the coroutine, so two coroutines suspended at the
+  same `yield` or `await` produce two separate traces.
+
+See [Memory and the collector](/docs/language/memory) for what lives on the
+heap, and [Exceptions and errors](/docs/language/exceptions) for stack traces.
