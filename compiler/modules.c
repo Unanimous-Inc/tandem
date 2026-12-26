@@ -102,6 +102,48 @@ static char *package_entry(const char *manifest_path) {
     return out;
 }
 
+// Locates the directory of package `name` -- the one holding its package.tdm.
+// It is either what loki installed, <prefix>/lib/<name>, or a package checked
+// out beside the consumer: from the file `from` upward, vendor/<name>/ then
+// <name>/. `searched`, when given, receives the directories tried, in order.
+// NULL when neither holds a package.tdm.
+char *package_find_dir(const char *from, const char *name, Buf *searched) {
+    // 1. The packages loki installed: <prefix>/lib/<name>/package.tdm.
+    char *prefix = loki_prefix();
+    char *installed = str_fmt("%s/lib/%s", prefix, name);
+    if (searched)
+        buf_printf(searched, "%s%s", searched->len ? ", " : "", installed);
+    char *cand = str_fmt("%s/package.tdm", installed);
+    if (access(cand, R_OK) == 0) return installed;
+
+    // 2. A package checked out beside the consumer: from the importing file's
+    // directory upward, vendor/<name>/ then <name>/, so a project with its
+    // packages vendored (or a checkout of one next to the program) resolves
+    // without installing anything.
+    char *dir = from ? arena_strdup(from) : NULL;
+    while (dir) {
+        char *slash = strrchr(dir, '/');
+        if (!slash) break;            // a bare name in the importer's directory
+        if (slash == dir)
+            dir[1] = 0;               // "/x" -> "/": the root is the last stop
+        else
+            *slash = 0;
+        const char *sep = dir[1] == 0 ? "" : "/";
+        char *vendored = str_fmt("%s%svendor/%s", dir, sep, name);
+        char *vmanifest = str_fmt("%s/package.tdm", vendored);
+        if (access(vmanifest, R_OK) == 0) {
+            if (searched) buf_printf(searched, ", %s", vendored);
+            return vendored;
+        }
+        char *beside = str_fmt("%s%s%s", dir, sep, name);
+        char *bmanifest = str_fmt("%s/package.tdm", beside);
+        if (searched) buf_printf(searched, ", %s", beside);
+        if (access(bmanifest, R_OK) == 0) return beside;
+        if (dir[1] == 0) break;       // "/" has no parent to walk to
+    }
+    return NULL;
+}
+
 // Resolve a bare package specifier to its entry module. Returns NULL when the
 // package is not installed and `required` is false (an optional `import("x")`
 // literal is allowed not to exist); otherwise reports why it cannot resolve,
@@ -115,54 +157,9 @@ static char *resolve_package(const char *from, const char *spec, int line, int c
     size_t n = strlen(name);
     if (n > 4 && strcmp(name + n - 4, ".tdm") == 0) name[n - 4] = 0;
 
-    char *prefix = loki_prefix();
     Buf searched;
     buf_init(&searched);
-    char *found = NULL;
-    char *manifest = NULL;
-
-    // 1. The packages loki installed: <prefix>/lib/<name>/package.tdm.
-    char *installed = str_fmt("%s/lib/%s", prefix, name);
-    buf_printf(&searched, "%s%s", searched.len ? ", " : "", installed);
-    char *cand = str_fmt("%s/package.tdm", installed);
-    if (access(cand, R_OK) == 0) {
-        found = installed;
-        manifest = cand;
-    }
-
-    // 2. A package checked out beside the consumer: from the importing file's
-    // directory upward, vendor/<name>/ then <name>/, so a project with its
-    // packages vendored (or a checkout of one next to the program) resolves
-    // without installing anything.
-    if (!found) {
-        char *dir = from ? arena_strdup(from) : NULL;
-        while (dir && !found) {
-            char *slash = strrchr(dir, '/');
-            if (!slash) break;            // a bare name in the importer's directory
-            if (slash == dir)
-                dir[1] = 0;               // "/x" -> "/": the root is the last stop
-            else
-                *slash = 0;
-            const char *sep = dir[1] == 0 ? "" : "/";
-            char *vendored = str_fmt("%s%svendor/%s", dir, sep, name);
-            char *vmanifest = str_fmt("%s/package.tdm", vendored);
-            if (access(vmanifest, R_OK) == 0) {
-                found = vendored;
-                manifest = vmanifest;
-                buf_printf(&searched, ", %s", vendored);
-                break;
-            }
-            char *beside = str_fmt("%s%s%s", dir, sep, name);
-            char *bmanifest = str_fmt("%s/package.tdm", beside);
-            buf_printf(&searched, ", %s", beside);
-            if (access(bmanifest, R_OK) == 0) {
-                found = beside;
-                manifest = bmanifest;
-                break;
-            }
-            if (dir[1] == 0) break;       // "/" has no parent to walk to
-        }
-    }
+    char *found = package_find_dir(from, name, &searched);
 
     if (!found) {
         if (!required) return NULL;
@@ -171,6 +168,7 @@ static char *resolve_package(const char *from, const char *spec, int line, int c
                       "install it",
                       name, searched.data ? searched.data : "(nothing)", name);
     }
+    char *manifest = str_fmt("%s/package.tdm", found);
     char *entry = package_entry(manifest);
     if (!entry) {
         if (!required) return NULL;

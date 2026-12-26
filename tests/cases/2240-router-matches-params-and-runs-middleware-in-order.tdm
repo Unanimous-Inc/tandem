@@ -1,0 +1,119 @@
+//! exit: 0
+// The router a framework starts from: path patterns with a parameter and a
+// tail wildcard, method dispatch with HEAD falling back to GET and a 405 that
+// names the methods a path does have, middleware that wraps the route in
+// registration order, async handlers, and the whole thing on a real socket.
+import * as web from "../../std/net/http.tdm";
+import * as routing from "../../std/web/router.tdm";
+
+fn request(method: string, path: string): web.Request {
+  const req = new web.Request();
+  req.method = method;
+  req.path = path;
+  return req;
+}
+
+const app = new routing.Router();
+const seen: string[] = [];
+app.use((req, next) => {
+  seen.push("before");
+  const answer = next();
+  seen.push("after");
+  return answer;
+});
+app.use((req, next) => {
+  seen.push("inner:" + req.path);
+  return next();
+});
+app.get("/", () => "home");
+app.get("/users/:id", (req, ctx) => "user " + ctx.params.get("id"));
+app.get("/users/:id/posts/:post", (req, ctx) => ctx.params.get("id") + "/" + ctx.params.get("post"));
+app.get("/files/*rest", (req, ctx) => "files:" + ctx.params.get("rest"));
+app.post("/users", () => "created");
+app.get("/café", () => "encoded");
+app.get("/late", async (req) => {
+  await delay(1);
+  return "async ok";
+});
+
+// Literal patterns, parameters and the wildcard all answer.
+assert(app.handle(request("GET", "/")) === "home");
+const one = app.handle(request("GET", "/users/42"));
+assert(one === "user 42");
+// Middleware wrapped each request, in registration order, route last.
+assert(seen.length === 6);
+assert(seen[0] === "before" && seen[1] === "inner:/" && seen[2] === "after");
+assert(seen[3] === "before" && seen[4] === "inner:/users/42" && seen[5] === "after");
+const pair = app.handle(request("GET", "/users/42/posts/7"));
+assert(pair === "42/7");
+const wild = app.handle(request("GET", "/files/a/b/c.txt"));
+assert(wild === "files:a/b/c.txt");
+// A tail wildcard matches an empty remainder too.
+assert(app.handle(request("GET", "/files")) === "files:");
+
+// A percent-encoded segment is decoded for both a parameter and a literal.
+const decoded = app.handle(request("GET", "/users/a%20b"));
+assert(decoded === "user a b");
+
+// No matching path is a 404 with a plain-text body.
+const missing = app.handle(request("GET", "/nothing/here"));
+assert(missing is web.Response);
+assert((missing as web.Response).status === 404);
+
+// A path that exists under another method is a 405 naming what it does allow.
+const wrongMethod = app.handle(request("POST", "/users/42"));
+assert(wrongMethod is web.Response);
+assert((wrongMethod as web.Response).status === 405);
+assert((wrongMethod as web.Response).get("allow") === "GET, HEAD");
+
+// HEAD falls back to the GET route; OPTIONS names the methods and has no body.
+assert(app.handle(request("HEAD", "/users/42")) === "user 42");
+const options = app.handle(request("OPTIONS", "/users/42"));
+assert(options is web.Response);
+assert((options as web.Response).status === 204);
+assert((options as web.Response).get("allow") === "GET, HEAD");
+assert((options as web.Response).body.length === 0);
+
+// A route answer may be a promise; the outer middleware still sees it finish.
+const late = await app.handle(request("GET", "/late"));
+assert(late === "async ok");
+
+// A route registered with a non-ASCII literal also matches its encoded form.
+const encoded = app.handle(request("GET", "/caf%C3%A9"));
+assert(encoded === "encoded");
+assert(seen.length % 3 === 0);
+
+// Registering the same method and pattern twice is refused at registration,
+// and a pattern must start with a slash and keep a wildcard last.
+fn refused(f: fn): boolean {
+  try {
+    f();
+  } catch (e) {
+    return e is Error;
+  }
+  return false;
+}
+assert(refused(() => app.get("/", () => "again")));
+assert(refused(() => app.get("users", () => "x")));
+assert(refused(() => app.get("/x/*rest/y", () => "x")));
+assert(refused(() => app.get("/x/:id:other", () => "x")));
+
+// A custom not-found handler replaces the default 404.
+const app2 = new routing.Router();
+app2.notFound((req) => web.Response.json({ path: req.path }, 404));
+const custom = app2.handle(request("GET", "/gone"));
+assert(custom is web.Response);
+assert((custom as web.Response).status === 404);
+assert((custom as web.Response).get("content-type") === "application/json; charset=utf-8");
+
+// On the runtime's HTTP server the router is the handler, end to end.
+const server = web.create(app.handler(), { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+const got = http.get(base + "/users/9");
+assert(got.status === 200 && got.body === "user 9");
+const unknown = http.get(base + "/nowhere");
+assert(unknown.status === 404);
+const rejected = http.delete(base + "/users/9");
+assert(rejected.status === 405);
+server.stop();

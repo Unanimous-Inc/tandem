@@ -1,28 +1,37 @@
 ---
 title: "Install"
-description: "Install Tandem on Linux x86-64, macOS arm64 or macOS x86_64, update it in place, or build the compiler from source."
-section: "Start here"
+description: "Install Tandem with one command on Linux x86-64, macOS arm64 or macOS x86_64, update it in place, or build the compiler from source."
+section: "Getting started"
 order: 2
 ---
 
 Tandem ships as a native compiler for three machines: Linux x86-64, macOS on
-Apple silicon, and macOS on Intel. On Windows, run Tandem inside WSL — there is
-no Windows artefact, and none is planned.
+Apple silicon, and macOS on Intel.
 
 ## Install a release
 
-| Machine | Install |
-| --- | --- |
-| Linux x86-64 | `curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh \| sh` |
-| macOS, Apple silicon | `brew install unanimous-inc/tandem/tandem` |
-| macOS, Intel | `brew install unanimous-inc/tandem/tandem` |
+One command for every machine a release builds for:
 
-`install.sh` fetches the release archive for the machine, checks it against the
-release's `SHA256SUMS`, and puts the compiler under `/usr/local` (or `~/.local`
-when that is not writable). The macOS line reads the tap
-[`Unanimous-Inc/homebrew-tandem`](https://github.com/Unanimous-Inc/homebrew-tandem):
-one formula with an arm64 branch and an x86-64 branch, so the same line installs
-the slice that Mac is.
+```sh
+curl -fsSL https://tandem.artificialx.dev/install.sh | sh
+```
+
+| Platform | Build |
+| --- | --- |
+| Linux | x86-64 |
+| macOS | Apple silicon (arm64) |
+| macOS | Intel (x86-64) |
+
+The one script reads the machine it runs on and downloads that machine's archive
+from the latest release. It checks the archive against the release's
+`SHA256SUMS` and refuses to install on a mismatch. It puts the compiler in
+`lib/tandem/tandem` beside its runtime sources in `lib/tandem/runtime`, with a
+launcher in `bin/tandem` under `/usr/local` (or `~/.local` when that is not
+writable).
+
+The site's `/install.sh` serves the same script the repository carries and
+every release attaches, so the line above and the file in the checkout are one
+script.
 
 Downloading a tarball by hand is the same install: `install.sh` untars it,
 writes `lib/tandem/tandem` beside `lib/tandem/runtime`, and leaves a launcher in
@@ -37,7 +46,7 @@ writes `lib/tandem/tandem` beside `lib/tandem/runtime`, and leaves a launcher in
 | `--dry-run` | print the version, the archive and the destination; write nothing |
 
 ```sh
-curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh \
+curl -fsSL https://tandem.artificialx.dev/install.sh \
   | sh -s -- --version 4.13.0 --prefix "$HOME/opt"
 ```
 
@@ -51,30 +60,28 @@ tandem update --check    # report both versions for a script
 ```
 
 `tandem update` keeps the previous compiler at `lib/tandem/tandem.old`.
-Homebrew installs update with `brew upgrade tandem`.
 
 ## Requirements
 
-The Linux release archive carries its own `clang`, `ld.lld` and the LLVM
-libraries they load in `toolchain/`, and every link goes through that `ld.lld`.
-A Linux machine still needs the C library's development files (headers and
-startup objects: `libc6-dev` and `libgcc-13-dev` on Debian and Ubuntu). The
-macOS archives use the Xcode command-line tools' `clang`.
+To compile a program to a native binary:
 
-From a source checkout there is no bundle: install `clang` (LLVM) to turn
-generated IR into a binary, and `lld` for the faster link — on Arch:
-`sudo pacman -S --needed llvm clang lld`. `TANDEM_LD` overrides the choice of
-linker.
+- The Linux release archive carries its own `clang`, `ld.lld` and the LLVM
+  libraries they load in `toolchain/`, and every link goes through that
+  `ld.lld`. A Linux machine still needs the C library's development files
+  (headers and startup objects: `libc6-dev` and `libgcc-13-dev` on Debian and
+  Ubuntu). The macOS archives use the Xcode command-line tools' `clang`.
+- From a source checkout there is no bundle: install `clang` (LLVM) — on Arch:
+  `sudo pacman -S --needed llvm clang` — and `lld` for the faster link.
+  `TANDEM_LD` overrides the choice of linker.
 
 Nothing else: no Bun, no Node, no package manager. HTTPS requests use the
 system OpenSSL when it is installed, loaded at runtime; plain HTTP and TCP
 sockets need nothing. On macOS, `brew install openssl@3` provides the OpenSSL
 that `https://` and `wss://` load.
 
-To build the compiler itself you also need a C compiler (`cc`, `gcc` or
-`clang`) and `make`. The runtime builds on Linux (x86-64) and on Apple-silicon
-macOS; the macOS build uses the Xcode command-line tools (`make`, `clang`,
-`dsymutil`).
+To build the compiler itself you also need `make` and a C compiler (`cc`,
+`gcc` or `clang`); see [Building from source](/docs/tooling/building-from-source)
+for the macOS build and the environment variables.
 
 ## Build from source
 

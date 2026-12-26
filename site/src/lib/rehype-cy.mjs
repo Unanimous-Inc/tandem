@@ -64,7 +64,8 @@ export function rehypeCy() {
       if (node.type === 'element') {
         const tag = node.tagName;
         if (/^h[1-6]$/.test(tag)) {
-          const base = slugify(textOf(node));
+          const headingText = textOf(node).trim();
+          const base = slugify(headingText);
           const count = seen.get(base) || 0;
           seen.set(base, count + 1);
           const id = count === 0 ? base : `${base}-${count}`;
@@ -77,8 +78,9 @@ export function rehypeCy() {
               properties: {
                 className: ['cy-heading-anchor'],
                 href: `#${id}`,
-                'aria-hidden': 'true',
-                tabIndex: -1,
+                'aria-label': `Copy link to ${headingText}`,
+                title: 'Copy link',
+                'data-heading-anchor': '',
               },
               children: [{ type: 'text', value: '#' }],
             },

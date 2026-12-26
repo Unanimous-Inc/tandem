@@ -34,9 +34,13 @@ const prev = index > 0 ? flat[index - 1] : null;
 const next = index >= 0 && index < flat.length - 1 ? flat[index + 1] : null;
 
 const { Content, headings } = await render(page.entry);
-const tocHeadings = headings.some((heading) => heading.depth === 2 || heading.depth === 3)
+const rawHeadings = headings.some((heading) => heading.depth === 2 || heading.depth === 3)
   ? headings
   : headingsFromBody(page.body);
+const tocHeadings = rawHeadings.map((heading) => ({
+  ...heading,
+  text: heading.text.replace(/\s*#\s*$/, '').trim(),
+}));
 ---
 
 <BaseLayout
@@ -45,18 +49,35 @@ const tocHeadings = headings.some((heading) => heading.depth === 2 || heading.de
   bodyClass="docs-page"
 >
   <div class="cy-container cy-container--wide site-docs-shell">
-    <aside class="site-docs-sidebar">
-      <DocsSearch />
-      <details class="site-docs-mobile-nav">
-        <summary class="cy-btn cy-btn--secondary cy-btn--sm">Docs menu</summary>
-        <DocsNavigation sections={sections} current={page} />
-      </details>
-      <div class="site-docs-desktop-nav">
+    <div class="site-docs-backdrop" data-docs-rail-backdrop data-docs-rail-close hidden></div>
+    <aside class="site-docs-sidebar" id="docs-rail" data-docs-rail data-lenis-prevent aria-label="Docs navigation">
+      <div class="site-docs-rail-head">
+        <DocsSearch />
+        <button class="cy-btn cy-btn--ghost cy-btn--sm site-docs-rail-close" type="button" data-docs-rail-close>
+          Close
+        </button>
+      </div>
+      <div class="site-docs-rail-nav">
         <DocsNavigation sections={sections} current={page} />
       </div>
     </aside>
 
     <article class="site-docs-article">
+      <div class="site-docs-toolbar">
+        <button
+          class="cy-btn cy-btn--secondary cy-btn--sm site-docs-rail-toggle"
+          type="button"
+          aria-controls="docs-rail"
+          aria-expanded="false"
+          data-docs-rail-toggle
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 4h12M2 8h12M2 12h12" fill="none" stroke="currentColor" stroke-width="1.6"></path>
+          </svg>
+          Docs menu
+        </button>
+        <span class="site-docs-toolbar__title">{page.section}</span>
+      </div>
       <nav class="cy-breadcrumb" aria-label="Breadcrumb">
         <ol class="cy-breadcrumb">
           <li><a href="/docs">Docs</a></li>

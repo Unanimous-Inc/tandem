@@ -1,7 +1,7 @@
 ---
 title: "The command line"
 description: "Every tandem command — run, build, ir, asm, check, fmt, lint, repl, pkg, test, exports, update — and the full flag table."
-section: "Start here"
+section: "Getting started"
 order: 4
 ---
 
@@ -16,7 +16,7 @@ guard covers the repository docs, not the site.
 | --- | --- |
 | `tandem run file.tdm [-- args]` | compile to a native binary and run it |
 | `tandem build file.tdm [-o out]` | write a native binary |
-| `tandem ir file.tdm` | print the LLVM IR |
+| `tandem ir file.tdm` | print the intermediate representation |
 | `tandem asm file.tdm` | print the assembly |
 | `tandem check file.tdm` | typecheck only; write and link nothing |
 | `tandem fmt [--check] [--strict] [paths]` | rewrite sources canonically |
@@ -54,7 +54,7 @@ bin/tandem run   examples/01-hello.tdm            # compile and run
 bin/tandem build examples/01-hello.tdm -o hello   # native binary
 ./hello
 
-bin/tandem ir    examples/01-hello.tdm            # print the LLVM IR
+bin/tandem ir    examples/01-hello.tdm            # print the intermediate representation
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
 bin/tandem fmt   examples/                        # rewrite sources canonically
@@ -118,7 +118,7 @@ which is steadier than `make bench` when the machine is busy.
 | `TANDEM_CC` | names the compiler used for generated code |
 | `TANDEM_RUNTIME` | the directory holding the runtime sources if they are not next to the binary |
 | `TANDEM_JOBS` | how many backend processes to use |
-| `TANDEM_LD` | picks the linker: `lld` (the default; the archive's own `ld.lld` when it carries one), `bfd`, `gold`, a path, or `native` for clang's own choice |
+| `TANDEM_LD` | picks the linker: `lld` (the default; the archive's own `ld.lld` when it carries one), `bfd`, `gold`, a path, or `native` for the toolchain's own choice |
 | `TANDEM_TOOLCHAIN` | the bundled toolchain directory, when it is not beside the compiler |
 | `TANDEM_WORKERS` | sizes the runtime's native worker pool (`auto` by default, or `1`..`64`) |
 | `TANDEM_WORKERS_MAX` | caps the automatic pool size |

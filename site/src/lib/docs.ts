@@ -52,13 +52,12 @@ export function groupSections(pages: DocPage[]): DocSection[] {
     return { name, order: ordered[0]?.order ?? 0, pages: ordered };
   });
   const canonical = [
-    'start here',
-    'the language',
+    'getting started',
     'language',
-    'tooling and internals',
     'tooling',
-    'library guides',
-    'guides',
+    'benchmarks',
+    'internals',
+    'library',
   ];
   const rank = (name: string) => {
     const index = canonical.indexOf(name.toLowerCase());

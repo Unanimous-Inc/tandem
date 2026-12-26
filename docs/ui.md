@@ -116,6 +116,7 @@ stack arrive with the widget set, behind this same call shape.
 | `text` | `#e8ecf2` | Primary text. |
 | `muted` | `#8b94a3` | Secondary text and hints. |
 | `accent` | `#6aa7ff` | Selection, focus, the one thing to look at. |
+| `warning` | `#f0b85a` | A paused or interrupted state. |
 | `border` | `#2f353f` | One-pixel separators. |
 | `radius` | `6` | Corner radius in pixels. |
 | `spacing` | `8` | The base spacing unit; every padding is a multiple. |

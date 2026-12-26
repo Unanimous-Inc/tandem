@@ -2,7 +2,7 @@
 
 **Docs status:** documents `main` — the tree after the Tandem 4.13.0 release, not the 4.13.0 tag — checked against the compiler built at `f0b211a`. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the 4.13.0 binary accepts only `number`. `make test-docs` compiles every `tandem` block below (a `tandem-refused` block must fail) and compares the keyword, primitive-type and flag lists with the binary.
 
-Tandem is a TypeScript-flavoured language compiled ahead of time: source → LLVM IR → `clang -O3` → native binary, with a C runtime (GC, strings, arrays, classes, coroutines, promises, event loop, sockets, HTTP, crypto) linked in. One file is one module. Annotations are enforced statically where provable and at run time where not.
+Tandem is a TypeScript-flavoured language compiled ahead of time to native code — one binary, no VM — with a C runtime (GC, strings, arrays, classes, coroutines, promises, event loop, sockets, HTTP, crypto) linked in. One file is one module. Annotations are enforced statically where provable and at run time where not.
 
 ## 0. If you know TypeScript, here is what differs
 
@@ -133,6 +133,10 @@ let x: i64 = 7 / 2;   // Type error: 'x' expects i64 but the value 3.5 is out of
 ```tandem-refused
 let c: char = "ab";   // Type error: 'c' expects char but the text is 2 code points
 ```
+
+`f32` is not added now. That is the current ruling (Theo, 25 December 2026): a second float width comes in when a real consumer needs it — unboxed numeric arrays for graphics or ML, or an FFI boundary that takes `float` — and until then the float surface stays `f64` alone. Every fractional literal is an `f64`, `/` answers `f64`, and `Math` takes and answers `f64`.
+
+What a second float width would cost, for whoever picks it up: the promotion rules above would need a rule for two float widths (`f32 + f64`, `f32 + i8`), the boxed representation would need a distinct value kind for a 32-bit float beside the boxed `f64`, and the arithmetic paths — the unboxed `f64` fast paths in code generation, the runtime's numeric helpers, every `Math` builtin, and the JSON and serialisation readers — would each gain a second float case. That is why it waits for a consumer that names which of those it needs.
 
 ## 3. Declarations and expressions
 
@@ -580,4 +584,4 @@ tandem version                    print the version
 | `--shared` | `build` writes a loadable library instead of an executable |
 | `-h`, `--help` | this message |
 
-Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `reference-divergences.md`.
+Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `reference-divergences.md`.

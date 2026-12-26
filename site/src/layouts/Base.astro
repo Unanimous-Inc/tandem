@@ -25,6 +25,15 @@ const fullTitle = title === 'Tandem' ? title : `${title} — Tandem`;
     <meta name="description" content={description} />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>{fullTitle}</title>
+    <script is:inline>
+      if (
+        window.matchMedia &&
+        window.matchMedia('(prefers-reduced-motion: no-preference)').matches &&
+        'IntersectionObserver' in window
+      ) {
+        document.documentElement.classList.add('has-motion');
+      }
+    </script>
   </head>
   <body class={bodyClass}>
     <a class="cy-skip-link" href="#main">Skip to content</a>
@@ -80,6 +89,9 @@ const fullTitle = title === 'Tandem' ? title : `${title} — Tandem`;
           button.classList.remove('is-copied');
         }, 1600);
       });
+    </script>
+    <script>
+      import '../scripts/motion';
     </script>
   </body>
 </html>

@@ -1,14 +1,18 @@
 ---
 title: "How Tandem works"
-description: "The pipeline from source to native binary, the five things the project is, and how the C compiler and runtime fit together."
-section: "Tooling and internals"
-order: 5
+description: "How Tandem compiles to native code: the pipeline from source to one binary, the five things the project is, and how the compiler and runtime fit together."
+section: "Internals"
+order: 1
 ---
+
+Tandem compiles ahead of time to native code: one binary, no VM and no
+interpreter. The compiler and the runtime are both written in C, and the
+runtime is linked into every program that is built.
 
 ## The pipeline
 
 ```text
-source → tokens → AST → analysis → LLVM IR → clang -O3 → executable
+source → tokens → AST → analysis → native code → executable
          lexer.c  parser.c  analyze.c   irgen.c    build.c
 ```
 
@@ -19,9 +23,10 @@ source → tokens → AST → analysis → LLVM IR → clang -O3 → executable
   hierarchies, static types, constant folding, dead-code removal, and check
   elimination. It runs to a fixpoint, because a variable's type depends on
   every write to it.
-- `compiler/irgen.c` — LLVM IR.
-- `compiler/build.c`, `compiler/main.c` — the driver: runtime caching, clang,
-  and the command line.
+- `compiler/irgen.c` — code generation: functions and module initialisers are
+  lowered into the compiler's intermediate representation.
+- `compiler/build.c`, `compiler/main.c` — the driver: runtime caching, the
+  build toolchain, and the command line.
 - `runtime/*.c` — the runtime, compiled once and cached by a hash of its
   sources.
 
@@ -38,7 +43,7 @@ HTTP, crypto.
    analyser, IR generator, module loader, builtin tables, build driver,
    utilities, CLI, the source tools (formatter, linter, package loader, REPL),
    the test runner, the self-updater and the shared-library loader — that turn
-   source into LLVM IR.
+   source into native code.
 3. **A runtime.** Forty-two C sources that implement the dynamic half of the
    language: values and the heap, strings, arrays, classes, coroutines and the
    scheduler, crypto, compression, the network stack, the file system, the
@@ -97,8 +102,8 @@ module lives in a global cell, so every module sees the same variable.
   capacity inline.
 - *Coroutines and async* run on their own stacks; `yield` and `await` are single
   calls into the runtime.
-- *Parallel backend.* A program with enough functions is split into modules
-  that `clang` compiles concurrently.
+- *Parallel build.* A program with enough functions is split into modules
+  that are compiled concurrently.
 
 What is still dynamic: calls through values the compiler cannot see, arithmetic
 on unknown types, indexing, member access on `any` or interface-typed values,

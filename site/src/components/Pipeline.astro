@@ -1,0 +1,32 @@
+---
+---
+
+<div class="site-pipeline" data-pipeline data-active="2" role="img" aria-label="Source compiles to a native binary, then runs: hello.tdm becomes ./hello and prints Hello, Tandem!">
+  <ol class="site-pipeline__stages">
+    <li class="site-pipeline__stage" data-pipeline-stage="0">
+      <span class="site-pipeline__kicker">01</span>
+      <span class="site-pipeline__name">Source</span>
+      <code>hello.tdm</code>
+    </li>
+    <li class="site-pipeline__stage" data-pipeline-stage="1">
+      <span class="site-pipeline__kicker">02</span>
+      <span class="site-pipeline__name">Native binary</span>
+      <code>./hello</code>
+    </li>
+    <li class="site-pipeline__stage" data-pipeline-stage="2">
+      <span class="site-pipeline__kicker">03</span>
+      <span class="site-pipeline__name">Run</span>
+      <code>Hello, Tandem!</code>
+    </li>
+  </ol>
+  <div class="site-pipeline__track" aria-hidden="true">
+    <span class="site-pipeline__rail"></span>
+    <span class="site-pipeline__packet" data-pipeline-packet></span>
+  </div>
+  <div class="site-pipeline__readout" aria-hidden="true">
+    <span class="site-pipeline__line" data-line="0"><span class="site-pipeline__prompt">$</span> tandem build hello.tdm -o hello</span>
+    <span class="site-pipeline__line" data-line="1">one native binary: ./hello</span>
+    <span class="site-pipeline__line" data-line="2"><span class="site-pipeline__prompt">$</span> ./hello</span>
+    <span class="site-pipeline__line site-pipeline__line--out" data-line="3">Hello, Tandem!</span>
+  </div>
+</div>
