@@ -1,6 +1,9 @@
 ---
 import BaseLayout from '../layouts/Base.astro';
 import CodeSample from '../components/CodeSample.astro';
+import AgentInstall from '../components/AgentInstall.astro';
+import Pipeline from '../components/Pipeline.astro';
+import ThreeScene from '../components/ThreeScene.astro';
 import { orderClass, generator } from '../lib/samples';
 import { benchmarkMeta } from '../data/benchmarks';
 
@@ -31,35 +34,34 @@ const features = [
     body: 'yield and await are single calls into the runtime rather than a state machine. A for…of over a generator the compiler can see resumes it directly, with no iterator object per step.',
   },
   {
-    kicker: 'Backend',
-    title: 'Parallel clang',
-    body: 'A program with enough functions is split into modules that clang compiles concurrently and the results are linked. Code generation is most of the compile cost; the front end is a few percent.',
+    kicker: 'Build',
+    title: 'Compiled in parallel',
+    body: 'A program with enough functions is split into modules that are compiled concurrently and the results are linked. Code generation is most of the compile cost; the front end is a few percent.',
   },
 ];
 ---
 
 <BaseLayout
   title="Tandem"
-  description="Tandem is a small, TypeScript-flavoured language that compiles to native code. The compiler and runtime are written in C: the compiler emits LLVM IR, which clang -O3 turns into an executable."
+  description="Tandem is a small, TypeScript-flavoured language that compiles to native code: one binary, no VM. The compiler and runtime are written in C."
 >
   <section class="site-hero">
     <div class="cy-container">
       <div class="site-hero__inner cy-on-field">
         <div class="site-hero__copy">
-          <span class="cy-eyebrow">Tandem · v4.13.0 · MIT</span>
-          <h1 class="cy-display-1 site-hero__title">TypeScript-flavoured.<br />Native code.</h1>
-          <p class="site-hero__lead">
+          <span class="cy-eyebrow" data-hero-item>Tandem · v4.13.0 · MIT</span>
+          <h1 class="cy-display-1 site-hero__title" data-hero-item>TypeScript-flavoured.<br />Native code.</h1>
+          <p class="site-hero__lead" data-hero-item>
             A small, TypeScript-flavoured language that compiles to native code. The compiler and the runtime are both
-            written in C: the compiler emits LLVM IR, which <code>clang -O3</code> turns into an executable, and the
-            runtime — values, strings, arrays, closures, classes, coroutines, promises and the event loop — is linked
-            into every program.
+            written in C, and the runtime — values, strings, arrays, closures, classes, coroutines, promises and the
+            event loop — is linked into every program. One binary, no VM.
           </p>
-          <div class="cy-btn-group site-hero__actions">
+          <div class="cy-btn-group site-hero__actions" data-hero-item>
             <a class="cy-btn cy-btn--primary cy-btn--lg" href="/install">Install Tandem</a>
             <a class="cy-btn cy-btn--secondary cy-btn--lg" href="/docs">Read the docs</a>
             <a class="cy-btn cy-btn--ghost cy-btn--lg" href="https://github.com/Unanimous-Inc/tandem">GitHub</a>
           </div>
-          <dl class="site-hero__meta">
+          <dl class="site-hero__meta" data-hero-item>
             <div>
               <dt>Release</dt>
               <dd>4.13.0</dd>
@@ -73,7 +75,7 @@ const features = [
               <dd>{benchmarkMeta.passing} / {benchmarkMeta.rows}</dd>
             </div>
           </dl>
-          <p class="site-hero__method">
+          <p class="site-hero__method" data-hero-item>
             Benchmarks: the timed 22-row table on beasted (Intel Core i7-7600U), Tandem <code>-O3</code> against C twins
             built with <code>clang-23 -O2 -lm</code>, medians of 5 interleaved rounds with a 50 ms Tandem floor, pass at{' '}
             <code>9a51f9a</code>.
@@ -103,34 +105,38 @@ const features = [
 
   <section class="cy-section">
     <div class="cy-container">
-      <div class="cy-section-head">
+      <div class="cy-section-head" data-reveal>
         <span class="cy-eyebrow">01 / What Tandem is</span>
-        <h2 class="cy-display-3">Source to native, through LLVM IR.</h2>
+        <h2 class="cy-display-3">Source to native, one binary.</h2>
         <p class="cy-section-lead">
           One file is one module. Annotations are enforced statically where provable and at run time where not. There is
-          no interpreter and no JIT: the compiler emits LLVM IR and <code>clang</code> links the C runtime in.
+          no interpreter, no JIT and no VM: the compiler produces native code and links the C runtime in.
         </p>
       </div>
+      <div class="site-build-grid">
+        <Pipeline />
+        <ThreeScene />
+      </div>
       <ol class="site-flow">
-        <li class="cy-card">
+        <li class="cy-card" data-reveal>
           <span class="cy-card__kicker">Step 01</span>
           <span class="cy-card__title">Source</span>
           <p class="cy-card__body">Tandem source with static types, classes, closures, coroutines and async.</p>
         </li>
-        <li class="cy-card">
+        <li class="cy-card" data-reveal>
           <span class="cy-card__kicker">Step 02</span>
           <span class="cy-card__title">Analysis</span>
           <p class="cy-card__body">Types, scopes, class hierarchies, constant folding and check elimination run to a fixpoint.</p>
         </li>
-        <li class="cy-card">
+        <li class="cy-card" data-reveal>
           <span class="cy-card__kicker">Step 03</span>
-          <span class="cy-card__title">LLVM IR</span>
-          <p class="cy-card__body">The compiler emits LLVM IR for every function and module initialiser.</p>
+          <span class="cy-card__title">Native code</span>
+          <p class="cy-card__body">The compiler generates native code for every function and module initialiser.</p>
         </li>
-        <li class="cy-card">
+        <li class="cy-card" data-reveal>
           <span class="cy-card__kicker">Step 04</span>
           <span class="cy-card__title">Native binary</span>
-          <p class="cy-card__body"><code>clang -O3</code> turns the IR into an executable with the C runtime linked in.</p>
+          <p class="cy-card__body">The native code is linked with the C runtime into one executable. No VM, no interpreter.</p>
         </li>
       </ol>
     </div>
@@ -138,13 +144,13 @@ const features = [
 
   <section class="cy-section cy-section--rule">
     <div class="cy-container">
-      <div class="cy-section-head">
+      <div class="cy-section-head" data-reveal>
         <span class="cy-eyebrow">02 / Features</span>
         <h2 class="cy-display-3">What the compiler optimises.</h2>
       </div>
       <div class="site-grid-3">
         {features.map((feature) => (
-          <article class="cy-card">
+          <article class="cy-card" data-reveal>
             <span class="cy-card__kicker">{feature.kicker}</span>
             <h3 class="cy-card__title">{feature.title}</h3>
             <p class="cy-card__body">{feature.body}</p>
@@ -157,7 +163,7 @@ const features = [
   <section class="cy-section cy-section--rule">
     <div class="cy-container">
       <div class="site-bench-strip">
-        <div class="cy-section-head">
+        <div class="cy-section-head" data-reveal>
           <span class="cy-eyebrow">03 / Benchmarks</span>
           <h2 class="cy-display-3">The honest table.</h2>
           <p class="cy-section-lead">
@@ -165,7 +171,7 @@ const features = [
             verdict; instruction counts underneath are diagnostic only.
           </p>
         </div>
-        <div class="site-bench-strip__stats">
+        <div class="site-bench-strip__stats" data-reveal>
           <div class="cy-stat">
             <span class="cy-stat__label">Rows at or under 1.00x C</span>
             <span class="cy-stat__value cy-stat__value--oxide">2 / 22</span>
@@ -195,7 +201,7 @@ const features = [
 
   <section class="cy-section cy-section--rule">
     <div class="cy-container">
-      <div class="cy-section-head">
+      <div class="cy-section-head" data-reveal>
         <span class="cy-eyebrow">04 / Language</span>
         <h2 class="cy-display-3">Familiar shapes, compiled ahead of time.</h2>
         <p class="cy-section-lead">
@@ -214,12 +220,12 @@ const features = [
         </div>
       </div>
       <div class="site-grid-2">
-        <div class="site-stack">
+        <div class="site-stack" data-reveal>
           <h3 class="cy-heading-sm">Classes</h3>
           <CodeSample code={orderClass} label="tandem" title="order.tdm" />
           <p class="cy-hint">The receiver is an explicit first parameter typed as the class; there is no <code>this</code>.</p>
         </div>
-        <div class="site-stack">
+        <div class="site-stack" data-reveal>
           <h3 class="cy-heading-sm">Generators</h3>
           <CodeSample code={generator} label="tandem" title="counter.tdm" />
           <p class="cy-hint">Generators are walkable; <code>yield*</code> delegates to another coroutine.</p>
@@ -235,20 +241,29 @@ const features = [
   <section class="cy-section cy-section--rule">
     <div class="cy-container">
       <div class="site-install-strip">
-        <div class="cy-section-head">
+        <div class="cy-section-head" data-reveal>
           <span class="cy-eyebrow">05 / Install</span>
-          <h2 class="cy-display-3">One line, every platform.</h2>
+          <h2 class="cy-display-3">Ask your AI agent to install Tandem.</h2>
           <p class="cy-section-lead">
-            The script fetches the release archive for the machine, checks it against the release's{' '}
-            <code>SHA256SUMS</code>, and puts the compiler in <code>/usr/local</code> (or <code>~/.local</code> when
-            that is not writable).
+            Paste this prompt into your coding agent. It reads <code>/Tandem.md</code> and installs Tandem on this
+            machine.
+          </p>
+          <p class="cy-hint site-rolling-note">
+            Rolling release: the latest version is the supported version — there is no LTS.
           </p>
         </div>
-        <CodeSample
-          code={'curl -fsSL https://tandem.artificialx.dev/install.sh | sh'}
-          lang="bash"
-          label="shell"
-        />
+        <AgentInstall />
+        <div class="site-install-manual">
+          <span class="cy-eyebrow">Or install it yourself</span>
+          <CodeSample
+            code={'curl -fsSL https://tandem.artificialx.dev/install.sh | sh'}
+            lang="bash"
+            label="shell"
+          />
+          <p class="cy-hint">
+            One command for Linux x86-64, macOS Apple silicon and macOS Intel. See <a href="/install">all platforms</a>.
+          </p>
+        </div>
         <div class="cy-btn-group">
           <a class="cy-btn cy-btn--primary" href="/install">All platforms</a>
           <a class="cy-btn cy-btn--ghost" href="https://github.com/Unanimous-Inc/tandem/releases">Releases</a>
@@ -260,7 +275,7 @@ const features = [
   <section class="cy-section cy-section--rule">
     <div class="cy-container">
       <div class="site-sponsors-strip">
-        <div class="cy-section-head">
+        <div class="cy-section-head" data-reveal>
           <span class="cy-eyebrow">06 / Supporters</span>
           <h2 class="cy-display-3">Supported by.</h2>
         </div>
@@ -281,7 +296,7 @@ const features = [
 
   <section class="cy-section cy-section--rule">
     <div class="cy-container">
-      <div class="cy-section-head">
+      <div class="cy-section-head" data-reveal>
         <span class="cy-eyebrow">07 / Links</span>
         <h2 class="cy-display-3">Source and specification.</h2>
       </div>

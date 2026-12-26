@@ -14,7 +14,7 @@ const items = headings.filter((heading) => heading.depth === 2 || heading.depth 
 ---
 
 {items.length > 0 && (
-  <nav class="docs-toc" aria-label="On this page">
+  <nav class="docs-toc" aria-label="On this page" data-docs-toc>
     <span class="docs-toc__heading">On this page</span>
     <ul class="docs-toc__list">
       {items.map((heading) => (

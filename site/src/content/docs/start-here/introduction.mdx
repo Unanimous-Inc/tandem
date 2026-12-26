@@ -1,7 +1,7 @@
 ---
 title: "Introduction"
-description: "What Tandem is: a TypeScript-flavoured language that compiles ahead of time through LLVM IR and `clang -O3` into a native binary with a C runtime linked in."
-section: "Start here"
+description: "What Tandem is: a TypeScript-flavoured language that compiles ahead of time to a native binary with a C runtime linked in."
+section: "Getting started"
 order: 1
 ---
 
@@ -11,15 +11,15 @@ release, not the 4.13.0 tag. The numeric width names (`i8`..`u64`, `f64`),
 only `number` (it answers `Unknown type 'f64'` for the new names), so a program
 that uses the widths or `char` needs a compiler built from this tree.
 
-Tandem is a small, TypeScript-flavoured language compiled ahead of time: source
-to LLVM IR, `clang -O3` to a native binary, with a C runtime linked in — GC,
-strings, arrays, classes, coroutines, promises, the event loop, sockets, HTTP
-and crypto. The compiler and the runtime are both written in C. One file is one
+Tandem is a small, TypeScript-flavoured language compiled ahead of time to
+native code — one binary, no VM — with a C runtime linked in: GC, strings,
+arrays, classes, coroutines, promises, the event loop, sockets, HTTP and
+crypto. The compiler and the runtime are both written in C. One file is one
 module, and annotations are enforced statically where provable and at run time
 where not.
 
 ```
-source -> tokens -> AST -> analysis -> LLVM IR -> clang -O3 -> executable
+source -> tokens -> AST -> analysis -> native code -> executable
           lexer.c  parser.c  analyze.c   irgen.c   build.c
 ```
 
@@ -83,7 +83,7 @@ every `tandem` sample on them compiles against the compiler in the tree:
 ## The short version
 
 - **Native by construction.** No interpreter, no VM, no package manager: the
-  compiler emits LLVM IR and `clang -O3` links the runtime into the binary.
+  compiler produces native code and links the runtime into one binary.
 - **Ten numeric widths.** `i8 u8 i16 u16 i32 u32 i64 u64 f64`, plus `char`.
   Overflow is checked where a value crosses a typed boundary.
 - **Strings are UTF-8, counted in code points.** `length`, indexing, iteration

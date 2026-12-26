@@ -1,0 +1,505 @@
+import { animate, createTimeline, stagger } from 'animejs';
+import Lenis from 'lenis';
+
+const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+const reduced = () => reduceQuery.matches;
+const HEADER_OFFSET = 84;
+
+/* --------------------------------------------------------------------------
+   Smooth scrolling (Lenis) — only when motion is allowed.
+   -------------------------------------------------------------------------- */
+let lenis: Lenis | null = null;
+
+const initSmoothScroll = () => {
+  if (reduced() || !('requestAnimationFrame' in window)) return;
+  try {
+    lenis = new Lenis({
+      autoRaf: true,
+      lerp: 0.12,
+      smoothWheel: true,
+      anchors: false,
+      prevent: (node) =>
+        !!node.closest?.(
+          '[data-lenis-prevent], .site-docs-sidebar, .docs-search__results, .site-docs-rail-close',
+        ),
+    });
+  } catch {
+    lenis = null;
+  }
+};
+
+const scrollToTarget = (target: HTMLElement, hash?: string) => {
+  const isMain = target.id === 'main';
+  const offset = isMain ? 0 : -HEADER_OFFSET;
+  if (hash) history.pushState(null, '', hash);
+  if (lenis && !reduced()) {
+    lenis.scrollTo(target, { offset, duration: 0.85 });
+  } else {
+    const top = target.getBoundingClientRect().top + window.scrollY + offset;
+    window.scrollTo({ top, behavior: 'auto' });
+  }
+  if (!isMain) {
+    target.setAttribute('tabindex', '-1');
+    target.focus({ preventScroll: true });
+  }
+};
+
+const initInPageAnchors = () => {
+  document.addEventListener('click', (event) => {
+    const anchor = (event.target as Element | null)?.closest<HTMLAnchorElement>('a[href^="#"]');
+    if (!anchor) return;
+    const href = anchor.getAttribute('href') ?? '';
+    if (href.length < 2) return;
+    const id = decodeURIComponent(href.slice(1));
+    const target = document.getElementById(id);
+    if (!target) return;
+    event.preventDefault();
+    const isHeadingAnchor = anchor.hasAttribute('data-heading-anchor');
+    scrollToTarget(target, href);
+    if (isHeadingAnchor) {
+      const url = `${location.origin}${location.pathname}${href}`;
+      copyText(url).then((ok) => {
+        showToast(ok ? 'Link copied' : 'Link is in the address bar');
+        anchor.classList.add('is-copied');
+        window.setTimeout(() => anchor.classList.remove('is-copied'), 1400);
+      });
+    }
+  });
+
+  if (location.hash) {
+    const target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    if (target) window.setTimeout(() => scrollToTarget(target), 30);
+  }
+};
+
+/* --------------------------------------------------------------------------
+   Clipboard + toast
+   -------------------------------------------------------------------------- */
+const copyText = async (text: string) => {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  }
+};
+
+let toastEl: HTMLElement | null = null;
+let toastTimer = 0;
+const showToast = (message: string) => {
+  if (!toastEl) {
+    toastEl = document.createElement('div');
+    toastEl.className = 'site-toast';
+    toastEl.setAttribute('role', 'status');
+    toastEl.setAttribute('aria-live', 'polite');
+    document.body.appendChild(toastEl);
+  }
+  toastEl.textContent = message;
+  toastEl.classList.add('is-visible');
+  window.clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl?.classList.remove('is-visible'), 1800);
+};
+
+/* --------------------------------------------------------------------------
+   Scroll reveals (IntersectionObserver + CSS; content is visible without JS)
+   -------------------------------------------------------------------------- */
+const initReveals = () => {
+  const revealEls = [...document.querySelectorAll<HTMLElement>('[data-reveal]')];
+  if (!('IntersectionObserver' in window) || reduced()) {
+    revealEls.forEach((el) => el.classList.add('is-in'));
+    return;
+  }
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add('is-in');
+        observer.unobserve(entry.target);
+      }
+    },
+    { rootMargin: '0px 0px -8% 0px', threshold: 0.08 },
+  );
+  revealEls.forEach((el) => observer.observe(el));
+
+  const codeObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add('is-enter');
+        codeObserver.unobserve(entry.target);
+      }
+    },
+    { rootMargin: '0px 0px -4% 0px', threshold: 0.1 },
+  );
+  document.querySelectorAll<HTMLElement>('.cy-code, .site-pipeline, .site-three').forEach((el) => codeObserver.observe(el));
+};
+
+/* --------------------------------------------------------------------------
+   Hero entrance (anime.js)
+   -------------------------------------------------------------------------- */
+const initHero = () => {
+  const hero = document.querySelector<HTMLElement>('.site-hero');
+  if (!hero || reduced()) return;
+  const items = hero.querySelectorAll<HTMLElement>('[data-hero-item]');
+  if (!items.length) return;
+  const timeline = createTimeline({ defaults: { ease: 'outExpo', duration: 760 } });
+  timeline.add(items, { opacity: [0, 1], translateY: [22, 0], delay: stagger(70) }, 0);
+  const reg = hero.querySelector<HTMLElement>('.site-hero__reg span');
+  if (reg) {
+    timeline.add(reg, { scale: [0.6, 1], opacity: [0, 1], duration: 900, ease: 'outBack' }, 120);
+  }
+};
+
+/* --------------------------------------------------------------------------
+   Live pipeline (anime.js)
+   -------------------------------------------------------------------------- */
+const initPipeline = () => {
+  document.querySelectorAll<HTMLElement>('[data-pipeline]').forEach((root) => {
+    const packet = root.querySelector<HTMLElement>('[data-pipeline-packet]');
+    const track = root.querySelector<HTMLElement>('.site-pipeline__track');
+    if (!packet || !track) return;
+    if (reduced()) {
+      root.dataset.active = '2';
+      return;
+    }
+
+    let anim: ReturnType<typeof animate> | null = null;
+    let inView = true;
+    let started = false;
+    const cursor = { p: 0 };
+
+    const paint = (width: number) => {
+      const progress = Math.min(1, Math.max(0, cursor.p));
+      const stage = Math.min(2, Math.floor(progress * 3));
+      root.dataset.active = String(stage);
+      packet.style.transform = `translateX(${progress * width}px) rotate(45deg)`;
+    };
+
+    const start = () => {
+      if (anim || !inView || document.hidden) return;
+      if (!started) {
+        started = true;
+        root.classList.add('is-live');
+      }
+      const width = Math.max(0, track.clientWidth);
+      cursor.p = 0;
+      anim = animate(cursor, {
+        p: 1,
+        duration: 4200,
+        ease: 'inOutQuad',
+        loop: true,
+        onUpdate: () => paint(width),
+        onLoop: () => {
+          cursor.p = 0;
+          root.dataset.active = '0';
+        },
+      });
+    };
+
+    const stop = () => {
+      if (!anim) return;
+      anim.pause();
+      anim = null;
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        inView = entries.some((entry) => entry.isIntersecting);
+        if (inView) start();
+        else stop();
+      },
+      { threshold: 0.01 },
+    );
+    observer.observe(root);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stop();
+      else start();
+    });
+
+    const onResize = () => {
+      if (!anim) return;
+      anim.cancel();
+      anim = null;
+      start();
+    };
+    let resizeTimer = 0;
+    window.addEventListener('resize', () => {
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(onResize, 180);
+    });
+  });
+};
+
+/* --------------------------------------------------------------------------
+   Three.js scene — dynamic import, view-gated, DPR capped at 1.5
+   -------------------------------------------------------------------------- */
+const initThree = async () => {
+  const host = document.querySelector<HTMLElement>('[data-three-scene]');
+  const canvas = host?.querySelector<HTMLCanvasElement>('[data-three-canvas]');
+  if (!host || !canvas || reduced()) return;
+  if (!('WebGLRenderingContext' in window)) return;
+
+  let THREE: typeof import('three');
+  try {
+    THREE = await import('three');
+  } catch {
+    return;
+  }
+
+  let renderer: import('three').WebGLRenderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      alpha: true,
+      antialias: false,
+      powerPreference: 'low-power',
+    });
+  } catch {
+    return;
+  }
+
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setClearColor(0x000000, 0);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(36, 4 / 3, 0.1, 60);
+  camera.position.set(0, 0, 6.6);
+
+  const group = new THREE.Group();
+  scene.add(group);
+
+  const wireMaterial = new THREE.LineBasicMaterial({ color: 0x7089ff, transparent: true, opacity: 0.62 });
+  const steelMaterial = new THREE.LineBasicMaterial({ color: 0x8c9aaa, transparent: true, opacity: 0.4 });
+
+  const makeRing = (radius: number, tube: number, material: import('three').Material) => {
+    const geometry = new THREE.TorusGeometry(radius, tube, 4, 34);
+    const wire = new THREE.WireframeGeometry(geometry);
+    geometry.dispose();
+    return new THREE.LineSegments(wire, material);
+  };
+
+  const ringA = makeRing(1.22, 0.34, wireMaterial);
+  ringA.rotation.set(Math.PI / 2.6, 0.2, 0);
+  ringA.position.x = -0.52;
+  const ringB = makeRing(1.22, 0.34, wireMaterial);
+  ringB.rotation.set(Math.PI / 2.6, Math.PI - 0.2, 0);
+  ringB.position.x = 0.52;
+  group.add(ringA, ringB);
+
+  const orbit = new THREE.LineLoop(
+    new THREE.BufferGeometry().setFromPoints(
+      new THREE.EllipseCurve(0, 0, 2.45, 2.45, 0, Math.PI * 2, false, 0).getPoints(64).map((p) => new THREE.Vector3(p.x, p.y, 0)),
+    ),
+    steelMaterial,
+  );
+  orbit.rotation.x = 1.22;
+  group.add(orbit);
+
+  const pointPositions: number[] = [];
+  for (let i = 0; i < 84; i++) {
+    const theta = (i / 84) * Math.PI * 2;
+    const phi = Math.acos(1 - (2 * (i + 0.5)) / 84);
+    const r = 2.9 + (i % 5) * 0.07;
+    pointPositions.push(
+      r * Math.sin(phi) * Math.cos(theta),
+      r * Math.cos(phi) * 0.72,
+      r * Math.sin(phi) * Math.sin(theta),
+    );
+  }
+  const pointGeometry = new THREE.BufferGeometry();
+  pointGeometry.setAttribute('position', new THREE.Float32BufferAttribute(pointPositions, 3));
+  const points = new THREE.Points(
+    pointGeometry,
+    new THREE.PointsMaterial({ color: 0xe9eef0, size: 0.032, transparent: true, opacity: 0.5, sizeAttenuation: true }),
+  );
+  group.add(points);
+
+  const pulseGeometry = new THREE.BufferGeometry();
+  pulseGeometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
+  const pulse = new THREE.Points(
+    pulseGeometry,
+    new THREE.PointsMaterial({ color: 0xff7f93, size: 0.085, transparent: true, opacity: 0.95, sizeAttenuation: true }),
+  );
+  pulse.position.set(1.34, 0.42, 0.3);
+  group.add(pulse);
+
+  const resize = () => {
+    const width = host.clientWidth || 480;
+    const height = host.clientHeight || 300;
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+  };
+  resize();
+
+  let pointerX = 0;
+  let pointerY = 0;
+  host.addEventListener('pointermove', (event) => {
+    const rect = host.getBoundingClientRect();
+    pointerX = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
+    pointerY = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
+  });
+  host.addEventListener('pointerleave', () => {
+    pointerX = 0;
+    pointerY = 0;
+  });
+
+  let inView = false;
+  let raf = 0;
+  let last = 0;
+  let elapsed = 0;
+
+  const frame = (time: number) => {
+    raf = requestAnimationFrame(frame);
+    if (!inView || document.hidden) return;
+    const dt = last ? Math.min(0.05, (time - last) / 1000) : 0.016;
+    last = time;
+    elapsed += dt;
+    group.rotation.y = Math.sin(elapsed * 0.22) * 0.42 + pointerX * 0.28;
+    group.rotation.x = Math.sin(elapsed * 0.17) * 0.12 + pointerY * -0.14;
+    points.rotation.y = elapsed * 0.05;
+    pulse.position.x = Math.cos(elapsed * 0.9) * 1.34;
+    pulse.position.z = Math.sin(elapsed * 0.9) * 1.34 * 0.35;
+    pulse.position.y = 0.42 + Math.sin(elapsed * 1.4) * 0.18;
+    renderer.render(scene, camera);
+  };
+
+  const start = () => {
+    if (raf) return;
+    last = 0;
+    raf = requestAnimationFrame(frame);
+  };
+  const stop = () => {
+    if (!raf) return;
+    cancelAnimationFrame(raf);
+    raf = 0;
+  };
+
+  const observer = new IntersectionObserver(
+    (entries) => {
+      inView = entries.some((entry) => entry.isIntersecting);
+      if (inView) {
+        host.classList.add('is-live');
+        start();
+      } else {
+        stop();
+      }
+    },
+    { threshold: 0.06 },
+  );
+  observer.observe(host);
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stop();
+    else if (inView) start();
+  });
+
+  if ('ResizeObserver' in window) {
+    const ro = new ResizeObserver(() => resize());
+    ro.observe(host);
+  } else {
+    window.addEventListener('resize', resize);
+  }
+};
+
+/* --------------------------------------------------------------------------
+   Docs shell — drawer, TOC scroll-spy
+   -------------------------------------------------------------------------- */
+const initDocsDrawer = () => {
+  const rail = document.querySelector<HTMLElement>('[data-docs-rail]');
+  const toggle = document.querySelector<HTMLButtonElement>('[data-docs-rail-toggle]');
+  const backdrop = document.querySelector<HTMLElement>('[data-docs-rail-backdrop]');
+  if (!rail || !toggle) return;
+
+  const setOpen = (open: boolean) => {
+    rail.classList.toggle('is-open', open);
+    document.documentElement.classList.toggle('docs-drawer-open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+    if (backdrop) backdrop.hidden = !open;
+    if (open) {
+      lenis?.stop();
+      const first = rail.querySelector<HTMLElement>('input, a');
+      first?.focus({ preventScroll: true });
+    } else {
+      lenis?.start();
+      toggle.focus({ preventScroll: true });
+    }
+  };
+
+  toggle.addEventListener('click', () => setOpen(!rail.classList.contains('is-open')));
+  document.querySelectorAll('[data-docs-rail-close]').forEach((el) => {
+    el.addEventListener('click', () => setOpen(false));
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && rail.classList.contains('is-open')) setOpen(false);
+  });
+};
+
+const initTocSpy = () => {
+  const links = [...document.querySelectorAll<HTMLAnchorElement>('.docs-toc__link')];
+  if (!links.length) return;
+  const targets = links
+    .map((link) => {
+      const id = decodeURIComponent((link.getAttribute('href') ?? '').slice(1));
+      return id ? document.getElementById(id) : null;
+    })
+    .filter((el): el is HTMLElement => !!el);
+  if (!targets.length) return;
+
+  const setActive = (id: string) => {
+    for (const link of links) {
+      const on = (link.getAttribute('href') ?? '') === `#${id}`;
+      link.classList.toggle('is-active', on);
+      if (on) link.setAttribute('aria-current', 'location');
+      else link.removeAttribute('aria-current');
+    }
+  };
+
+  if (!('IntersectionObserver' in window)) {
+    setActive(targets[0].id);
+    return;
+  }
+
+  const visible = new Map<Element, number>();
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (entry.isIntersecting) visible.set(entry.target, entry.boundingClientRect.top);
+        else visible.delete(entry.target);
+      }
+      if (!visible.size) return;
+      const top = [...visible.entries()].sort((a, b) => a[1] - b[1])[0][0];
+      if (top.id) setActive(top.id);
+    },
+    { rootMargin: `-${HEADER_OFFSET + 8}px 0px -62% 0px`, threshold: 0 },
+  );
+  targets.forEach((target) => observer.observe(target));
+  setActive(targets[0].id);
+};
+
+/* --------------------------------------------------------------------------
+   Boot
+   -------------------------------------------------------------------------- */
+initSmoothScroll();
+initInPageAnchors();
+initReveals();
+initHero();
+initPipeline();
+initDocsDrawer();
+initTocSpy();
+initThree();
+
+reduceQuery.addEventListener?.('change', () => {
+  if (reduced()) lenis?.stop();
+  else lenis?.start();
+});

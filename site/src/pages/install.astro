@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/Base.astro';
 import CodeSample from '../components/CodeSample.astro';
+import AgentInstall from '../components/AgentInstall.astro';
 
 const installSh = 'curl -fsSL https://tandem.artificialx.dev/install.sh | sh';
 const release = 'https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0';
@@ -26,6 +27,28 @@ const assets = [
         script reads the machine it runs on, verifies the archive against the release's <code>SHA256SUMS</code>, and
         refuses to install on a mismatch.
       </p>
+      <p class="cy-hint site-rolling-note">
+        Rolling release: the latest version is the supported version — there is no LTS.
+      </p>
+      <p class="cy-hint site-rolling-note">
+        Rolling release: the latest version is the supported version — there is no LTS.
+      </p>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule" id="agent">
+    <div class="cy-container">
+      <div class="site-install-agent">
+        <div class="cy-section-head">
+          <span class="cy-eyebrow">Agent install</span>
+          <h2 class="cy-display-3">Ask your AI agent to install Tandem.</h2>
+          <p class="cy-section-lead">
+            Paste this prompt into your coding agent. It reads <a href="/Tandem.md"><code>/Tandem.md</code></a> and
+            installs Tandem on this machine.
+          </p>
+        </div>
+        <AgentInstall />
+      </div>
     </div>
   </section>
 
@@ -33,7 +56,7 @@ const assets = [
     <div class="cy-container">
       <article class="cy-card site-install-card" id="install">
         <div class="cy-card__top">
-          <span class="cy-card__kicker">One command</span>
+          <span class="cy-card__kicker">Or install it yourself</span>
           <span class="cy-badge cy-badge--cobalt">Linux · macOS</span>
         </div>
         <h2 class="cy-card__title">Install with <code>install.sh</code></h2>
@@ -81,22 +104,19 @@ const assets = [
       <article class="cy-card site-install-card" id="requirements">
         <div class="cy-card__top">
           <span class="cy-card__kicker">Requirements</span>
-          <span class="cy-badge cy-badge--muted">clang · LLVM</span>
+          <span class="cy-badge cy-badge--muted">C toolchain</span>
         </div>
         <h2 class="cy-card__title">What a machine needs</h2>
         <ul class="site-req-list">
           <li>
-            <strong>A C compiler and make</strong> to build the compiler (<code>cc</code>, <code>gcc</code> or{' '}
-            <code>clang</code>).
-          </li>
-          <li>
-            <strong><code>clang</code> (LLVM)</strong> to turn generated IR into a binary — on Arch:
-            <code>sudo pacman -S --needed llvm clang</code>.
+            <strong>A C compiler toolchain</strong> for Tandem to produce the final executable: <code>clang</code>{' '}
+            (on Arch: <code>sudo pacman -S --needed llvm clang</code>). Building the compiler from this tree also
+            needs <code>make</code> and a C compiler (<code>cc</code>, <code>gcc</code> or <code>clang</code>).
           </li>
           <li>
             <strong><code>lld</code></strong> (<code>ld.lld</code> on Linux, <code>ld64.lld</code> on macOS) if you
-            want the faster link. Tandem asks clang for it whenever it is installed and falls back to the system
-            linker otherwise; <code>TANDEM_LD</code> overrides the choice.
+            want the faster link. Tandem uses it whenever it is installed and falls back to the system linker
+            otherwise; <code>TANDEM_LD</code> overrides the choice.
           </li>
           <li>
             <strong>Nothing else:</strong> no Bun, no Node, no package manager. HTTPS requests use the system OpenSSL

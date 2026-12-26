@@ -1,0 +1,29 @@
+---
+interface Props {
+  caption?: string;
+}
+
+const { caption = 'Twin rings, one binary: the compiler and the runtime, drawn as a wireframe.' } = Astro.props;
+---
+
+<figure class="site-three" data-reveal>
+  <div class="site-three__stage" data-three-scene aria-hidden="true">
+    <canvas class="site-three__canvas" data-three-canvas></canvas>
+    <svg class="site-three__fallback" viewBox="0 0 400 300" focusable="false" role="presentation">
+      <g fill="none" stroke-linecap="round">
+        <ellipse cx="152" cy="150" rx="92" ry="44" transform="rotate(-27 152 150)" stroke="#7089FF" stroke-width="1.2" />
+        <ellipse cx="152" cy="150" rx="92" ry="44" transform="rotate(-27 152 150) translate(0 10)" stroke="#7089FF" stroke-width="0.6" opacity="0.55" />
+        <ellipse cx="248" cy="150" rx="92" ry="44" transform="rotate(27 248 150)" stroke="#8C9AAA" stroke-width="1.2" />
+        <ellipse cx="248" cy="150" rx="92" ry="44" transform="rotate(27 248 150) translate(0 -10)" stroke="#8C9AAA" stroke-width="0.6" opacity="0.55" />
+        <ellipse cx="200" cy="150" rx="140" ry="86" transform="rotate(-12 200 150)" stroke="#5D6C7F" stroke-width="0.5" stroke-dasharray="2 6" />
+      </g>
+      <g fill="#E9EEF0" opacity="0.6">
+        <circle cx="68" cy="92" r="1.6" /><circle cx="96" cy="60" r="1.2" /><circle cx="134" cy="44" r="1.4" />
+        <circle cx="310" cy="212" r="1.4" /><circle cx="336" cy="176" r="1.2" /><circle cx="286" cy="246" r="1.6" />
+        <circle cx="52" cy="188" r="1.2" /><circle cx="350" cy="106" r="1.6" /><circle cx="204" cy="36" r="1.2" />
+      </g>
+      <circle cx="256" cy="112" r="3.2" fill="#FF7F93" />
+    </svg>
+  </div>
+  <figcaption class="site-three__caption">{caption}</figcaption>
+</figure>

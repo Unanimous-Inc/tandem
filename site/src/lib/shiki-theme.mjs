@@ -10,7 +10,7 @@ export const cyanotypeTheme = {
     'editor.foreground': '#E9EEF0',
   },
   tokenColors: [
-    { settings: { foreground: '#E9EEF0', background: '#070A0F' } },
+    { settings: { foreground: '#E9EEF0' } },
     {
       scope: ['comment', 'punctuation.definition.comment', 'string.comment'],
       settings: { foreground: '#5D6C7F' },
