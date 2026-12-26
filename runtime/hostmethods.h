@@ -625,6 +625,11 @@
     /* 3280-3299 follows proto's range. */ \
     X(M_MD_TOHTML, 3280) \
     X(M_MD_MAX, 3299) \
+    /* toon: the Token-Oriented Object Notation document format. */ \
+    /* 3300-3319 follows md's range. */ \
+    X(M_TOON_PARSE, 3300) \
+    X(M_TOON_STRINGIFY, 3301) \
+    X(M_TOON_MAX, 3319) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -1030,6 +1035,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_PROTO_MAX 3279
 #define M_MD_MIN 3280
 #define M_MD_MAX 3299
+#define M_TOON_MIN 3300
+#define M_TOON_MAX 3319
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160

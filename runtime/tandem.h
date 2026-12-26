@@ -109,7 +109,8 @@ typedef uint64_t Value;
     X(HOST_PROTO, 62) \
     X(HOST_MD, 63) \
     X(HOST_IMAGE, 64) \
-    X(HOST_CANVAS, 65)
+    X(HOST_CANVAS, 65) \
+    X(HOST_TOON, 66)
 
 #define HOST_MATH     (TAG_IMM | 16ULL)
 #define HOST_JSON     (TAG_IMM | 17ULL)
@@ -159,6 +160,7 @@ typedef uint64_t Value;
 #define HOST_MD   (TAG_IMM | 63ULL)
 #define HOST_IMAGE   (TAG_IMM | 64ULL)
 #define HOST_CANVAS  (TAG_IMM | 65ULL)
+#define HOST_TOON    (TAG_IMM | 66ULL)
 // The list and the macros must agree, or the record of who owns a number is
 // wrong in the one file everyone reads.
 #define TANDEM_HOST_TAG_ASSERT(name, num) \
@@ -859,6 +861,9 @@ Value tandem_proto_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 // md: Markdown rendered to HTML (runtime/md.c).
 Value tandem_md_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 
+// toon: TOON documents read into objects, arrays and scalars (runtime/toon.c).
+Value tandem_toon_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
 // image and canvas: codecs, resampling and the 2D drawing layer
 // (runtime/image.c). Both take opaque handles, the same shape as stream's.
 Value tandem_image_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
@@ -1205,6 +1210,7 @@ static inline bool method_is_host(int id) {
            (id >= M_YAML_MIN && id <= M_YAML_MAX) ||
            (id >= M_PROTO_MIN && id <= M_PROTO_MAX) ||
            (id >= M_MD_MIN && id <= M_MD_MAX) ||
+           (id >= M_TOON_MIN && id <= M_TOON_MAX) ||
            (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
            (id >= M_OBJ2_MIN && id <= M_OBJ2_MAX) ||
            // The Object statics numbered one by one after the ranges were

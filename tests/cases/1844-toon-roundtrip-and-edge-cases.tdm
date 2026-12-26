@@ -1,0 +1,226 @@
+// toon: TOON documents (spec 4.4) written and read back.
+//
+// The fixtures cover the forms the specification names: tabular arrays of
+// uniform objects, nested field groups, keyed tabular objects, inline and
+// list-form arrays, objects as list items, the three delimiters, quoted
+// strings and keys with the §7.1 escapes, canonical numbers, comments, CRLF,
+// and the strict-mode errors of §14.
+
+// ---- tabular arrays of objects ----
+{
+  const rows = [
+    { sku: "A1", qty: 2, price: 9.99 },
+    { sku: "B2", qty: 1, price: 14.5 },
+  ];
+  const text = TOON.stringify(rows);
+  assert(text === "[2]{sku,qty,price}:\n  A1,2,9.99\n  B2,1,14.5", "[" + text + "]");
+
+  const back = TOON.parse(text);
+  assert(Array.isArray(back) && back.length === 2, "rows: " + back.length);
+  assert(back[0].sku === "A1" && back[0].qty === 2 && back[0].price === 9.99, "row 0 differs");
+  assert(back[1].sku === "B2" && back[1].qty === 1 && back[1].price === 14.5, "row 1 differs");
+}
+
+// ---- nested objects and nested field groups ----
+{
+  const orders = [
+    { id: 1, customer: { name: "Ada", country: "DK" }, total: 99 },
+    { id: 2, customer: { name: "Bob", country: "UK" }, total: 149 },
+  ];
+  const text = TOON.stringify(orders);
+  assert(text === "[2]{id,customer{name,country},total}:\n  1,Ada,DK,99\n  2,Bob,UK,149",
+    "[" + text + "]");
+  const back = TOON.parse(text);
+  assert(back[1].customer.name === "Bob" && back[1].customer.country === "UK", "nested differs");
+  assert(back[0].total === 99, "total: " + back[0].total);
+}
+
+// ---- keyed tabular objects ----
+{
+  const users = {
+    alice: { age: 30, city: "Berlin" },
+    bob: { age: 25, city: "Oslo" },
+  };
+  const text = TOON.stringify(users);
+  assert(text === "[2:]{age,city}:\n  alice: 30,Berlin\n  bob: 25,Oslo", "[" + text + "]");
+  const back = TOON.parse(text);
+  assert(back.alice.city === "Berlin" && back.bob.age === 25, "keyed differs");
+
+  const named = TOON.stringify({ people: users });
+  assert(named === "people[2:]{age,city}:\n  alice: 30,Berlin\n  bob: 25,Oslo", "[" + named + "]");
+}
+
+// ---- nested plain objects and deep indentation ----
+{
+  const doc = { user: { id: 123, name: "Ada", meta: { active: true, tags: ["a", "b"] } } };
+  const text = TOON.stringify(doc);
+  assert(text === "user:\n  id: 123\n  name: Ada\n  meta:\n    active: true\n    tags[2]: a,b",
+    "[" + text + "]");
+  const back = TOON.parse(text);
+  assert(back.user.meta.tags[1] === "b" && back.user.meta.active === true, "nested object differs");
+  assert(TOON.parse("url: http://x/y:z").url === "http://x/y:z", "colon in value");
+}
+
+// ---- strings: quoting and escaping ----
+{
+  const text = TOON.stringify({
+    empty: "",
+    yes: "true",
+    num: "42",
+    colon: "a:b",
+    lines: "one\ntwo",
+    quote: 'say "hi"',
+    tab: "a\tb",
+    unicode: "Hello 世界 👋",
+    dash: "-x",
+    hash: "#x",
+    spaces: " a ",
+    starts: "3 apples",
+  });
+  const expected = "empty: \"\"\nyes: \"true\"\nnum: \"42\"\ncolon: \"a:b\"\n" +
+    "lines: \"one\\ntwo\"\nquote: \"say \\\"hi\\\"\"\ntab: \"a\\tb\"\n" +
+    "unicode: Hello 世界 👋\ndash: \"-x\"\nhash: \"#x\"\nspaces: \" a \"\nstarts: 3 apples";
+  assert(text === expected, "[" + text + "]");
+  const back = TOON.parse(text);
+  assert(back.quote === 'say "hi"', "quote: " + back.quote);
+  assert(back.lines === "one\ntwo", "newline differs");
+  assert(back.num === "42" && back.yes === "true", "quoted primitives stay strings");
+  assert(back.unicode === "Hello 世界 👋", "unicode differs");
+}
+
+// ---- numbers: canonical output and strict decoding ----
+{
+  const text = TOON.stringify({ zero: 0, negzero: -0, million: 1e6, tiny: 1e-6, frac: 1.5 });
+  assert(text === "zero: 0\nnegzero: 0\nmillion: 1000000\ntiny: 0.000001\nfrac: 1.5",
+    "[" + text + "]");
+  const p = TOON.parse("a: 1.5000\nb: -1E+03\nc: 0e1\nd: -0\ne: 05\nf: \"123\"\ng: true\nh: null");
+  assert(p.a === 1.5, "a: " + p.a);
+  assert(p.b === -1000, "b: " + p.b);
+  assert(p.c === 0, "c: " + p.c);
+  assert(p.d === 0, "d: " + p.d);
+  assert(p.e === "05", "e should be a string: " + p.e);
+  assert(p.f === "123", "f should be a string: " + p.f);
+  assert(p.g === true, "g: " + p.g);
+  assert(p.h === null, "h: " + p.h);
+}
+
+// ---- delimiters: pipe and tab ----
+{
+  const rows = [
+    { sku: "A1", qty: 2 },
+    { sku: "B2", qty: 1 },
+  ];
+  const pipe = TOON.stringify(rows, { delimiter: "|" });
+  assert(pipe === "[2|]{sku|qty}:\n  A1|2\n  B2|1", "[" + pipe + "]");
+  assert(TOON.parse(pipe)[1].sku === "B2", "pipe round trip");
+  const tab = TOON.stringify(rows, { delimiter: "\t" });
+  assert(tab === "[2\t]{sku\tqty}:\n  A1\t2\n  B2\t1", "[" + tab + "]");
+  assert(TOON.parse(tab)[0].qty === 2, "tab round trip");
+  // A value containing the active delimiter is quoted.
+  const q = TOON.stringify({ tags: ["a|b", "c"] }, { delimiter: "|" });
+  assert(q === "tags[2|]: \"a|b\"|c", "[" + q + "]");
+  assert(TOON.parse(q).tags[0] === "a|b", "pipe value round trip");
+  assert(TOON.parse("tags[3|]: reading|gaming|coding").tags[1] === "gaming", "root pipe array");
+  // Delimiters inside quoted strings do not split a row.
+  const links = TOON.parse('links[2]{id,url}:\n  1,"http://a:b"\n  2,"https://example.com?q=a:b"');
+  assert(links.links[1].url === "https://example.com?q=a:b", "quoted colon row: " + links.links[1].url);
+}
+
+// ---- list form: mixed arrays, objects as items, nested arrays ----
+{
+  const mixed = TOON.stringify([1, { a: 1 }, "text"]);
+  assert(mixed === "[3]:\n  - 1\n  - a: 1\n  - text", "[" + mixed + "]");
+  const backMixed = TOON.parse(mixed);
+  assert(backMixed[1].a === 1 && backMixed[2] === "text", "mixed round trip");
+
+  const items = [
+    { id: 1, name: "First" },
+    { id: 2, name: "Second", extra: true },
+  ];
+  const list = TOON.stringify(items);
+  assert(list === "[2]:\n  - id: 1\n    name: First\n  - id: 2\n    name: Second\n    extra: true",
+    "[" + list + "]");
+  const backList = TOON.parse(list);
+  assert(backList[1].name === "Second" && backList[1].extra === true, "list round trip");
+
+  const pairs = TOON.stringify([[1, 2], [3, 4]]);
+  assert(pairs === "[2]:\n  - [2]: 1,2\n  - [2]: 3,4", "[" + pairs + "]");
+  const backPairs = TOON.parse(pairs);
+  assert(backPairs[1][0] === 3 && backPairs[0][1] === 2, "pairs round trip");
+}
+
+// ---- empty containers and the root forms ----
+{
+  assert(TOON.stringify([]) === "[]", "empty root array");
+  assert(TOON.stringify({}) === "", "empty root object");
+  const sizes = Object.keys(TOON.parse("")).length;
+  assert(sizes === 0, "empty document is {}");
+  const empty = TOON.parse("a: []\nb:\nc: []");
+  assert(Array.isArray(empty.a) && empty.a.length === 0, "a: []");
+  assert(Object.keys(empty.b).length === 0, "b: is {}");
+  assert(empty.c.length === 0, "c: []");
+  assert(TOON.stringify({ a: [], b: {} }) === "a: []\nb:", "empty field forms");
+  assert(TOON.parse("[]").length === 0, "root []");
+  assert(TOON.parse("hello") === "hello", "root scalar");
+  assert(TOON.parse("42") === 42, "root number");
+  assert(TOON.parse("true") === true, "root boolean");
+}
+
+// ---- quoted keys ----
+{
+  const text = TOON.stringify({ "my-key": [1, 2, 3], "x-items": [{ id: 1 }, { id: 2 }] });
+  assert(text === "\"my-key\"[3]: 1,2,3\n\"x-items\"[2]{id}:\n  1\n  2", "[" + text + "]");
+  const back = TOON.parse(text);
+  assert(back["my-key"][2] === 3 && back["x-items"][1].id === 2, "quoted key round trip");
+  assert(TOON.parse("\"città\": Oslo")["città"] === "Oslo", "unicode key");
+  const dotted = TOON.parse("user.name: Ada");
+  assert(dotted["user.name"] === "Ada", "dotted key stays literal");
+}
+
+// ---- comments, CRLF and the byte-order mark ----
+{
+  const prepared = TOON.parse("# leading comment\nname: Ada\r\nage: 36\r\n  # indented comment\n");
+  assert(prepared.name === "Ada" && prepared.age === 36, "comments/CRLF");
+  assert(TOON.parse("\uFEFFname: Ada").name === "Ada", "byte-order mark");
+  const tabComment = TOON.parse("a: 1\n# comment between rows\nb: 2");
+  assert(tabComment.a === 1 && tabComment.b === 2, "comment does not end a scope");
+}
+
+// ---- strict errors ----
+{
+  let caught = "";
+  try { TOON.parse("a[3]: 1,2"); } catch (e) { caught = String(e); }
+  assert(caught.includes("toon:") && caught.includes("declares 3 values"), caught);
+
+  caught = "";
+  try { TOON.parse("a: 1\na: 2"); } catch (e) { caught = String(e); }
+  assert(caught.includes("duplicate key"), caught);
+
+  caught = "";
+  try { TOON.parse('a: "bad\\x"'); } catch (e) { caught = String(e); }
+  assert(caught.includes("malformed quoted string"), caught);
+
+  caught = "";
+  try { TOON.parse("x[1]{a,b}:\n  1"); } catch (e) { caught = String(e); }
+  assert(caught.includes("expected 2"), caught);
+
+  caught = "";
+  try { TOON.parse("a:\n   b: 1"); } catch (e) { caught = String(e); }
+  assert(caught.includes("indentation"), caught);
+
+  caught = "";
+  try { TOON.parse("a: 1\n  b: 2"); } catch (e) { caught = String(e); }
+  assert(caught.includes("over-indented"), caught);
+
+  caught = "";
+  try { TOON.parse("x[2:]:\n  a: 1"); } catch (e) { caught = String(e); }
+  assert(caught.includes("field list"), caught);
+
+  caught = "";
+  try { TOON.parse("a:\n  [2]: 1,2"); } catch (e) { caught = String(e); }
+  assert(caught.includes("needs a key"), caught);
+
+  caught = "";
+  try { TOON.parse("a: 1\nhello"); } catch (e) { caught = String(e); }
+  assert(caught.includes("expected key: value"), caught);
+}

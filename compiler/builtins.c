@@ -689,6 +689,13 @@ static const MethodInfo MD_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// toon: the Token-Oriented Object Notation document format.
+static const MethodInfo TOON_METHODS[] = {
+    {"parse", M_TOON_PARSE, FAM_HOST, ret_unknown, false},
+    {"stringify", M_TOON_STRINGIFY, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 static const MethodInfo PROCESS_METHODS[] = {
     {"exit", M_PROCESS_EXIT, FAM_HOST, ret_undefined, false},
     {"cwd", M_PROCESS_CWD, FAM_HOST, ret_string, false},
@@ -1415,6 +1422,7 @@ static const HostInfo HOSTS[] = {
     {"yaml", HOST_YAML, YAML_METHODS, NULL, false},
     {"proto", HOST_PROTO, PROTO_METHODS, NULL, false},
     {"md", HOST_MD, MD_METHODS, NULL, false},
+    {"TOON", HOST_TOON, TOON_METHODS, NULL, false},
     {"crypto", HOST_CRYPTO, CRYPTO_METHODS, NULL, false},
     {"memory", HOST_MEMORY, MEMORY_METHODS, NULL, false},
     {"log", HOST_LOG, LOG_METHODS, NULL, false},
@@ -1458,6 +1466,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     YAML_METHODS,
     PROTO_METHODS,
     MD_METHODS,
+    TOON_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,
     IMAGE_METHODS, CANVAS_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
