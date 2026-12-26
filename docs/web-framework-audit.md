@@ -1,0 +1,65 @@
+# What a web framework needs, against what the runtime has today
+
+An audit taken at main `9e6b8a79` (26 Dec 2026), after the web stack
+(#559-#562) and bare std imports landed: what `std/` and the runtime already
+give someone building a server-rendered web framework in tandem, what is
+partial, and what is missing. Each line names the evidence: a module, a case in
+`tests/cases`, or a function.
+
+The starting point is present and tested: one connection loop with keep-alive
+and chunked framing (`std/net/http`), a session manager (`std/web/session`),
+static files and uploads (`std/web/assets`), an OAuth client (`std/net/oauth`),
+and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
+
+| need | state | evidence |
+| --- | --- | --- |
+| routing | **missing** | `std/net/http` takes one `handler` per server (`create`, `http.tdm:869`); no pattern matcher, path parameters or method table anywhere in `std/`. |
+| middleware | **missing** | the server calls one handler (`http.tdm:776`); no chain, layer or `next`. Closed in the same unit as routing: `std/web/router.tdm`. |
+| cookies | **present** | `Request.cookie` (`http.tdm:128`), `Response.append` for a second `Set-Cookie` (`http.tdm:254`), `http.parseCookie`/`parseSetCookie`/`formatSetCookie` (`SPEC.md:531`), signed cookie builder `session.cookieHeader` (`session.tdm:72`); cases 155, 191, 1089, 1090. |
+| sessions | **present** | `std/web/session`: `Sessions`, `open`, `commit`, `rotate`, `destroy`, `MemoryStore`/`FileStore`/`SqliteStore`, CSRF (`session.tdm:546,638,669,679,722`); cases 2220-2224. Cookie or server mode both present. |
+| multipart | **missing** | `Uploads.put` refuses `multipart/` with a 415 (`assets.tdm:599-600`); `docs/web-assets.md:53-54` says "A multipart parser is a later unit". `Request.form()` reads urlencoded only (`http.tdm:152`). |
+| static files | **present** | `std/web/assets`: `Assets.handle` (ETag, ranges, conditional, compression, traversal and symlink refusal, content-hash cache policy) (`assets.tdm:192`); `Uploads.put` sniffs the type from bytes (`assets.tdm:491,585`); cases 2230-2234. |
+| templating | **missing** | no HTML template engine and no HTML escape helper in `std/`; the only markup call is `md.toHtml` (`SPEC.md:525`), a Markdown renderer. The language's template literals interpolate without escaping. |
+| WebSocket | **partial** | runtime side present: `ws.connect accept send sendBinary recv ping close isOpen` (`SPEC.md:532`, `runtime/net.c:3575`), cases 149, 150, 153, 192. But `std/net/http` has no upgrade hook: `ws.accept(fd)` reads the handshake itself, and the connection loop has already consumed it (`docs/net-http.md:115`). |
+| streaming | **partial** | responses stream: `Response.streamWith` (`http.tdm:290`), `Writer` with chunked framing (`http.tdm:550`), assets stream in 64 KiB windows (`docs/web-assets.md:30`). Requests do not: `readBody` buffers the whole body under a 1 MiB limit (`http.tdm:499,837`, `docs/net-http.md:81`), so a large upload or a slow request holds the value in memory. No SSE helper. |
+| body parsing | **present** | urlencoded `Request.form()` (`http.tdm:152`), `Request.json()` (`http.tdm:169`), query `Request.queryParam` with percent-decoding (`http.tdm:173`), byte/string conversion in `std/net/bytes`. Multipart is the gap. |
+| error answers | **present** | `Server.handle` catches handler errors: `HttpError` keeps its status, anything else is a 500 (`http.tdm:783-785,841`). |
+| TLS and HTTP/2 | **partial** | the runtime has both on `http.listen`/`serveOnce` (`SPEC.md:531` `alpn`, `h2` `connect request read close` at `SPEC.md:533`, cases 158, 160, 153); the `std/net/http` server is HTTP/1.1 over a plain socket (`docs/net-http.md:112`). |
+
+## In the order a framework cannot start without
+
+1. **Routing** — every framework above the raw handler is a route table: a
+   method and a path pattern to a handler. Nothing in `std/` does this yet.
+   `std/web/router.tdm` now lands the first slice: literal and `:param` and
+   trailing `*wildcard` patterns, method dispatch with `HEAD` fallback, a `405`
+   with `Allow`, `OPTIONS` 204, a custom not-found handler, and middleware
+   layers `(req, next)`. Case 2240 exercises it and runs it on the real server.
+2. **Middleware** — closed with routing above, because a router without a place
+   to run session loading, logging and CSRF checks around the handler is only
+   half a frame.
+3. **Multipart** — every browser form with a file input is
+   `multipart/form-data`; today `uploads.put` answers 415. Next unit on the list.
+4. **Templating** — a page framework has to turn data into HTML with escaping
+   on by default. Needs a short design first: what the syntax is, how
+   interpolation is escaped, how layouts/partials compose, and whether it is a
+   module over strings or something the compiler sees. `md.toHtml` is not it.
+5. **WebSocket upgrade on the HTTP server** — the runtime primitives exist, but
+   the std server must hand the socket over before the handshake is consumed.
+   Blocked on one runtime entry point (or an upgrade hook in the std loop).
+6. **Request streaming** — for uploads past the 1 MiB request limit and for
+   large bodies that should go to disk, `readBody` needs a streaming mode.
+
+## Estimates for the rest
+
+| unit | what it changes | size |
+| --- | --- | --- |
+| multipart parser | new `std/web/multipart.tdm` over `f64[]` bytes: boundary scan, part headers, name/filename, per-part and total limits, nested/traversed filenames refused; one wiring function for `uploads.put` to store file parts; two cases (text fields + file part; refusal shapes) and a doc page | one focused PR, ~300 lines + 2 cases |
+| template story | first a spec (syntax, auto-escaping, loops/conditionals, layouts, how a handler returns a `Response`); then a small module with `escape`, a renderer, and a case per behavior | spec first, then ~1-2 PRs |
+| WebSocket upgrade in `std/net/http` | one runtime entry point that completes a handshake from an already-read request (or `ws.acceptRequest`), plus the std loop's upgrade branch and a case over a socket | one PR, touches C and std |
+| request body streaming | `Limits.body` streaming path in `readBody` + a handler-readable reader, with upload-to-disk using it; tests for chunked and fixed-length | one PR |
+| TLS/HTTP/2 on the std server | runtime listener with certificate and h2, `Server` options and an ALPN branch; tests with the existing test certificate | one PR, C + std |
+| gzip handler output | optional in std server; assets already compress what they serve | small |
+
+No framework needs all of this to start: routing + middleware + sessions +
+assets + urlencoded forms + JSON is usable for a small site today, and
+multipart is the next thing a form with a file input will hit.
