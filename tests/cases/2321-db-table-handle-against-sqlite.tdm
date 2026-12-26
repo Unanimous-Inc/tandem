@@ -1,0 +1,81 @@
+//! stdout: ^db table ok$
+// The table handle against the real SQLite engine: create, createMany, find,
+// findOne, update and remove, with rows keyed by the selected column names,
+// values bound rather than pasted, and the connection left the caller's.
+
+import * as db from "../../lib/db/db.tdm";
+import * as sql from "../../lib/sql/sql.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "name" TEXT, "age" INTEGER, "note" TEXT)', []);
+const users = db.table(conn, "users");
+
+// create answers the rows inserted, and a quote in a value stays a value.
+assert(users.create({ name: "Ada", age: 36 }) === 1);
+assert(users.create({ name: "O'Brien; DROP TABLE users; --", age: 41, note: "kept" }) === 1);
+assert(users.create({ name: "Grace", age: 29 }) === 1);
+assert(users.create({ name: "Ada", age: 70 }) === 1);
+
+// createMany is one INSERT with one row group per record.
+assert(users.createMany([{ name: "Lin", age: 18 }, { name: "Sam", age: 64 }]) === 2);
+
+// find with no options is every row and every column.
+const all = users.find();
+assert(all.length === 6);
+assert(all[0]["id"] === 1 && all[0]["name"] === "Ada" && all[0]["age"] === 36);
+assert(all[1]["name"] === "O'Brien; DROP TABLE users; --");
+assert(all[1]["note"] === "kept");
+
+// A projection names what comes back, keyed by the selected columns.
+const projected = users.find({ where: { name: "Ada" }, columns: ["id", "age"] });
+assert(projected.length === 2);
+assert(projected[0]["id"] === 1 && projected[0]["age"] === 36);
+assert(projected[1]["id"] === 4 && projected[1]["age"] === 70);
+assert(projected[0]["name"] === undefined);
+
+// Filters: comparison, ranges, IN, LIKE, IS NULL, and the combinators.
+const adults = users.find({ where: { age: { atLeast: 18, atMost: 65 } }, order: [{ by: "age" }] });
+assert(adults.length === 5);
+assert(adults[0]["name"] === "Lin" && adults[1]["name"] === "Grace");
+assert(users.find({ where: { age: { lt: 30 } } }).length === 2);
+assert(users.find({ where: { age: { lte: 29 } } }).length === 2);
+assert(users.find({ where: { age: { gt: 64 } } }).length === 1);
+assert(users.find({ where: { age: { gte: 64 } } }).length === 2);
+assert(users.find({ where: { name: { like: "A%" } } }).length === 2);
+assert(users.find({ where: { name: { ne: "Ada" } } }).length === 4);
+assert(users.find({ where: { note: null } }).length === 5);
+assert(users.find({ where: { note: { not: null } } }).length === 1);
+assert(users.find({ where: { id: [1, 4, 5] }, order: [{ by: "id" }] }).length === 3);
+assert(users.find({ where: { id: { in: [2, 3] } } }).length === 2);
+assert(users.find({ where: { or: [{ name: "Grace" }, { age: { gt: 65 } }] } }).length === 2);
+assert(users.find({ where: { not: { name: "Ada" } } }).length === 4);
+
+// order, limit and offset.
+const page = users.find({ columns: ["id"], order: [{ by: "id", desc: true }], limit: 2, offset: 1 });
+assert(page.length === 2);
+assert(page[0]["id"] === 5 && page[1]["id"] === 4);
+
+// findOne answers the first row or null and applies the same filter shape.
+const one = users.findOne({ where: { name: "Ada" }, order: [{ by: "age" }] });
+assert(one !== null);
+if (one !== null) {
+  assert(one["id"] === 1 && one["age"] === 36);
+}
+assert(users.findOne({ where: { name: "Nobody" } }) === null);
+
+// update answers the rows changed; null patches a value.
+assert(users.update({ age: 37 }, { where: { name: "Ada", age: 36 } }) === 1);
+assert((users.findOne({ where: { name: "Ada", age: 37 } }) as any)["id"] === 1);
+assert(users.update({ note: "patched" }, { where: { id: 5 } }) === 1);
+assert(users.find({ where: { id: 5 } })[0]["note"] === "patched");
+assert(users.update({ note: null }, { where: { id: 5 } }) === 1);
+assert(users.find({ where: { id: 5 } })[0]["note"] === null);
+
+// remove answers the rows removed.
+assert(users.remove({ where: { age: { atLeast: 64 } } }) === 2);
+assert(users.find().length === 4);
+assert(users.remove({ where: { name: "Nobody" } }) === 0);
+
+conn.close();
+println("db table ok");
