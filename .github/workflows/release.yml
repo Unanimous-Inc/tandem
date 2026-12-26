@@ -262,6 +262,43 @@ jobs:
       - name: Build the compiler
         run: make -j"$(nproc)"
 
+      # The release carries its own toolchain: clang, ld.lld and the libraries
+      # they load, so a machine needs no clang installed to compile a program.
+      # Ubuntu 24.04's clang-18 18.1.3, unmodified, under Apache-2.0 with the
+      # LLVM exceptions; the licence texts travel in toolchain/share/doc/llvm.
+      # toolchain/bin/llvm-link and llc are the same LLVM's, and the compiler
+      # prefers them to whatever is on the PATH.
+      #
+      # Beside the LLVM libraries the archive carries what they load that a
+      # bare Ubuntu image lacks (libedit, libxml2 and libicu, with libbsd,
+      # libmd, libtinfo, libffi and liblzma); libc, libm, libstdc++, libgcc_s,
+      # libz and libzstd are the machine's own.
+      - name: Bundle the toolchain
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
+            clang-18 lld-18 llvm-18
+          tc=$PWD/toolchain
+          rm -rf "$tc"
+          mkdir -p "$tc/bin" "$tc/lib/clang/18" "$tc/share/doc/llvm"
+          for t in clang ld.lld llvm-link llc; do
+            install -m 755 "/usr/lib/llvm-18/bin/$t" "$tc/bin/$t"
+          done
+          install -m 644 /usr/lib/llvm-18/lib/libLLVM.so.1 "$tc/lib/libLLVM.so.18.1"
+          install -m 644 /usr/lib/llvm-18/lib/libclang-cpp.so.18.1 "$tc/lib/libclang-cpp.so.18.1"
+          for l in libedit.so.2 libxml2.so.2 libicuuc.so.74 libicudata.so.74 \
+                   libbsd.so.0 libmd.so.0 libtinfo.so.6 libffi.so.8 liblzma.so.5; do
+            install -m 644 "/lib/x86_64-linux-gnu/$l" "$tc/lib/$l"
+          done
+          cp -R /usr/lib/llvm-18/lib/clang/18/include "$tc/lib/clang/18/include"
+          for p in clang-18 lld-18 libllvm18 libedit2 libxml2 libicu74 libbsd0 libmd0 \
+                   libtinfo6 libffi8 liblzma5; do
+            cp "/usr/share/doc/$p/copyright" "$tc/share/doc/llvm/$p-copyright.txt"
+          done
+          /usr/lib/llvm-18/bin/clang --version | head -1 > "$tc/VERSION"
+          du -sh "$tc"
+
       # bin/tandem holds the build-time runtime path only as a hint and otherwise
       # looks for ../runtime next to itself, then compiles those sources on first
       # use, so the tarball carries the binary and the runtime sources together.
@@ -273,7 +310,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp examples/01-hello.tdm hello.tdm
-          tar -czf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" bin/tandem runtime hello.tdm
+          tar -czf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" bin/tandem runtime toolchain hello.tdm
 
       - name: The tarball must hold a working compiler
         run: |
@@ -281,9 +318,19 @@ jobs:
           work=$(mktemp -d)
           tar -xzf "dist/tandem-${VERSION}-linux-x86_64.tar.gz" -C "$work"
           test -x "$work/bin/tandem"
+          test -x "$work/toolchain/bin/clang"
+          test -x "$work/toolchain/bin/ld.lld"
           "$work/bin/tandem" --version
           ( cd "$work" && ./bin/tandem run hello.tdm )
           "$work/bin/tandem" run "$PWD/tests/smoke.tdm"
+          # The bundled clang and lld must be the ones the compiler uses: build
+          # with a PATH that carries neither, so only the archive's own
+          # toolchain can make this succeed.
+          mkdir -p "$work/minbin"
+          for t in sh env; do ln -s "$(command -v "$t")" "$work/minbin/$t"; done
+          env -i HOME="$work/home" TMPDIR=/tmp PATH="$work/minbin" \
+            "$work/bin/tandem" build "$work/hello.tdm" -o "$work/hello"
+          "$work/hello"
 
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -533,7 +580,9 @@ jobs:
             echo "| --- | --- | --- |"
             echo "| \`tandem-${VERSION}-macos-arm64.tar.gz\` | Apple silicon Macs (M1 and later) | macOS 11 or later, and the Xcode command line tools |"
             echo "| \`tandem-${VERSION}-macos-x86_64.tar.gz\` | Intel Macs | macOS 11 or later, and the Xcode command line tools |"
-            echo "| \`tandem-${VERSION}-linux-x86_64.tar.gz\` | Linux x86-64 | a C compiler, \`make\` and \`clang\` |"
+            echo "| \`tandem-${VERSION}-linux-x86_64.tar.gz\` | Linux x86-64 | the C library's development files (\`libc6-dev\`, \`libgcc-13-dev\`); clang, lld and LLVM are in the archive |"
+            echo ""
+            echo "The Linux archive carries its own toolchain in \`toolchain/\`: clang 18, ld.lld and the libraries they load. Every link goes through that ld.lld. These are unmodified Ubuntu 24.04 binaries: LLVM, clang and lld under Apache-2.0 with the LLVM exceptions, and the libraries they load under their own licences; every licence text is in \`toolchain/share/doc/llvm/\`."
             echo ""
             echo "The arm64 binary is cross-compiled on an Intel runner from these same sources, so the build does not execute it. The \`macos arm64 verify\` job runs it on Apple silicon separately, and never gates this release."
             echo ""

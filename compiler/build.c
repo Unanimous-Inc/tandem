@@ -69,9 +69,61 @@ const char *runtime_dir(void) {
     fatal_error("cannot find the Tandem runtime sources; set TANDEM_RUNTIME");
 }
 
+// The directory holding the clang, lld and LLVM libraries the release ships,
+// or NULL when this build has none beside it. TANDEM_TOOLCHAIN names it;
+// otherwise it is looked for relative to the running compiler: its own
+// directory (the install.sh tree), its parent (the release tarball's
+// bin/tandem, the .deb and the AUR package), and ../lib/tandem (the AppImage).
+static const char *g_toolchain_dir = NULL;
+static bool g_toolchain_tried = false;
+
+static const char *toolchain_dir(void) {
+    if (g_toolchain_tried) return g_toolchain_dir;
+    g_toolchain_tried = true;
+    const char *env = getenv("TANDEM_TOOLCHAIN");
+    if (env && *env) {
+        char *clang = str_fmt("%s/bin/clang", env);
+        if (access(clang, X_OK) == 0) return g_toolchain_dir = arena_strdup(env);
+    }
+    char exe[PATH_MAX];
+    if (!tandem_exe_path(exe, sizeof exe)) return NULL;
+    char *slash = strrchr(exe, '/');
+    if (!slash) return NULL;
+    *slash = 0;
+    const char *rel[] = {"/toolchain", "/../toolchain", "/../lib/tandem/toolchain", NULL};
+    for (int i = 0; rel[i]; i++) {
+        char *dir = str_fmt("%s%s", exe, rel[i]);
+        char *clang = str_fmt("%s/bin/clang", dir);
+        if (access(clang, X_OK) == 0) return g_toolchain_dir = dir;
+    }
+    return NULL;
+}
+
+// Absolute path of a bundled tool, or NULL when the toolchain has no such file.
+static const char *toolchain_prog(const char *name) {
+    const char *dir = toolchain_dir();
+    if (!dir) return NULL;
+    char *path = str_fmt("%s/bin/%s", dir, name);
+    return access(path, X_OK) == 0 ? path : NULL;
+}
+
+// clang, lld and llvm-link load the LLVM libraries that travel beside them, so
+// a child running from the toolchain directory gets that lib directory on its
+// loader path. Anything else keeps the environment it was given.
+static void toolchain_child_env(const char *prog) {
+    const char *dir = toolchain_dir();
+    if (!dir || strncmp(prog, dir, strlen(dir)) != 0) return;
+    char *lib = str_fmt("%s/lib", dir);
+    const char *old = getenv("LD_LIBRARY_PATH");
+    char *val = old && *old ? str_fmt("%s:%s", lib, old) : lib;
+    setenv("LD_LIBRARY_PATH", val, 1);
+}
+
 static const char *cc_name(void) {
     const char *env = getenv("TANDEM_CC");
-    return env && *env ? env : "clang";
+    if (env && *env) return env;
+    const char *clang = toolchain_prog("clang");
+    return clang ? clang : "clang";
 }
 
 // Run a program and wait for it. Returns its exit status.
@@ -125,6 +177,14 @@ static const char *ld_flag(void) {
         if (env[0] == '/') return flag = str_fmt("--ld-path=%s", env);
         return flag = str_fmt("-fuse-ld=%s", env);
     }
+    // The release carries its own ld.lld, and that one is the linker every
+    // build links through: named outright so a PATH linker cannot win.
+    const char *bundled = toolchain_prog("ld.lld");
+    if (bundled) {
+        char *f = str_fmt("--ld-path=%s", bundled);
+        if (!ld_flag_links(f)) fatal_error("the bundled linker %s did not link a test program", bundled);
+        return flag = f;
+    }
     const char *probes[] = {"ld.lld", "ld64.lld", NULL};
     for (int i = 0; probes[i]; i++) {
         char *argv[] = {(char *)probes[i], (char *)"--version", NULL};
@@ -147,6 +207,7 @@ static int run_quiet(char *const argv[]) {
             dup2(devnull, 2);
             close(devnull);
         }
+        toolchain_child_env(argv[0]);
         execvp(argv[0], argv);
         _exit(127);
     }
@@ -172,6 +233,10 @@ static const char *linker_name(void) {
         char *argv[] = {(char *)env, (char *)"--version", NULL};
         if (run_quiet(argv) == 0) return found = arena_strdup(env);
     }
+    // The release's own llvm-link matches the clang that compiles the runtime
+    // to IR, so it is preferred over anything on the path.
+    const char *bundled = toolchain_prog("llvm-link");
+    if (bundled) return found = arena_strdup(bundled);
     const char *candidates[] = {"llvm-link", "llvm-link-21", "llvm-link-20",
                                  "llvm-link-19", "llvm-link-18", "llvm-link-17",
                                  NULL};
@@ -207,6 +272,7 @@ static int run(char *const argv[]) {
     pid_t pid = fork();
     if (pid < 0) fatal_error("cannot fork: %s", strerror(errno));
     if (pid == 0) {
+        toolchain_child_env(argv[0]);
         execvp(argv[0], argv);
         fprintf(stderr, "tandem: cannot run %s: %s\n", argv[0], strerror(errno));
         _exit(127);
@@ -569,6 +635,7 @@ static pid_t spawn(char *const argv[]) {
     pid_t pid = fork();
     if (pid < 0) fatal_error("cannot fork: %s", strerror(errno));
     if (pid == 0) {
+        toolchain_child_env(argv[0]);
         execvp(argv[0], argv);
         fprintf(stderr, "tandem: cannot run %s: %s\n", argv[0], strerror(errno));
         _exit(127);
@@ -862,8 +929,10 @@ int emit_assembly(const char *path, const char *opt, Buf *out) {
         close(fds[0]);
         dup2(fds[1], 1);
         close(fds[1]);
-        char *argv[] = {(char *)"llc", (char *)opt, (char *)"-o", (char *)"-", ir_path,
+        const char *llc = toolchain_prog("llc");
+        char *argv[] = {(char *)(llc ? llc : "llc"), (char *)opt, (char *)"-o", (char *)"-", ir_path,
                         NULL};
+        toolchain_child_env(argv[0]);
         execvp(argv[0], argv);
         fprintf(stderr, "tandem: cannot run llc: %s\n", strerror(errno));
         _exit(127);

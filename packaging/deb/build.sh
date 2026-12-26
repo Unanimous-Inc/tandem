@@ -4,8 +4,9 @@
 #   packaging/deb/build.sh tandem-4.12.1-linux-x86_64.tar.gz 4.12.1 dist
 #
 # The package puts the compiler in /usr/lib/tandem/bin with the runtime sources
-# beside it in /usr/lib/tandem/runtime, and /usr/bin/tandem is a symlink to the
-# binary. There are no maintainer scripts: nothing runs at install time and
+# beside it in /usr/lib/tandem/runtime and the bundled clang, lld and LLVM
+# libraries in /usr/lib/tandem/toolchain, and /usr/bin/tandem is a symlink to
+# the binary. There are no maintainer scripts: nothing runs at install time and
 # nothing is left behind by dpkg -r.
 
 set -eu
@@ -31,6 +32,10 @@ mkdir -p "$root/DEBIAN" "$root/usr/bin" "$root/usr/lib/tandem/bin" "$root/usr/sh
 install -m 755 "$tmp/tree/bin/tandem" "$root/usr/lib/tandem/bin/tandem"
 cp -R "$tmp/tree/runtime" "$root/usr/lib/tandem/runtime"
 chmod -R u=rwX,go=rX "$root/usr/lib/tandem/runtime"
+if [ -d "$tmp/tree/toolchain" ]; then
+    cp -R "$tmp/tree/toolchain" "$root/usr/lib/tandem/toolchain"
+    chmod -R u=rwX,go=rX "$root/usr/lib/tandem/toolchain"
+fi
 ln -s ../lib/tandem/bin/tandem "$root/usr/bin/tandem"
 
 # The licence line the repository carries, in the place a Debian package keeps it.
@@ -45,7 +50,7 @@ Section: devel
 Priority: optional
 Architecture: amd64
 Installed-Size: $size
-Depends: clang
+Depends: gcc
 Recommends: libssl3 | libssl1.1
 Maintainer: Shahzain Khan <98838596+ArtificialXDev@users.noreply.github.com>
 Homepage: https://github.com/Unanimous-Inc/tandem
@@ -54,8 +59,11 @@ Description: A small TypeScript-flavoured language that compiles to native code
  its runtime are written in C; the compiler emits LLVM IR and clang turns it into
  an executable.
  .
- Running a compiled program needs clang and its LLVM. The runtime sources are
- installed in /usr/lib/tandem/runtime and compiled on first use.
+ The package carries its own clang, ld.lld and LLVM libraries in
+ /usr/lib/tandem/toolchain and links every program through that ld.lld. The
+ runtime sources are installed in /usr/lib/tandem/runtime and compiled on first
+ use; the C library's development files provide the headers and startup objects
+ they need.
 CONTROL
 
 mkdir -p "$outdir"

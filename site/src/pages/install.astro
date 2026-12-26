@@ -122,13 +122,11 @@ const assets = [
               <code>clang</code>).
             </li>
             <li>
-              <strong><code>clang</code> (LLVM)</strong> to turn generated IR into a binary — on Arch:
-              <code>sudo pacman -S --needed llvm clang</code>.
-            </li>
-            <li>
-              <strong><code>lld</code></strong> (<code>ld.lld</code> on Linux, <code>ld64.lld</code> on macOS) if you
-              want the faster link. Tandem asks clang for it whenever it is installed and falls back to the system
-              linker otherwise; <code>TANDEM_LD</code> overrides the choice.
+              <strong><code>clang</code> and <code>ld.lld</code> for a source checkout:</strong> the Linux release
+              archive carries its own <code>clang</code>, <code>ld.lld</code> and LLVM libraries in{' '}
+              <code>toolchain/</code>, and every link goes through that <code>ld.lld</code>. From a checkout there is
+              no bundle: install <code>clang</code> (LLVM) and, for the faster link, <code>lld</code> — on Arch:{' '}
+              <code>sudo pacman -S --needed llvm clang lld</code>. <code>TANDEM_LD</code> overrides the choice.
             </li>
             <li>
               <strong>Nothing else:</strong> no Bun, no Node, no package manager. HTTPS requests use the system OpenSSL

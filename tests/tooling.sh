@@ -928,6 +928,63 @@ TDM
 
 fi
 
+# ---------------------------------------------------------------- toolchain
+#
+# The release ships clang and ld.lld in toolchain/ beside the compiler, and the
+# compiler prefers them to anything on the PATH and names its own ld.lld to the
+# driver. A stub bundle records what it was handed and must see its own clang
+# and its own ld.lld on the link line.
+
+if wanted toolchain; then
+    real_clang=$(command -v clang 2>/dev/null || true)
+    real_lld=$(command -v ld.lld 2>/dev/null || true)
+    if [ -z "$real_clang" ] || [ -z "$real_lld" ]; then
+        skip_group toolchain "needs clang and ld.lld on PATH"
+    else
+        tc="$work/tc"
+        mkdir -p "$tc/bin"
+        cat >"$tc/bin/clang" <<STUB
+#!/bin/sh
+printf '%s\n' "\$0 \$*" >> "$tc/log"
+exec "$real_clang" "\$@"
+STUB
+        chmod 755 "$tc/bin/clang"
+        ln -s "$real_lld" "$tc/bin/ld.lld"
+        printf 'println("hi");\n' >"$tc/hello.tdm"
+        : >"$tc/log"
+        if ! env -u TANDEM_CC -u TANDEM_LD TANDEM_TOOLCHAIN="$tc" \
+                "$tandem" build "$tc/hello.tdm" -o "$tc/hello" \
+                >"$tc/build.out" 2>&1; then
+            bad toolchain-build "$(tr '\n' '|' <"$tc/build.out")"
+        else
+            if grep -qF -- "$tc/bin/clang" "$tc/log" &&
+                grep -qF -- "--ld-path=$tc/bin/ld.lld" "$tc/log"; then
+                ok toolchain-bundle
+            else
+                bad toolchain-bundle "the bundled clang or ld.lld was not used: $(tr '\n' '|' <"$tc/log")"
+            fi
+            if [ "$("$tc/hello")" = "hi" ]; then
+                ok toolchain-runs
+            else
+                bad toolchain-runs "the built program did not print hi"
+            fi
+        fi
+        # TANDEM_LD=native still overrides the choice: no linker flag reaches clang.
+        : >"$tc/log"
+        if env -u TANDEM_CC TANDEM_LD=native TANDEM_TOOLCHAIN="$tc" \
+                "$tandem" build "$tc/hello.tdm" -o "$tc/hello-native" \
+                >"$tc/native.err" 2>&1; then
+            if grep -qE -- '--ld-path=|-fuse-ld=' "$tc/log"; then
+                bad toolchain-native "TANDEM_LD=native still passed a linker flag"
+            else
+                ok toolchain-native
+            fi
+        else
+            bad toolchain-native "$(tr '\n' '|' <"$tc/native.err")"
+        fi
+    fi
+fi
+
 # ------------------------------------------------------------------- version
 #
 # `VERSION` is the one version string in the tree, and the two places a person

@@ -43,6 +43,10 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 | macOS, Apple silicon | `brew install unanimous-inc/tandem/tandem` |
 | macOS, Intel | `brew install unanimous-inc/tandem/tandem` |
 
+The Linux archive carries its own `clang`, `ld.lld` and the LLVM libraries they
+load, and every link `tandem` makes goes through that `ld.lld`. The macOS
+archives use the Xcode command-line tools' `clang`.
+
 From a checkout, `make` builds `bin/tandem` (needs `cc`, `make` and `clang`);
 `make test` runs the suite and `make test-docs` checks the documentation
 against the compiler.
