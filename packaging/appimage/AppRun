@@ -5,4 +5,8 @@
 HERE="${APPDIR:-$(cd "$(dirname "$0")" && pwd)}"
 TANDEM_RUNTIME="$HERE/usr/lib/tandem/runtime"
 export TANDEM_RUNTIME
+if [ -x "$HERE/usr/lib/tandem/toolchain/bin/clang" ]; then
+    TANDEM_TOOLCHAIN="$HERE/usr/lib/tandem/toolchain"
+    export TANDEM_TOOLCHAIN
+fi
 exec "$HERE/usr/bin/tandem" "$@"

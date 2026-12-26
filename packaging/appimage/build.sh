@@ -46,6 +46,9 @@ mkdir -p "$appdir/usr/bin" "$appdir/usr/lib/tandem" "$appdir/usr/share/applicati
 
 install -m 755 "$tmp/tree/bin/tandem" "$appdir/usr/bin/tandem"
 cp -R "$tmp/tree/runtime" "$appdir/usr/lib/tandem/runtime"
+if [ -d "$tmp/tree/toolchain" ]; then
+    cp -R "$tmp/tree/toolchain" "$appdir/usr/lib/tandem/toolchain"
+fi
 install -m 755 "$here/AppRun" "$appdir/AppRun"
 install -m 644 "$here/tandem.desktop" "$appdir/tandem.desktop"
 install -m 644 "$here/tandem.desktop" "$appdir/usr/share/applications/tandem.desktop"

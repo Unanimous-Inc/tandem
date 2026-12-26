@@ -6,21 +6,22 @@ pkgdesc='A small TypeScript-flavoured language that compiles to native code'
 arch=('x86_64')
 url='https://github.com/Unanimous-Inc/tandem'
 license=('MIT')
-depends=('clang')
+depends=('gcc')
 optdepends=('openssl: https:// and wss:// in the programs you compile')
 provides=('tandem')
 conflicts=('tandem')
 source=("$url/releases/download/v$pkgver/tandem-$pkgver-linux-x86_64.tar.gz")
 sha256sums=('a4e7bb4e8bf786d9e9ea2e4ee3d8393164d535814c616f926947664c27891b8e')
 
-# The binary and the runtime sources go in /usr/lib/tandem beside each other:
-# the compiler compiles that runtime on first use and looks for it relative to
-# its own binary, so a lone binary in /usr/bin would answer
-# "cannot find the Tandem runtime sources".
+# The binary, the runtime sources and the bundled clang/lld toolchain go in
+# /usr/lib/tandem beside each other: the compiler compiles that runtime on
+# first use and looks for it and the toolchain relative to its own binary, so a
+# lone binary in /usr/bin would answer "cannot find the Tandem runtime sources".
 package() {
   install -d "$pkgdir/usr/lib/tandem/bin"
   install -m755 "$srcdir/bin/tandem" "$pkgdir/usr/lib/tandem/bin/tandem"
   cp -R "$srcdir/runtime" "$pkgdir/usr/lib/tandem/runtime"
+  cp -R "$srcdir/toolchain" "$pkgdir/usr/lib/tandem/toolchain"
   install -d "$pkgdir/usr/bin"
   ln -s ../lib/tandem/bin/tandem "$pkgdir/usr/bin/tandem"
   install -Dm644 "$srcdir/hello.tdm" "$pkgdir/usr/share/doc/$pkgname/hello.tdm"

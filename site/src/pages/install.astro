@@ -109,14 +109,17 @@ const assets = [
         <h2 class="cy-card__title">What a machine needs</h2>
         <ul class="site-req-list">
           <li>
-            <strong>A C compiler toolchain</strong> for Tandem to produce the final executable: <code>clang</code>{' '}
-            (on Arch: <code>sudo pacman -S --needed llvm clang</code>). Building the compiler from this tree also
-            needs <code>make</code> and a C compiler (<code>cc</code>, <code>gcc</code> or <code>clang</code>).
+            <strong>The Linux release archive carries its own toolchain</strong> in <code>toolchain/</code>:{' '}
+            <code>clang</code>, <code>ld.lld</code> and the LLVM libraries they load, and every link goes through that{' '}
+            <code>ld.lld</code>. A machine still needs the C library's development files (<code>libc6-dev</code>,{' '}
+            <code>libgcc-13-dev</code> on Debian and Ubuntu). The macOS archives use the Xcode command-line tools'{' '}
+            <code>clang</code>.
           </li>
           <li>
-            <strong><code>lld</code></strong> (<code>ld.lld</code> on Linux, <code>ld64.lld</code> on macOS) if you
-            want the faster link. Tandem uses it whenever it is installed and falls back to the system linker
-            otherwise; <code>TANDEM_LD</code> overrides the choice.
+            <strong>A source checkout has no bundle:</strong> install <code>clang</code> (on Arch:{' '}
+            <code>sudo pacman -S --needed llvm clang</code>) and, for the faster link, <code>lld</code>;{' '}
+            <code>TANDEM_LD</code> overrides the linker. Building the compiler from this tree also needs{' '}
+            <code>make</code> and a C compiler (<code>cc</code>, <code>gcc</code> or <code>clang</code>).
           </li>
           <li>
             <strong>Nothing else:</strong> no Bun, no Node, no package manager. HTTPS requests use the system OpenSSL

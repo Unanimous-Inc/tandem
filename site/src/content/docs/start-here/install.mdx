@@ -63,13 +63,16 @@ tandem update --check    # report both versions for a script
 
 ## Requirements
 
-To compile a program to a native binary, Tandem needs:
+To compile a program to a native binary:
 
-- A C compiler toolchain: `clang` on Linux and macOS. On Arch:
-  `sudo pacman -S --needed llvm clang`.
-- `lld` (`ld.lld` on Linux, `ld64.lld` on macOS) if you want the faster link.
-  Tandem uses it whenever it is installed and falls back to the system linker
-  otherwise; `TANDEM_LD` overrides the choice.
+- The Linux release archive carries its own `clang`, `ld.lld` and the LLVM
+  libraries they load in `toolchain/`, and every link goes through that
+  `ld.lld`. A Linux machine still needs the C library's development files
+  (headers and startup objects: `libc6-dev` and `libgcc-13-dev` on Debian and
+  Ubuntu). The macOS archives use the Xcode command-line tools' `clang`.
+- From a source checkout there is no bundle: install `clang` (LLVM) — on Arch:
+  `sudo pacman -S --needed llvm clang` — and `lld` for the faster link.
+  `TANDEM_LD` overrides the choice of linker.
 
 Nothing else: no Bun, no Node, no package manager. HTTPS requests use the
 system OpenSSL when it is installed, loaded at runtime; plain HTTP and TCP
@@ -108,7 +111,8 @@ The runtime is compiled once and cached under `$XDG_CACHE_HOME/tandem` (or
 | `TANDEM_CC` | the compiler used for generated code |
 | `TANDEM_RUNTIME` | the directory holding the runtime sources if they are not next to the binary |
 | `TANDEM_JOBS` | how many backend processes to use |
-| `TANDEM_LD` | `lld` (default when installed), `bfd`, `gold`, a linker path, or `native` |
+| `TANDEM_LD` | `lld` (the default; the archive's own when it carries one), `bfd`, `gold`, a linker path, or `native` |
+| `TANDEM_TOOLCHAIN` | the bundled toolchain directory, when it is not beside the compiler |
 | `TANDEM_WORKERS` | sizes the runtime's native worker pool (`auto` by default, or `1`..`64`) |
 | `TANDEM_WORKERS_MAX` | caps the automatic worker-pool size |
 | `TANDEM_GC_OFF` | disables collection |

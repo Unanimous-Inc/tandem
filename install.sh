@@ -17,7 +17,8 @@
 # get a compiler installed from it.
 #
 # An installed tree is `lib/tandem/tandem` (the compiler) beside
-# `lib/tandem/runtime` (the runtime sources it compiles on first use), with a
+# `lib/tandem/runtime` (the runtime sources it compiles on first use) and
+# `lib/tandem/toolchain` (the clang and lld the archive carries), with a
 # launcher in `bin/tandem`. The launcher sets TANDEM_RUNTIME because the
 # compiler looks for its runtime beside the binary it was started from, and a
 # symlink in bin/ does not resolve to lib/ on every platform.
@@ -55,8 +56,10 @@ Supported: Linux x86-64, macOS on Apple silicon and macOS on Intel. This one
 script reads uname and picks the archive for the machine; there is no build for
 anything else, and it says so rather than guessing.
 
-Running Tandem needs `clang` and its LLVM: the compiler emits LLVM IR and clang
-turns it into a binary. `tandem --version` works without them.
+The Linux archive carries its own toolchain: clang, ld.lld and the LLVM
+libraries they load, installed beside the compiler. Compiling a program still
+needs the C library's development files (headers and startup objects). The
+macOS archives use the Xcode command-line tools' clang.
 EOF
 }
 
@@ -187,6 +190,7 @@ if [ "$dry_run" -eq 1 ]; then
     say "  checksums:   $base/SHA256SUMS"
     say "  compiler:    $lib/tandem"
     say "  runtime:     $lib/runtime"
+    say "  toolchain:   $lib/toolchain (when the archive carries one)"
     say "  launcher:    $prefix/bin/tandem"
     say "dry run: nothing downloaded, nothing written"
     exit 0
@@ -224,6 +228,9 @@ fi
 rm -rf "$lib"
 mkdir -p "$lib" "$prefix/bin"
 cp -R "$tmp/unpack/runtime" "$lib/runtime"
+if [ -d "$tmp/unpack/toolchain" ]; then
+    cp -R "$tmp/unpack/toolchain" "$lib/toolchain"
+fi
 cp "$binary" "$lib/tandem"
 chmod 755 "$lib/tandem"
 
@@ -250,5 +257,7 @@ case ":${PATH:-}:" in
     *) say "note: $prefix/bin is not on your PATH; add it to your shell profile to run 'tandem'" ;;
 esac
 
-command -v clang >/dev/null 2>&1 ||
-    say "note: clang is not on your PATH. 'tandem --version' works without it, compiling a program does not"
+if [ ! -x "$lib/toolchain/bin/clang" ]; then
+    command -v clang >/dev/null 2>&1 ||
+        say "note: clang is not on your PATH. 'tandem --version' works without it, compiling a program does not"
+fi
