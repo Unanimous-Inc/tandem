@@ -865,6 +865,31 @@ app	$work/pkgs/app/main.tdm"
             bad pkg-no-manifest "$(tr '\n' '|' <"$work/bare.err")"
         fi
 
+        # A dependency named in package.tdm without a path is an installed
+        # package, the same one a bare import resolves to: `tandem run <dir>`
+        # loads it before the package that depends on it.
+        mkdir -p "$work/barepkg/prefix/lib/greeter/src" "$work/barepkg/app"
+        printf 'name = "greeter"\nentry = "src/api.tdm"\ndeps = []\n' \
+            >"$work/barepkg/prefix/lib/greeter/package.tdm"
+        printf 'export fn hello(): string { return "hi"; }\n' \
+            >"$work/barepkg/prefix/lib/greeter/src/api.tdm"
+        printf 'name = "app"\nentry = "main.tdm"\ndeps = ["greeter"]\n' \
+            >"$work/barepkg/app/package.tdm"
+        cat >"$work/barepkg/app/main.tdm" <<'TDM'
+import { hello } from "greeter";
+println(hello());
+TDM
+        if LOKI_PREFIX="$work/barepkg/prefix" "$tandem" run "$work/barepkg/app" \
+                >"$work/barepkg.out" 2>"$work/barepkg.err"; then
+            if grep -q "^hi$" "$work/barepkg.out"; then
+                ok pkg-bare-dep
+            else
+                bad pkg-bare-dep "output: $(tr '\n' '|' <"$work/barepkg.out")"
+            fi
+        else
+            bad pkg-bare-dep "$(tr '\n' '|' <"$work/barepkg.err")"
+        fi
+
         # Building a package directory builds its entry, with dependencies
         # initialised first.
         cat >"$work/pkgs/app/main.tdm" <<'TDM'

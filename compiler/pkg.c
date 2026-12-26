@@ -226,6 +226,30 @@ static char *join_path(const char *dir, const char *rel) {
     return str_fmt("%s/%s", dir, rel);
 }
 
+// A dependency is a path relative to the package that names it, or a bare
+// package name: the same installed package a bare `import ... from "name"`
+// resolves to. `manifest_path` is the naming package's package.tdm, used for
+// the upward search and for the diagnostic.
+static char *resolve_dep(const char *dir, const char *manifest_path, int line,
+                         const char *dep) {
+    if (dep[0] == '.' || dep[0] == '/' || strchr(dep, '/')) return join_path(dir, dep);
+    char *name = arena_strdup(dep);
+    size_t n = strlen(name);
+    if (n > 4 && strcmp(name + n - 4, ".tdm") == 0) name[n - 4] = 0;
+    Buf searched;
+    buf_init(&searched);
+    char *found = package_find_dir(manifest_path, name, &searched);
+    if (!found) {
+        fprintf(stderr,
+                "%s:%d: package '%s' is not installed; searched %s; run `loki add %s` "
+                "to install it\n",
+                manifest_path, line, name, searched.data ? searched.data : "(nothing)",
+                name);
+        exit(1);
+    }
+    return found;
+}
+
 static bool already_loaded(const PkgVec *order, const char *dir) {
     for (int i = 0; i < order->len; i++)
         if (strcmp(order->data[i].dir, dir) == 0) return true;
@@ -287,7 +311,7 @@ static void load(MLex *from, const char *dir, int line, PkgVec *order, StrVec *s
 
     vec_push(*stack, canon);
     for (int i = 0; i < m.deps.len; i++) {
-        char *child = join_path(canon, m.deps.data[i]);
+        char *child = resolve_dep(canon, manifest_path, m.depLines.data[i], m.deps.data[i]);
         MLex ctx;
         memset(&ctx, 0, sizeof ctx);
         ctx.path = manifest_path;
