@@ -1,0 +1,148 @@
+// A small WASI preview1 host for the Tandem playground.
+//
+// The compiled module is a wasm32-wasip1 command: it imports
+// wasi_snapshot_preview1 and exports `_start`. The playground has no real
+// filesystem, network or processes, so this shim answers only what libc needs
+// to start, print, read the clock and exit. Every call into the filesystem or
+// network is not wired up in v1 and returns ENOSYS.
+
+const ERRNO_SUCCESS = 0;
+const ERRNO_BADF = 8;
+const ERRNO_NOSYS = 52;
+const ERRNO_ESPIPE = 70;
+
+export class WasmExit extends Error {
+  constructor(code) {
+    super(`exit ${code}`);
+    this.code = code;
+  }
+}
+
+function memory(instance) {
+  return new DataView(instance.exports.memory.buffer);
+}
+
+function writeBytes(instance, ptr, bytes) {
+  new Uint8Array(instance.exports.memory.buffer, ptr, bytes.length).set(bytes);
+}
+
+async function load(wasmBytes) {
+  const state = { instance: null };
+
+  const impl = {
+      fd_write(fd, iovsPtr, iovsLen, nwrittenPtr) {
+        const view = memory(state.instance);
+        let written = 0;
+        const chunks = [];
+        for (let i = 0; i < iovsLen; i++) {
+          const buf = view.getUint32(iovsPtr + i * 8, true);
+          const len = view.getUint32(iovsPtr + i * 8 + 4, true);
+          chunks.push(new Uint8Array(state.instance.exports.memory.buffer, buf, len));
+          written += len;
+        }
+        const all = new Uint8Array(written);
+        let at = 0;
+        for (const c of chunks) {
+          all.set(c, at);
+          at += c.length;
+        }
+        if (fd === 1 || fd === 2) state.onOutput(new TextDecoder().decode(all), fd === 2);
+        view.setUint32(nwrittenPtr, written, true);
+        return ERRNO_SUCCESS;
+      },
+      fd_read(fd, iovsPtr, iovsLen, nreadPtr) {
+        memory(state.instance).setUint32(nreadPtr, 0, true);
+        return ERRNO_SUCCESS;
+      },
+      fd_close() {
+        return ERRNO_SUCCESS;
+      },
+      fd_seek() {
+        return ERRNO_ESPIPE;
+      },
+      fd_fdstat_get(fd, buf) {
+        const view = memory(state.instance);
+        for (let i = 0; i < 24; i++) view.setUint8(buf + i, 0);
+        // filetype 2 = character device, so isatty() sees a terminal.
+        if (fd <= 2) view.setUint8(buf, 2);
+        view.setBigUint64(buf + 8, 0xffffffffffffffffn, true);
+        view.setBigUint64(buf + 16, 0xffffffffffffffffn, true);
+        return ERRNO_SUCCESS;
+      },
+      fd_fdstat_set_flags() {
+        return ERRNO_SUCCESS;
+      },
+      fd_sync() {
+        return ERRNO_SUCCESS;
+      },
+      args_sizes_get(argcPtr, bufSizePtr) {
+        const view = memory(state.instance);
+        view.setUint32(argcPtr, 1, true);
+        view.setUint32(bufSizePtr, 7, true);
+        return ERRNO_SUCCESS;
+      },
+      args_get(argvPtr, bufPtr) {
+        const view = memory(state.instance);
+        view.setUint32(argvPtr, bufPtr, true);
+        writeBytes(state.instance, bufPtr, new TextEncoder().encode("tandem\0"));
+        return ERRNO_SUCCESS;
+      },
+      environ_sizes_get(countPtr, bufSizePtr) {
+        const view = memory(state.instance);
+        view.setUint32(countPtr, 0, true);
+        view.setUint32(bufSizePtr, 0, true);
+        return ERRNO_SUCCESS;
+      },
+      environ_get() {
+        return ERRNO_SUCCESS;
+      },
+      clock_time_get(id, precision, outPtr) {
+        const view = memory(state.instance);
+        const ns = BigInt(Date.now()) * 1000000n;
+        view.setBigUint64(outPtr, ns, true);
+        return ERRNO_SUCCESS;
+      },
+      random_get(bufPtr, len) {
+        const bytes = new Uint8Array(state.instance.exports.memory.buffer, bufPtr, len);
+        crypto.getRandomValues(bytes);
+        return ERRNO_SUCCESS;
+      },
+      sched_yield() {
+        return ERRNO_SUCCESS;
+      },
+      poll_oneoff() {
+        return ERRNO_NOSYS;
+      },
+      proc_exit(code) {
+        throw new WasmExit(code);
+      },
+      fd_prestat_get() {
+        return ERRNO_BADF;
+      },
+  };
+  // Anything the shim does not implement (filesystem and network calls) is
+  // still imported by libc; answer ENOSYS instead of failing to instantiate.
+  const wasi = new Proxy(impl, {
+    get(target, name) {
+      return name in target ? target[name] : () => ERRNO_NOSYS;
+    },
+  });
+  const imports = { wasi_snapshot_preview1: wasi };
+
+  const { instance } = await WebAssembly.instantiate(wasmBytes, imports);
+  state.instance = instance;
+  return state;
+}
+
+export async function runWasm(wasmBytes, { onOutput = () => {} } = {}) {
+  const state = await load(wasmBytes);
+  state.onOutput = onOutput;
+  let exitCode = 0;
+  try {
+    state.instance.exports._start();
+  } catch (e) {
+    if (e instanceof WasmExit) exitCode = e.code;
+    else throw e;
+  }
+  return exitCode;
+}

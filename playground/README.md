@@ -1,0 +1,27 @@
+# Tandem playground (wasm32)
+
+A standalone page that compiles a Tandem program to a wasm32-wasip1 module and
+runs it in the browser. The architecture and scope are in
+[`docs/wasm-playground.md`](../docs/wasm-playground.md).
+
+Quick start:
+
+```sh
+# once: wasi-sysroot 35 + wasm32 compiler-rt builtins (see docs/wasm-playground.md)
+make -j2 CC=clang-23
+export TANDEM_WASI_SYSROOT=$HOME/.local/opt/wasi/wasi-sysroot-35.0+m
+export TANDEM_WASI_RESOURCE_DIR=$HOME/.local/opt/wasi/clang-res
+node playground/server.mjs 8787
+# open http://127.0.0.1:8787
+```
+
+The server exposes `POST /compile` (`{ "source": "..." }` → `{ ok, wasm, ms }`)
+and serves the static page, the WASI shim and the examples. It never runs the
+compiled program; compilation happens with `bin/tandem wasm`.
+
+Files:
+
+- `index.html` — editor, example picker and output pane
+- `wasi-shim.js` — the `wasi_snapshot_preview1` imports the browser provides
+- `server.mjs` — static server + `/compile` endpoint
+- `examples/` — starter programs (language core only)

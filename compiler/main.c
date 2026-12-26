@@ -24,6 +24,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
 void build_add_lib(const char *item);
 void build_add_lib_dir(const char *dir);
 int build_library(const char *path, const char *out_path, const char *opt, bool keep);
+int build_wasm(const char *path, const char *out_path, const char *opt, bool keep);
 int emit_assembly(const char *path, const char *opt, Buf *out);
 int run_source(const char *path, const char *opt, bool keep, bool debug, int prog_argc,
                char **prog_argv);
@@ -48,6 +49,7 @@ static const char *USAGE =
     "  exports  print the surface a compiled library offers (`tandem exports\n"
     "           libfoo.so`), read from the file without loading it\n"
     "  ir       print the LLVM IR\n"
+    "  wasm     compile to a wasm32-wasip1 module (see playground/)\n"
     "  asm      print the assembly clang would produce\n"
     "  fmt      rewrite sources into the canonical layout (see `tandem fmt -h`)\n"
     "  check    typecheck only: report diagnostics, write nothing, link nothing\n"
@@ -281,6 +283,10 @@ int main(int argc, char **argv) {
         status = emit_assembly(file, opt, &asm_text);
         fwrite(asm_text.data ? asm_text.data : "", 1, asm_text.len, stdout);
         if (status != 0) fprintf(stderr, "tandem: llc failed\n");
+    } else if (strcmp(command, "wasm") == 0) {
+        char *target = out ? arena_strdup(out) : str_fmt("%s.wasm", strip_extension(file));
+        status = build_wasm(file, target, opt, keep);
+        if (status != 0) fprintf(stderr, "tandem: wasm build failed\n");
     } else if (strcmp(command, "build") == 0) {
         char *target = out ? arena_strdup(out) : strip_extension(file);
         if (keep_shared && !out) target = str_fmt("%s.so", target);
