@@ -5740,7 +5740,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_JSON_PARSE: {
             Value src = tandem_str_from_value(a0);
-            JsonParser jp = {str_view(src)->data, str_view(src)->data};
+            // One view: a short string lives in a rotating scratch, and the
+            // parser subtracts start from p, so both have to be the same pointer.
+            const char *src_data = str_view(src)->data;
+            JsonParser jp = {src_data, src_data};
             Value out = json_value(&jp);
             if (tandem_exception_flag) return V_UNDEF;
             json_skip(&jp);
