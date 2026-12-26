@@ -115,4 +115,10 @@ fn shortSum(text: string): f64 {
 }
 assert(shortSum("abc") === 294);
 assert(shortSum("abcdef") === 597);
+
+// A parser error on a short source string reports its position from the same
+// bytes it parsed, not from a second scratch view of them.
+let jerr = "";
+try { JSON.parse("{"); } catch (e) { jerr = String(e); }
+assert(jerr.startsWith("SyntaxError: ") && jerr.indexOf("line 1,") >= 0);
 println("inline short strings ok");
