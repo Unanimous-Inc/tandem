@@ -5,14 +5,14 @@ assert(sqlite.available(), "this Tandem build has no SQLite support");
 assert(sqlite.version().startsWith("3."), sqlite.version());
 
 const db = sqlite.open(":memory:");
-assert(sqlite.exec(db, "create table people (id integer primary key, name text, score real, note text)") === undefined);
-sqlite.exec(db, "insert into people (name, score, note) values ('ada', 9.5, null)");
+assert(sqlite.exec(db, "CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT, score REAL, note TEXT)") === undefined);
+sqlite.exec(db, "INSERT INTO people (name, score, note) VALUES ('ada', 9.5, NULL)");
 assert(sqlite.changes(db) === 1);
 assert(sqlite.lastInsertRowid(db) === 1);
 
 // A prepared insert with a bound parameter, run to completion: step() answers
 // false when there is no row left to read, which for an insert means it ran.
-const ins = sqlite.prepare(db, "insert into people (name, score) values (?, ?)");
+const ins = sqlite.prepare(db, "INSERT INTO people (name, score) VALUES (?, ?)");
 sqlite.bind(ins, 1, "grace");
 sqlite.bind(ins, 2, 10);
 assert(sqlite.step(ins) === false);
@@ -21,7 +21,7 @@ assert(sqlite.changes(db) === 1);
 assert(sqlite.lastInsertRowid(db) === 2);
 
 // A bound select, one row, and the four types a column can answer.
-const q = sqlite.prepare(db, "select id, name, score, note from people where name = ? order by id");
+const q = sqlite.prepare(db, "SELECT id, name, score, note FROM people WHERE name = ? ORDER BY id");
 sqlite.bind(q, 1, "ada");
 assert(sqlite.step(q) === true);
 assert(sqlite.column(q, 0) === 1);
@@ -36,7 +36,7 @@ assert(sqlite.step(q) === false);
 sqlite.finalize(q);
 
 // A statement that matches nothing answers no row at all, not an error.
-const none = sqlite.prepare(db, "select id from people where name = ?");
+const none = sqlite.prepare(db, "SELECT id FROM people WHERE name = ?");
 sqlite.bind(none, 1, "nobody");
 assert(sqlite.step(none) === false);
 sqlite.finalize(none);
@@ -46,10 +46,10 @@ sqlite.close(db);
 // The same surface through `any`, for a handle that lost its static type.
 const loose: any = sqlite;
 const other = loose.open(":memory:");
-assert(loose.exec(other, "create table x (n integer)") === undefined);
-loose.exec(other, "insert into x (n) values (7)");
+assert(loose.exec(other, "CREATE TABLE x (n INTEGER)") === undefined);
+loose.exec(other, "INSERT INTO x (n) VALUES (7)");
 assert(loose.changes(other) === 1);
-const row = loose.prepare(other, "select n from x");
+const row = loose.prepare(other, "SELECT n FROM x");
 assert(loose.step(row) === true);
 assert(loose.column(row, 0) === 7);
 loose.finalize(row);

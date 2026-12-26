@@ -15,7 +15,7 @@ assert(parseInt(parts[0]) >= 3);
 
 // ---- a handle works, so the library really is there ----
 const db = sqlite.open(dir + "/db.sqlite");
-sqlite.exec(db, "create table t (id integer)");
+sqlite.exec(db, "CREATE TABLE t (id INTEGER)");
 sqlite.close(db);
 
 println("sqlite version ok");

@@ -88,6 +88,186 @@ static sqlite3_stmt *stmt_of(Value v, const char *what) {
     return g_stmts[handle - 1].stmt;
 }
 
+// ---- keyword case --------------------------------------------------------
+
+// Tandem SQL writes its keywords in upper case: a lower-case spelling is
+// refused before the engine sees the text, naming the word to write instead.
+// The list is SQLite's keyword table plus the words PostgreSQL reserves and
+// the type names the two share; its twin is in lib/sql/sql.tdm, the gate the
+// PostgreSQL driver uses, and the two stay in step. A string literal, a quoted
+// identifier and a comment are skipped, so their contents are free.
+static const char *const SQL_KEYWORDS[] = {
+    "ABORT", "ACTION", "ADD", "AFTER", "ALL", "ALTER", "ALWAYS", "ANALYSE",
+    "ANALYZE", "AND", "ANY", "ARRAY", "AS", "ASC", "ASYMMETRIC", "ATTACH",
+    "AUTHORIZATION", "AUTOINCREMENT", "BEFORE", "BEGIN", "BETWEEN", "BIGINT",
+    "BIGSERIAL", "BINARY", "BLOB", "BOOL", "BOOLEAN", "BOTH", "BY", "BYTEA",
+    "CASCADE", "CASE", "CAST", "CHAR", "CHECK", "COLLATE", "COLLATION",
+    "COLUMN", "COMMIT", "COMMITTED", "CONCURRENTLY", "CONFLICT", "CONSTRAINT",
+    "CREATE", "CROSS", "CURRENT", "CURRENT_CATALOG", "CURRENT_DATE",
+    "CURRENT_ROLE", "CURRENT_SCHEMA", "CURRENT_TIME", "CURRENT_TIMESTAMP",
+    "CURRENT_USER", "DATABASE", "DATE", "DECIMAL", "DEFAULT", "DEFERRABLE",
+    "DEFERRED", "DELETE", "DESC", "DETACH", "DISTINCT", "DO", "DOUBLE",
+    "DROP", "EACH", "ELSE", "END", "ESCAPE", "EXCEPT", "EXCLUDE", "EXCLUSIVE",
+    "EXISTS", "EXPLAIN", "FAIL", "FALSE", "FETCH", "FILTER", "FIRST", "FLOAT",
+    "FOLLOWING", "FOR", "FOREIGN", "FREEZE", "FROM", "FULL", "GENERATED",
+    "GLOB", "GRANT", "GROUP", "GROUPS", "HAVING", "IF", "IGNORE", "ILIKE",
+    "IMMEDIATE", "IN", "INDEX", "INDEXED", "INITIALLY", "INNER", "INSERT",
+    "INSTEAD", "INT", "INTEGER", "INTERSECT", "INTO", "IS", "ISNULL",
+    "ISOLATION", "JOIN", "JSON", "JSONB", "KEY", "LAST", "LATERAL", "LEADING",
+    "LEFT", "LEVEL", "LIKE", "LIMIT", "LOCALTIME", "LOCALTIMESTAMP", "MATCH",
+    "MATERIALIZED", "NATURAL", "NO", "NOT", "NOTHING", "NOTNULL", "NULL",
+    "NULLS", "NUMERIC", "OF", "OFFSET", "ON", "ONLY", "OR", "ORDER", "OTHERS",
+    "OUTER", "OVER", "PARTITION", "PLACING", "PLAN", "PRAGMA", "PRECEDING",
+    "PRECISION", "PRIMARY", "QUERY", "RAISE", "RANGE", "READ", "REAL",
+    "RECURSIVE", "REFERENCES", "REGEXP", "REINDEX", "RELEASE", "RENAME",
+    "REPEATABLE", "REPLACE", "RESTRICT", "RETURNING", "REVOKE", "RIGHT",
+    "ROLLBACK", "ROW", "ROWS", "SAVEPOINT", "SELECT", "SERIAL",
+    "SERIALIZABLE", "SESSION_USER", "SET", "SHOW", "SIMILAR", "SMALLINT",
+    "SOME", "SYMMETRIC", "SYSTEM_USER", "TABLE", "TABLESAMPLE", "TEMP",
+    "TEMPORARY", "TEXT", "THEN", "TIES", "TIME", "TIMESTAMP", "TIMESTAMPTZ",
+    "TO", "TRAILING", "TRANSACTION", "TRIGGER", "TRUE", "TRUNCATE",
+    "UNBOUNDED", "UNCOMMITTED", "UNION", "UNIQUE", "UPDATE", "USER", "USING",
+    "UUID", "VACUUM", "VALUES", "VARCHAR", "VARIADIC", "VERBOSE", "VIEW",
+    "VIRTUAL", "WHEN", "WHERE", "WINDOW", "WITH", "WITHIN", "WITHOUT",
+    NULL,
+};
+
+static bool sql_word_start(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static bool sql_word_part(unsigned char c) {
+    return sql_word_start(c) || (c >= '0' && c <= '9') || c == '$';
+}
+
+// The first lower-case or mixed-case keyword in `sql`, as the upper-case
+// spelling to write, with the text that was written and its length. NULL when
+// every keyword already is upper case.
+static const char *sql_lower_keyword(const char *sql, size_t len,
+                                     const char **written, size_t *wlen) {
+    size_t i = 0;
+    while (i < len) {
+        char c = sql[i];
+        if (c == '\'' || c == '"' || c == '`') {
+            char q = c;
+            i++;
+            while (i < len) {
+                if (sql[i] == q) {
+                    if (i + 1 < len && sql[i + 1] == q) { i += 2; continue; }
+                    i++;
+                    break;
+                }
+                i++;
+            }
+            continue;
+        }
+        if (c == '[') {
+            i++;
+            while (i < len && sql[i] != ']') i++;
+            if (i < len) i++;
+            continue;
+        }
+        if (c == '-' && i + 1 < len && sql[i + 1] == '-') {
+            i += 2;
+            while (i < len && sql[i] != '\n') i++;
+            continue;
+        }
+        if (c == '/' && i + 1 < len && sql[i + 1] == '*') {
+            int depth = 1;
+            i += 2;
+            while (i < len && depth > 0) {
+                if (sql[i] == '/' && i + 1 < len && sql[i + 1] == '*') {
+                    depth++;
+                    i += 2;
+                } else if (sql[i] == '*' && i + 1 < len && sql[i + 1] == '/') {
+                    depth--;
+                    i += 2;
+                } else {
+                    i++;
+                }
+            }
+            continue;
+        }
+        if (c == '$') {
+            if (i + 1 < len && sql[i + 1] >= '0' && sql[i + 1] <= '9') {
+                i += 2;
+                while (i < len && sql[i] >= '0' && sql[i] <= '9') i++;
+                continue;
+            }
+            size_t j = i + 1;
+            while (j < len && sql[j] != '$' &&
+                   sql_word_part((unsigned char)sql[j]))
+                j++;
+            if (j < len && sql[j] == '$') {
+                size_t taglen = j - i + 1;
+                size_t k = j + 1;
+                bool closed = false;
+                while (k + taglen <= len) {
+                    if (memcmp(sql + k, sql + i, taglen) == 0) {
+                        i = k + taglen;
+                        closed = true;
+                        break;
+                    }
+                    k++;
+                }
+                if (closed) continue;
+            }
+            i++;
+            continue;
+        }
+        if (sql_word_start((unsigned char)c)) {
+            size_t start = i;
+            i++;
+            while (i < len && sql_word_part((unsigned char)sql[i])) i++;
+            size_t n = i - start;
+            for (int k = 0; SQL_KEYWORDS[k]; k++) {
+                const char *kw = SQL_KEYWORDS[k];
+                if (strlen(kw) != n) continue;
+                bool same = true, upper = true;
+                for (size_t m = 0; m < n; m++) {
+                    unsigned char got = (unsigned char)sql[start + m];
+                    if (got >= 'a' && got <= 'z') {
+                        upper = false;
+                        got = (unsigned char)(got - 'a' + 'A');
+                    }
+                    if (got != (unsigned char)kw[m]) {
+                        same = false;
+                        break;
+                    }
+                }
+                if (same && !upper) {
+                    *written = sql + start;
+                    *wlen = n;
+                    return kw;
+                }
+                if (same) break;
+            }
+            continue;
+        }
+        i++;
+    }
+    return NULL;
+}
+
+// Answers true when the text was refused, and the caller returns at once: a
+// throw only flags the exception, so the statement must not run after it.
+static bool refuse_sql_keyword_case(const char *door, const char *sql) {
+    const char *written = NULL;
+    size_t wlen = 0;
+    const char *upper = sql_lower_keyword(sql, strlen(sql), &written, &wlen);
+    if (!upper) return false;
+    char word[48];
+    size_t n = wlen < sizeof word - 1 ? wlen : sizeof word - 1;
+    memcpy(word, written, n);
+    word[n] = '\0';
+    char msg[200];
+    snprintf(msg, sizeof msg,
+             "%s: SQL keywords are upper case: write '%s' as '%s'",
+             door, word, upper);
+    tandem_throw(tandem_error_new(msg));
+    return true;
+}
+
 // ---- options ------------------------------------------------------------
 
 static bool opt_has(Value opts, const char *key) {
@@ -281,6 +461,7 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
                 tandem_throw(tandem_error_new("sqlite.exec expects a SQL string"));
                 return V_UNDEF;
             }
+            if (refuse_sql_keyword_case("sqlite.exec", as_str(a1)->data)) return V_UNDEF;
             char *err = NULL;
             int rc = sqlite3_exec(db, as_str(a1)->data, NULL, NULL, &err);
             if (rc != SQLITE_OK) {
@@ -306,6 +487,7 @@ Value tandem_sqlite_method(uint32_t id, int argc, Value a0, Value a1, Value a2) 
                 tandem_throw(tandem_error_new("sqlite.prepare expects a SQL string"));
                 return V_UNDEF;
             }
+            if (refuse_sql_keyword_case("sqlite.prepare", as_str(a1)->data)) return V_UNDEF;
             sqlite3_stmt *stmt = NULL;
             int rc = sqlite3_prepare_v2(db, as_str(a1)->data, -1, &stmt, NULL);
             if (rc != SQLITE_OK) {

@@ -47,7 +47,7 @@ this door.
 
 It used to answer `sqlite3_changes()`, which was wrong twice over: no reference
 does that, and `sqlite3_changes` still describes the last write after a
-statement that only read, so `sqlite.exec(db, "select * from t")` answered a
+statement that only read, so `sqlite.exec(db, "SELECT * FROM t")` answered a
 stale count. The count lives in `sqlite.changes(db)`, which means exactly that
 and nothing else. A program that read the count out of `exec` should read it
 from `changes` instead; this is noted in the release notes for the version that

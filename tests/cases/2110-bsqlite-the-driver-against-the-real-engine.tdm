@@ -19,10 +19,10 @@ assert(db.isClosed() === false);
 assert(sql.available());
 assert(sql.version().length > 0);
 
-db.exec("create table t(id integer primary key, n integer, f real, s text, b blob)", []);
+db.exec("CREATE TABLE t(id INTEGER PRIMARY KEY, n INTEGER, f REAL, s TEXT, b BLOB)", []);
 assert(db.changes() === 0);
 
-const ins = db.prepare("insert into t(n, f, s, b) values(?, ?, ?, ?)");
+const ins = db.prepare("INSERT INTO t(n, f, s, b) VALUES(?, ?, ?, ?)");
 // A quote in a value is a byte in a value. This is the whole reason the
 // interface takes an array and not a string of SQL.
 ins.bind([1, 1.5, "it's a quote; drop table t; --", []]);
@@ -36,7 +36,7 @@ ins.bind([2, 7.25, "megabyte", megabytes]);
 assert(ins.step() === false);
 ins.finalize();
 
-const read = db.prepare("select n, f, s, b from t order by id");
+const read = db.prepare("SELECT n, f, s, b FROM t ORDER BY id");
 assert(read.columns().length === 4);
 assert(read.columns()[0].name === "n");
 assert(read.columns()[0].type === "INTEGER");
@@ -73,7 +73,7 @@ read.finalize();
 
 // A typed read of the wrong storage class names the column and what it holds
 // instead of converting, and it is a SqlError like everything else.
-const mixed = db.prepare("select s, f from t where id = 1");
+const mixed = db.prepare("SELECT s, f FROM t WHERE id = 1");
 assert(mixed.step());
 try {
   mixed.int(0);
@@ -97,7 +97,7 @@ mixed.finalize();
 
 // ---- rows by name, streamed and bounded ---------------------------------
 
-const byName = db.prepare("select id, s from t order by id");
+const byName = db.prepare("SELECT id, s FROM t ORDER BY id");
 byName.step();
 const first = byName.rowObject();
 assert(first["id"] === 1);
@@ -107,19 +107,19 @@ byName.finalize();
 // `each` streams; `all(maxRows)` bounds. Both are built on `step`, so neither
 // materialises more than the caller asked for.
 let seen = 0;
-db.prepare("select id from t").each((r: sql.Row) => {
+db.prepare("SELECT id FROM t").each((r: sql.Row) => {
   seen += 1;
   assert(kind r[0] === "number");
 });
 assert(seen === 3);
-assert(db.query("select id from t order by id", []).length === 3);
-const capped = db.prepare("select id from t");
+assert(db.query("SELECT id FROM t ORDER BY id", []).length === 3);
+const capped = db.prepare("SELECT id FROM t");
 assert(capped.all(2).length === 2);
 capped.finalize();
 
 // A statement reused after a reset answers the same rows again without a new
 // bind, which is what a caller looping over a fixed query expects.
-const again = db.prepare("select id from t order by id");
+const again = db.prepare("SELECT id FROM t ORDER BY id");
 again.bind([]);
 assert(again.step() === true);
 again.reset();
@@ -129,7 +129,7 @@ again.finalize();
 // A parameter list of the wrong length is refused here, with both counts, and
 // never reaches the engine.
 try {
-  db.exec("insert into t(n) values(?)", [1, 2]);
+  db.exec("INSERT INTO t(n) VALUES(?)", [1, 2]);
   assert(false, "two values for one placeholder");
 } catch (err) {
   assert(err is sql.SqlError);
@@ -138,20 +138,20 @@ try {
 
 // ---- transactions -------------------------------------------------------
 
-const before = db.query("select count(*) from t", [])[0][0];
+const before = db.query("SELECT count(*) FROM t", [])[0][0];
 db.transaction(() => {
-  db.exec("insert into t(n) values(99)", []);
+  db.exec("INSERT INTO t(n) VALUES(99)", []);
   assert(db.inTransaction());
-  const inside = db.query("select count(*) from t", [])[0][0];
+  const inside = db.query("SELECT count(*) FROM t", [])[0][0];
   assert(inside === before + 1);
 });
 assert(db.inTransaction() === false);
-assert(db.query("select count(*) from t", [])[0][0] === before + 1);
+assert(db.query("SELECT count(*) FROM t", [])[0][0] === before + 1);
 
 // The one that matters: a body that throws leaves nothing behind.
 try {
   db.transaction(() => {
-    db.exec("insert into t(n) values(100)", []);
+    db.exec("INSERT INTO t(n) VALUES(100)", []);
     throw new sql.SqlError("stop", "TEST", "bsqlite");
   });
   assert(false, "the body threw");
@@ -159,29 +159,29 @@ try {
   assert(err is sql.SqlError);
 }
 assert(db.inTransaction() === false);
-assert(db.query("select count(*) from t", [])[0][0] === before + 1);
-assert(db.query("select count(*) from t where n = 100", [])[0][0] === 0);
+assert(db.query("SELECT count(*) FROM t", [])[0][0] === before + 1);
+assert(db.query("SELECT count(*) FROM t WHERE n = 100", [])[0][0] === 0);
 
 // A transaction inside a transaction is a savepoint: the inner one can be
 // rolled back alone and the outer one still commits.
 db.transaction(() => {
-  db.exec("insert into t(n) values(200)", []);
+  db.exec("INSERT INTO t(n) VALUES(200)", []);
   try {
     db.transaction(() => {
-      db.exec("insert into t(n) values(201)", []);
+      db.exec("INSERT INTO t(n) VALUES(201)", []);
       throw new sql.SqlError("inner", "TEST", "bsqlite");
     });
   } catch (err) {
     assert(err is sql.SqlError);
   }
 });
-assert(db.query("select count(*) from t where n = 200", [])[0][0] === 1);
-assert(db.query("select count(*) from t where n = 201", [])[0][0] === 0);
+assert(db.query("SELECT count(*) FROM t WHERE n = 200", [])[0][0] === 1);
+assert(db.query("SELECT count(*) FROM t WHERE n = 201", [])[0][0] === 0);
 
 // ---- the engine's own codes ---------------------------------------------
 
 try {
-  db.exec("insert into t(id, n) values(1, 500)", []);
+  db.exec("INSERT INTO t(id, n) VALUES(1, 500)", []);
   assert(false, "a duplicate primary key");
 } catch (err) {
   assert(err is sql.SqlError);
@@ -190,7 +190,7 @@ try {
     // that was refused travels with it.
     assert(err.code === "SQLITE_CONSTRAINT_PRIMARYKEY");
     assert(err.message.indexOf("UNIQUE constraint failed") >= 0);
-    assert(err.query === "insert into t(id, n) values(1, 500)");
+    assert(err.query === "INSERT INTO t(id, n) VALUES(1, 500)");
     assert(err.fatal === false);
     assert(err.driver === "bsqlite");
     assert(err.sqlState === "");
@@ -198,7 +198,7 @@ try {
 }
 
 try {
-  db.prepare("select * from no_such_table");
+  db.prepare("SELECT * FROM no_such_table");
   assert(false, "a missing table");
 } catch (err) {
   assert(err is sql.SqlError);
@@ -212,15 +212,15 @@ fs.mkdir(dir, { recursive: true });
 const file = dir + "/app.db";
 
 const writer = sql.open(file);
-writer.exec("create table k(v text)", []);
-writer.exec("insert into k values(?)", ["persisted"]);
+writer.exec("CREATE TABLE k(v TEXT)", []);
+writer.exec("INSERT INTO k VALUES(?)", ["persisted"]);
 writer.close();
 assert(writer.isClosed());
 
 const reader = sql.open(file, { readOnly: true });
-assert(reader.query("select v from k", [])[0][0] === "persisted");
+assert(reader.query("SELECT v FROM k", [])[0][0] === "persisted");
 try {
-  reader.exec("insert into k values(?)", ["nope"]);
+  reader.exec("INSERT INTO k VALUES(?)", ["nope"]);
   assert(false, "a write to a read-only database");
 } catch (err) {
   assert(err is sql.SqlError);
@@ -235,7 +235,7 @@ reader.close();
 db.close();
 assert(db.isClosed());
 try {
-  db.query("select 1", []);
+  db.query("SELECT 1", []);
   assert(false, "a query on a closed connection");
 } catch (err) {
   assert(err is sql.SqlError);
