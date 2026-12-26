@@ -106,7 +106,10 @@ static Sym *sym_add(Resolver *R, const char *name, SymKind kind, TypeAnn *ann,
                     int declIdx, Scope *scope, int line, int col) {
     reject_this(name, line, col);
     if (scope_lookup_local(scope, name))
-        compile_error(line, col, "'%s' is already declared in this scope", name);
+        compile_error(line, col,
+                      "'%s' is already declared in this scope; rename one of them, or "
+                      "reuse the existing declaration",
+                      name);
     Sym *s = sym_new(R, name, kind, ann, declIdx, scope);
     Binding binding = {s->name, s};
     strmap_put(&scope->index, name, scope->syms.len);
@@ -492,8 +495,8 @@ static void add_export(Module *m, const char *name, const char *local,
 static void bind_import(Scope *scope, const char *name, Sym *sym, int line, int col) {
     if (scope_lookup_local(scope, name))
         compile_error(line, col,
-                      "'%s' is imported here, but this module already declares it: "
-                      "rename one of them",
+                      "'%s' is imported here, but this module already declares it; "
+                      "rename one of them, or import it under an alias",
                       name);
     Binding binding = {arena_strdup(name), sym};
     strmap_put(&scope->index, name, scope->syms.len);
@@ -622,7 +625,8 @@ static void link_module(Resolver *R, Module *m) {
         for (int j = 0; j < i; j++) {
             if (m->exports.data[j]->wildcard) continue;
             if (strcmp(m->exports.data[j]->name, spec->name) == 0)
-                compile_error(spec->line, spec->col, "'%s' is exported more than once",
+                compile_error(spec->line, spec->col,
+                              "'%s' is exported more than once; remove one export",
                               spec->name);
         }
     }
@@ -630,7 +634,10 @@ static void link_module(Resolver *R, Module *m) {
         ImportSpec *spec = m->imports.data[i];
         Module *target = spec->target;
         if (!target)
-            compile_error(spec->line, spec->col, "Cannot find module '%s'", spec->path);
+            compile_error(spec->line, spec->col,
+                          "Cannot find module '%s'; check the path and file name, or "
+                          "install the package that provides it",
+                          spec->path);
         switch (spec->kind) {
             case IMPORT_NAMED:
                 for (int j = 0; j < spec->names.len; j++) {
@@ -638,8 +645,9 @@ static void link_module(Resolver *R, Module *m) {
                     Sym *s = export_sym(R, target, n->name);
                     if (!s)
                         compile_error(spec->line, spec->col,
-                                      "Module '%s' does not export '%s'", spec->path,
-                                      n->name);
+                                      "Module '%s' does not export '%s'; check the name, "
+                                      "or add 'export' to its declaration in that module",
+                                      spec->path, n->name);
                     n->sym = s;
                     bind_import(m->scope, n->alias ? n->alias : n->name, s, spec->line,
                                 spec->col);
@@ -649,7 +657,10 @@ static void link_module(Resolver *R, Module *m) {
                 Sym *s = export_sym(R, target, "default");
                 if (!s)
                     compile_error(spec->line, spec->col,
-                                  "Module '%s' has no default export", spec->path);
+                                  "Module '%s' has no default export; import a named "
+                                  "export with '{ name }', or add 'export default' to "
+                                  "the value",
+                                  spec->path);
                 bind_import(m->scope, spec->nsName, s, spec->line, spec->col);
                 break;
             }
@@ -671,10 +682,13 @@ static void link_module(Resolver *R, Module *m) {
         Sym *s = export_sym(R, m, spec->name);
         if (!s) {
             if (spec->from)
-                compile_error(spec->line, spec->col, "Module '%s' does not export '%s'",
+                compile_error(spec->line, spec->col,
+                              "Module '%s' does not export '%s'; check the name, or add "
+                              "'export' to its declaration in that module",
                               module_basename(spec->from), spec->local);
             compile_error(spec->line, spec->col,
-                          "Cannot export '%s': it is not declared in this module",
+                          "Cannot export '%s': it is not declared in this module; "
+                          "declare it above the export, or fix the name",
                           spec->local);
         }
         spec->sym = s;
@@ -736,7 +750,11 @@ static Sym *lookup_type_name(Resolver *R, Scope *scope, const char *qname, int l
     } else {
         s = scope_lookup(scope, qname);
     }
-    if (!s) compile_error(line, col, "Unknown type '%s'", qname);
+    if (!s)
+        compile_error(line, col,
+                      "Unknown type '%s'; check the spelling, or declare it with 'class "
+                      "%s', 'interface %s' or 'type %s = ...'",
+                      qname, qname, qname, qname);
     return s;
 }
 
@@ -991,8 +1009,11 @@ static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
                     ann->as.named.aliasTy = ty_subst(alias->ty, &alias->tparams, args);
                 }
             } else {
-                compile_error(ann->line, ann->col, "Unknown type '%s'",
-                              ann->as.named.name);
+                compile_error(ann->line, ann->col,
+                              "Unknown type '%s'; check the spelling, or declare it "
+                              "with 'class %s', 'interface %s' or 'type %s = ...'",
+                              ann->as.named.name, ann->as.named.name,
+                              ann->as.named.name, ann->as.named.name);
             }
             return;
         }
@@ -1568,14 +1589,20 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
                     e->as.num.value = value;
                     return;
                 }
-                compile_error(e->line, e->col, "Undefined variable '%s'",
-                              e->as.name.value);
+                compile_error(e->line, e->col,
+                              "Undefined variable '%s'; declare it with 'let %s = ...' "
+                              "or 'const %s = ...', or import it from the module that "
+                              "exports it",
+                              e->as.name.value, e->as.name.value, e->as.name.value);
             }
             if (sym->scope == scope && sym->declIdx > R->stmtIdx &&
                 sym->kind != SYM_FN && sym->kind != SYM_BUILTIN &&
                 sym->kind != SYM_HOST && sym->kind != SYM_CLASS &&
                 sym->kind != SYM_INTERFACE && sym->kind != SYM_MODULE)
-                compile_error(e->line, e->col, "Cannot access '%s' before its declaration",
+                compile_error(e->line, e->col,
+                              "Cannot access '%s' before its declaration; move the "
+                              "declaration above this line, or declare it with 'fn' so "
+                              "it is hoisted",
                               e->as.name.value);
             // The receiver is a parameter of the member body and nothing more:
             // a nested function reaches it only by taking it as a parameter of
@@ -1657,7 +1684,9 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
                 if (ns && ns->kind == SYM_MODULE) {
                     Sym *target = export_sym(R, ns->module, e->as.member.prop);
                     if (!target)
-                        compile_error(e->line, e->col, "Module '%s' does not export '%s'",
+                        compile_error(e->line, e->col,
+                                      "Module '%s' does not export '%s'; check the name, "
+                                      "or add 'export' to its declaration in that module",
                                       module_basename(ns->module), e->as.member.prop);
                     char *prop = e->as.member.prop;
                     memset(&e->as, 0, sizeof e->as);
@@ -1700,7 +1729,9 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
             if (target->kind == N_NAME) {
                 Sym *sym = target->as.name.sym;
                 if (sym->isConst)
-                    compile_error(e->line, e->col, "Cannot assign to const '%s'",
+                    compile_error(e->line, e->col,
+                                  "Cannot assign to const '%s'; declare it with 'let' if "
+                                  "it must change, or assign a new variable",
                                   sym->name);
                 sym->mutable_ = true;
                 sym->escapes = true;
@@ -1936,11 +1967,50 @@ static bool truthy_const(ConstValue *c);
 static void narrow_cond(Analyzer *A, Node *cond, bool positive);
 
 static char *arity_message(const char *label, int min, int max, int got) {
-    if (got < min)
-        return str_fmt("%s expects at least %d argument%s but got %d", label, min,
-                       min == 1 ? "" : "s", got);
-    return str_fmt("%s expects at most %d argument%s but got %d", label, max,
-                   max == 1 ? "" : "s", got);
+    if (got < min) {
+        int missing = min - got;
+        return str_fmt("%s expects at least %d argument%s but got %d; add %d more "
+                       "argument%s, or give %s a default value",
+                       label, min, min == 1 ? "" : "s", got, missing,
+                       missing == 1 ? "" : "s",
+                       missing == 1 ? "the parameter" : "the parameters");
+    }
+    int extra = got - max;
+    return str_fmt("%s expects at most %d argument%s but got %d; remove %d argument%s, "
+                   "or declare a rest parameter",
+                   label, max, max == 1 ? "" : "s", got, extra,
+                   extra == 1 ? "" : "s");
+}
+
+// The last part of a type diagnostic: what the author can write instead. The
+// wording follows the position the value lands in, so the sentence names the
+// parameter, field or return type to change (docs/diagnostics.md).
+static char *type_fix(const char *what, const char *want, const char *got) {
+    if (strncmp(what, "return value", 12) == 0)
+        return str_fmt("return a value of type %s, or change the return type to %s", want,
+                       got);
+    if (strncmp(what, "argument ", 9) == 0)
+        return str_fmt("pass a value of type %s, or change the parameter's type to %s",
+                       want, got);
+    if (strncmp(what, "parameter ", 10) == 0)
+        return str_fmt("give it a value of type %s, or change the parameter's type to %s",
+                       want, got);
+    if (strncmp(what, "element ", 8) == 0)
+        return str_fmt("store a value of type %s in that slot, or change the element "
+                       "type to %s",
+                       want, got);
+    if (strcmp(what, "array element") == 0)
+        return str_fmt("store a value of type %s, or change the array's element type "
+                       "to %s",
+                       want, got);
+    if (strncmp(what, "field ", 6) == 0 || strncmp(what, "property ", 9) == 0)
+        return str_fmt("assign a value of type %s, or change the field's type to %s",
+                       want, got);
+    if (strcmp(what, "an assertion") == 0)
+        return str_fmt("convert the value to %s first, or assert the type it really has",
+                       want);
+    return str_fmt("give %s a value of type %s, or change its declared type to %s", what,
+                   want, got);
 }
 
 static char *fn_label(FnNode *fn) {
@@ -2374,8 +2444,9 @@ static void analyze_fn(Analyzer *A, FnNode *fn) {
         if (result.completes) {
             if (!ctx.hasReturn)
                 compile_error(fn->line, fn->col,
-                              "Type error: %s expects %s but got undefined", label,
-                              ann_to_string(fn->ret));
+                              "Type error: %s expects %s but got undefined; add a "
+                              "'return' statement, or change the return type to void",
+                              label, ann_to_string(fn->ret));
             Node *undef = (Node *)arena_alloc(sizeof(Node));
             memset(undef, 0, sizeof *undef);
             undef->kind = N_UNDEF;
@@ -2620,7 +2691,7 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
                     MEM_NONE)
                 compile_error(
                     iter->line, iter->col,
-                    "Type error: %s is not iterable -- define iterate() on the class to walk it",
+                    "Type error: %s is not iterable; define iterate() on the class to walk it",
                     iter->t->cls->name);
             Sym *sym = st->as.forOf.sym;
             Ty *item_ty = iter->t && iter->t->k == TY_STRING
@@ -2664,11 +2735,14 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
                 if (fn && fn->isCtor)
                     compile_error(st->line, st->col,
                                   "Type error: return value of the constructor of class '%s' "
-                                  "is discarded",
+                                  "is discarded; remove the value, since a constructor "
+                                  "only builds the instance",
                                   fn->owner ? fn->owner->name : "");
                 if (fn && fn->isSetter)
                     compile_error(st->line, st->col,
-                                  "Type error: return value of setter '%s' is discarded",
+                                  "Type error: return value of setter '%s' is discarded; "
+                                  "remove the value, since a setter only stores its "
+                                  "argument",
                                   fn->name);
                 Node *arg = analyze_expr(A, st->as.ret.arg);
                 if (fn && fn->ret) {
@@ -2800,7 +2874,10 @@ static Node *analyze_decl(Analyzer *A, Node *st) {
         }
     } else {
         if (st->as.decl.isConst)
-            compile_error(st->line, st->col, "const '%s' must be initialized", sym->name);
+            compile_error(st->line, st->col,
+                          "const '%s' must be initialized; add '= <value>', or declare it "
+                          "with 'let'",
+                          sym->name);
         vec_push(sym->writes, T_undefined);
     }
     return st;
@@ -3157,8 +3234,10 @@ static bool check_array_literal(Analyzer *A, Node *value, TypeAnn *ann,
     if (ann->kind == ANN_TUPLE) {
         if (n != ann->as.tuple.n)
             compile_error(line, col,
-                          "Type error: %s expects %s but got %d elements", what,
-                          ann_to_string(ann), n);
+                          "Type error: %s expects %s but got %d elements; write %d "
+                          "element%s",
+                          what, ann_to_string(ann), n, ann->as.tuple.n,
+                          ann->as.tuple.n == 1 ? "" : "s");
         for (int i = 0; i < n; i++) {
             Node *el = value->as.block.items.data[i];
             TypeAnn *want = ann->as.tuple.elems[i];
@@ -3234,6 +3313,17 @@ static bool int_literal_within_window(Node *v) {
     return iv >= -9007199254740992LL && iv <= 9007199254740992LL;
 }
 
+// The range an integer width accepts, written for the fix clause of a refused
+// literal: "0 to 255" reads better than a width the author has to work out.
+static char *int_range_text(Ty *t) {
+    if (t->bits >= 64)
+        return arena_strdup(t->signedInt ? "-2^63 to 2^63-1" : "0 to 2^64-1");
+    long long lo = t->signedInt ? -(1LL << (t->bits - 1)) : 0;
+    unsigned long long hi = t->signedInt ? ((1LL << (t->bits - 1)) - 1)
+                                         : ((1ULL << t->bits) - 1);
+    return str_fmt("%lld to %llu", lo, hi);
+}
+
 // A literal carries its value, so it is checked against the annotation's range
 // rather than against its own type: `let a: u8 = 255` fits and `256` does not.
 // Returns true when the literal was checked here, whether it fitted or was
@@ -3248,7 +3338,8 @@ static bool check_literal_fits(Node *v, TypeAnn *ann, const char *what, int line
         if (!v->as.num.frac && !int_literal_within_window(v))
             compile_error(line, col,
                           "Type error: the literal %s cannot be held exactly by %s: an "
-                          "integer is exact to 2^53 in this tree",
+                          "integer is exact to 2^53 in this tree; write a value within "
+                          "that window, or hold the digits in a string",
                           v->as.num.text ? v->as.num.text : "?", ty_name(want));
         if (want->bits == 0) return true;
         // A value the representation cannot hold exactly never gets a slot: an
@@ -3260,12 +3351,14 @@ static bool check_literal_fits(Node *v, TypeAnn *ann, const char *what, int line
         if (d != d || d > 9007199254740992.0 || d < -9007199254740992.0)
             compile_error(line, col,
                           "Type error: the literal %s cannot be held exactly by %s: an "
-                          "integer is exact to 2^53 in this tree",
+                          "integer is exact to 2^53 in this tree; write a value within "
+                          "that window, or hold the digits in a string",
                           v->as.num.text ? v->as.num.text : "?", ty_name(want));
         if (!int_value_fits(d, want->bits, want->signedInt))
             compile_error(line, col,
-                          "Type error: %s expects %s but the value %g is out of range",
-                          what, ty_name(want), d);
+                          "Type error: %s expects %s but the value %g is out of range; "
+                          "write a value from %s, or widen the type",
+                          what, ty_name(want), d, int_range_text(want));
         return true;
     }
     if (want->k == TY_CHAR) {
@@ -3273,7 +3366,8 @@ static bool check_literal_fits(Node *v, TypeAnn *ann, const char *what, int line
         int cps = utf8_cp_count(v->as.str.value, v->as.str.len);
         if (cps != 1)
             compile_error(line, col,
-                          "Type error: %s expects char but the text is %d code points",
+                          "Type error: %s expects char but the text is %d code points; "
+                          "write a single code point, or declare it as string",
                           what, cps);
         return true;
     }
@@ -3298,12 +3392,16 @@ static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int
     if (ann->kind == ANN_TUPLE && value->kind != N_ARRAY && t->k == TY_ARRAY)
         compile_error(line, col,
                       "Type error: %s expects %s but got %s: an array's length is not "
-                      "part of its type",
+                      "part of its type; build the value as a literal, or declare the "
+                      "type as an array",
                       what, ann_to_string(ann), ty_name(t));
     if (ann_is_subtype(t, ann)) return value;
-    if (ann_is_disjoint(t, ann))
-        compile_error(line, col, "Type error: %s expects %s but got %s", what,
-                      ann_to_string(ann), ty_name(t));
+    if (ann_is_disjoint(t, ann)) {
+        const char *want = ann_to_string(ann);
+        const char *got = ty_name(t);
+        compile_error(line, col, "Type error: %s expects %s but got %s; %s", what, want,
+                      got, type_fix(what, want, got));
+    }
     Node *n = (Node *)arena_alloc(sizeof(Node));
     memset(n, 0, sizeof *n);
     n->kind = N_CHECK;
@@ -3331,7 +3429,8 @@ static void check_operands(BinOp op, Node *left, Node *right, int line, int col)
         for (int i = 0; i < 2; i++) {
             if (ann_is_disjoint(types[i], number_ann))
                 compile_error(nodes[i]->line, nodes[i]->col,
-                              "Type error: expected a number for '%s' but got %s",
+                              "Type error: expected a number for '%s' but got %s; pass "
+                              "a number, or convert it with Number(...)",
                               op_text(op), ty_name(types[i]));
         }
         return;
@@ -3342,7 +3441,9 @@ static void check_operands(BinOp op, Node *left, Node *right, int line, int col)
         bool strings = (!ann_is_disjoint(lt, string_ann) && !ann_is_disjoint(rt, string_ann)) ||
                        (lt->k == TY_CHAR && rt->k == TY_CHAR);
         if (!numbers && !strings)
-            compile_error(line, col, "Type error: cannot compare %s with %s",
+            compile_error(line, col, "Type error: cannot compare %s with %s; compare "
+                          "two numbers or two strings, converting one with Number(...) "
+                          "or String(...)",
                           ty_name(lt), ty_name(rt));
     }
 }
@@ -3787,7 +3888,10 @@ static bool is_own_method_name(const char *prop) {
 
 static void check_primitive_member(Ty *ot, const char *prop, int line, int col) {
     if (ot->k != TY_NUMBER && ot->k != TY_STRING && ot->k != TY_BOOLEAN) return;
-    compile_error(line, col, "Property '%s' does not exist on %s", prop, ty_name(ot));
+    compile_error(line, col,
+                  "Property '%s' does not exist on %s; check the spelling, or use one of "
+                  "the members %s has",
+                  prop, ty_name(ot), ty_name(ot));
 }
 
 static void analyze_member_fn(Analyzer *A, ClassDecl *owner, FnNode *fn) {
@@ -3846,7 +3950,9 @@ static Node *analyze_member(Analyzer *A, Node *e) {
     }
     if (ot->k == TY_ENUM) {
         if (!enum_has_member(ot->en, prop))
-            compile_error(e->line, e->col, "Enum '%s' has no member '%s'",
+            compile_error(e->line, e->col,
+                          "Enum '%s' has no member '%s'; check the spelling against "
+                          "the enum's declaration",
                           ot->en->name, prop);
         e->as.member.memberKind = MK_DYNAMIC;
         e->t = ot;
@@ -3954,8 +4060,11 @@ static Node *analyze_member(Analyzer *A, Node *e) {
                     return e;
                 }
                 compile_error(e->line, e->col,
-                              is_static ? "Class '%s' has no static member '%s'"
-                                        : "Property '%s' does not exist on class '%s'",
+                              is_static
+                                  ? "Class '%s' has no static member '%s'; check the "
+                                    "spelling, or declare a static member"
+                                  : "Property '%s' does not exist on class '%s'; check "
+                                    "the spelling, or declare it on the class",
                               is_static ? cls->name : prop,
                               is_static ? prop : cls->name);
                 break;
@@ -4006,8 +4115,9 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         if (!field) field = ot->index;
         if (!field && ot->nobj > 0 && !e->as.member.optional)
             compile_error(e->line, e->col,
-                          "Property '%s' does not exist on object type %s", prop,
-                          ty_name(ot));
+                          "Property '%s' does not exist on object type %s; check the "
+                          "spelling, or add it to the type",
+                          prop, ty_name(ot));
         e->as.member.memberKind = MK_DYNAMIC;
         if (!field && e->as.member.optional) {
             // `obj?.missing` (or a destructuring default) reads undefined.
@@ -4023,8 +4133,9 @@ static Node *analyze_member(Analyzer *A, Node *e) {
         IfaceMember *im = iface_find_member(ot->iface, prop);
         if (!im)
             compile_error(e->line, e->col,
-                          "Property '%s' does not exist on interface '%s'", prop,
-                          ot->iface->name);
+                          "Property '%s' does not exist on interface '%s'; check the "
+                          "spelling, or declare it on the interface",
+                          prop, ot->iface->name);
         e->as.member.memberKind = MK_DYNAMIC;
         Ty *memberTy;
         if (im->isMethod) {
@@ -4075,7 +4186,10 @@ static Node *analyze_member(Analyzer *A, Node *e) {
             }
             return e;
         }
-        compile_error(e->line, e->col, "Property '%s' does not exist on '%s'", prop,
+        compile_error(e->line, e->col,
+                      "Property '%s' does not exist on '%s'; check the spelling "
+                      "against the %s API",
+                      prop, object->as.name.sym->hostName,
                       object->as.name.sym->hostName);
     }
 
@@ -4237,14 +4351,16 @@ static void normalize_named_args(Analyzer *A, NodeVec *args, ParamVec *params,
     for (int i = 0; i < args->len; i++) {
         if (args->data[i]->kind == N_SPREAD)
             compile_error(line, col,
-                          "A spread cannot be combined with named arguments");
+                          "A spread cannot be combined with named arguments; use one "
+                          "form or the other");
     }
     int n = params->len;
     Node **slots = n ? (Node **)arena_alloc(sizeof(Node *) * (size_t)n) : NULL;
     for (int i = 0; i < n; i++) slots[i] = NULL;
     if (first > n)
-        compile_error(line, col, "%s takes at most %d argument%s", label, n,
-                      n == 1 ? "" : "s");
+        compile_error(line, col,
+                      "%s takes at most %d argument%s; pass at most %d argument%s",
+                      label, n, n == 1 ? "" : "s", n, n == 1 ? "" : "s");
     for (int i = 0; i < first; i++) slots[i] = args->data[i];
     int last = first - 1;
     for (int i = first; i < args->len; i++) {
@@ -4257,14 +4373,18 @@ static void normalize_named_args(Analyzer *A, NodeVec *args, ParamVec *params,
             }
         }
         if (at < 0)
-            compile_error(arg->line, arg->col, "%s has no parameter named '%s'",
+            compile_error(arg->line, arg->col,
+                          "%s has no parameter named '%s'; check the parameter name, or "
+                          "declare that parameter",
                           label, arg->as.namedArg.name);
         if (params->data[at]->rest)
             compile_error(arg->line, arg->col,
-                          "Cannot pass '%s' by name: it is a rest parameter",
+                          "Cannot pass '%s' by name: it is a rest parameter; pass it "
+                          "positionally",
                           arg->as.namedArg.name);
         if (slots[at])
-            compile_error(arg->line, arg->col, "Argument '%s' was already given",
+            compile_error(arg->line, arg->col,
+                          "Argument '%s' was already given; pass it once",
                           arg->as.namedArg.name);
         slots[at] = arg->as.namedArg.value;
         if (at > last) last = at;
@@ -4280,12 +4400,18 @@ static void normalize_named_args(Analyzer *A, NodeVec *args, ParamVec *params,
             vec_push(out, undef_expr(A, line, col));
             continue;
         }
-        compile_error(line, col, "%s is missing argument '%s'", label, p->name);
+        compile_error(line, col,
+                      "%s is missing argument '%s'; pass it, or give that parameter a "
+                      "default value",
+                      label, p->name);
     }
     for (int i = last + 1; i < n; i++) {
         Param *p = params->data[i];
         if (!p->optional && !p->def && !p->rest)
-            compile_error(line, col, "%s is missing argument '%s'", label, p->name);
+            compile_error(line, col,
+                          "%s is missing argument '%s'; pass it, or give that parameter "
+                          "a default value",
+                          label, p->name);
     }
     *args = out;
 }
@@ -4294,7 +4420,8 @@ static void reject_named_args(NodeVec *args, int line, int col) {
     if (!has_named_args(args)) return;
     compile_error(line, col,
                   "Named arguments are only supported for functions with "
-                  "declared parameter names");
+                  "declared parameter names; declare parameter names, or pass the "
+                  "arguments by position");
 }
 
 // A generic function call: explicit type arguments first, then solve the
@@ -4477,8 +4604,11 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                     Ty *at = arg->t ? arg->t : T_unknown;
                     if (!ty_is_subtype(at, elem))
                         compile_error(arg->line, arg->col,
-                                      "array element expects %s but got %s",
-                                      ty_name(elem), ty_name(at));
+                                      "array element expects %s but got %s; store a "
+                                      "value of type %s, or change the array's element "
+                                      "type to %s",
+                                      ty_name(elem), ty_name(at), ty_name(elem),
+                                      ty_name(at));
                 }
             }
             e->t = info ? info->ret(object->t ? object->t : T_unknown, arg_tys, args->len)
@@ -4518,7 +4648,9 @@ static Node *analyze_call(Analyzer *A, Node *e) {
         // the call short-circuits at run time.
         if (ct->k != TY_UNKNOWN && ct->k != TY_FN && ct->k != TY_OBJECT &&
             ct->k != TY_UNDEFINED && ct->k != TY_NULL && ct->k != TY_NEVER)
-            compile_error(e->line, e->col, "Type error: %s is not a function",
+            compile_error(e->line, e->col,
+                          "Type error: %s is not a function; call a function value, or "
+                          "check the value you are calling",
                           ty_name(ct));
         if (ct->k == TY_FN) {
             check_value_call(A, ct, args, has_spread, callee_label(callee), e->line,
@@ -4624,7 +4756,10 @@ static Node *analyze_call(Analyzer *A, Node *e) {
         }
     }
     if (ct->k != TY_UNKNOWN && ct->k != TY_FN && ct->k != TY_OBJECT)
-        compile_error(e->line, e->col, "Type error: %s is not a function", ty_name(ct));
+        compile_error(e->line, e->col,
+                      "Type error: %s is not a function; call a function value, or "
+                      "check the value you are calling",
+                      ty_name(ct));
     if (ct->k == TY_FN)
         check_value_call(A, ct, args, has_spread, callee_label(callee), e->line, e->col);
     if (ct->k == TY_FN && ct->gen) e->t = T_coroutine;
@@ -4755,7 +4890,8 @@ static Ty *obj_index_type(Ty *obj, Node *index, bool for_write, int line, int co
         if (obj->index) return obj->index;
         if (obj->nobj > 0)
             compile_error(line, col,
-                          "Property '%s' does not exist on object type %s",
+                          "Property '%s' does not exist on object type %s; check the "
+                          "spelling, or add it to the type",
                           index->as.str.value, ty_name(obj));
         return T_unknown;
     }
@@ -4851,16 +4987,22 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
         if (object->t && object->t->k == TY_OBJECT && elemTy) {
             Ty *have = stored->t ? stored->t : T_unknown;
             if (!ty_is_subtype(have, elemTy))
-                compile_error(e->line, e->col, "property expects %s but got %s",
-                              ty_name(elemTy), ty_name(have));
+                compile_error(e->line, e->col,
+                              "property expects %s but got %s; assign a value of type "
+                              "%s, or change the field's type to %s",
+                              ty_name(elemTy), ty_name(have), ty_name(elemTy),
+                              ty_name(have));
         }
         if (object->t &&
             (object->t->k == TY_ARRAY || object->t->k == TY_TUPLE) && elemTy &&
             elemTy->k != TY_UNKNOWN && elemTy->k != TY_NEVER) {
             Ty *have = stored->t ? stored->t : T_unknown;
             if (!ty_is_subtype(have, elemTy))
-                compile_error(e->line, e->col, "array element expects %s but got %s",
-                              ty_name(elemTy), ty_name(have));
+                compile_error(e->line, e->col,
+                              "array element expects %s but got %s; store a value of "
+                              "type %s, or change the array's element type to %s",
+                              ty_name(elemTy), ty_name(have), ty_name(elemTy),
+                              ty_name(have));
         }
         Node *checked = check(A, stored, elem_ann, "array element", e->line, e->col);
         e->as.assign.value = checked;
@@ -4935,8 +5077,11 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
                 break;
             case MEM_NONE:
                 compile_error(e->line, e->col,
-                              is_static ? "Class '%s' has no static member '%s'"
-                                        : "Property '%s' does not exist on class '%s'",
+                              is_static
+                                  ? "Class '%s' has no static member '%s'; check the "
+                                    "spelling, or declare a static member"
+                                  : "Property '%s' does not exist on class '%s'; check "
+                                    "the spelling, or declare it on the class",
                               is_static ? cls->name : prop,
                               is_static ? prop : cls->name);
                 break;
@@ -4946,8 +5091,9 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
         if (!field) field = ot->index;
         if (!field && ot->nobj > 0)
             compile_error(e->line, e->col,
-                          "Property '%s' does not exist on object type %s", prop,
-                          ty_name(ot));
+                          "Property '%s' does not exist on object type %s; check the "
+                          "spelling, or add it to the type",
+                          prop, ty_name(ot));
         target->as.member.memberKind = MK_DYNAMIC;
         target->t = field ? field : T_unknown;
         wantTy = field;
@@ -4956,8 +5102,9 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
         IfaceMember *im = iface_find_member(ot->iface, prop);
         if (!im)
             compile_error(e->line, e->col,
-                          "Property '%s' does not exist on interface '%s'", prop,
-                          ot->iface->name);
+                          "Property '%s' does not exist on interface '%s'; check the "
+                          "spelling, or declare it on the interface",
+                          prop, ot->iface->name);
         if (im->isMethod)
             compile_error(e->line, e->col, "Cannot assign to method '%s' of interface '%s'",
                           prop, ot->iface->name);
@@ -5001,8 +5148,9 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
     if (wantTy) {
         Ty *have = stored->t ? stored->t : T_unknown;
         if (!ty_is_subtype(have, wantTy))
-            compile_error(e->line, e->col, "%s expects %s but got %s", what,
-                          ty_name(wantTy), ty_name(have));
+            compile_error(e->line, e->col, "%s expects %s but got %s; %s", what,
+                          ty_name(wantTy), ty_name(have),
+                          type_fix(what, ty_name(wantTy), ty_name(have)));
     }
     e->as.assign.value = checked;
     e->t = checked->t ? checked->t : T_unknown;

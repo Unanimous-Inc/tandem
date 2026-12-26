@@ -1,2 +1,2 @@
-//! expect: Cannot export 'nope': it is not declared in this module
+//! expect: Cannot export 'nope': it is not declared in this module; declare it above the export, or fix the name
 export { nope };

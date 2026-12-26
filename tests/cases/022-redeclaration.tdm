@@ -1,2 +1,2 @@
-//! expect: 'x' is already declared in this scope
+//! expect: 'x' is already declared in this scope; rename one of them, or reuse the existing declaration
 let x = 1; let x = 2;

@@ -14,16 +14,16 @@ in `SPEC.md` §11.
 
 | Code | Compiler says |
 | --- | --- |
-| `let n: u8 = 256;` | `Type error: 'n' expects u8 but the value 256 is out of range` |
-| `let x: i64 = 7 / 2;` | `Type error: 'x' expects i64 but the value 3.5 is out of range` |
-| `let c: char = "ab";` | `Type error: 'c' expects char but the text is 2 code points` |
+| `let n: u8 = 256;` | `Type error: 'n' expects u8 but the value 256 is out of range; write a value from 0 to 255, or widen the type` |
+| `let x: i64 = 7 / 2;` | `Type error: 'x' expects i64 but the value 3.5 is out of range; write a value from -2^63 to 2^63-1, or widen the type` |
+| `let c: char = "ab";` | `Type error: 'c' expects char but the text is 2 code points; write a single code point, or declare it as string` |
 | `this.x` in a method | `'this' is not a keyword in tandem: a class member names its receiver as its first parameter, 'fn area(self: Shape)', and the body writes 'self'` |
-| `const x = 1; x = 2;` | `Cannot assign to const 'x'` |
-| unknown name | `Undefined variable 'nope'` |
-| `let n: number = 1;` | `Unknown type 'number'` (same for `f32`) |
-| `f(1, 2)` on a 1-param fn | `'f' expects at most 1 argument but got 2` |
+| `const x = 1; x = 2;` | `Cannot assign to const 'x'; declare it with 'let' if it must change, or assign a new variable` |
+| unknown name | `Undefined variable 'nope'; declare it with 'let nope = ...' or 'const nope = ...', or import it from the module that exports it` |
+| `let n: number = 1;` | `Unknown type 'number'; check the spelling, or declare it with 'class number', 'interface number' or 'type number = ...'` (same for `f32`) |
+| `f(1, 2)` on a 1-param fn | `'f' expects at most 1 argument but got 2; remove 1 argument, or declare a rest parameter` |
 | `new Shape()` on an abstract class | `Cannot instantiate abstract class 'Shape'` |
-| `p.x = "s"` on a `f64` field | `Type error: field 'x' of class 'P' expects f64 but got string` |
+| `p.x = "s"` on a `f64` field | `Type error: field 'x' of class 'P' expects f64 but got string; assign a value of type f64, or change the field's type to string` |
 | `let xs = [1]; const bad: any = xs; xs.padStart(2)` at run time | `Type error: array has no method 'padStart'` |
 | `for (const x of 5)` | `Type error: number is not iterable` |
 | `xs[5]` on a 3-element array | `Range error: array index 5 is out of bounds for an array of length 3` |
@@ -39,21 +39,21 @@ a return, a field, an element — with a sentence naming the type and the value.
 The three refusals `SPEC.md` shows are:
 
 ```tandem-refused
-let n: u8 = 256;   // Type error: 'n' expects u8 but the value 256 is out of range
+let n: u8 = 256;   // Type error: 'n' expects u8 but the value 256 is out of range; write a value from 0 to 255, or widen the type
 ```
 
 ```tandem-refused
-let x: i64 = 7 / 2;   // Type error: 'x' expects i64 but the value 3.5 is out of range
+let x: i64 = 7 / 2;   // Type error: 'x' expects i64 but the value 3.5 is out of range; write a value from -2^63 to 2^63-1, or widen the type
 ```
 
 ```tandem-refused
-let c: char = "ab";   // Type error: 'c' expects char but the text is 2 code points
+let c: char = "ab";   // Type error: 'c' expects char but the text is 2 code points; write a single code point, or declare it as string
 ```
 
 `/` always answers `f64`, so `7 / 2` is `3.5` and an integer binding of it is
 refused. `char` holds one Unicode scalar; two code points are refused rather
 than truncated. A wrong type on a field reads
-`Type error: field 'x' of class 'P' expects f64 but got string`.
+`Type error: field 'x' of class 'P' expects f64 but got string; assign a value of type f64, or change the field's type to string`.
 
 ## The receiver
 
@@ -71,11 +71,15 @@ keyword in tandem: a class member names its receiver as its first parameter,
 
 ## Names, types and arguments
 
-- Assigning to a `const` gives `Cannot assign to const 'x'`; an unknown name
-  gives `Undefined variable 'nope'`.
-- `number` and `f32` are not type names: both give `Unknown type 'number'` /
-  `Unknown type 'f32'`.
-- Passing too many arguments gives `'f' expects at most 1 argument but got 2`.
+- Assigning to a `const` gives `Cannot assign to const 'x'; declare it with
+  'let' if it must change, or assign a new variable`; an unknown name gives
+  `Undefined variable 'nope'; declare it with 'let nope = ...' or 'const nope =
+  ...', or import it from the module that exports it`.
+- `number` and `f32` are not type names: both give `Unknown type 'number';
+  check the spelling, or declare it with 'class number', 'interface number' or
+  'type number = ...'` / the same for `'f32'`.
+- Passing too many arguments gives `'f' expects at most 1 argument but got 2;
+  remove 1 argument, or declare a rest parameter`.
 - Instantiating an abstract class gives `Cannot instantiate abstract class
   'Shape'`.
 

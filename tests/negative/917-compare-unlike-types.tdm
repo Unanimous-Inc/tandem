@@ -1,5 +1,5 @@
-//! expect: Type error: cannot compare i64 with string
-//! names: Type error: cannot compare i64 with string
+//! expect: Type error: cannot compare i64 with string; compare two numbers or two strings, converting one with Number\(\.\.\.\) or String\(\.\.\.\)
+//! names: Type error: cannot compare i64 with string; compare two numbers or two strings, converting one with Number(...) or String(...)
 //! line: 6
 const a = 1;
 const b = "x";

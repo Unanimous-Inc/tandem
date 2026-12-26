@@ -1,2 +1,2 @@
-//! expect: Type error: 'v' expects f64 \| string but got boolean
+//! expect: Type error: 'v' expects f64 \| string but got boolean; give 'v' a value of type f64 \| string, or change its declared type to boolean
 let v: f64 | string = 1; v = true;

@@ -1,2 +1,2 @@
-//! expect: has no default export
+//! expect: Module '\./lib/units\.tdm' has no default export; import a named export with '\{ name \}', or add 'export default' to the value
 import x from "./lib/units.tdm";

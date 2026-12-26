@@ -1,5 +1,5 @@
-//! expect: 'println' expects at least 1 argument but got 0
-//! names: 'println' expects at least 1 argument
+//! expect: 'println' expects at least 1 argument but got 0; add 1 more argument, or give the parameter a default value
+//! names: 'println' expects at least 1 argument but got 0; add 1 more argument, or give the parameter a default value
 //! line: 6
 // `println` writes the values it is given; with none it wrote a bare newline,
 // so the call was a typo the checker let through.

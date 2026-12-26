@@ -1,4 +1,4 @@
-//! expect: Unknown type 'Foo'
-//! names: Unknown type 'Foo'
+//! expect: Unknown type 'Foo'; check the spelling, or declare it with 'class Foo', 'interface Foo' or 'type Foo = \.\.\.'
+//! names: Unknown type 'Foo'; check the spelling, or declare it with 'class Foo', 'interface Foo' or 'type Foo = ...'
 //! line: 4
 let x: Foo = 1;

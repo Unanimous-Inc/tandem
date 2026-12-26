@@ -1,2 +1,2 @@
-//! expect: Property 'foo' does not exist on i64
+//! expect: Property 'foo' does not exist on i64; check the spelling, or use one of the members i64 has
 const n = 1; n.foo;

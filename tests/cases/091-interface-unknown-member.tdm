@@ -1,4 +1,4 @@
-//! expect: Property 'b' does not exist on interface 'I'
+//! expect: Property 'b' does not exist on interface 'I'; check the spelling, or declare it on the interface
 interface I { a: f64; }
 class C implements I { a: f64 = 1; }
 const i: I = new C();

@@ -1,4 +1,4 @@
-//! expect: 'double' is imported here, but this module already declares it
+//! expect: 'double' is imported here, but this module already declares it; rename one of them, or import it under an alias
 // An import and a declaration of one name are one name in this scope. The
 // diagnostic names this file and this line: the clash is here, not in the
 // module that was imported (tests/negative/954 checks both).

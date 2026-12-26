@@ -1,5 +1,5 @@
-//! expect: Type error: element 2 of 't' expects string but got i64
-//! names: Type error: element 2 of 't' expects string but got i64
+//! expect: Type error: element 2 of 't' expects string but got i64; store a value of type string in that slot, or change the element type to i64
+//! names: Type error: element 2 of 't' expects string but got i64; store a value of type string in that slot, or change the element type to i64
 //! line: 6
 // The right number of elements with the wrong type in one of them: the
 // annotation was satisfied by the literal's union of element types.

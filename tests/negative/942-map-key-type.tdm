@@ -1,5 +1,5 @@
-//! expect: Type error: argument 1 of 'get' expects string but got i64
-//! names: Type error: argument 1 of 'get' expects string but got i64
+//! expect: Type error: argument 1 of 'get' expects string but got i64; pass a value of type string, or change the parameter's type to i64
+//! names: Type error: argument 1 of 'get' expects string but got i64; pass a value of type string, or change the parameter's type to i64
 //! line: 7
 // `new Map<string, number>()` declared its key type; `get` never looked at it.
 const m = new Map<string, f64>();

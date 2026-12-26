@@ -1,5 +1,5 @@
-//! expect: Type error: 'x' expects f64 but got string
-//! names: 'x'
+//! expect: Type error: 'x' expects f64 but got string; give 'x' a value of type f64, or change its declared type to string
+//! names: Type error: 'x' expects f64 but got string; give 'x' a value of type f64, or change its declared type to string
 //! line: 7
 // Assignment position: the declared type of an existing binding, not its
 // initializer's type, decides what reassignment may store.

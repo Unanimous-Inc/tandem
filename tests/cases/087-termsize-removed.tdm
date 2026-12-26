@@ -1,2 +1,2 @@
-//! expect: Undefined variable 'termsize'
+//! expect: Undefined variable 'termsize'; declare it with 'let termsize = \.\.\.' or 'const termsize = \.\.\.', or import it from the module that exports it
 termsize();

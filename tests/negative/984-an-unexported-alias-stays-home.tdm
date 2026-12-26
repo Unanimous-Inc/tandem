@@ -1,5 +1,5 @@
-//! expect: Module './lib/kind-names.tdm' does not export 'Hidden'
-//! names: does not export 'Hidden'
+//! expect: Module '\./lib/kind-names\.tdm' does not export 'Hidden'; check the name, or add 'export' to its declaration in that module
+//! names: Module './lib/kind-names.tdm' does not export 'Hidden'; check the name, or add 'export' to its declaration in that module
 //! line: 7
 // A type alias that was not exported stays in its own module. The sentence is
 // the one every missing export already gets, because an alias is a declaration

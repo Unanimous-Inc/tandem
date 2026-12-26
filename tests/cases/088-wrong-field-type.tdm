@@ -1,4 +1,4 @@
-//! expect: Type error: field 'x' of class 'C' expects i64 but got string
+//! expect: Type error: field 'x' of class 'C' expects i64 but got string; assign a value of type i64, or change the field's type to string
 class C { x: i64 = 0; }
 const c = new C();
 c.x = "s";

@@ -1,2 +1,2 @@
-//! expect: Type error: return value of 'f' expects f64 but got undefined
+//! expect: Type error: return value of 'f' expects f64 but got undefined; add a 'return' statement, or change the return type to void
 fn f(): f64 { const x = 1; } f();

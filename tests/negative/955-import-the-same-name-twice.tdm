@@ -1,5 +1,5 @@
-//! expect: is imported here, but this module already declares it
-//! names: 'menu' is imported here, but this module already declares it
+//! expect: 'menu' is imported here, but this module already declares it; rename one of them, or import it under an alias
+//! names: 'menu' is imported here, but this module already declares it; rename one of them, or import it under an alias
 //! line: 8
 // Two imports that ask for one name are also one name in one scope. Which
 // module's `menu` the call would mean is not something a reader can see, so the

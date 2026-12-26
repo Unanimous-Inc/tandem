@@ -1,3 +1,3 @@
-//! expect: 'b' expects Bad but got \{x: string\}
+//! expect: Type error: 'b' expects Bad but got \{x: string\}; give 'b' a value of type Bad, or change its declared type to \{x: string\}
 interface Bad { x: f64; }
 const b: Bad = { x: "not a number" };

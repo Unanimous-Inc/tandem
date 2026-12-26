@@ -1,2 +1,2 @@
-//! expect: does not export 'nope'
+//! expect: Module '\./lib/geometry\.tdm' does not export 'nope'; check the name, or add 'export' to its declaration in that module
 import { nope } from "./lib/geometry.tdm";

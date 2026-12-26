@@ -1,4 +1,4 @@
-//! expect: property expects f64 but got string
+//! expect: property expects f64 but got string; assign a value of type f64, or change the field's type to string
 // A Record's index signature types writes, not just reads.
 const r: Record<string, f64> = {};
 r["a"] = "x";

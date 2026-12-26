@@ -1,3 +1,3 @@
-//! expect: Type error: 'g' expects \(string\) => f64 but got function
+//! expect: Type error: 'g' expects \(string\) => f64 but got function; give 'g' a value of type \(string\) => f64, or change its declared type to function
 fn add(a: f64, b: f64): f64 { return a + b; }
 const g: (a: string) => f64 = add;

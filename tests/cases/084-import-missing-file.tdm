@@ -1,2 +1,2 @@
-//! expect: Cannot find module './lib/nothing.tdm'
+//! expect: Cannot find module '\./lib/nothing\.tdm' imported from .*; check the path relative to the importing file, and that the file exists
 import { x } from "./lib/nothing.tdm";

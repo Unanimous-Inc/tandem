@@ -1,2 +1,2 @@
-//! expect: Type error: cannot compare i64 with string
+//! expect: Type error: cannot compare i64 with string; compare two numbers or two strings, converting one with Number\(\.\.\.\) or String\(\.\.\.\)
 1 < "a";

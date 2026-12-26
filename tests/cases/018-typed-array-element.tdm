@@ -1,2 +1,2 @@
-//! expect: array element expects f64 but got string
+//! expect: array element expects f64 but got string; store a value of type f64, or change the array's element type to string
 let xs: f64[] = [1]; xs[0] = "a";

@@ -1,5 +1,5 @@
-//! expect: 'f' expects at most 1 argument but got 2
-//! names: at most 1 argument
+//! expect: 'f' expects at most 1 argument but got 2; remove 1 argument, or declare a rest parameter
+//! names: 'f' expects at most 1 argument but got 2; remove 1 argument, or declare a rest parameter
 //! line: 5
 fn f(a: f64) { return a; }
 f(1, 2);

@@ -1,5 +1,5 @@
-//! expect: Type error: expected a number for '-' but got string
-//! names: Type error: expected a number for '-' but got string
+//! expect: Type error: expected a number for '-' but got string; pass a number, or convert it with Number\(\.\.\.\)
+//! names: Type error: expected a number for '-' but got string; pass a number, or convert it with Number(...)
 //! line: 5
 const s = "a";
 const n = s - 1;

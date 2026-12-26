@@ -1,5 +1,5 @@
-//! expect: Type error: i64 is not a function
-//! names: not a function
+//! expect: Type error: i64 is not a function; call a function value, or check the value you are calling
+//! names: Type error: i64 is not a function; call a function value, or check the value you are calling
 //! line: 5
 const n = 1;
 n();

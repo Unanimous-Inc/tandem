@@ -1,5 +1,5 @@
-//! expect: Type error: field 'n' of class 'P' expects f64 but got string
-//! names: field 'n'
+//! expect: Type error: field 'n' of class 'P' expects f64 but got string; assign a value of type f64, or change the field's type to string
+//! names: Type error: field 'n' of class 'P' expects f64 but got string; assign a value of type f64, or change the field's type to string
 //! line: 6
 class P { n: f64 = 0; }
 const p = new P();

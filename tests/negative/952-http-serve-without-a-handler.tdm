@@ -1,5 +1,5 @@
-//! expect: 'serve' expects at least 2 arguments but got 1
-//! names: 'serve' expects at least 2 arguments but got 1
+//! expect: 'serve' expects at least 2 arguments but got 1; add 1 more argument, or give the parameter a default value
+//! names: 'serve' expects at least 2 arguments but got 1; add 1 more argument, or give the parameter a default value
 //! line: 7
 // The handler is called through `tandem_call`, so a serve with no handler
 // has nothing to call and is refused before it can accept a connection.

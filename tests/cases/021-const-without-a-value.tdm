@@ -1,2 +1,2 @@
-//! expect: Expected ';' after const declaration|const 'c' must be initialized
+//! expect: const 'c' must be initialized; add '= <value>', or declare it with 'let'
 const c;
