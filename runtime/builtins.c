@@ -3887,6 +3887,13 @@ static Value env_all(void) {
         name[eq - *e] = 0;
         tandem_objmap_set(out, name, tandem_str_new(eq + 1, strlen(eq + 1)));
     }
+    // Project .env entries the real environment does not override.
+    for (size_t i = 0; i < tandem_dotenv_count(); i++) {
+        const char *name = tandem_dotenv_key(i);
+        if (!name || getenv(name)) continue;
+        const char *v = tandem_dotenv_value_at(i);
+        tandem_objmap_set(out, name, tandem_str_new(v, strlen(v)));
+    }
     return out;
 }
 
@@ -5923,12 +5930,12 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         // env
         case M_ENV_GET: {
             Value name = tandem_str_from_value(a0);
-            const char *v = getenv(as_str(name)->data);
+            const char *v = tandem_env_value(as_str(name)->data);
             return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
         }
         case M_ENV_HAS: {
             Value name = tandem_str_from_value(a0);
-            return getenv(as_str(name)->data) ? V_TRUE : V_FALSE;
+            return tandem_env_value(as_str(name)->data) ? V_TRUE : V_FALSE;
         }
         case M_ENV_ALL:
             return env_all();

@@ -48,6 +48,31 @@ reject the returned promise.
 | `os.env` | object | Snapshot of the environment at each read. |
 | `os.loadEnvFile(path?)` | `undefined` | Reads `KEY=value` lines (comments, `export`, single/double quotes); defaults to `.env`. |
 
+## Project `.env` files
+
+A program loads its project's `.env` at start-up, before its first statement,
+and `env.get(name)`, `env.has(name)`, `env.all()` and `env.NAME` read those
+values. Two files are considered, in this order: `.env` in the working
+directory, then `.env` in the project root — the nearest ancestor directory
+holding a `package.tdm`, or failing that one holding a `.git` entry. The
+working-directory file wins when both define a name, and the first definition
+of a name inside a file wins. `.env.example` is never loaded, and neither is
+any other `.env.*` file.
+
+A real environment variable with the same name always wins over the file. The
+values are kept apart from the process environment: they are never `setenv`'d,
+so child processes do not inherit them, and they are never logged, printed, or
+placed in an error message. A missing or unreadable file loads nothing and is
+not an error. A malformed line — no `=`, a name that is not
+`[A-Za-z_][A-Za-z0-9_]*`, or an unterminated quote — is skipped silently and
+the rest of the file still loads. Lines may be blank or start with `#`, a line
+may carry a leading `export`, and a value may be unquoted (an inline `#`
+comment needs whitespace before it), single-quoted, or double-quoted with
+`\n`, `\r`, `\t`, `\"` and `\\` escapes.
+
+`.env` and `.env.*` are listed in the repository's `.gitignore`, so a file
+holding local values cannot be committed by accident.
+
 ## Working directory, limits, priority
 
 | Call | Returns | Notes |

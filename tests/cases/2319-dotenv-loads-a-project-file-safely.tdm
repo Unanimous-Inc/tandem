@@ -1,0 +1,86 @@
+//! stdout: ^dotenv ok$
+// A project .env is loaded at start-up into the env view: the working
+// directory's .env and the project root's .env are read, .env.example is
+// never loaded, a real environment variable with the same name wins, and a
+// malformed line is skipped silently without its text reaching stderr.
+
+const mode = process.argv.length > 1 ? process.argv[1] : "";
+
+if (mode === "cwd") {
+  assert(env.get("TANDEM_DOTENV_VALUE") === "from-file");
+  assert(env.has("TANDEM_DOTENV_VALUE") === true);
+  assert(env.get("TANDEM_DOTENV_QUOTED") === "spaced value");
+  assert(env.get("TANDEM_DOTENV_SINGLE") === "single value");
+  assert(env.get("TANDEM_DOTENV_EXAMPLE") === undefined);
+  assert(env.get("TANDEM_DOTENV_REAL") === "from-real");
+  assert(env.get("TANDEM_DOTENV_BROKEN") === undefined);
+  assert(env.TANDEM_DOTENV_VALUE === "from-file");
+  assert(env.all().TANDEM_DOTENV_VALUE === "from-file");
+  println("cwd");
+} else if (mode === "root") {
+  assert(env.get("TANDEM_DOTENV_ROOT") === "from-root");
+  assert(env.get("TANDEM_DOTENV_VALUE") === "from-sub");
+  assert(env.get("TANDEM_DOTENV_EXAMPLE") === undefined);
+  println("root");
+} else if (mode === "missing") {
+  assert(env.get("TANDEM_DOTENV_VALUE") === undefined);
+  assert(env.get("TANDEM_DOTENV_EXAMPLE") === undefined);
+  println("missing");
+} else {
+  const base = fs.mkdtempSync("/tmp/tandem-dotenv-");
+
+  // The working directory's .env, beside a .env.example that never loads.
+  const cwdDir = base + "/cwd";
+  fs.mkdirSync(cwdDir, { recursive: true });
+  fs.writeFileSync(cwdDir + "/.env",
+    "# local values\n" +
+    "export TANDEM_DOTENV_VALUE=from-file\n" +
+    "TANDEM_DOTENV_QUOTED=\"spaced value\"\n" +
+    "TANDEM_DOTENV_SINGLE='single value'\n" +
+    "TANDEM_DOTENV_REAL=from-file\n" +
+    "TANDEM_DOTENV_BROKEN=\"secret-not-printed\n" +
+    "NOT A LINE\n");
+  fs.writeFileSync(cwdDir + "/.env.example", "TANDEM_DOTENV_EXAMPLE=example\n");
+
+  const cwdRun = process.wait(process.spawn(process.execPath, ["cwd"], {
+    cwd: cwdDir,
+    env: { TANDEM_DOTENV_REAL: "from-real" },
+  }));
+  assert(cwdRun.code === 0);
+  assert(cwdRun.stdout === "cwd\n");
+  assert(cwdRun.stderr === "");
+
+  // A .env in the project root (the nearest package.tdm ancestor) loads too,
+  // and a .env in the working directory still wins on a shared name.
+  const rootDir = base + "/proj";
+  const subDir = rootDir + "/sub";
+  fs.mkdirSync(subDir, { recursive: true });
+  fs.writeFileSync(rootDir + "/package.tdm", "name = \"probe\"\nentry = \"sub/main.tdm\"\n");
+  fs.writeFileSync(rootDir + "/.env",
+    "TANDEM_DOTENV_ROOT=from-root\n" +
+    "TANDEM_DOTENV_VALUE=from-root\n");
+  fs.writeFileSync(subDir + "/.env", "TANDEM_DOTENV_VALUE=from-sub\n");
+  fs.writeFileSync(subDir + "/.env.example", "TANDEM_DOTENV_EXAMPLE=example\n");
+
+  const rootRun = process.wait(process.spawn(process.execPath, ["root"], {
+    cwd: subDir,
+    env: {},
+  }));
+  assert(rootRun.code === 0);
+  assert(rootRun.stdout === "root\n");
+  assert(rootRun.stderr === "");
+
+  // No .env at all: nothing loads and nothing is reported.
+  const emptyDir = base + "/empty";
+  fs.mkdirSync(emptyDir, { recursive: true });
+  const missingRun = process.wait(process.spawn(process.execPath, ["missing"], {
+    cwd: emptyDir,
+    env: {},
+  }));
+  assert(missingRun.code === 0);
+  assert(missingRun.stdout === "missing\n");
+  assert(missingRun.stderr === "");
+
+  fs.rmSync(base, { recursive: true, force: true });
+  println("dotenv ok");
+}
