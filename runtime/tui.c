@@ -157,7 +157,7 @@ static Str *tui_str(Value v, const char *call) {
                  tandem_value_type_name(v));
         tandem_panic(buf, 0, 0);
     }
-    return as_str(v);
+    return str_view(v);
 }
 
 // A colour is a 256-colour index, or a negative number for the terminal default.

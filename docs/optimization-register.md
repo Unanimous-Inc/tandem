@@ -534,6 +534,20 @@ rediscover them.
   "short, then grown, then read through an older reference", and that case does
   not exist.
 
+  **Shipped** (piece two, December 2026; `runtime/layout.h`,
+  `runtime/tandem.h`, `runtime/core.c`, `runtime/objects.c`,
+  `runtime/builtins.c`, `compiler/irgen.c`, case 2320): a string of up to six
+  bytes lives in the Value. Up to five bytes use tag `0x7FFB` (40 bits of bytes,
+  a 3-bit length and an ASCII flag); a six-byte string uses `0x7FFC`. The
+  integer tag moved to `0x7FFD`, the top of the reserved tag run, so `is a
+  number` stays one unsigned compare in emitted code and in the runtime. A
+  scratch `Str` header is built only where a pointer outlives a statement, and
+  map hashing and `"k" + number` read the payload bytes directly. Against clean
+  main `fa589d7`, 3-rep `perf instructions:u`: `bintree` +0.03% / +0.00%,
+  `string-parts` +0.02%, `collection` +0.19..0.25%; rows that keep heap strings
+  pay one tag test, `map-set` +5.57% (1,864,985,071 -> 1,968,810,809,
+  1.338x -> 1.412x).
+
 - **A cheaper number in a string concatenation** (December 2026). `map-set`'s
   key build, `"k" + (s % 1000003)`, measured **~426 instructions a key** with the
   collector off (the `q_drop` loop: 522.4M with the collector, 485.5M with

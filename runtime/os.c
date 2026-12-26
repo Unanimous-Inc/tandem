@@ -203,7 +203,7 @@ void tandem_os_run_exit_handlers(void) {
             Value text = tandem_str_from_value(e);
             tandem_where_exception(stderr);
             fprintf(stderr, "Uncaught exception in exit handler: %s\n",
-                    as_str(text)->data);
+                    str_view(text)->data);
             fflush(stderr);
         }
     }
@@ -313,7 +313,7 @@ static const char *os_arg_string(Value v, const char *what) {
         os_raise_msg(buf);
         return "";
     }
-    return as_str(v)->data;
+    return str_view(v)->data;
 }
 
 static double os_arg_number(Value v, const char *what) {
@@ -1256,7 +1256,7 @@ void tandem_os_set_prop(const char *name, Value v, int line, int col) {
     if (!strcmp(name, "title")) {
         if (!is_str(v))
             tandem_panic("Type error: title expects a string", line, col);
-        const char *title = as_str(v)->data;
+        const char *title = str_view(v)->data;
         size_t n = strlen(title);
         if (n > 15) n = 15; // Linux keeps 15 bytes of comm
         memcpy(os_title, title, n);
@@ -1313,7 +1313,7 @@ static void os_signal_init(void) {
 static int os_signal_from_value(Value v, const char *what, bool allow_zero) {
     if (is_num(v)) return os_arg_int(v, what, allow_zero ? 0 : 1, NSIG - 1);
     if (is_str(v)) {
-        const char *name = as_str(v)->data;
+        const char *name = str_view(v)->data;
         for (int s = 1; s < NSIG; s++) {
             const char *n = os_signal_name(s);
             if (strcmp(n, "SIGUNKNOWN") != 0 && strcasecmp(n, name) == 0)
@@ -1399,7 +1399,7 @@ static Value os_signal_value(int sig, Value action) {
     sigemptyset(&sa.sa_mask);
     sa.sa_flags = SA_RESTART;
     if (is_str(action)) {
-        const char *s = as_str(action)->data;
+        const char *s = str_view(action)->data;
         if (!strcmp(s, "ignore") || !strcmp(s, "SIG_IGN")) sa.sa_handler = SIG_IGN;
         else if (!strcmp(s, "default") || !strcmp(s, "SIG_DFL"))
             sa.sa_handler = SIG_DFL;
@@ -1439,7 +1439,7 @@ static Value os_signal_value(int sig, Value action) {
 static Value os_sigprocmask_value(Value howv, Value setv) {
     int how = SIG_BLOCK;
     if (is_str(howv)) {
-        const char *s = as_str(howv)->data;
+        const char *s = str_view(howv)->data;
         if (!strcmp(s, "block")) how = SIG_BLOCK;
         else if (!strcmp(s, "unblock")) how = SIG_UNBLOCK;
         else if (!strcmp(s, "set")) how = SIG_SETMASK;
@@ -1680,7 +1680,7 @@ static void os_job_env(OsJob *j, Value env) {
 static void os_job_input(OsJob *j, Value v) {
     if (v == V_UNDEF || v == V_NULL) return;
     if (is_str(v)) {
-        Str *s = as_str(v);
+        Str *s = str_view(v);
         j->input = (unsigned char *)malloc(s->len ? s->len : 1);
         if (!j->input) os_raise_msg("Error: ENOMEM: out of memory");
         memcpy(j->input, s->data, s->len);
@@ -1732,7 +1732,7 @@ static void os_job_setup(OsJob *j, Value file, Value args, Value opts,
                  os_opt_bool(opts, "stdioInherit", false);
     if (os_opt_has(opts, "stdio")) {
         Value s = os_opt_get(opts, "stdio");
-        if (is_str(s) && !strcmp(as_str(s)->data, "inherit"))
+        if (is_str(s) && !strcmp(str_view(s)->data, "inherit"))
             j->inherit = true;
     }
     j->detached = os_opt_bool(opts, "detached", false);
@@ -2123,7 +2123,7 @@ static char **os_envp_from_value(Value env) {
         Value v = o->vals[i];
         if (v == V_UNDEF || v == V_NULL) continue;
         Value text = is_str(v) ? v : tandem_str_from_value(v);
-        const char *s = as_str(text)->data;
+        const char *s = str_view(text)->data;
         size_t klen = strlen(o->keys[i]);
         size_t slen = strlen(s);
         char *entry = (char *)malloc(klen + 1 + slen + 1);
@@ -2419,7 +2419,7 @@ static int os_sysconf_lookup(const char *n) {
 static Value os_sysconf_value(Value name) {
     long id;
     if (is_str(name)) {
-        id = os_sysconf_lookup(as_str(name)->data);
+        id = os_sysconf_lookup(str_view(name)->data);
         if (id < 0) os_raise_msg("Range error: unknown sysconf name");
     } else {
         id = os_arg_int(name, "os.sysconf name", 0, INT_MAX);

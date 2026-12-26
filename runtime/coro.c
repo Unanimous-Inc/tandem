@@ -1519,7 +1519,7 @@ int main(int argc, char **argv) {
     for (Promise *p = unhandled; p; p = p->unhandled_next) {
         if (!p->handled) {
             Value msg = tandem_str_from_value(p->value);
-            fprintf(stderr, "Unhandled rejection: %s\n", as_str(msg)->data);
+            fprintf(stderr, "Unhandled rejection: %s\n", str_view(msg)->data);
             fflush(stdout);
             return 1;
         }

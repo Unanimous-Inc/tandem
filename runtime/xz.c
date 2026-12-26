@@ -36,7 +36,7 @@ static Value xz_compress(Value v, Value a1) {
         tandem_throw(tandem_error_new("Type error: xz.compress expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     uint32_t preset = 6;
     if (is_num(a1)) {
         double d = tandem_to_number(a1, "xz.compress level", 0, 0);
@@ -74,7 +74,7 @@ static Value xz_decompress(Value v) {
         tandem_throw(tandem_error_new("Type error: xz.decompress expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     size_t cap = s->len < 1024 ? 4096 : s->len * 4;
     for (int tries = 0; tries < 24; tries++) {
         unsigned char *out = (unsigned char *)malloc(cap);

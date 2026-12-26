@@ -336,7 +336,7 @@ Value tandem_b_assert(Value self, int argc, Value a0, Value a1, Value a2,
         if (argc >= 2 && a1 != V_UNDEF) {
             Value msg = tandem_str_from_value(a1);
             char buf[512];
-            snprintf(buf, sizeof buf, "Assertion failed: %s", as_str(msg)->data);
+            snprintf(buf, sizeof buf, "Assertion failed: %s", str_view(msg)->data);
             tandem_panic(buf, 0, 0);
         }
         tandem_panic("Assertion failed", 0, 0);
@@ -382,6 +382,7 @@ static size_t js_space_skip_at(const char *data, size_t len, size_t i) {
 Value tandem_b_number(Value self, int argc, Value a0, Value a1, Value a2,
                       Value a3, Value a4, Value a5) {
     if (is_num(a0)) return a0;
+    if (is_sstr(a0)) a0 = tandem_str_materialize(a0);
     if (a0 == V_TRUE) return from_double(1);
     if (a0 == V_FALSE || a0 == V_NULL) return from_double(0);
     if (a0 == V_UNDEF) return from_double(NAN);
@@ -487,7 +488,7 @@ static int digit_of(unsigned char c) {
 Value tandem_b_parseint(Value self, int argc, Value a0, Value a1, Value a2,
                         Value a3, Value a4, Value a5) {
     Value text = tandem_str_from_value(a0);
-    Str *s = as_str(text);
+    Str *s = str_view(text);
     int radix = 0;
     if (argc >= 2 && a1 != V_UNDEF) {
         double r = tandem_to_number(a1, "parseInt", 0, 0);
@@ -528,7 +529,7 @@ Value tandem_b_parsefloat(Value self, int argc, Value a0, Value a1, Value a2,
     (void)argc;
     (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     Value text = tandem_str_from_value(a0);
-    Str *s = as_str(text);
+    Str *s = str_view(text);
     size_t i = js_space_skip_at(s->data, s->len, 0);
     size_t start = i;
     if (i < s->len && (s->data[i] == '+' || s->data[i] == '-')) i++;
@@ -649,7 +650,7 @@ static Value code_units_string(int argc, Value *args, bool points) {
 Value tandem_b_encodeuri(Value self, int argc, Value a0, Value a1, Value a2,
                          Value a3, Value a4, Value a5) {
     (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    Str *s = as_str(tandem_str_from_value(a0));
+    Str *s = str_view(tandem_str_from_value(a0));
     char *out = tandem_uri_encode(s->data, false);
     Value r = tandem_str_new(out, strlen(out));
     free(out);
@@ -659,7 +660,7 @@ Value tandem_b_encodeuri(Value self, int argc, Value a0, Value a1, Value a2,
 Value tandem_b_encodeuricomponent(Value self, int argc, Value a0, Value a1,
                                   Value a2, Value a3, Value a4, Value a5) {
     (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    Str *s = as_str(tandem_str_from_value(a0));
+    Str *s = str_view(tandem_str_from_value(a0));
     char *out = tandem_uri_encode(s->data, true);
     Value r = tandem_str_new(out, strlen(out));
     free(out);
@@ -678,14 +679,14 @@ static Value uri_decode_result(const char *text, bool component) {
 Value tandem_b_decodeuri(Value self, int argc, Value a0, Value a1, Value a2,
                          Value a3, Value a4, Value a5) {
     (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    Str *s = as_str(tandem_str_from_value(a0));
+    Str *s = str_view(tandem_str_from_value(a0));
     return uri_decode_result(s->data, false);
 }
 
 Value tandem_b_decodeuricomponent(Value self, int argc, Value a0, Value a1,
                                   Value a2, Value a3, Value a4, Value a5) {
     (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    Str *s = as_str(tandem_str_from_value(a0));
+    Str *s = str_view(tandem_str_from_value(a0));
     return uri_decode_result(s->data, true);
 }
 
@@ -799,7 +800,7 @@ Value tandem_b_regexpescape(Value self, int argc, Value a0, Value a1, Value a2,
         return V_UNDEF;
     }
     static const char HEX[] = "0123456789abcdef";
-    Str *s = as_str(a0);
+    Str *s = str_view(a0);
     // Four bytes out is the worst a byte in can cost -- "\xhh" for a byte of a
     // string that is not UTF-8, or a first code point spelled as one.
     char *out = (char *)malloc(s->len * 4 + 1);
@@ -1212,7 +1213,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
 // text is not escaped on the way in: this is the one place the reference's own
 // answer is markup, and a wrapper that escaped it would not be this function.
 static Value html_wrap(uint32_t id, Value self, int argc, Value a0) {
-    Str *s = as_str(self);
+    StrScratch sst;
+    Str *s = str_scratch(self, &sst);
     const char *open = NULL;
     const char *close = NULL;
     bool attribute = false;
@@ -1232,8 +1234,9 @@ static Value html_wrap(uint32_t id, Value self, int argc, Value a0) {
     case M_STR_SUP: open = "<sup>"; close = "</sup>"; break;
     default: return self;
     }
+    StrScratch ast;
     Str *attr = NULL;
-    if (attribute) attr = as_str(tandem_str_from_value(argc >= 1 ? a0 : V_UNDEF));
+    if (attribute) attr = str_scratch(tandem_str_from_value(argc >= 1 ? a0 : V_UNDEF), &ast);
     size_t open_len = strlen(open);
     size_t attr_len = attr ? attr->len : 0;
     size_t close_len = strlen(close);
@@ -1271,7 +1274,8 @@ Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         tandem_panic_value(why, self, "", tandem_here_line, tandem_here_col);
     }
     if (id == M_STR_CHARCODE) {
-        Str *s = as_str(self);
+        StrScratch sst;
+        Str *s = str_scratch(self, &sst);
         // ToIntegerOrInfinity, the same rule the compiler's inline path and
         // `str_method_other`'s arm follow: a fraction truncates toward zero and
         // NaN is zero. Without it a string that is not ASCII answers NaN for
@@ -1302,7 +1306,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                                                        int argc, Value a0, Value a1,
                                                        Value a2, Value a3, Value a4,
                                                        Value a5) {
-    Str *s = as_str(self);
+    StrScratch sst;
+    Str *s = str_scratch(self, &sst);
     long len = (long)s->len;
     Value a[6] = {a0, a1, a2, a3, a4, a5};
 
@@ -1396,7 +1401,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
         case M_STR_STARTS:
         case M_STR_ENDS: {
             Value needle = tandem_str_from_value(a0);
-            Str *n = as_str(needle);
+            StrScratch ntmp;
+            Str *n = str_scratch(needle, &ntmp);
             if (n->len == 0) return V_TRUE;
             double cplen = cp_length(s);
             if (id == M_STR_ENDS) {
@@ -1426,7 +1432,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
         }
         case M_STR_INDEXOF: {
             Value needle = tandem_str_from_value(a0);
-            Str *n = as_str(needle);
+            StrScratch ntmp;
+            Str *n = str_scratch(needle, &ntmp);
             double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, 0) : 0;
             long from = clamp_end_index(p, (long)cp_length(s));
             if (n->len == 0) return from_double((double)from);
@@ -1453,7 +1460,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                 return out;
             }
             Value sep = tandem_str_from_value(a0);
-            Str *n = as_str(sep);
+            StrScratch ntmp;
+            Str *n = str_scratch(sep, &ntmp);
             if (n->len == 0) {
                 size_t i = 0;
                 while (i < s->len && o->len < limit) {
@@ -1502,7 +1510,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                 return tandem_regex_method(M_REGEX_REPLACE, a0, argc, self, a1,
                                            V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
             Value from = tandem_str_from_value(a0);
-            Str *f = as_str(from);
+            StrScratch ftmp;
+            Str *f = str_scratch(from, &ftmp);
             if (f->len > s->len) return self;
             const char *first = tandem_find_bytes(s->data, s->len, f->data, f->len);
             if (!first) return self;
@@ -1522,7 +1531,7 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
             } else {
                 to = tandem_str_from_value(a1);
             }
-            Str *t = as_str(to);
+            Str *t = str_view(to);
             size_t after = (size_t)len - at - f->len;
             size_t repl = subs_len(t, at, after, f->len);
             size_t total = at + repl + after;
@@ -1620,7 +1629,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
             if (target <= cplen) return self;
             Value fill_value = (argc >= 2 && a1 != V_UNDEF) ? tandem_str_from_value(a1)
                                                             : tandem_str_new(" ", 1);
-            Str *fill = as_str(fill_value);
+            StrScratch ftmp;
+            Str *fill = str_scratch(fill_value, &ftmp);
             if (fill->len == 0) return self;
             long pad = target - cplen;
             char *padbuf = (char *)tandem_alloc((size_t)pad * 4 + 1);
@@ -1655,7 +1665,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
         }
         case M_STR_LASTINDEXOF: {
             Value needle = tandem_str_from_value(a0);
-            Str *n = as_str(needle);
+            StrScratch ntmp;
+            Str *n = str_scratch(needle, &ntmp);
             double cplen = cp_length(s);
             double p = (argc >= 2 && a1 != V_UNDEF) ? arg_number(a1, cplen) : cplen;
             long from = clamp_end_index(p, (long)cplen);
@@ -1696,7 +1707,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                                            V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
             }
             Value from = tandem_str_from_value(a0);
-            Str *f = as_str(from);
+            StrScratch ftmp;
+            Str *f = str_scratch(from, &ftmp);
             if (f->len > s->len) return self;
             size_t slen = (size_t)len;
             if (is_callable(a1)) {
@@ -1712,7 +1724,7 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                     for (;;) {
                         Value answered = call3(a1, tandem_str_new(s->data + i, 0),
                                                from_double(cp_of_byte(s, i)), self);
-                        Str *ts = as_str(tandem_str_from_value(answered));
+                        Str *ts = str_view(tandem_str_from_value(answered));
                         tandem_buf_add(&out, &olen, &ocap, ts->data, ts->len);
                         if (i == slen) break;
                         size_t next = i;
@@ -1729,7 +1741,7 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                         tandem_buf_add(&out, &olen, &ocap, s->data + i, at - i);
                         Value answered = call3(a1, tandem_str_new(s->data + at, f->len),
                                                from_double(cp_of_byte(s, at)), self);
-                        Str *ts = as_str(tandem_str_from_value(answered));
+                        Str *ts = str_view(tandem_str_from_value(answered));
                         tandem_buf_add(&out, &olen, &ocap, ts->data, ts->len);
                         i = at + f->len;
                     }
@@ -1738,7 +1750,8 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
                 return out ? tandem_str_new(out, olen) : tandem_str_new("", 0);
             }
             Value to = tandem_str_from_value(a1);
-            Str *t = as_str(to);
+            StrScratch ttmp;
+            Str *t = str_scratch(to, &ttmp);
             size_t total = 0, i = 0;
             if (f->len == 0) {
                 // An empty search matches at every code-point boundary,
@@ -2465,9 +2478,10 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
     // separator that is not one used to answer a string claiming to be ASCII,
     // and then `.length` counted four bytes for "aéb" and `charCodeAt(1)`
     // answered 195 instead of 233.
+    StrScratch sepst;
     Str *sep_str = NULL;
     if (argc >= 1 && sep_arg != V_UNDEF) {
-        sep_str = as_str(tandem_str_from_value(sep_arg));
+        sep_str = str_scratch(tandem_str_from_value(sep_arg), &sepst);
         sep = sep_str->data;
         sep_len = sep_str->len;
     }
@@ -2492,7 +2506,7 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
     if (len > 0 && tandem_array_all_strings(self)) {
         if (sep_len == 0) {
             for (; i < len; i++) {
-                Str *piece = as_str(arr->data[i]);
+                Str *piece = str_view(arr->data[i]);
                 size_t n = piece->len;
                 if (at + n + 8 > cap)
                     buf = join_grow(&s, &buf, &cap, at, n + 8,
@@ -2509,7 +2523,7 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
             }
         } else {
             for (; i < len; i++) {
-                Str *piece = as_str(arr->data[i]);
+                Str *piece = str_view(arr->data[i]);
                 size_t n = piece->len;
                 size_t need = n + sep_len + 8;
                 if (at + need > cap)
@@ -2541,11 +2555,11 @@ static Value array_join_with(Value self, Value sep_arg, int argc) {
         Value e = arr->data[i];
         Str *piece;
         if (is_str(e)) {
-            piece = as_str(e);
+            piece = str_view(e);
         } else if (e == V_NULL || e == V_UNDEF) {
             piece = NULL;
         } else {
-            piece = as_str(tandem_join_item(e));
+            piece = str_view(tandem_join_item(e));
         }
         size_t n = piece ? piece->len : 0;
         size_t add = n + (i && sep_len ? sep_len : 0);
@@ -3004,7 +3018,7 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 
 // ---- host objects -------------------------------------------------------
 
-static Str *str_arg(Value v) { return as_str(tandem_str_from_value(v)); }
+static Str *str_arg(Value v) { return str_view(tandem_str_from_value(v)); }
 
 // A cost `crypto.pbkdf2` cannot honour is raised, not clamped, and it is thrown
 // rather than panicked so a caller can catch it: a stored hash that was weaker
@@ -3117,7 +3131,7 @@ static uint32_t json_object_members(ObjMap *m, const JsonReplacer *rep,
     uint32_t count = 0;
     for (uint32_t j = 0; j < list->len && count < cap; j++) {
         if (!is_str(list->data[j])) continue;
-        const char *name = as_str(list->data[j])->data;
+        const char *name = str_view(list->data[j])->data;
         if (json_name_taken(out, count, name)) continue;
         if (!tandem_objmap_has(obj, name)) continue;
         out[count].name = name;
@@ -3142,7 +3156,7 @@ static uint32_t json_instance_members(Inst *inst, Class *c, const JsonReplacer *
     uint32_t count = 0;
     for (uint32_t j = 0; j < list->len && count < cap; j++) {
         if (!is_str(list->data[j])) continue;
-        const char *name = as_str(list->data[j])->data;
+        const char *name = str_view(list->data[j])->data;
         if (json_name_taken(out, count, name)) continue;
         for (uint32_t i = 0; i < c->nfields; i++) {
             if (strcmp(c->fields[i], name)) continue;
@@ -3297,6 +3311,14 @@ static void json_write(Value v, const JsonReplacer *rep, const JsonSpacer *sp,
             case 2: json_buf(out, len, cap, "null", 4); return;
             default: *ok = false; return;
         }
+    }
+    if (is_sstr(v)) {
+        char sb[8];
+        uint32_t n = sstr_put_bytes(v, sb);
+        json_buf(out, len, cap, "\"", 1);
+        json_escape_str(out, len, cap, sb, n);
+        json_buf(out, len, cap, "\"", 1);
+        return;
     }
     Obj *o = (Obj *)to_ptr(v);
     if (o->tag == T_STR) {
@@ -3717,7 +3739,7 @@ static Value json_value(JsonParser *jp) {
             Value v = json_value(jp);
             if (tandem_exception_flag) return V_UNDEF;
             if (raw) tandem_objmap_set_bytes(obj, kstart, klen, v);
-            else tandem_objmap_set(obj, as_str(key)->data, v);
+            else tandem_objmap_set(obj, str_view(key)->data, v);
             json_skip(jp);
             if (*jp->p == ',') {
                 jp->p++;
@@ -3803,12 +3825,12 @@ static Value object_enumerate(Value v, int mode) {
 }
 
 static bool object_has_own(Value v, Value key) {
-    if (is_objmap(v) && is_str(key)) return tandem_objmap_has(v, as_str(key)->data);
+    if (is_objmap(v) && is_str(key)) return tandem_objmap_has(v, str_view(key)->data);
     if (is_inst(v)) {
         Value name = tandem_str_from_value(key);
         Class *c = as_class(as_inst(v)->klass);
         for (uint32_t i = 0; i < c->nfields; i++) {
-            if (strcmp(c->fields[i], as_str(name)->data) == 0) return true;
+            if (strcmp(c->fields[i], str_view(name)->data) == 0) return true;
         }
         return false;
     }
@@ -3827,7 +3849,7 @@ static bool object_has_own(Value v, Value key) {
 // is which of them are false for a string's index and for `length`. Answers
 // false when the value does not own the key.
 static bool obj_own_descriptor(Value target, Value name, Value *out) {
-    const char *key = as_str(name)->data;
+    const char *key = str_view(name)->data;
     bool writable = true, enumerable = true, configurable = true;
     Value val;
     // An array or string key may name an index even when it arrives as a
@@ -4275,7 +4297,7 @@ static Value date_ctor_mem(Value self, int argc, Value *argv) {
     if (argc == 0) {
         ms = date_now_ms();
     } else if (argc == 1 && is_str(argv[0])) {
-        ms = date_parse(as_str(argv[0])->data);
+        ms = date_parse(str_view(argv[0])->data);
     } else if (argc == 1) {
         ms = tandem_to_number(argv[0], "new Date()", 0, 0);
     } else {
@@ -4422,7 +4444,7 @@ NATIVE(date_now) {
 NATIVE(date_parse_static) {
     (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
     if (argc < 1 || !is_str(a0)) return from_double(NAN);
-    return from_double(date_parse(as_str(a0)->data));
+    return from_double(date_parse(str_view(a0)->data));
 }
 
 NATIVE(date_to_iso_static) {
@@ -4538,7 +4560,7 @@ static Value date_format_with(Value self, Value pattern, bool utc) {
     int millis = date_fraction(ms);
     char *out = NULL;
     size_t len = 0, cap = 0;
-    for (const char *p = as_str(pattern)->data; *p;) {
+    for (const char *p = str_view(pattern)->data; *p;) {
         int kind = -1;
         size_t width = 0;
         for (const DateToken *t = DATE_TOKENS; t->name; t++) {
@@ -5296,7 +5318,7 @@ static Value log_emit(int level, Value msg, Value fields) {
         tandem_buf_str(&out, &len, &cap, " ");
         tandem_buf_str(&out, &len, &cap, LOG_LEVEL_TAGS[level]);
         tandem_buf_str(&out, &len, &cap, " ");
-        tandem_buf_add(&out, &len, &cap, as_str(msg)->data, as_str(msg)->len);
+        tandem_buf_add(&out, &len, &cap, str_view(msg)->data, str_view(msg)->len);
         log_fields(fields, false, &out, &len, &cap);
         tandem_buf_str(&out, &len, &cap, "\n");
     }
@@ -5520,12 +5542,12 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 tandem_throw(tandem_error_new("log.setLevel expects a level name"));
                 return V_UNDEF;
             }
-            int level = log_parse_level(as_str(a0)->data);
+            int level = log_parse_level(str_view(a0)->data);
             if (level < 0) {
                 char buf[160];
                 snprintf(buf, sizeof buf,
                          "log.setLevel expects debug, info, warn or error but got '%s'",
-                         as_str(a0)->data);
+                         str_view(a0)->data);
                 tandem_throw(tandem_error_new(buf));
                 return V_UNDEF;
             }
@@ -5534,12 +5556,12 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return V_UNDEF;
         }
         case M_LOG_SET_FORMAT: {
-            if (is_str(a0) && strcmp(as_str(a0)->data, "text") == 0) {
+            if (is_str(a0) && strcmp(str_view(a0)->data, "text") == 0) {
                 log_ensure();
                 g_log.json = false;
                 return V_UNDEF;
             }
-            if (is_str(a0) && strcmp(as_str(a0)->data, "json") == 0) {
+            if (is_str(a0) && strcmp(str_view(a0)->data, "json") == 0) {
                 log_ensure();
                 g_log.json = true;
                 return V_UNDEF;
@@ -5552,7 +5574,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 tandem_throw(tandem_error_new("log.setOutput expects stderr, stdout or a path"));
                 return V_UNDEF;
             }
-            const char *target = as_str(a0)->data;
+            const char *target = str_view(a0)->data;
             log_ensure();
             if (strcmp(target, "stderr") == 0) {
                 g_log.out = stderr;
@@ -5689,9 +5711,9 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                     spacer.len = (size_t)n;
                 }
             } else if (argc >= 3 && is_str(a2)) {
-                size_t n = as_str(a2)->len;
+                size_t n = str_view(a2)->len;
                 if (n > 10) n = 10;
-                spacer.unit = as_str(a2)->data;
+                spacer.unit = str_view(a2)->data;
                 spacer.len = n;
             }
             JsonReplacer rep = {V_UNDEF, V_UNDEF};
@@ -5718,7 +5740,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_JSON_PARSE: {
             Value src = tandem_str_from_value(a0);
-            JsonParser jp = {as_str(src)->data, as_str(src)->data};
+            // One view: a short string lives in a rotating scratch, and the
+            // parser subtracts start from p, so both have to be the same pointer.
+            const char *src_data = str_view(src)->data;
+            JsonParser jp = {src_data, src_data};
             Value out = json_value(&jp);
             if (tandem_exception_flag) return V_UNDEF;
             json_skip(&jp);
@@ -5770,7 +5795,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                     Arr *kv = as_arr(pair);
                     if (kv->len < 2) continue;
                     Value key = tandem_str_from_value(kv->data[0]);
-                    tandem_objmap_set(out, as_str(key)->data, kv->data[1]);
+                    tandem_objmap_set(out, str_view(key)->data, kv->data[1]);
                 }
             }
             return out;
@@ -5791,7 +5816,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 Value key = call3(a1, item, from_double((double)i), V_UNDEF);
                 if (tandem_exception_flag) return V_UNDEF;
                 Value name = tandem_str_from_value(key);
-                const char *k = as_str(name)->data;
+                const char *k = str_view(name)->data;
                 Value bucket = tandem_objmap_get(out, k, 0, 0);
                 if (!is_arr(bucket)) {
                     bucket = tandem_array_new(4);
@@ -5848,7 +5873,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                     Value k = ka->data[i];
                     Value d;
                     if (obj_own_descriptor(a0, k, &d))
-                        tandem_objmap_set(out, as_str(k)->data, d);
+                        tandem_objmap_set(out, str_view(k)->data, d);
                 }
             }
             return out;
@@ -5936,12 +5961,12 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         // env
         case M_ENV_GET: {
             Value name = tandem_str_from_value(a0);
-            const char *v = tandem_env_value(as_str(name)->data);
+            const char *v = tandem_env_value(str_view(name)->data);
             return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
         }
         case M_ENV_HAS: {
             Value name = tandem_str_from_value(a0);
-            return tandem_env_value(as_str(name)->data) ? V_TRUE : V_FALSE;
+            return tandem_env_value(str_view(name)->data) ? V_TRUE : V_FALSE;
         }
         case M_ENV_ALL:
             return env_all();
@@ -6157,10 +6182,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_URL2_FILE_URL_TO_PATH: {
             Str *href = NULL;
             if (is_str(a0)) {
-                href = as_str(a0);
+                href = str_view(a0);
             } else if (is_objmap(a0) && tandem_objmap_has(a0, "href")) {
                 Value h = tandem_objmap_get(a0, "href", 0, 0);
-                if (is_str(h)) href = as_str(h);
+                if (is_str(h)) href = str_view(h);
             }
             if (!href)
                 return url_type_error("Type error: url.fileURLToPath needs a file URL or the "
@@ -6349,8 +6374,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             hash_algo(a0, &algo, "crypto.hmac");
             if (!is_str(a1)) return crypto_string_error("crypto.hmac", "key", a1);
             if (!is_str(a2)) return crypto_string_error("crypto.hmac", "message", a2);
-            Str *key = as_str(a1);
-            Str *msg = as_str(a2);
+            Str *key = str_view(a1);
+            Str *msg = str_view(a2);
             uint8_t digest[64];
             size_t n = 0;
             tandem_hmac(algo, (const uint8_t *)key->data, key->len,
@@ -6433,10 +6458,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             bool has_aad = argc >= 4 && a3 != V_UNDEF;
             if (has_aad && !is_str(a3))
                 return crypto_string_error("crypto.aesEncrypt", "additional data", a3);
-            Str *key = as_str(a0);
-            Str *iv = as_str(a1);
-            Str *pt = as_str(a2);
-            Str *aad = has_aad ? as_str(a3) : NULL;
+            Str *key = str_view(a0);
+            Str *iv = str_view(a1);
+            Str *pt = str_view(a2);
+            Str *aad = has_aad ? str_view(a3) : NULL;
             if (key->len != 32)
                 tandem_panic("Type error: crypto.aesEncrypt expects a 32-byte key", 0, 0);
             if (iv->len == 0)
@@ -6468,10 +6493,10 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             bool has_aad = argc >= 4 && a3 != V_UNDEF;
             if (has_aad && !is_str(a3))
                 return crypto_string_error("crypto.aesDecrypt", "additional data", a3);
-            Str *key = as_str(a0);
-            Str *iv = as_str(a1);
-            Str *data = as_str(a2);
-            Str *aad = has_aad ? as_str(a3) : NULL;
+            Str *key = str_view(a0);
+            Str *iv = str_view(a1);
+            Str *data = str_view(a2);
+            Str *aad = has_aad ? str_view(a3) : NULL;
             if (key->len != 32)
                 tandem_panic("Type error: crypto.aesDecrypt expects a 32-byte key", 0, 0);
             if (iv->len == 0)

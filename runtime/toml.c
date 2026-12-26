@@ -322,7 +322,7 @@ static Value toml_parse(Value v) {
         tandem_throw(tandem_error_new("Type error: toml.parse expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     Toml p = {s->data, s->len, 0, false};
     Value root = tandem_objmap_new();
     Value table = root;

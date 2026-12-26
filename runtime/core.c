@@ -974,7 +974,25 @@ void tandem_copy_short(char *dst, const char *src, size_t len) {
 }
 
 void tandem_str_freeze(Value v) {
-    if (is_str(v)) as_str(v)->cap &= ~STR_OWNED;
+    if (is_str(v) && !is_sstr(v)) ((Str *)to_ptr(v))->cap &= ~STR_OWNED;
+}
+
+// A short string as a heap Str: a copy with room in its own block. Used where
+// a reader needs a Str* that outlives a statement (a hoisted loop header, a C
+// API that stores the pointer). A heap string and any other value come back
+// unchanged.
+Value tandem_str_materialize(Value v) {
+    if (!is_sstr(v)) return v;
+    char buf[8];
+    uint32_t n = sstr_put_bytes(v, buf);
+    Str *s = str_alloc(n, n);
+    memcpy(s->data, buf, n);
+    s->data[n] = 0;
+    if (sstr_is_ascii(v)) {
+        s->cap |= STR_ASCII;
+        s->cplen = n;
+    }
+    return ptr_value(s);
 }
 
 // `*slot = *slot + add`, for the pattern `s = s + e` and `s += e`.
@@ -993,10 +1011,10 @@ Value tandem_str_append(Value *slot, Value add) {
     Value cur = *slot;
     Str *x;
     if (is_str(cur)) {
-        x = as_str(cur);
+        x = str_view(cur);
     } else {
         cur = tandem_str_from_value(cur);
-        x = as_str(cur);
+        x = str_view(cur);
     }
     // The common appends are a string and a number; converting the number
     // straight into a stack buffer avoids allocating a temporary string for it.
@@ -1004,15 +1022,15 @@ Value tandem_str_append(Value *slot, Value add) {
     const char *ydata;
     size_t ylen;
     if (is_str(add)) {
-        ydata = as_str(add)->data;
-        ylen = as_str(add)->len;
+        ydata = str_view(add)->data;
+        ylen = str_view(add)->len;
     } else if (is_num(add)) {
         ylen = format_double_len(to_double(add), numbuf, sizeof numbuf);
         ydata = numbuf;
     } else {
         Value sv = tandem_str_from_value(add);
-        ydata = as_str(sv)->data;
-        ylen = as_str(sv)->len;
+        ydata = str_view(sv)->data;
+        ylen = str_view(sv)->len;
     }
     size_t xlen = x->len;
     size_t need = xlen + ylen;
@@ -1041,7 +1059,7 @@ Value tandem_str_append(Value *slot, Value add) {
         // string carries its own flag, so neither has to be scanned.
         bool add_ascii = true;
         if (is_str(add)) {
-            Str *y = as_str(add);
+            Str *y = str_view(add);
             // An allocated string carries its flag. A literal carries no
             // capacity word to hold one, and its code-point count is not a
             // substitute for it: a byte of 0x80..0xBF that starts no sequence
@@ -1056,8 +1074,8 @@ Value tandem_str_append(Value *slot, Value add) {
         if (x->cplen != STR_CPLEN_UNKNOWN) {
             if (add_ascii) {
                 x->cplen += (uint32_t)ylen;
-            } else if (is_str(add) && as_str(add)->cplen != STR_CPLEN_UNKNOWN) {
-                x->cplen += as_str(add)->cplen;
+            } else if (is_str(add) && str_view(add)->cplen != STR_CPLEN_UNKNOWN) {
+                x->cplen += str_view(add)->cplen;
             } else {
                 x->cplen = STR_CPLEN_UNKNOWN;
             }
@@ -1077,7 +1095,7 @@ Value tandem_str_append(Value *slot, Value add) {
     // was ASCII does not walk the bytes again to learn what it already knew.
     // ydata is a stack buffer for a number, so its flag is the scan's answer.
     bool x_ascii = (x->cap & STR_ASCII) != 0;
-    bool y_ascii = is_str(add) ? (as_str(add)->cap & STR_ASCII) != 0
+    bool y_ascii = is_str(add) ? (str_view(add)->cap & STR_ASCII) != 0
                                : str_bytes_are_ascii(ydata, ylen);
     if (x_ascii && y_ascii) {
         s->cap |= STR_ASCII;
@@ -1086,8 +1104,8 @@ Value tandem_str_append(Value *slot, Value add) {
         s->cap |= STR_ASCII;
         s->cplen = (uint32_t)need;
     } else if (x->cplen != STR_CPLEN_UNKNOWN && is_str(add) &&
-               as_str(add)->cplen != STR_CPLEN_UNKNOWN) {
-        s->cplen = x->cplen + as_str(add)->cplen;
+               str_view(add)->cplen != STR_CPLEN_UNKNOWN) {
+        s->cplen = x->cplen + str_view(add)->cplen;
     }
     Value out = ptr_value(s);
     *slot = out;
@@ -1223,6 +1241,13 @@ Value tandem_str_from_double(double d) {
             uint64_t u = negative ? (uint64_t)(-n) : (uint64_t)n;
             int ndigits = u64_digits(u);
             size_t len = (size_t)ndigits + (negative ? 1u : 0u);
+            if (len <= SSTR_MAX) {
+                char sbuf[8];
+                char *w = sbuf;
+                if (negative) *w++ = '-';
+                u64_write_digits(w, u, ndigits);
+                return sstr_value(sbuf, len);
+            }
             Str *s = str_alloc(0, len);
             char *w = s->data;
             if (negative) *w++ = '-';
@@ -1236,7 +1261,9 @@ Value tandem_str_from_double(double d) {
     }
     char buf[64];
     tandem_format_double(d, buf, sizeof buf);
-    return tandem_str_new(buf, strlen(buf));
+    size_t n = strlen(buf);
+    if (n <= SSTR_MAX) return sstr_value(buf, n);
+    return tandem_str_new(buf, n);
 }
 
 // Both the formatter and the array join below follow a value's contents
@@ -1363,7 +1390,7 @@ Value tandem_str_from_value(Value v) {
                 size_t at = 0;
                 for (uint32_t i = 0; i < a->len; i++) {
                     Value e = a->data[i];
-                    Str *part = as_str(is_str(e) ? e : tandem_join_item(e));
+                    Str *part = str_view(is_str(e) ? e : tandem_join_item(e));
                     size_t need = at + (size_t)part->len + 2;
                     if (need > cap) {
                         size_t grown = cap;
@@ -1416,23 +1443,18 @@ Value tandem_str_from_value(Value v) {
     return tandem_str_new("undefined", 9);
 }
 
-// The result's flags, given the text half and the byte length the number
-// contributes: a number is ASCII by construction, so the result is ASCII exactly
-// when the string half is, and the counts add up when both are known.
-static void concat_text_number_flags(Str *s, const Str *x, size_t nlen) {
-    size_t len = (size_t)x->len + nlen;
-    // The same rule as the append path: a flag where the string has one, and
-    // the bytes where it does not. `x->cplen == x->len` is not evidence of
-    // ASCII -- an invalid byte is a code point of its own, so it counts one and
-    // makes the counts equal -- and the flag minted from it here was trusted by
-    // every read that saw the result.
-    bool text_ascii = (x->cap & STR_ASCII) != 0 ||
-                      (x->cap == 0 && str_bytes_are_ascii(x->data, x->len));
-    if (text_ascii) {
+// The result's flags, given whether the text half was ASCII and, when it was
+// known, its code-point count: a number is ASCII by construction, so the result
+// is ASCII exactly when the string half is, and the counts add up when both are
+// known.
+static void concat_text_number_flags(Str *s, bool xascii, uint32_t xcplen,
+                                     size_t xlen, size_t nlen) {
+    size_t len = xlen + nlen;
+    if (xascii) {
         s->cap |= STR_ASCII;
         s->cplen = (uint32_t)len;
-    } else if (x->cplen != STR_CPLEN_UNKNOWN) {
-        s->cplen = x->cplen + (uint32_t)nlen;
+    } else if (xcplen != STR_CPLEN_UNKNOWN) {
+        s->cplen = xcplen + (uint32_t)nlen;
     }
 }
 
@@ -1443,15 +1465,14 @@ static void concat_text_number_flags(Str *s, const Str *x, size_t nlen) {
 // longer than that keeps the `memcpy`, which is where the call earns its keep.
 // Writing over the bytes behind the text is what the append path already does --
 // they are rewritten by whatever follows and are never read past the terminator.
-static void copy_text_first(char *dst, const Str *x) {
-    size_t n = (size_t)x->len;
+static void copy_text_first(char *dst, const char *data, size_t n) {
     if (n <= 8) {
         uint64_t word;
-        memcpy(&word, x->data, sizeof word);
+        memcpy(&word, data, sizeof word);
         memcpy(dst, &word, sizeof word);
         return;
     }
-    memcpy(dst, x->data, n);
+    memcpy(dst, data, n);
 }
 
 // A string and a number is how a key is built: `"k" + n` writes the number into
@@ -1459,14 +1480,18 @@ static void copy_text_first(char *dst, const Str *x) {
 // One allocation and one copy of the digits go away, and the text is the same
 // because the formatter is the one the conversion falls back to.
 //
+// The text arrives as bytes rather than a Str so an inline short string never
+// has to be presented through a scratch header: its bytes are copied out once
+// into a small stack buffer, and its ASCII flag is the one the value carries.
+//
 // The commoner case is an integral value below 2^53, and there the digits are
 // written straight into the destination behind the text half -- no scratch
 // buffer, no second copy, and the sign goes in before the first digit. The
 // general formatter stays underneath for everything it is needed for: a
 // fractional value, NaN, an infinity, and 2^53 and above, where the double is
-// not exactly an integer and its digits are its own question. Measured on the
-// million-key `map-set` loop: 97 instructions a key, a fifth of the build.
-static Value concat_text_number(Str *x, double d, bool number_first) {
+// not exactly an integer and its digits are their own question.
+static Value concat_text_number_parts(const char *xdata, uint32_t xlen, bool xascii,
+                                      uint32_t xcplen, double d, bool number_first) {
     if (fabs(d) < 9007199254740992.0) {
         int64_t n = (int64_t)d;
         if ((double)n == d) {
@@ -1474,7 +1499,23 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
             uint64_t u = negative ? (uint64_t)(-n) : (uint64_t)n;
             int ndigits = u64_digits(u);
             size_t nlen = (size_t)ndigits + (negative ? 1u : 0u);
-            size_t len = (size_t)x->len + nlen;
+            size_t len = (size_t)xlen + nlen;
+            if (len <= SSTR_MAX) {
+                char sbuf[8];
+                char *w = sbuf;
+                if (number_first) {
+                    if (negative) *w++ = '-';
+                    u64_write_digits(w, u, ndigits);
+                    memcpy(w + ndigits, xdata, xlen);
+                } else {
+                    memcpy(w, xdata, xlen);
+                    w += xlen;
+                    if (negative) *w++ = '-';
+                    u64_write_digits(w, u, ndigits);
+                }
+                tandem_census_add(SITE_STRING_CONCAT, len);
+                return sstr_value(sbuf, len);
+            }
             Str *s = str_alloc(len, len);
             char *w = s->data;
             if (number_first) {
@@ -1483,34 +1524,52 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
                 // The digits are in front of the text here, so the wide copy has
                 // no eight bytes of its own to write over and the piece goes in
                 // by length.
-                memcpy(w + ndigits, x->data, x->len);
+                memcpy(w + ndigits, xdata, xlen);
             } else {
-                copy_text_first(w, x);
-                w += x->len;
+                copy_text_first(w, xdata, xlen);
+                w += xlen;
                 if (negative) *w++ = '-';
                 u64_write_digits(w, u, ndigits);
             }
             s->data[len] = 0;
-            concat_text_number_flags(s, x, nlen);
+            concat_text_number_flags(s, xascii, xcplen, xlen, nlen);
             tandem_census_add(SITE_STRING_CONCAT, len);
             return ptr_value(s);
         }
     }
     char num[64];
     size_t nlen = format_double_len(d, num, sizeof num);
-    size_t len = (size_t)x->len + nlen;
+    size_t len = (size_t)xlen + nlen;
+    if (len <= SSTR_MAX) {
+        char sbuf[8];
+        if (number_first) {
+            memcpy(sbuf, num, nlen);
+            memcpy(sbuf + nlen, xdata, xlen);
+        } else {
+            memcpy(sbuf, xdata, xlen);
+            memcpy(sbuf + xlen, num, nlen);
+        }
+        tandem_census_add(SITE_STRING_CONCAT, len);
+        return sstr_value(sbuf, len);
+    }
     Str *s = str_alloc(len, len);
     if (number_first) {
         memcpy(s->data, num, nlen);
-        memcpy(s->data + nlen, x->data, x->len);
+        memcpy(s->data + nlen, xdata, xlen);
     } else {
-        memcpy(s->data, x->data, x->len);
-        memcpy(s->data + x->len, num, nlen);
+        memcpy(s->data, xdata, xlen);
+        memcpy(s->data + xlen, num, nlen);
     }
     s->data[len] = 0;
-    concat_text_number_flags(s, x, nlen);
+    concat_text_number_flags(s, xascii, xcplen, xlen, nlen);
     tandem_census_add(SITE_STRING_CONCAT, len);
     return ptr_value(s);
+}
+
+static Value concat_text_number(Str *x, double d, bool number_first) {
+    bool xascii = (x->cap & STR_ASCII) != 0 ||
+                  (x->cap == 0 && str_bytes_are_ascii(x->data, x->len));
+    return concat_text_number_parts(x->data, x->len, xascii, x->cplen, d, number_first);
 }
 
 // A string and a number with both static types known: `"k" + n` is how a key is
@@ -1520,25 +1579,46 @@ static Value concat_text_number(Str *x, double d, bool number_first) {
 // string and answers `undefined` -- but the dispatch between the two orders and
 // the general path happens once rather than twice.
 Value tandem_str_concat_text_num(Value text, Value num) {
+    if (is_sstr(text) && is_num(num)) {
+        char xbuf[8];
+        uint32_t xlen = sstr_put_bytes(text, xbuf);
+        bool xascii = sstr_is_ascii(text);
+        uint32_t xcplen = xascii ? xlen : STR_CPLEN_UNKNOWN;
+        return concat_text_number_parts(xbuf, xlen, xascii, xcplen, to_double(num), false);
+    }
     if (is_str(text) && is_num(num))
-        return concat_text_number(as_str(text), to_double(num), false);
+        return concat_text_number(str_view(text), to_double(num), false);
     return tandem_str_concat(text, num);
 }
 
 Value tandem_str_concat_num_text(Value num, Value text) {
+    if (is_sstr(text) && is_num(num)) {
+        char xbuf[8];
+        uint32_t xlen = sstr_put_bytes(text, xbuf);
+        bool xascii = sstr_is_ascii(text);
+        uint32_t xcplen = xascii ? xlen : STR_CPLEN_UNKNOWN;
+        return concat_text_number_parts(xbuf, xlen, xascii, xcplen, to_double(num), true);
+    }
     if (is_num(num) && is_str(text))
-        return concat_text_number(as_str(text), to_double(num), true);
+        return concat_text_number(str_view(text), to_double(num), true);
     return tandem_str_concat(num, text);
 }
 
 Value tandem_str_concat(Value a, Value b) {
-    if (is_str(a) && is_num(b)) return concat_text_number(as_str(a), to_double(b), false);
-    if (is_num(a) && is_str(b)) return concat_text_number(as_str(b), to_double(a), true);
+    if (is_str(a) && is_num(b)) return concat_text_number(str_view(a), to_double(b), false);
+    if (is_num(a) && is_str(b)) return concat_text_number(str_view(b), to_double(a), true);
     Value sa = tandem_str_from_value(a);
     Value sb = tandem_str_from_value(b);
-    Str *x = as_str(sa);
-    Str *y = as_str(sb);
+    Str *x = str_view(sa);
+    Str *y = str_view(sb);
     size_t len = (size_t)x->len + (size_t)y->len;
+    if (len <= SSTR_MAX) {
+        char sbuf[8];
+        memcpy(sbuf, x->data, x->len);
+        memcpy(sbuf + x->len, y->data, y->len);
+        tandem_census_add(SITE_STRING_CONCAT, len);
+        return sstr_value(sbuf, len);
+    }
     Str *s = str_alloc(len, len);
     memcpy(s->data, x->data, x->len);
     memcpy(s->data + x->len, y->data, y->len);
@@ -1560,16 +1640,16 @@ bool tandem_str_eq(Value a, Value b) {
     // is not one is how this used to fault instead of answering.
     bool a_str = is_str(a), b_str = is_str(b);
     if (!a_str || !b_str) return !a_str && !b_str && a == b;
-    Str *x = as_str(a);
-    Str *y = as_str(b);
+    Str *x = str_view(a);
+    Str *y = str_view(b);
     if (x == y) return true;
     if (x->len != y->len) return false;
     return memcmp(x->data, y->data, x->len) == 0;
 }
 
 int tandem_str_cmp(Value a, Value b) {
-    Str *x = as_str(a);
-    Str *y = as_str(b);
+    Str *x = str_view(a);
+    Str *y = str_view(b);
     uint32_t n = x->len < y->len ? x->len : y->len;
     int c = memcmp(x->data, y->data, n);
     if (c != 0) return c < 0 ? -1 : 1;
@@ -1749,7 +1829,7 @@ static size_t cp_to_byte(Str *s, double index) {
     return i;
 }
 
-double tandem_str_cp_length(Value v) { return tandem_str_cp_len(as_str(v)); }
+double tandem_str_cp_length(Value v) { return tandem_str_cp_len(str_view(v)); }
 
 static void fail_here(const char *message, int line, int col);
 
@@ -1765,7 +1845,7 @@ double tandem_str_cp_length_at(Value v, int line, int col) {
                  v == V_NULL ? "null" : "undefined");
         fail_here(buf, line, col);
     }
-    return tandem_str_cp_len(as_str(v));
+    return tandem_str_cp_len(str_view(v));
 }
 
 // The code point at a code-point index, or NAN when out of range.
@@ -1777,7 +1857,7 @@ double tandem_str_cp_length_at(Value v, int line, int col) {
 // character starts, and again here, to read it. On a non-ASCII string that
 // double decode is most of what a per-character loop costs.
 double tandem_str_cp_at(Value v, double index) {
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     if (index < 0) return NAN;
     // The sequential arm is refused unless the index really is the next integer
     // after the remembered one: a fraction, a NaN, a double too large to be an
@@ -1874,7 +1954,7 @@ static __attribute__((noinline)) Value str_char_wide(Str *str, double index) {
 }
 
 Value tandem_str_char(Value s, double index) {
-    Str *str = as_str(s);
+    Str *str = str_view(s);
     // An index that is not a whole number inside the string is not a character
     // of it: reference semantics answer `undefined`, and NaN fails the same test
     // without needing a case of its own.
@@ -1911,8 +1991,8 @@ Value tandem_str_char(Value s, double index) {
 // An index out of range behaves as the undefined `s[i]` returns would: two
 // missing characters are equal, one missing character is not.
 int tandem_str_char_eq(Value av, double i, Value bv, double j) {
-    Str *a = as_str(av);
-    Str *b = as_str(bv);
+    Str *a = str_view(av);
+    Str *b = str_view(bv);
     size_t ai = 0, an = 0, bi = 0, bn = 0;
     bool a_ok = i >= 0 && i == floor(i);
     bool b_ok = j >= 0 && j == floor(j);
@@ -2398,6 +2478,7 @@ void tandem_array_set(Value arr, double index, Value v) {
 
 const char *tandem_value_type_name(Value v) {
     if (is_num(v)) return "number";
+    if (is_sstr(v)) return "string";
     if (is_imm(v)) {
         switch (imm_code(v)) {
             case 0:
@@ -2814,7 +2895,7 @@ void tandem_type_error(const char *what, Value v, int32_t ann, int line,
     if (ann >= 0 && tandem_anns[ann].kind >= A_I8 &&
         tandem_anns[ann].kind <= A_U64 && is_num(v)) {
         double d = to_double(v);
-        Str *text = as_str(tandem_str_from_double(d));
+        Str *text = str_view(tandem_str_from_double(d));
         snprintf(buf, sizeof buf, "Type error: %s expects %s but the value %.*s is out of range",
                  what, type, (int)text->len, text->data);
     } else if (ann >= 0 && tandem_anns[ann].kind == A_CHAR && is_str(v)) {
@@ -2839,6 +2920,7 @@ bool tandem_truthy(Value v) {
         uint64_t c = imm_code(v);
         return c == 1 || c >= 16;
     }
+    if (is_sstr(v)) return sstr_byte_len(v) != 0;
     Obj *o = (Obj *)to_ptr(v);
     if (o->tag == T_STR) return ((Str *)o)->len != 0;
     return true;
@@ -2933,18 +3015,18 @@ Value tandem_bnot(Value a) {
 Value tandem_in(Value key, Value obj, int line, int col) {
     if (is_objmap(obj)) {
         Value ks = tandem_str_from_value(key);
-        return tandem_objmap_has(obj, as_str(ks)->data) ? V_TRUE : V_FALSE;
+        return tandem_objmap_has(obj, str_view(ks)->data) ? V_TRUE : V_FALSE;
     }
     if (is_inst(obj) || is_class(obj)) {
         Value ks = tandem_str_from_value(key);
-        return tandem_obj_has(obj, as_str(ks)->data) ? V_TRUE : V_FALSE;
+        return tandem_obj_has(obj, str_view(ks)->data) ? V_TRUE : V_FALSE;
     }
     if (is_arr(obj)) {
         double idx;
         if (is_num(key)) {
             idx = to_double(key);
         } else if (is_str(key)) {
-            Str *s = as_str(key);
+            Str *s = str_view(key);
             char buf[64];
             if (s->len == 0 || s->len >= sizeof buf) {
                 char msg[128];
@@ -3060,17 +3142,17 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
         // Plain objects are keyed by strings; a number key is its text, like
         // JavaScript's obj[1] === obj["1"].
         Value ks = tandem_str_from_value(index);
-        return tandem_objmap_get(obj, as_str(ks)->data, line, col);
+        return tandem_objmap_get(obj, str_view(ks)->data, line, col);
     }
     if (!is_num(index)) {
     if (is_objmap(obj) && (is_str(index) || is_num(index))) {
         // Plain objects are keyed by strings; a number key is its text, like
         // JavaScript's obj[1] === obj["1"].
         Value ks = tandem_str_from_value(index);
-        return tandem_objmap_get(obj, as_str(ks)->data, line, col);
+        return tandem_objmap_get(obj, str_view(ks)->data, line, col);
     }
     if (obj == HOST_ENV && is_str(index)) {
-        const char *v = tandem_env_value(as_str(index)->data);
+        const char *v = tandem_env_value(str_view(index)->data);
         return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
     }
         tandem_panic_value("Type error: expected a number for an index but got ",
@@ -3090,7 +3172,7 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
 // a hole in JavaScript; object-map keys are removed entirely.
 Value tandem_delete_index(Value obj, Value index, int line, int col) {
     if (is_objmap(obj) && is_str(index)) {
-        tandem_objmap_delete(obj, as_str(index)->data);
+        tandem_objmap_delete(obj, str_view(index)->data);
         return V_TRUE;
     }
     if (is_arr(obj) && is_num(index)) {
@@ -3112,7 +3194,7 @@ void tandem_index_set(Value obj, Value index, Value v, int line, int col) {
     if (is_str(obj)) fail_here("Cannot assign to a character of a string", line, col);
     if (is_objmap(obj) && (is_str(index) || is_num(index))) {
         Value ks = tandem_str_from_value(index);
-        tandem_objmap_set(obj, as_str(ks)->data, v);
+        tandem_objmap_set(obj, str_view(ks)->data, v);
         return;
     }
     if (!is_arr(obj)) {
@@ -3680,6 +3762,7 @@ static int lookup(const MethodName *table, const char *name) {
 }
 
 int tandem_method_id(Value recv, const char *name) {
+    if (is_sstr(recv)) return lookup(str_methods, name);
     if (is_ptr(recv)) {
         switch (((Obj *)to_ptr(recv))->tag) {
             case T_STR: return lookup(str_methods, name);
@@ -3849,6 +3932,8 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
         double c;
         if (math_constant(name, &c)) return from_double(c);
     }
+    if (is_sstr(obj) && strcmp(name, "length") == 0)
+        return from_double(tandem_str_cp_length(obj));
     if (is_ptr(obj)) {
         Obj *o = (Obj *)to_ptr(obj);
         // A loaded library answers the four things a program asks about it. The
@@ -4002,7 +4087,7 @@ Value tandem_iter_begin(Value v, int line, int col) {
     // the whole protocol: there is no Symbol to key one with, so the name is
     // the contract and the answer is walked by this same call.
     if (tandem_obj_declares_iterate(v)) {
-        const char *cls = as_str(as_class(as_inst(v)->klass)->name)->data;
+        const char *cls = str_view(as_class(as_inst(v)->klass)->name)->data;
         Value src = tandem_obj_iterate(v, line, col);
         char buf[256];
         if (src == v) {
@@ -4027,7 +4112,7 @@ Value tandem_iter_begin(Value v, int line, int col) {
             char buf[256];
             snprintf(buf, sizeof buf,
                      "Type error: %s is not iterable -- define iterate() on the class to walk it",
-                     as_str(as_class(as_inst(v)->klass)->name)->data);
+                     str_view(as_class(as_inst(v)->klass)->name)->data);
             tandem_panic(buf, line, col);
             return V_UNDEF;
         }
@@ -4072,7 +4157,7 @@ Value tandem_iter_step(Value iter) {
             return a->data[(size_t)(it->index++)];
         }
         case 1: {
-            Str *s = as_str(it->src);
+            Str *s = str_view(it->src);
             size_t i = (size_t)it->index;
             if (i >= s->len) {
                 it->done = 1;
@@ -4497,6 +4582,24 @@ static void format_value(Value v, char **out, size_t *len, size_t *cap,
             default: tandem_buf_str(out, len, cap, "object"); return;
         }
     }
+    if (is_sstr(v)) {
+        char sb[8];
+        uint32_t n = sstr_put_bytes(v, sb);
+        if (quoted_strings) {
+            tandem_buf_str(out, len, cap, "'");
+            for (uint32_t i = 0; i < n; i++) {
+                char c = sb[i];
+                if (c == '\'' || c == '\\') tandem_buf_add(out, len, cap, "\\", 1);
+                if (c == '\n') { tandem_buf_str(out, len, cap, "\\n"); continue; }
+                if (c == '\t') { tandem_buf_str(out, len, cap, "\\t"); continue; }
+                tandem_buf_add(out, len, cap, &c, 1);
+            }
+            tandem_buf_str(out, len, cap, "'");
+        } else {
+            tandem_buf_add(out, len, cap, sb, n);
+        }
+        return;
+    }
     Obj *o = (Obj *)to_ptr(v);
     switch (o->tag) {
         case T_STR: {
@@ -4519,9 +4622,9 @@ static void format_value(Value v, char **out, size_t *len, size_t *cap,
         case T_REGEX: {
             Regex *r = (Regex *)o;
             tandem_buf_str(out, len, cap, "/");
-            tandem_buf_str(out, len, cap, as_str(r->source)->data);
+            tandem_buf_str(out, len, cap, str_view(r->source)->data);
             tandem_buf_str(out, len, cap, "/");
-            tandem_buf_str(out, len, cap, as_str(r->flags)->data);
+            tandem_buf_str(out, len, cap, str_view(r->flags)->data);
             return;
         }
         case T_ARR: {
@@ -4614,6 +4717,10 @@ Value tandem_typeof(Value v) {
         if (!cache[3]) cache[3] = tandem_str_new("object", 6);
         return cache[3];
     }
+    if (is_sstr(v)) {
+        if (!cache[4]) cache[4] = tandem_str_new("string", 6);
+        return cache[4];
+    }
     Obj *o = (Obj *)to_ptr(v);
     if (o->tag == T_STR) {
         if (!cache[4]) cache[4] = tandem_str_new("string", 6);
@@ -4656,7 +4763,7 @@ static double number_of(Value v) {
     if (v == V_FALSE || v == V_NULL) return 0.0;
     if (v == V_UNDEF) return NAN;
     if (is_str(v)) {
-        Str *s = as_str(v);
+        Str *s = str_view(v);
         char buf[64];
         uint32_t n = s->len < 63 ? s->len : 63;
         memcpy(buf, s->data, n);
@@ -4996,9 +5103,9 @@ void tandem_uncaught(void) {
     // first frame of it.
     if (tandem_is_error(tandem_exception_value)) {
         Value text = tandem_error_to_string(tandem_exception_value);
-        fprintf(stderr, "Uncaught exception: %s\n", as_str(text)->data);
+        fprintf(stderr, "Uncaught exception: %s\n", str_view(text)->data);
         Value stack = tandem_error_stack(tandem_exception_value);
-        const char *s = as_str(stack)->data;
+        const char *s = str_view(stack)->data;
         const char *nl = strchr(s, '\n');
         if (nl) fprintf(stderr, "%s\n", nl + 1);
         fflush(stderr);
@@ -5100,7 +5207,7 @@ Value tandem_manual_read_string(Value buf, double offset, double len, int line,
 void tandem_manual_write_string(Value buf, double offset, Value text, int line,
                                 int col) {
     Manual *m = manual_alive(buf, line, col);
-    Str *s = as_str(tandem_str_from_value(text));
+    Str *s = str_view(tandem_str_from_value(text));
     size_t at = manual_offset(m, offset, s->len, line, col);
     memcpy(m->data + at, s->data, s->len);
 }
@@ -5171,7 +5278,7 @@ static void resolve_module_path(const char *from_dir, const char *spec, char *ou
 Value tandem_dynamic_import(Value spec, const char *from_dir, const char **paths,
                             TandemNsFn *fns, int n) {
     Value text = is_str(spec) ? spec : tandem_str_from_value(spec);
-    Str *s = as_str(text);
+    Str *s = str_view(text);
     char resolved[PATH_MAX * 2];
     resolve_module_path(from_dir, s->data, resolved, sizeof resolved);
     for (int i = 0; i < n; i++) {

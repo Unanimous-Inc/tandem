@@ -72,7 +72,7 @@ static void csv_field_out(CsvOut *out, const char *text, size_t tlen) {
 
 static void csv_value_out(CsvOut *out, Value f) {
     if (is_str(f)) {
-        Str *s = as_str(f);
+        Str *s = str_view(f);
         csv_field_out(out, s->data, s->len);
     } else if (is_num(f)) {
         char num[64];
@@ -154,7 +154,7 @@ static Value csv_parse(Value v, Value a1) {
         tandem_throw(tandem_error_new("Type error: csv.parse expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     const char *p = s->data;
     size_t n = s->len, i = 0;
 
@@ -257,7 +257,7 @@ static Value csv_parse(Value v, Value a1) {
                 const char *key;
                 if (names) {
                     Value k = names->data[c];
-                    key = is_str(k) ? as_str(k)->data : "";
+                    key = is_str(k) ? str_view(k)->data : "";
                 } else {
                     key = recs[0].fields[c];
                 }

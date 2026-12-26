@@ -152,8 +152,8 @@ static bool piece_is_ascii(Str *p) {
 }
 
 static Str *value_as_str(Value v) {
-    if (is_str(v)) return as_str(v);
-    return as_str(tandem_str_from_value(v));
+    if (is_str(v)) return str_view(v);
+    return str_view(tandem_str_from_value(v));
 }
 
 Value tandem_builder_new(void) {
