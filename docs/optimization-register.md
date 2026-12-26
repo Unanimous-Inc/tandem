@@ -536,7 +536,7 @@ rediscover them.
 
   **Shipped** (piece two, December 2026; `runtime/layout.h`,
   `runtime/tandem.h`, `runtime/core.c`, `runtime/objects.c`,
-  `runtime/builtins.c`, `compiler/irgen.c`, case 2319): a string of up to six
+  `runtime/builtins.c`, `compiler/irgen.c`, case 2320): a string of up to six
   bytes lives in the Value. Up to five bytes use tag `0x7FFB` (40 bits of bytes,
   a 3-bit length and an ASCII flag); a six-byte string uses `0x7FFC`. The
   integer tag moved to `0x7FFD`, the top of the reserved tag run, so `is a
