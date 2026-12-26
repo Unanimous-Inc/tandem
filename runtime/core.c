@@ -3026,7 +3026,7 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
         return tandem_objmap_get(obj, as_str(ks)->data, line, col);
     }
     if (obj == HOST_ENV && is_str(index)) {
-        const char *v = getenv(as_str(index)->data);
+        const char *v = tandem_env_value(as_str(index)->data);
         return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
     }
         tandem_panic_value("Type error: expected a number for an index but got ",
@@ -3881,7 +3881,7 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
     if (id) return tandem_bound_new(obj, (uint32_t)id);
     if (obj == HOST_ENV) {
         // env.NAME: the environment is a dynamic map.
-        const char *v = getenv(name);
+        const char *v = tandem_env_value(name);
         return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
     }
     tandem_panic_value("Type error: cannot read property of ", obj, "", line, col);
@@ -4659,6 +4659,225 @@ static void check_layout(void) {
     }
 }
 
+// ---- project .env files --------------------------------------------------
+//
+// A program reads its project's `.env` at start-up into a view that only the
+// `env` object exposes. The real environment always wins over the file, the
+// file's values are never copied into the process environment (child processes
+// do not inherit them), and no value is ever printed or put in an error
+// message. A missing or unreadable file loads nothing; a malformed line is
+// skipped silently and the rest of the file still loads.
+
+typedef struct {
+    char *name;
+    char *value;
+} DotenvEntry;
+
+static DotenvEntry *dotenv_entries;
+static size_t dotenv_count;
+static size_t dotenv_cap;
+
+static DotenvEntry *dotenv_find(const char *name) {
+    for (size_t i = 0; i < dotenv_count; i++)
+        if (strcmp(dotenv_entries[i].name, name) == 0)
+            return &dotenv_entries[i];
+    return NULL;
+}
+
+static bool dotenv_name_char(char c, bool first) {
+    if (c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'))
+        return true;
+    return !first && c >= '0' && c <= '9';
+}
+
+static void dotenv_put(const char *name, size_t nlen, const char *value,
+                       size_t vlen) {
+    if (dotenv_find(name) != NULL) return; // the first definition wins
+    char *n = (char *)malloc(nlen + 1);
+    char *v = (char *)malloc(vlen + 1);
+    if (!n || !v) {
+        free(n);
+        free(v);
+        return;
+    }
+    memcpy(n, name, nlen);
+    n[nlen] = 0;
+    memcpy(v, value, vlen);
+    v[vlen] = 0;
+    if (dotenv_count == dotenv_cap) {
+        size_t cap = dotenv_cap ? dotenv_cap * 2 : 16;
+        DotenvEntry *grown = (DotenvEntry *)realloc(dotenv_entries,
+                                                    cap * sizeof *grown);
+        if (!grown) {
+            free(n);
+            free(v);
+            return;
+        }
+        dotenv_entries = grown;
+        dotenv_cap = cap;
+    }
+    dotenv_entries[dotenv_count].name = n;
+    dotenv_entries[dotenv_count].value = v;
+    dotenv_count++;
+}
+
+static void dotenv_parse_line(char *line) {
+    while (*line == ' ' || *line == '\t' || *line == '\r') line++;
+    size_t len = strlen(line);
+    while (len && (line[len - 1] == '\r' || line[len - 1] == '\n'))
+        line[--len] = 0;
+    if (!*line || *line == '#') return;
+    if (!strncmp(line, "export", 6) && (line[6] == ' ' || line[6] == '\t')) {
+        line += 6;
+        while (*line == ' ' || *line == '\t') line++;
+    }
+    char *eq = strchr(line, '=');
+    if (!eq) return; // malformed: no assignment
+    char *kend = eq;
+    while (kend > line && (kend[-1] == ' ' || kend[-1] == '\t')) kend--;
+    size_t nlen = (size_t)(kend - line);
+    if (nlen == 0) return;
+    for (size_t i = 0; i < nlen; i++)
+        if (!dotenv_name_char(line[i], i == 0)) return; // malformed name
+    char *v = eq + 1;
+    while (*v == ' ' || *v == '\t') v++;
+    if (*v == '"' || *v == '\'') {
+        char quote = *v++;
+        size_t cap = strlen(v);
+        char *buf = (char *)malloc(cap + 1);
+        if (!buf) return;
+        size_t out = 0;
+        bool closed = false;
+        while (*v) {
+            if (quote == '"' && *v == '\\' && v[1]) {
+                v++;
+                switch (*v) {
+                    case 'n': buf[out++] = '\n'; break;
+                    case 'r': buf[out++] = '\r'; break;
+                    case 't': buf[out++] = '\t'; break;
+                    case '"': buf[out++] = '"'; break;
+                    case '\\': buf[out++] = '\\'; break;
+                    default:
+                        buf[out++] = '\\';
+                        buf[out++] = *v;
+                        break;
+                }
+                v++;
+                continue;
+            }
+            if (*v == quote) {
+                closed = true;
+                v++;
+                break;
+            }
+            buf[out++] = *v++;
+        }
+        if (closed) dotenv_put(line, nlen, buf, out);
+        free(buf); // an unterminated quote is malformed and skips the line
+        return;
+    }
+    char *hash = v;
+    while (*hash) {
+        if (*hash == '#' &&
+            (hash == v || hash[-1] == ' ' || hash[-1] == '\t'))
+            break;
+        hash++;
+    }
+    char *vend = hash;
+    while (vend > v &&
+           (vend[-1] == ' ' || vend[-1] == '\t' || vend[-1] == '\r'))
+        vend--;
+    dotenv_put(line, nlen, v, (size_t)(vend - v));
+}
+
+static void dotenv_load_file(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return;
+    }
+    long size = ftell(f);
+    if (size < 0 || size > (16L << 20)) {
+        fclose(f);
+        return;
+    }
+    rewind(f);
+    char *text = (char *)malloc((size_t)size + 1);
+    if (!text) {
+        fclose(f);
+        return;
+    }
+    size_t got = fread(text, 1, (size_t)size, f);
+    text[got] = 0;
+    fclose(f);
+    char *line = text;
+    while (line) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = 0;
+        dotenv_parse_line(line);
+        line = nl ? nl + 1 : NULL;
+    }
+    free(text);
+}
+
+// The project root is the nearest ancestor holding a `package.tdm` manifest,
+// or failing that the nearest holding a `.git` entry.
+static bool dotenv_find_root(const char *marker, char *out, size_t outsz) {
+    char dir[PATH_MAX];
+    if (!getcwd(dir, sizeof dir)) return false;
+    for (;;) {
+        char path[PATH_MAX];
+        int n = snprintf(path, sizeof path, "%s/%s", dir, marker);
+        if (n < 0 || (size_t)n >= sizeof path) return false;
+        if (access(path, F_OK) == 0) {
+            if (strlen(dir) + 1 > outsz) return false;
+            strcpy(out, dir);
+            return true;
+        }
+        if (strcmp(dir, "/") == 0 || dir[0] == 0) return false;
+        char *slash = strrchr(dir, '/');
+        if (!slash) return false;
+        if (slash == dir)
+            dir[1] = 0;
+        else
+            *slash = 0;
+    }
+}
+
+void tandem_dotenv_load(void) {
+    char cwd[PATH_MAX];
+    if (!getcwd(cwd, sizeof cwd)) return;
+    char path[PATH_MAX];
+    // The working directory first, so its definitions win over the root's.
+    if (snprintf(path, sizeof path, "%s/.env", cwd) < (int)sizeof path)
+        dotenv_load_file(path);
+    char root[PATH_MAX];
+    if (dotenv_find_root("package.tdm", root, sizeof root) ||
+        dotenv_find_root(".git", root, sizeof root)) {
+        if (strcmp(root, cwd) != 0 &&
+            snprintf(path, sizeof path, "%s/.env", root) < (int)sizeof path)
+            dotenv_load_file(path);
+    }
+}
+
+const char *tandem_env_value(const char *name) {
+    const char *v = getenv(name);
+    if (v) return v;
+    DotenvEntry *e = dotenv_find(name);
+    return e ? e->value : NULL;
+}
+
+size_t tandem_dotenv_count(void) { return dotenv_count; }
+
+const char *tandem_dotenv_key(size_t index) {
+    return index < dotenv_count ? dotenv_entries[index].name : NULL;
+}
+
+const char *tandem_dotenv_value_at(size_t index) {
+    return index < dotenv_count ? dotenv_entries[index].value : NULL;
+}
+
 void tandem_init(void) {
     static char out_buffer[1 << 20];
     // A terminal gets line buffering so animations appear frame by frame;
@@ -4690,6 +4909,7 @@ void tandem_init(void) {
     tandem_gc_add_root(&tandem_AggregateError_class);
     tandem_gc_add_root(&tandem_Date_class);
     tandem_gc_add_root(&tandem_Builder_class);
+    tandem_dotenv_load();
 }
 
 // ---- exceptions ----------------------------------------------------------
