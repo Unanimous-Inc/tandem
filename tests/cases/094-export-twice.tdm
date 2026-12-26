@@ -1,4 +1,4 @@
-//! expect: 'a' is exported more than once
+//! expect: 'a' is exported more than once; remove one export
 const a = 1;
 export { a };
 export { a };

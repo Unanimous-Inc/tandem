@@ -123,15 +123,15 @@ let sum: i64 = pair + 4;
 ```
 
 ```tandem-refused
-let n: u8 = 256;   // Type error: 'n' expects u8 but the value 256 is out of range
+let n: u8 = 256;   // Type error: 'n' expects u8 but the value 256 is out of range; write a value from 0 to 255, or widen the type
 ```
 
 ```tandem-refused
-let x: i64 = 7 / 2;   // Type error: 'x' expects i64 but the value 3.5 is out of range
+let x: i64 = 7 / 2;   // Type error: 'x' expects i64 but the value 3.5 is out of range; write a value from -2^63 to 2^63-1, or widen the type
 ```
 
 ```tandem-refused
-let c: char = "ab";   // Type error: 'c' expects char but the text is 2 code points
+let c: char = "ab";   // Type error: 'c' expects char but the text is 2 code points; write a single code point, or declare it as string
 ```
 
 ## 3. Declarations and expressions
@@ -479,16 +479,16 @@ memory.free(buf);
 
 | Code | Compiler says |
 | --- | --- |
-| `let n: u8 = 256;` | `Type error: 'n' expects u8 but the value 256 is out of range` |
-| `let x: i64 = 7 / 2;` | `Type error: 'x' expects i64 but the value 3.5 is out of range` |
-| `let c: char = "ab";` | `Type error: 'c' expects char but the text is 2 code points` |
+| `let n: u8 = 256;` | `Type error: 'n' expects u8 but the value 256 is out of range; write a value from 0 to 255, or widen the type` |
+| `let x: i64 = 7 / 2;` | `Type error: 'x' expects i64 but the value 3.5 is out of range; write a value from -2^63 to 2^63-1, or widen the type` |
+| `let c: char = "ab";` | `Type error: 'c' expects char but the text is 2 code points; write a single code point, or declare it as string` |
 | `this.x` in a method | `'this' is not a keyword in tandem: a class member names its receiver as its first parameter, 'fn area(self: Shape)', and the body writes 'self'` |
-| `let x = 1; x = 2;` | `Cannot assign to const 'x'` |
-| unknown name | `Undefined variable 'nope'` |
-| `let n: number = 1;` | `Unknown type 'number'` (same for `f32`) |
-| `f(1, 2)` on a 1-param fn | `'f' expects at most 1 argument but got 2` |
+| `let x = 1; x = 2;` | `Cannot assign to const 'x'; declare it with 'let' if it must change, or assign a new variable` |
+| unknown name | `Undefined variable 'nope'; declare it with 'let nope = ...' or 'const nope = ...', or import it from the module that exports it` |
+| `let n: number = 1;` | `Unknown type 'number'; check the spelling, or declare it with 'class number', 'interface number' or 'type number = ...'` (same for `f32`) |
+| `f(1, 2)` on a 1-param fn | `'f' expects at most 1 argument but got 2; remove 1 argument, or declare a rest parameter` |
 | `new Shape()` on an abstract class | `Cannot instantiate abstract class 'Shape'` |
-| `p.x = "s"` on a `f64` field | `Type error: field 'x' of class 'P' expects f64 but got string` |
+| `p.x = "s"` on a `f64` field | `Type error: field 'x' of class 'P' expects f64 but got string; assign a value of type f64, or change the field's type to string` |
 | `let xs = [1]; const bad: any = xs; xs.padStart(2)` at run time | `Type error: array has no method 'padStart'` |
 | `for (const x of 5)` | `Type error: number is not iterable` |
 | `xs[5]` on a 3-element array | `Range error: array index 5 is out of bounds for an array of length 3` |
@@ -497,7 +497,7 @@ memory.free(buf);
 | uncaught `throw` | `file.tdm:3:3: Uncaught exception: <value>`, exit status 1 |
 | unbounded recursion | `file.tdm:12:5: Stack overflow`, exit status 1 |
 
-`tandem check` reports compile-time diagnostics without writing or linking; runtime faults carry `file:line:col:`.
+`tandem check` reports compile-time diagnostics without writing or linking; runtime faults carry `file:line:col:`. The message style every diagnostic follows is written down in [docs/diagnostics.md](docs/diagnostics.md).
 
 ## 12. Standard library index
 

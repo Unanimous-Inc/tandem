@@ -1,2 +1,2 @@
-//! expect: Type error: i64 is not a function
+//! expect: Type error: i64 is not a function; call a function value, or check the value you are calling
 let x = 1; x();

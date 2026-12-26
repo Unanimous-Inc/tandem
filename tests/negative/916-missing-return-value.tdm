@@ -1,5 +1,5 @@
-//! expect: Type error: return value of 'f' expects f64 but got undefined
-//! names: Type error: return value of 'f' expects f64 but got undefined
+//! expect: Type error: return value of 'f' expects f64 but got undefined; add a 'return' statement, or change the return type to void
+//! names: Type error: return value of 'f' expects f64 but got undefined; add a 'return' statement, or change the return type to void
 //! line: 6
 // A function that declares a result type and falls off the end: the implicit
 // return of undefined is checked like any other return.

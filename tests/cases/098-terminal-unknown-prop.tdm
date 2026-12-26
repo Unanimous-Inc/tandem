@@ -1,2 +1,2 @@
-//! expect: Property 'width' does not exist on 'terminal'
+//! expect: Property 'width' does not exist on 'terminal'; check the spelling against the terminal API
 terminal.width;

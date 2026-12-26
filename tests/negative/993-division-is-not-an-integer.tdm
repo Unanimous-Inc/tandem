@@ -1,4 +1,4 @@
-//! expect: Type error: 'x' expects i64 but the value 3.5 is out of range
-//! names: 3.5
+//! expect: Type error: 'x' expects i64 but the value 3\.5 is out of range; write a value from -2\^63 to 2\^63-1, or widen the type
+//! names: Type error: 'x' expects i64 but the value 3.5 is out of range; write a value from -2^63 to 2^63-1, or widen the type
 //! line: 4
 let x: i64 = 7 / 2;

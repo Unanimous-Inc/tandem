@@ -1,4 +1,4 @@
-//! expect: 1701-a-class-without-iterate-is-not-walkable\.tdm:[0-9]+:[0-9]+: Type error: Plain is not iterable -- define iterate\(\) on the class to walk it
+//! expect: Type error: Plain is not iterable; define iterate\(\) on the class to walk it
 // The absence control: a class with no `iterate` is not walkable, and the
 // refusal names the member that is missing rather than only the value's type.
 // Without this, the feature is indistinguishable from `for..of` accepting

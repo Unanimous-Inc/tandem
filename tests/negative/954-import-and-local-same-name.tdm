@@ -1,5 +1,5 @@
-//! expect: is imported here, but this module already declares it
-//! names: 'menu' is imported here, but this module already declares it
+//! expect: 'menu' is imported here, but this module already declares it; rename one of them, or import it under an alias
+//! names: 'menu' is imported here, but this module already declares it; rename one of them, or import it under an alias
 //! line: 11
 // A module's own declaration and an import of the same name are one name in one
 // scope, so this is an error and not a silent win for either side: if the local

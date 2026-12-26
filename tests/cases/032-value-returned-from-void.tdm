@@ -1,2 +1,2 @@
-//! expect: Type error: return value of 'f' expects void but got i64
+//! expect: Type error: return value of 'f' expects void but got i64; return a value of type void, or change the return type to i64
 fn f(): void { return 1; } f();

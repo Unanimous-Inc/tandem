@@ -1,2 +1,2 @@
-//! expect: 'f' expects at least 1 argument but got 0
+//! expect: 'f' expects at least 1 argument but got 0; add 1 more argument, or give the parameter a default value
 fn f(a: f64) { return a; } f();

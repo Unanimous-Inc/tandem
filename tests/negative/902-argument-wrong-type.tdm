@@ -1,5 +1,5 @@
-//! expect: Type error: parameter 'a' of 'f' expects f64 but got string
-//! names: parameter 'a' of 'f'
+//! expect: Type error: parameter 'a' of 'f' expects f64 but got string; give it a value of type f64, or change the parameter's type to string
+//! names: Type error: parameter 'a' of 'f' expects f64 but got string; give it a value of type f64, or change the parameter's type to string
 //! line: 5
 fn f(a: f64) { return a; }
 f("x");

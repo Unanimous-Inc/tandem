@@ -1,2 +1,2 @@
-//! expect: Unknown type 'Foo'
+//! expect: Unknown type 'Foo'; check the spelling, or declare it with 'class Foo', 'interface Foo' or 'type Foo = \.\.\.'
 let x: Foo = 1;

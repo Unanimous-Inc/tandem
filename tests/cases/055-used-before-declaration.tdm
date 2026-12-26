@@ -1,2 +1,2 @@
-//! expect: Cannot access 'y' before its declaration
+//! expect: Cannot access 'y' before its declaration; move the declaration above this line, or declare it with 'fn' so it is hoisted
 let x = y; let y = 1;

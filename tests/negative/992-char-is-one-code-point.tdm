@@ -1,4 +1,4 @@
-//! expect: Type error: 'c' expects char but the text is 2 code points
-//! names: 2 code points
+//! expect: Type error: 'c' expects char but the text is 2 code points; write a single code point, or declare it as string
+//! names: Type error: 'c' expects char but the text is 2 code points; write a single code point, or declare it as string
 //! line: 4
 let c: char = "ab";

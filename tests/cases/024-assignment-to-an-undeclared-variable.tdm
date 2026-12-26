@@ -1,2 +1,2 @@
-//! expect: Undefined variable 'y'
+//! expect: Undefined variable 'y'; declare it with 'let y = \.\.\.' or 'const y = \.\.\.', or import it from the module that exports it
 y = 5;

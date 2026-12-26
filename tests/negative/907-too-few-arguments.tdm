@@ -1,5 +1,5 @@
-//! expect: 'f' expects at least 2 arguments but got 1
-//! names: at least 2 arguments
+//! expect: 'f' expects at least 2 arguments but got 1; add 1 more argument, or give the parameter a default value
+//! names: 'f' expects at least 2 arguments but got 1; add 1 more argument, or give the parameter a default value
 //! line: 5
 fn f(a: f64, b: f64) { return a + b; }
 f(1);

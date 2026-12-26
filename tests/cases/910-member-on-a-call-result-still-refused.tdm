@@ -1,4 +1,4 @@
-//! expect: Property 'toUpperCase' does not exist on f64
+//! expect: Property 'toUpperCase' does not exist on f64; check the spelling, or use one of the members f64 has
 class C {
   m(self: C): f64 {
     return 1;

@@ -1,4 +1,4 @@
-//! expect: Type error: an assertion expects i64 but got string
+//! expect: Type error: an assertion expects i64 but got string; convert the value to i64 first, or assert the type it really has
 // A primitive assertion has to change the value's representation, so that one
 // is enforced where it is written: a string is not a number, and the program
 // is told so at the assertion.

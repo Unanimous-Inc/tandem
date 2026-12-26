@@ -1,6 +1,6 @@
 // The getters are typed by the class, so binding one to a string is rejected
 // at compile time rather than failing at run time.
-//! expect: Type error: 'text' expects string but got f64
+//! expect: Type error: 'text' expects string but got f64; give 'text' a value of type string, or change its declared type to f64
 
 const d: Date = new Date(0);
 const text: string = d.getFullYear();

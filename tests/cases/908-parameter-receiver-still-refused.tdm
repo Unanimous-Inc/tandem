@@ -1,4 +1,4 @@
-//! expect: Type error: 's' expects string but got f64
+//! expect: Type error: 's' expects string but got f64; give 's' a value of type string, or change its declared type to f64
 class C {
   m(self: C): f64 {
     return 1;

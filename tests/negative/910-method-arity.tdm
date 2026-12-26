@@ -1,5 +1,5 @@
-//! expect: 'C\.m' expects at least 1 argument but got 0
-//! names: 'C.m' expects at least 1 argument
+//! expect: 'C\.m' expects at least 1 argument but got 0; add 1 more argument, or give the parameter a default value
+//! names: 'C.m' expects at least 1 argument but got 0; add 1 more argument, or give the parameter a default value
 //! line: 6
 class C { m(self: C, a: f64): f64 { return a; } }
 const c = new C();

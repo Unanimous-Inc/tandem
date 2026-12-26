@@ -1,5 +1,5 @@
-//! expect: 'push' expects at least 1 argument but got 0
-//! names: 'push' expects at least 1 argument
+//! expect: 'push' expects at least 1 argument but got 0; add 1 more argument, or give the parameter a default value
+//! names: 'push' expects at least 1 argument but got 0; add 1 more argument, or give the parameter a default value
 //! line: 7
 // An array `push` appends the values it is given. With none it returned the
 // length and changed nothing, hiding a call whose argument went missing.

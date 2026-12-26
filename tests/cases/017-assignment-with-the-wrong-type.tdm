@@ -1,2 +1,2 @@
-//! expect: Type error: 'n' expects f64 but got string
+//! expect: Type error: 'n' expects f64 but got string; give 'n' a value of type f64, or change its declared type to string
 let n: f64 = 1; n = "s";

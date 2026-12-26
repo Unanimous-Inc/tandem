@@ -1,4 +1,4 @@
-//! expect: the literal 9007199254740993 cannot be held exactly
-//! names: 9007199254740993
+//! expect: Type error: the literal 9007199254740993 cannot be held exactly by i64: an integer is exact to 2\^53 in this tree; write a value within that window, or hold the digits in a string
+//! names: Type error: the literal 9007199254740993 cannot be held exactly by i64: an integer is exact to 2^53 in this tree; write a value within that window, or hold the digits in a string
 //! line: 4
 let n: i64 = 9007199254740993;

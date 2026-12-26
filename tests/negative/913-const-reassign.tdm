@@ -1,5 +1,5 @@
-//! expect: Cannot assign to const 'c'
-//! names: const 'c'
+//! expect: Cannot assign to const 'c'; declare it with 'let' if it must change, or assign a new variable
+//! names: Cannot assign to const 'c'; declare it with 'let' if it must change, or assign a new variable
 //! line: 5
 const c = 1;
 c = 2;

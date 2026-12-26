@@ -1,5 +1,5 @@
-//! expect: expects at least 2 arguments but got 1
-//! names: 'two' expects at least 2 arguments but got 1
+//! expect: 'two' expects at least 2 arguments but got 1; add 1 more argument, or give the parameter a default value
+//! names: 'two' expects at least 2 arguments but got 1; add 1 more argument, or give the parameter a default value
 //! line: 14
 // A call with fewer arguments than the callee declares is refused, and that
 // refusal is what keeps a direct call honest.

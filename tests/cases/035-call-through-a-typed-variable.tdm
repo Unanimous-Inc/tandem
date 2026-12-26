@@ -1,4 +1,4 @@
-//! expect: Type error: argument 1 of 'f' expects f64 but got string
+//! expect: Type error: argument 1 of 'f' expects f64 but got string; pass a value of type f64, or change the parameter's type to string
 fn add(a: f64, b: f64): f64 { return a + b; }
 const f: (a: f64, b: f64) => f64 = add;
 f("x", 2);

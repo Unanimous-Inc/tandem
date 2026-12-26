@@ -1,4 +1,4 @@
-//! expect: 285-switch-case-not-a-member\.tdm:10:8: Enum 'Color' has no member 'Purple'
+//! expect: Enum 'Color' has no member 'Purple'; check the spelling against the enum's declaration
 // A case that names a member the enum does not have is a mistake at the case,
 // not a value that simply never matches.
 

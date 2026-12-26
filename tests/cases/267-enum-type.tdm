@@ -1,4 +1,4 @@
-//! expect: Type error: 'c' expects Color but got i64
+//! expect: Type error: 'c' expects Color but got i64; give 'c' a value of type Color, or change its declared type to i64
 // An enum is its own type: the members are numbers, but a bare number is not
 // one of them, so a value has to come from the enum to satisfy the annotation.
 

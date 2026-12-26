@@ -231,9 +231,13 @@ static char *resolve_spec(const char *from, const char *spec, int line, int col,
     if (!canon) {
         if (!required) return NULL;
         if (from)
-            compile_error(line, col, "Cannot find module '%s' imported from %s",
+            compile_error(line, col,
+                          "Cannot find module '%s' imported from %s; check the path "
+                          "relative to the importing file, and that the file exists",
                           spec, from);
-        compile_error(line, col, "Cannot find module '%s'", spec);
+        compile_error(line, col,
+                      "Cannot find module '%s'; check the path and that the file exists",
+                      spec);
     }
     char *out = arena_strdup(canon);
     free(canon);
@@ -265,9 +269,12 @@ Module *module_load(Program *prog, const char *spec, const char *from, int line,
     m->source = read_file(canon);
     if (!m->source) {
         if (from)
-            compile_error(line, col, "Cannot read module '%s' imported from %s",
+            compile_error(line, col,
+                          "Cannot read module '%s' imported from %s; check that the "
+                          "file is readable",
                           spec, from);
-        compile_error(line, col, "Cannot read '%s'", spec);
+        compile_error(line, col,
+                      "Cannot read module '%s'; check that the file is readable", spec);
     }
     TokenVec tokens = {NULL, 0, 0};
     lex(m->source, canon, &tokens);

@@ -1,5 +1,5 @@
-//! expect: 'writeFileSync' expects at least 2 arguments but got 1
-//! names: 'writeFileSync' expects at least 2 arguments but got 1
+//! expect: 'writeFileSync' expects at least 2 arguments but got 1; add 1 more argument, or give the parameter a default value
+//! names: 'writeFileSync' expects at least 2 arguments but got 1; add 1 more argument, or give the parameter a default value
 //! line: 6
 // A write with a path and no payload: the runtime refuses it, and a truncated
 // or empty file is the kind of mistake worth refusing before it runs.

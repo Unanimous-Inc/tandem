@@ -1,4 +1,4 @@
-//! expect: Property 'y' does not exist on class 'C'
+//! expect: Property 'y' does not exist on class 'C'; check the spelling, or declare it on the class
 class C { x: f64 = 0; }
 const c = new C();
 c.y;

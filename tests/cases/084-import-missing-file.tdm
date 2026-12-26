@@ -1,2 +1,2 @@
-//! expect: Cannot find module './lib/nothing.tdm'
+//! expect: Cannot find module '\./lib/nothing\.tdm' imported from /home/arti/\.capy/worktrees/jam_01MAQ97JD7F4DFANZAVMN4AM7P/tandem/tests/cases/084-import-missing-file\.tdm; check the path relative to the importing file, and that the file exists
 import { x } from "./lib/nothing.tdm";

@@ -1,5 +1,5 @@
-//! expect: Property 'nope' does not exist on class 'C'
-//! names: 'nope' does not exist on class 'C'
+//! expect: Property 'nope' does not exist on class 'C'; check the spelling, or declare it on the class
+//! names: Property 'nope' does not exist on class 'C'; check the spelling, or declare it on the class
 //! line: 6
 class C { m(self: C): f64 { return 1; } }
 const c = new C();

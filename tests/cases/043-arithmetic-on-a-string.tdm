@@ -1,2 +1,2 @@
-//! expect: Type error: expected a number for '-' but got string
+//! expect: Type error: expected a number for '-' but got string; pass a number, or convert it with Number\(\.\.\.\)
 "a" - 1;

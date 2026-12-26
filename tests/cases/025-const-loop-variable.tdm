@@ -1,2 +1,2 @@
-//! expect: Cannot assign to const 'x'
+//! expect: Cannot assign to const 'x'; declare it with 'let' if it must change, or assign a new variable
 for (const x of [1]) { x = 2; }

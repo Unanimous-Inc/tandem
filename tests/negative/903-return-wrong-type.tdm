@@ -1,4 +1,4 @@
-//! expect: Type error: return value of 'f' expects f64 but got string
-//! names: return value of 'f'
+//! expect: Type error: return value of 'f' expects f64 but got string; return a value of type f64, or change the return type to string
+//! names: Type error: return value of 'f' expects f64 but got string; return a value of type f64, or change the return type to string
 //! line: 4
 fn f(): f64 { return "x"; }
