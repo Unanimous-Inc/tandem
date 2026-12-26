@@ -10,11 +10,10 @@ Sentry supports Tandem with error and performance monitoring.
 
 ---
 
-A small, TypeScript-flavoured language that compiles to **native code**.
-The compiler and the runtime are both written in C: the compiler emits LLVM
-IR, which `clang -O3` turns into an executable, and the runtime — values,
-strings, arrays, closures, classes, coroutines, promises and the event loop —
-is linked into every program.
+A small, TypeScript-flavoured language that compiles to **native code**: one
+binary, no VM. The compiler and the runtime are both written in C, and the
+runtime — values, strings, arrays, closures, classes, coroutines, promises and
+the event loop — is linked into every program.
 
 ```tandem
 class Order {
@@ -37,11 +36,24 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 
 ## Install
 
-| Machine | Install |
+One command for every machine a release builds for:
+
+```sh
+curl -fsSL https://tandem.artificialx.dev/install.sh | sh
+```
+
+| Platform | Build |
 | --- | --- |
-| Linux x86-64 | `curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh \| sh` |
-| macOS, Apple silicon | `brew install unanimous-inc/tandem/tandem` |
-| macOS, Intel | `brew install unanimous-inc/tandem/tandem` |
+| Linux | x86-64 |
+| macOS | Apple silicon (arm64) |
+| macOS | Intel (x86-64) |
+
+`install.sh` reads the machine it runs on and downloads that machine's archive
+from the latest release, checks it against the release's `SHA256SUMS`, refuses
+to install on a mismatch, and puts the compiler in `lib/tandem/tandem` beside
+its runtime sources in `lib/tandem/runtime`, with a launcher in `bin/tandem`.
+The site's `/install.sh` serves the same script the repository carries and
+every release attaches.
 
 From a checkout, `make` builds `bin/tandem` (needs `cc`, `make` and `clang`);
 `make test` runs the suite and `make test-docs` checks the documentation
