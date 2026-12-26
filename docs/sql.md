@@ -11,15 +11,15 @@ import * as sql from "../lib/sql/sql.tdm";
 import { open } from "../lib/sql/bsqlite.tdm";
 
 const db: sql.Connection = open("app.db");
-db.exec("create table if not exists users(id integer primary key, name text)", []);
+db.exec("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT)", []);
 
-const insert = db.prepare("insert into users(name) values(?)");
+const insert = db.prepare("INSERT INTO users(name) VALUES(?)");
 insert.bind(["Ada"]);
 insert.step();
 insert.finalize();
 
 db.transaction(() => {
-  const read = db.prepare("select id, name from users where id > ?");
+  const read = db.prepare("SELECT id, name FROM users WHERE id > ?");
   read.bind([0]);
   while (read.step()) println(read.int(0), read.text(1));
   read.finalize();
@@ -74,8 +74,22 @@ one of `number`, `string`, `boolean`, `null` or `number[]` (a blob's bytes).
 
 `params` on `exec` and `query` is always an array; a statement with no
 placeholders takes an empty one. A driver's implementation gives it a default,
-so `db.exec("begin", [])` and a driver called directly with one argument are
+so `db.exec("BEGIN", [])` and a driver called directly with one argument are
 both fine.
+
+## Keywords are upper case
+
+A SQL keyword is written in upper case in every statement Tandem sends, through
+a driver or through the `sqlite.*` doors. A lower-case or mixed-case keyword is
+refused before the engine parses the text, and the sentence names the spelling
+to write:
+
+    select name from users
+    SqlError: KEYWORD_CASE SQL keywords are upper case: write 'select' as 'SELECT'
+
+A string literal, a quoted identifier and a comment are free text, so the
+words inside them keep whatever case they need. `SELECT` runs, `select` does
+not; `SELECT 'select'` runs.
 
 ## Statement caching
 
@@ -86,7 +100,7 @@ one of them for ever.
 
 ```tandem
 const cache = new sql.StatementCache((text: string) => db.prepare(text), 32);
-const stmt = cache.take("select name from users where id = ?");
+const stmt = cache.take("SELECT name FROM users WHERE id = ?");
 stmt.bind([7]);
 while (stmt.step()) println(stmt.text(0));
 ```

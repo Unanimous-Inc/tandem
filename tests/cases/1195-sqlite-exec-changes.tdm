@@ -8,26 +8,26 @@
 
 const dir = fs.mkdtemp("/tmp/tandem-host-sql5-");
 const db = sqlite.open(dir + "/db.sqlite");
-assert(sqlite.exec(db, "create table t (n integer)") === undefined);
+assert(sqlite.exec(db, "CREATE TABLE t (n INTEGER)") === undefined);
 assert(sqlite.changes(db) === 0);
 
-assert(sqlite.exec(db, "insert into t (n) values (1)") === undefined);
+assert(sqlite.exec(db, "INSERT INTO t (n) VALUES (1)") === undefined);
 assert(sqlite.changes(db) === 1);
-sqlite.exec(db, "insert into t (n) values (2)");
+sqlite.exec(db, "INSERT INTO t (n) VALUES (2)");
 assert(sqlite.changes(db) === 1);
 
-assert(sqlite.exec(db, "select * from t") === undefined);
+assert(sqlite.exec(db, "SELECT * FROM t") === undefined);
 assert(sqlite.changes(db) === 1); // a read does not reset the count
 
-sqlite.exec(db, "update t set n = n + 10 where n = 99");
+sqlite.exec(db, "UPDATE t SET n = n + 10 WHERE n = 99");
 assert(sqlite.changes(db) === 0); // nothing matched
 
 // ---- a rollback keeps the earlier rows and drops the later ones ----
-sqlite.exec(db, "begin");
-sqlite.exec(db, "insert into t (n) values (3)");
-sqlite.exec(db, "rollback");
+sqlite.exec(db, "BEGIN");
+sqlite.exec(db, "INSERT INTO t (n) VALUES (3)");
+sqlite.exec(db, "ROLLBACK");
 
-const count = sqlite.prepare(db, "select count(*) from t");
+const count = sqlite.prepare(db, "SELECT count(*) FROM t");
 assert(sqlite.step(count) === true);
 assert(sqlite.column(count, 0) === 2);
 sqlite.finalize(count);

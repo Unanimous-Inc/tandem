@@ -47,9 +47,9 @@ fn megabyte(): f64[] {
 
 if (stage === "kill") {
   const conn = pg.connect(options);
-  conn.exec("create table if not exists killme(v int)", []);
+  conn.exec("CREATE TABLE IF NOT EXISTS killme(v INT)", []);
   try {
-    conn.exec("select pg_sleep(30)", []);
+    conn.exec("SELECT pg_sleep(30)", []);
     println("dropped-fail: the query answered after the server was killed");
   } catch (err) {
     if (err is sql.SqlError) {
@@ -65,7 +65,7 @@ if (stage === "kill") {
   }
   // The connection is finished: every further call refuses rather than hanging.
   try {
-    conn.query("select 1", []);
+    conn.query("SELECT 1", []);
     println("dropped-fail: a closed connection answered");
   } catch (err) {
     println("closed " + (kind err));
@@ -79,11 +79,11 @@ if (stage === "main") {
   assert(db.parameter("server_version").length > 0);
   assert(db.inTransaction() === false);
 
-  db.exec("drop table if exists t", []);
-  db.exec("create table t(id serial primary key, n int, f double precision, s text, b bytea)", []);
+  db.exec("DROP TABLE IF EXISTS t", []);
+  db.exec("CREATE TABLE t(id SERIAL PRIMARY KEY, n INT, f DOUBLE PRECISION, s TEXT, b BYTEA)", []);
 
   // ---- every kind of value through the parameter list -------------------
-  const ins = db.prepare("insert into t(n, f, s, b) values($1, $2, $3, $4)");
+  const ins = db.prepare("INSERT INTO t(n, f, s, b) VALUES($1, $2, $3, $4)");
   ins.bind([1, 1.5, "it's a quote; drop table t; --", []]);
   while (ins.step()) {}
   ins.bind([null, -0.25, "", [0, 1, 254, 255]]);
@@ -93,7 +93,7 @@ if (stage === "main") {
   while (ins.step()) {}
   ins.finalize();
 
-  const rows = db.query("select n, f, s, b from t order by id", []);
+  const rows = db.query("SELECT n, f, s, b FROM t ORDER BY id", []);
   assert(rows.length === 3);
   assert(rows[0][2] === "it's a quote; drop table t; --");
   const empty: f64[] = rows[0][4 - 1] as f64[];
@@ -108,7 +108,7 @@ if (stage === "main") {
   assert(small[1024 * 1024 - 1] === (1024 * 1024 - 1) % 251);
 
   // ---- typed reads, by storage class ------------------------------------
-  const st = db.prepare("select n, f, s, b from t order by id");
+  const st = db.prepare("SELECT n, f, s, b FROM t ORDER BY id");
   assert(st.columns().length === 4);
   assert(st.columns()[0].type === "int4");
   assert(st.columns()[1].type === "float8");
@@ -127,7 +127,7 @@ if (stage === "main") {
   st.finalize();
 
   // ---- numeric and timestamp in binary format ---------------------------
-  const bin = db.query("select 123456.78::numeric as n, '2026-12-23 19:00:00+00'::timestamptz as ts, true as flag", []);
+  const bin = db.query("SELECT 123456.78::NUMERIC AS n, '2026-12-23 19:00:00+00'::TIMESTAMPTZ AS ts, TRUE AS flag", []);
   const num = bin[0][0] as f64;
   assert(Math.abs(num - 123456.78) < 0.0001);
   const ts = bin[0][1] as f64;
@@ -139,7 +139,7 @@ if (stage === "main") {
   const textDb = pg.connect({
     host: host, port: port, user: user, password: password, database: database, binary: false,
   });
-  const txt = textDb.query("select 42::int4 as i, 2.5::float8 as f, true as b, 'hi'::text as s", []);
+  const txt = textDb.query("SELECT 42::int4 AS i, 2.5::float8 AS f, TRUE AS b, 'hi'::TEXT AS s", []);
   assert(txt[0][0] === 42);
   assert(txt[0][1] === 2.5);
   assert(txt[0][2] === true);
@@ -147,11 +147,11 @@ if (stage === "main") {
   textDb.close();
 
   // ---- an error carries SQLSTATE ----------------------------------------
-  db.exec("drop table if exists uniq", []);
-  db.exec("create table uniq(v int primary key)", []);
-  db.exec("insert into uniq values(1)", []);
+  db.exec("DROP TABLE IF EXISTS uniq", []);
+  db.exec("CREATE TABLE uniq(v INT PRIMARY KEY)", []);
+  db.exec("INSERT INTO uniq VALUES(1)", []);
   try {
-    db.exec("insert into uniq values($1)", [1]);
+    db.exec("INSERT INTO uniq VALUES($1)", [1]);
     println("error-fail: a duplicate key was accepted");
   } catch (err) {
     assert(err is sql.SqlError);
@@ -166,33 +166,33 @@ if (stage === "main") {
   }
 
   // ---- a transaction that rolls back, and isolation levels --------------
-  const before = db.query("select count(*)::int4 from t", [])[0][0] as f64;
+  const before = db.query("SELECT count(*)::int4 FROM t", [])[0][0] as f64;
   db.transaction(() => {
-    db.exec("insert into t(n) values(100)", []);
+    db.exec("INSERT INTO t(n) VALUES(100)", []);
     assert(db.inTransaction());
   });
-  assert(db.query("select count(*)::int4 from t", [])[0][0] as f64 === before + 1);
+  assert(db.query("SELECT count(*)::int4 FROM t", [])[0][0] as f64 === before + 1);
 
   try {
     db.transaction(() => {
-      db.exec("insert into t(n) values(101)", []);
+      db.exec("INSERT INTO t(n) VALUES(101)", []);
       throw new sql.SqlError("stop", "TEST", "pg");
     });
   } catch (err) {
     assert(err is sql.SqlError);
   }
   assert(db.inTransaction() === false);
-  assert(db.query("select count(*)::int4 from t", [])[0][0] as f64 === before + 1);
+  assert(db.query("SELECT count(*)::int4 FROM t", [])[0][0] as f64 === before + 1);
 
   db.beginWith({ isolation: "serializable", readOnly: true });
   assert(db.inTransaction());
-  const iso = db.query("show transaction_isolation", [])[0][0] as string;
+  const iso = db.query("SHOW transaction_isolation", [])[0][0] as string;
   assert(iso === "serializable");
   db.rollback();
   assert(db.inTransaction() === false);
 
   // ---- streaming: the statement reads in chunks and never holds it all --
-  const stream = db.prepare("select g from generate_series(1, 2500) g");
+  const stream = db.prepare("SELECT g FROM generate_series(1, 2500) g");
   let count = 0;
   while (stream.step()) {
     count += 1;
@@ -202,10 +202,10 @@ if (stage === "main") {
   stream.finalize();
 
   // ---- COPY IN and COPY OUT, a million rows -----------------------------
-  db.exec("drop table if exists bulk", []);
-  db.exec("create table bulk(v int, label text)", []);
-  db.exec("truncate bulk", []);
-  const copy = db.copyIn("copy bulk from stdin");
+  db.exec("DROP TABLE IF EXISTS bulk", []);
+  db.exec("CREATE TABLE bulk(v INT, label TEXT)", []);
+  db.exec("TRUNCATE bulk", []);
+  const copy = db.copyIn("copy bulk FROM stdin");
   let chunk: string[] = [];
   for (let i = 1; i <= 1000000; i++) {
     chunk.push(String(i) + "\trow" + String(i) + "\n");
@@ -217,9 +217,9 @@ if (stage === "main") {
   if (chunk.length > 0) copy.write(chunk.join(""));
   const copied = copy.end();
   assert(copied === 1000000);
-  assert(db.query("select count(*)::int4 from bulk", [])[0][0] as f64 === 1000000);
+  assert(db.query("SELECT count(*)::int4 FROM bulk", [])[0][0] as f64 === 1000000);
 
-  const outRows = db.copyOut("copy (select v, label from bulk order by v) to stdout");
+  const outRows = db.copyOut("copy (SELECT v, label FROM bulk ORDER BY v) TO stdout");
   let lines = 0;
   let last = "";
   let line: string | undefined = outRows.read();
@@ -249,14 +249,14 @@ if (stage === "main") {
   // ---- the pool: checked before it is handed out ------------------------
   const pool = new pg.PgPool(options, 2);
   pool.withConnection((c: pg.PgConnection) => {
-    c.exec("begin", []);
-    c.query("select 1", []);
+    c.exec("BEGIN", []);
+    c.query("SELECT 1", []);
   });
   // The previous user left a transaction open; the pool rolls it back and the
   // next borrower sees a clean session.
   pool.withConnection((c: pg.PgConnection) => {
     assert(c.inTransaction() === false);
-    assert(c.query("select 1", [])[0][0] === 1);
+    assert(c.query("SELECT 1", [])[0][0] === 1);
   });
   assert(pool.size() === 1);
   pool.close();
@@ -265,7 +265,7 @@ if (stage === "main") {
   db.close();
   assert(db.isClosed());
   try {
-    db.query("select 1", []);
+    db.query("SELECT 1", []);
     println("closed-fail: a closed connection answered");
   } catch (err) {
     assert(err is sql.SqlError);

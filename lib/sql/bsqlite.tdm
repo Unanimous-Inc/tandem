@@ -351,6 +351,8 @@ export class BsqliteConnection implements sql.Connection {
   // for the next call with the same text.
   prepare(self: BsqliteConnection, text: string): sql.Statement {
     self.refuseWhenClosed(text);
+    const bad = sql.keywordCaseError(text);
+    if (bad !== "") throw refused(bad, "KEYWORD_CASE", text);
     let handle: f64 = 0;
     try {
       handle = sqlite.prepare(self.db, text);
@@ -362,6 +364,8 @@ export class BsqliteConnection implements sql.Connection {
 
   exec(self: BsqliteConnection, text: string, params: sql.SqlValue[] = []): f64 {
     self.refuseWhenClosed(text);
+    const bad = sql.keywordCaseError(text);
+    if (bad !== "") throw refused(bad, "KEYWORD_CASE", text);
     if (params.length === 0) {
       try {
         sqlite.exec(self.db, text);

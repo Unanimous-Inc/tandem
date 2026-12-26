@@ -1087,10 +1087,16 @@ export class PgConnection implements sql.Connection {
     return self.cacheRef as sql.StatementCache;
   }
 
+  private checkKeywords(self: PgConnection, text: string): void {
+    const bad = sql.keywordCaseError(text);
+    if (bad !== "") throw refused(bad, "KEYWORD_CASE", "", text);
+  }
+
   // A statement the caller owns: it is not in the cache, and `finalize` closes
   // it on the server.
   prepare(self: PgConnection, text: string): sql.Statement {
     self.refuse(text);
+    self.checkKeywords(text);
     self.seq += 1;
     return new PgStatement(self, text, "t" + String(self.seq));
   }
@@ -1264,6 +1270,7 @@ export class PgConnection implements sql.Connection {
   // A simple query: one round trip, any number of statements, no parameters.
   simple(self: PgConnection, text: string): f64 {
     self.refuse(text);
+    self.checkKeywords(text);
     self.queryText = text;
     const body: f64[] = [];
     pushCString(body, text);
@@ -1274,6 +1281,7 @@ export class PgConnection implements sql.Connection {
 
   exec(self: PgConnection, text: string, params: sql.SqlValue[] = []): f64 {
     self.refuse(text);
+    self.checkKeywords(text);
     if (params.length === 0) return self.simple(text);
     const stmt = self.cache().take(text);
     stmt.bind(params);
@@ -1285,6 +1293,7 @@ export class PgConnection implements sql.Connection {
 
   query(self: PgConnection, text: string, params: sql.SqlValue[] = []): sql.Row[] {
     self.refuse(text);
+    self.checkKeywords(text);
     const stmt = self.cache().take(text);
     stmt.bind(params);
     return stmt.all(0);
@@ -1331,6 +1340,7 @@ export class PgConnection implements sql.Connection {
 
   copyIn(self: PgConnection, text: string): PgCopyIn {
     self.refuse(text);
+    self.checkKeywords(text);
     self.queryText = text;
     const body: f64[] = [];
     pushCString(body, text);
@@ -1373,6 +1383,7 @@ export class PgConnection implements sql.Connection {
 
   copyOut(self: PgConnection, text: string): PgCopyOut {
     self.refuse(text);
+    self.checkKeywords(text);
     self.queryText = text;
     const out = new PgCopyOut(self);
     const body: f64[] = [];
@@ -1581,7 +1592,7 @@ export class PgPool {
     if (c.isClosed()) return false;
     try {
       if (c.inTransaction()) c.exec("ROLLBACK", []);
-      c.query("select 1", []);
+      c.query("SELECT 1", []);
       return true;
     } catch (err) {
       return false;

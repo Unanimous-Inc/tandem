@@ -6,10 +6,10 @@
 
 const dir = fs.mkdtemp("/tmp/tandem-host-sql2-");
 const db = sqlite.open(dir + "/db.sqlite");
-sqlite.exec(db, "create table t (i integer, r real, s text, b blob, n)");
-sqlite.exec(db, "insert into t values (1, 1.5, 'x', x'00ff', null)");
+sqlite.exec(db, "CREATE TABLE t (i INTEGER, r REAL, s TEXT, b BLOB, n)");
+sqlite.exec(db, "INSERT INTO t VALUES (1, 1.5, 'x', x'00ff', NULL)");
 
-const st = sqlite.prepare(db, "select i, r, s, b, n from t");
+const st = sqlite.prepare(db, "SELECT i, r, s, b, n FROM t");
 assert(sqlite.step(st) === true);
 assert(sqlite.columnType(st, 0) === "integer");
 assert(sqlite.columnType(st, 1) === "float");
@@ -19,8 +19,8 @@ assert(sqlite.columnType(st, 4) === "null");
 sqlite.finalize(st);
 
 // ---- the class is the value's, not the column's ----
-sqlite.exec(db, "insert into t (i) values ('text in an integer column')");
-const again = sqlite.prepare(db, "select i from t where i = 'text in an integer column'");
+sqlite.exec(db, "INSERT INTO t (i) VALUES ('text in an integer column')");
+const again = sqlite.prepare(db, "SELECT i FROM t WHERE i = 'text in an integer column'");
 assert(sqlite.step(again) === true);
 assert(sqlite.columnType(again, 0) === "text");
 sqlite.finalize(again);

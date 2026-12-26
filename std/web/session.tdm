@@ -261,10 +261,10 @@ export class SqliteStore implements Store {
   constructor(self: SqliteStore, path: string) {
     self.db = sqlite.open(path);
     sqlite.exec(self.db,
-      "create table if not exists sessions (" +
-      "id text primary key, data text not null, created_at integer not null, " +
-      "last_seen_at integer not null, idle_expires_at integer not null, " +
-      "absolute_expires_at integer not null, csrf text not null)");
+      "CREATE TABLE IF NOT EXISTS sessions (" +
+      "id TEXT PRIMARY KEY, data TEXT NOT NULL, created_at INTEGER NOT NULL, " +
+      "last_seen_at INTEGER NOT NULL, idle_expires_at INTEGER NOT NULL, " +
+      "absolute_expires_at INTEGER NOT NULL, csrf TEXT NOT NULL)");
   }
 
   private statement(self: SqliteStore, sql: string): f64 {
@@ -277,15 +277,15 @@ export class SqliteStore implements Store {
 
   load(self: SqliteStore, id: string): Session | null {
     const stmt = self.statement(
-      "select id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
-      "from sessions where id = ?1");
+      "SELECT id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
+      "FROM sessions WHERE id = ?1");
     sqlite.bind(stmt, 1, id);
     const got = sqlite.step(stmt);
     if (!got) {
       sqlite.finalize(stmt);
       self.statements.delete(
-        "select id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
-        "from sessions where id = ?1");
+        "SELECT id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
+        "FROM sessions WHERE id = ?1");
       return null;
     }
     const session = new Session();
@@ -300,8 +300,8 @@ export class SqliteStore implements Store {
     session.csrfToken = sqlite.column(stmt, 6);
     sqlite.finalize(stmt);
     self.statements.delete(
-      "select id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
-      "from sessions where id = ?1");
+      "SELECT id, data, created_at, last_seen_at, idle_expires_at, absolute_expires_at, csrf " +
+      "FROM sessions WHERE id = ?1");
     return session;
   }
 
@@ -309,9 +309,9 @@ export class SqliteStore implements Store {
     const bag: any = {};
     for (const key of session.data.keys()) bag[key] = session.data.get(key) as string;
     const stmt = self.statement(
-      "insert into sessions (id, data, created_at, last_seen_at, idle_expires_at, " +
-      "absolute_expires_at, csrf) values (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
-      "on conflict(id) do update set data = ?2, last_seen_at = ?4, " +
+      "INSERT INTO sessions (id, data, created_at, last_seen_at, idle_expires_at, " +
+      "absolute_expires_at, csrf) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
+      "ON CONFLICT(id) DO UPDATE SET data = ?2, last_seen_at = ?4, " +
       "idle_expires_at = ?5, absolute_expires_at = ?6, csrf = ?7");
     sqlite.bind(stmt, 1, session.id);
     sqlite.bind(stmt, 2, JSON.stringify(bag));
@@ -323,29 +323,29 @@ export class SqliteStore implements Store {
     sqlite.step(stmt);
     sqlite.finalize(stmt);
     self.statements.delete(
-      "insert into sessions (id, data, created_at, last_seen_at, idle_expires_at, " +
-      "absolute_expires_at, csrf) values (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
-      "on conflict(id) do update set data = ?2, last_seen_at = ?4, " +
+      "INSERT INTO sessions (id, data, created_at, last_seen_at, idle_expires_at, " +
+      "absolute_expires_at, csrf) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) " +
+      "ON CONFLICT(id) DO UPDATE SET data = ?2, last_seen_at = ?4, " +
       "idle_expires_at = ?5, absolute_expires_at = ?6, csrf = ?7");
   }
 
   destroy(self: SqliteStore, id: string): void {
-    const stmt = self.statement("delete from sessions where id = ?1");
+    const stmt = self.statement("DELETE FROM sessions WHERE id = ?1");
     sqlite.bind(stmt, 1, id);
     sqlite.step(stmt);
     sqlite.finalize(stmt);
-    self.statements.delete("delete from sessions where id = ?1");
+    self.statements.delete("DELETE FROM sessions WHERE id = ?1");
   }
 
   reap(self: SqliteStore, now: f64): f64 {
     const stmt = self.statement(
-      "delete from sessions where idle_expires_at <= ?1 or absolute_expires_at <= ?1");
+      "DELETE FROM sessions WHERE idle_expires_at <= ?1 OR absolute_expires_at <= ?1");
     sqlite.bind(stmt, 1, now);
     sqlite.step(stmt);
     const removed = sqlite.changes(self.db);
     sqlite.finalize(stmt);
     self.statements.delete(
-      "delete from sessions where idle_expires_at <= ?1 or absolute_expires_at <= ?1");
+      "DELETE FROM sessions WHERE idle_expires_at <= ?1 OR absolute_expires_at <= ?1");
     return removed;
   }
 

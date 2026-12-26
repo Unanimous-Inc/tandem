@@ -12,10 +12,10 @@ import * as pg from "../lib/sql/pg.tdm";
 const db = pg.connect({
   host: "127.0.0.1", port: 5432, user: "app", password: "…", database: "app",
 });
-db.exec("create table if not exists users(id serial primary key, name text)", []);
-db.exec("insert into users(name) values($1)", ["Ada"]);
+db.exec("CREATE TABLE IF NOT EXISTS users(id SERIAL PRIMARY KEY, name TEXT)", []);
+db.exec("INSERT INTO users(name) VALUES($1)", ["Ada"]);
 
-const rows = db.query("select id, name from users where id > $1", [0]);
+const rows = db.query("SELECT id, name FROM users WHERE id > $1", [0]);
 for (let i = 0; i < rows.length; i++) println(rows[i][0], rows[i][1]);
 db.close();
 ```
@@ -55,7 +55,7 @@ has been consumed, so a table larger than memory is a loop over `step`, and
 `all(maxRows)` bounds what it collects:
 
 ```tandem
-const st = db.prepare("select id, balance from wallets where owner = $1");
+const st = db.prepare("SELECT id, balance FROM wallets WHERE owner = $1");
 st.bind([owner]);
 while (st.step()) println(st.int(0), st.text(1));
 st.finalize();
@@ -69,7 +69,7 @@ st.finalize();
 
 ```tandem
 db.beginWith({ isolation: "serializable", readOnly: true });
-const n = db.query("select count(*) from wallets", []);
+const n = db.query("SELECT count(*) FROM wallets", []);
 db.rollback();
 ```
 
@@ -85,7 +85,7 @@ text format), `end()` (returns the rows the server reports) and `fail(message)`;
 and `close()`. A million rows is a million `write` calls and no memory.
 
 ```tandem
-const copy = db.copyIn("copy bulk from stdin");
+const copy = db.copyIn("copy bulk FROM stdin");
 for (let i = 0; i < 1000000; i++) copy.write(String(i) + "\n");
 assert(copy.end() === 1000000);
 ```
@@ -108,7 +108,7 @@ borrows one, runs the body, and returns it — or discards it when the body thre
 ```tandem
 const pool = new pg.PgPool(options, 8);
 pool.withConnection((db: pg.PgConnection) => {
-  db.exec("insert into hits(v) values($1)", [1]);
+  db.exec("INSERT INTO hits(v) VALUES($1)", [1]);
 });
 ```
 

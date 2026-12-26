@@ -5,20 +5,20 @@
 
 const dir = fs.mkdtemp("/tmp/tandem-host-sql-");
 const db = sqlite.open(dir + "/db.sqlite");
-sqlite.exec(db, "create table t (id integer primary key, name text)");
+sqlite.exec(db, "CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT)");
 
-assert(sqlite.exec(db, "insert into t (name) values ('a')") === undefined);
+assert(sqlite.exec(db, "INSERT INTO t (name) VALUES ('a')") === undefined);
 assert(sqlite.lastInsertRowid(db) === 1);
 assert(sqlite.changes(db) === 1);
-sqlite.exec(db, "insert into t (name) values ('b')");
+sqlite.exec(db, "INSERT INTO t (name) VALUES ('b')");
 assert(sqlite.lastInsertRowid(db) === 2);
 
 // ---- an update that matches nothing changes nothing ----
-sqlite.exec(db, "update t set name = 'z' where id = 99");
+sqlite.exec(db, "UPDATE t SET name = 'z' WHERE id = 99");
 assert(sqlite.changes(db) === 0);
 
 // ---- and one that matches reports how many ----
-sqlite.exec(db, "update t set name = 'z'");
+sqlite.exec(db, "UPDATE t SET name = 'z'");
 assert(sqlite.changes(db) === 2);
 
 sqlite.close(db);

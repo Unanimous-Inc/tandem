@@ -5,7 +5,7 @@ assert(sqlite.available(), "this Tandem build has no SQLite support");
 
 const db = sqlite.open(":memory:");
 try {
-  sqlite.exec(db, "create tabel oops (x integer)");
+  sqlite.exec(db, "CREATE tabel oops (x INTEGER)");
   assert(false, "unreachable");
 } catch (e) {
   assert(e is Error);
@@ -14,7 +14,7 @@ try {
 }
 
 try {
-  const st = sqlite.prepare(db, "select from where");
+  const st = sqlite.prepare(db, "SELECT FROM WHERE");
   assert(false, "unreachable");
 } catch (e) {
   assert(e is Error);
@@ -22,8 +22,8 @@ try {
 }
 
 // A handle that was closed is not usable, and says which handle it was.
-sqlite.exec(db, "create table t (n integer)");
-const st = sqlite.prepare(db, "insert into t (n) values (?)");
+sqlite.exec(db, "CREATE TABLE t (n INTEGER)");
+const st = sqlite.prepare(db, "INSERT INTO t (n) VALUES (?)");
 try {
   sqlite.bind(st, 5, 1);
   assert(false, "unreachable");
@@ -40,7 +40,7 @@ try {
   assert(String(e).includes("no open statement handle"), String(e));
 }
 
-const sel = sqlite.prepare(db, "select n from t");
+const sel = sqlite.prepare(db, "SELECT n FROM t");
 sqlite.step(sel);
 try {
   sqlite.column(sel, 3);
@@ -52,7 +52,7 @@ try {
 sqlite.finalize(sel);
 sqlite.close(db);
 try {
-  sqlite.exec(db, "create table after_close (n integer)");
+  sqlite.exec(db, "CREATE TABLE after_close (n INTEGER)");
   assert(false, "unreachable");
 } catch (e) {
   assert(e is Error);

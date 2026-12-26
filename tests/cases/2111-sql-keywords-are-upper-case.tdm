@@ -1,0 +1,62 @@
+//! stdout: ^sql keyword case ok$
+// SQL keywords are upper case in Tandem SQL: SELECT runs, select is refused
+// before the engine sees it, and the sentence names the spelling to write.
+// A string literal, a quoted identifier and a comment are free text.
+
+import * as sql from "../../lib/sql/sql.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+assert(sql.keywordCaseError("SELECT id FROM t WHERE id = ?") === "");
+assert(sql.keywordCaseError("select id FROM t") ===
+       "SQL keywords are upper case: write 'select' as 'SELECT'");
+assert(sql.keywordCaseError("Select 1") ===
+       "SQL keywords are upper case: write 'Select' as 'SELECT'");
+assert(sql.keywordCaseError("SELECT 'select from where' FROM t") === "");
+assert(sql.keywordCaseError("SELECT \"select\" FROM t") === "");
+assert(sql.keywordCaseError("SELECT 1 -- select 2") === "");
+assert(sql.keywordCaseError("SELECT /* select */ 1") === "");
+assert(sql.keywordCaseError("SELECT selection FROM t") === "");
+
+const db = bsqlite.open(":memory:");
+db.exec("CREATE TABLE t(id INTEGER PRIMARY KEY, name TEXT)", []);
+db.exec("INSERT INTO t(name) VALUES ('ada')", []);
+const rows = db.query("SELECT name FROM t WHERE id = ?", [1]);
+assert(rows.length === 1 && rows[0][0] === "ada");
+
+fn refusal(text: string): string {
+  try {
+    db.query(text, []);
+  } catch (err) {
+    if (err is sql.SqlError) return err.code + " " + err.message;
+    return "not a SqlError";
+  }
+  return "accepted";
+}
+
+const said = refusal("select name from t");
+assert(said === "KEYWORD_CASE SQL keywords are upper case: write 'select' as 'SELECT'", said);
+
+// The raw window on the engine refuses it too, before SQLite's own parser.
+const raw = sqlite.open(":memory:");
+try {
+  sqlite.exec(raw, "create table t(n integer)");
+  assert(false, "unreachable");
+} catch (err) {
+  assert(String(err).includes("write 'create' as 'CREATE'"), String(err));
+}
+try {
+  sqlite.prepare(raw, "select 1");
+  assert(false, "unreachable");
+} catch (err) {
+  assert(String(err).includes("sqlite.prepare") &&
+         String(err).includes("write 'select' as 'SELECT'"), String(err));
+}
+sqlite.exec(raw, "CREATE TABLE t(n INTEGER)");
+sqlite.close(raw);
+
+// A string a value lives in is not SQL: the words inside it are free.
+db.exec("INSERT INTO t(name) VALUES ('select from where')", []);
+assert(db.query("SELECT name FROM t WHERE name = 'select from where'", []).length === 1);
+
+db.close();
+println("sql keyword case ok");

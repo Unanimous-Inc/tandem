@@ -223,6 +223,140 @@ export fn numberedPlaceholders(first: f64, count: f64): string {
   return out;
 }
 
+// ---- keyword case -------------------------------------------------------
+
+// Tandem SQL writes its keywords in upper case. This answers "" when the text
+// keeps that rule, and otherwise one sentence naming the first keyword that is
+// not upper case and the spelling to write instead. A string literal, a quoted
+// identifier and a comment are skipped, so their contents are free. The
+// keyword list has a twin in runtime/sqlite.c, the gate SQLite's doors use.
+const SQL_KEYWORDS: any = new Set([
+    "ABORT", "ACTION", "ADD", "AFTER", "ALL", "ALTER", "ALWAYS", "ANALYSE",
+    "ANALYZE", "AND", "ANY", "ARRAY", "AS", "ASC", "ASYMMETRIC", "ATTACH",
+    "AUTHORIZATION", "AUTOINCREMENT", "BEFORE", "BEGIN", "BETWEEN",
+    "BIGINT", "BIGSERIAL", "BINARY", "BLOB", "BOOL", "BOOLEAN", "BOTH",
+    "BY", "BYTEA", "CASCADE", "CASE", "CAST", "CHAR", "CHECK", "COLLATE",
+    "COLLATION", "COLUMN", "COMMIT", "COMMITTED", "CONCURRENTLY",
+    "CONFLICT", "CONSTRAINT", "CREATE", "CROSS", "CURRENT",
+    "CURRENT_CATALOG", "CURRENT_DATE", "CURRENT_ROLE", "CURRENT_SCHEMA",
+    "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER", "DATABASE", "DATE",
+    "DECIMAL", "DEFAULT", "DEFERRABLE", "DEFERRED", "DELETE", "DESC",
+    "DETACH", "DISTINCT", "DO", "DOUBLE", "DROP", "EACH", "ELSE", "END",
+    "ESCAPE", "EXCEPT", "EXCLUDE", "EXCLUSIVE", "EXISTS", "EXPLAIN", "FAIL",
+    "FALSE", "FETCH", "FILTER", "FIRST", "FLOAT", "FOLLOWING", "FOR",
+    "FOREIGN", "FREEZE", "FROM", "FULL", "GENERATED", "GLOB", "GRANT",
+    "GROUP", "GROUPS", "HAVING", "IF", "IGNORE", "ILIKE", "IMMEDIATE", "IN",
+    "INDEX", "INDEXED", "INITIALLY", "INNER", "INSERT", "INSTEAD", "INT",
+    "INTEGER", "INTERSECT", "INTO", "IS", "ISNULL", "ISOLATION", "JOIN",
+    "JSON", "JSONB", "KEY", "LAST", "LATERAL", "LEADING", "LEFT", "LEVEL",
+    "LIKE", "LIMIT", "LOCALTIME", "LOCALTIMESTAMP", "MATCH", "MATERIALIZED",
+    "NATURAL", "NO", "NOT", "NOTHING", "NOTNULL", "NULL", "NULLS",
+    "NUMERIC", "OF", "OFFSET", "ON", "ONLY", "OR", "ORDER", "OTHERS",
+    "OUTER", "OVER", "PARTITION", "PLACING", "PLAN", "PRAGMA", "PRECEDING",
+    "PRECISION", "PRIMARY", "QUERY", "RAISE", "RANGE", "READ", "REAL",
+    "RECURSIVE", "REFERENCES", "REGEXP", "REINDEX", "RELEASE", "RENAME",
+    "REPEATABLE", "REPLACE", "RESTRICT", "RETURNING", "REVOKE", "RIGHT",
+    "ROLLBACK", "ROW", "ROWS", "SAVEPOINT", "SELECT", "SERIAL",
+    "SERIALIZABLE", "SESSION_USER", "SET", "SHOW", "SIMILAR", "SMALLINT",
+    "SOME", "SYMMETRIC", "SYSTEM_USER", "TABLE", "TABLESAMPLE", "TEMP",
+    "TEMPORARY", "TEXT", "THEN", "TIES", "TIME", "TIMESTAMP", "TIMESTAMPTZ",
+    "TO", "TRAILING", "TRANSACTION", "TRIGGER", "TRUE", "TRUNCATE",
+    "UNBOUNDED", "UNCOMMITTED", "UNION", "UNIQUE", "UPDATE", "USER",
+    "USING", "UUID", "VACUUM", "VALUES", "VARCHAR", "VARIADIC", "VERBOSE",
+    "VIEW", "VIRTUAL", "WHEN", "WHERE", "WINDOW", "WITH", "WITHIN",
+    "WITHOUT"
+]);
+
+fn sqlWordStart(c: f64): boolean {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+}
+
+fn sqlWordPart(c: f64): boolean {
+  return sqlWordStart(c) || (c >= 48 && c <= 57) || c === 36;
+}
+
+export fn keywordCaseError(text: string): string {
+  const n = text.length;
+  let i = 0;
+  while (i < n) {
+    const c = text.charCodeAt(i);
+    if (c === 39 || c === 34 || c === 96) {
+      i += 1;
+      while (i < n) {
+        if (text.charCodeAt(i) === c) {
+          if (i + 1 < n && text.charCodeAt(i + 1) === c) {
+            i += 2;
+            continue;
+          }
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (c === 91) {
+      i += 1;
+      while (i < n && text.charCodeAt(i) !== 93) i += 1;
+      if (i < n) i += 1;
+      continue;
+    }
+    if (c === 45 && i + 1 < n && text.charCodeAt(i + 1) === 45) {
+      i += 2;
+      while (i < n && text.charCodeAt(i) !== 10) i += 1;
+      continue;
+    }
+    if (c === 47 && i + 1 < n && text.charCodeAt(i + 1) === 42) {
+      let depth = 1;
+      i += 2;
+      while (i < n && depth > 0) {
+        if (text.charCodeAt(i) === 47 && i + 1 < n && text.charCodeAt(i + 1) === 42) {
+          depth += 1;
+          i += 2;
+        } else if (text.charCodeAt(i) === 42 && i + 1 < n && text.charCodeAt(i + 1) === 47) {
+          depth -= 1;
+          i += 2;
+        } else {
+          i += 1;
+        }
+      }
+      continue;
+    }
+    if (c === 36) {
+      if (i + 1 < n && text.charCodeAt(i + 1) >= 48 && text.charCodeAt(i + 1) <= 57) {
+        i += 2;
+        while (i < n && text.charCodeAt(i) >= 48 && text.charCodeAt(i) <= 57) i += 1;
+        continue;
+      }
+      let j = i + 1;
+      while (j < n && text.charCodeAt(j) !== 36 && sqlWordPart(text.charCodeAt(j))) j += 1;
+      if (j < n && text.charCodeAt(j) === 36) {
+        const tag = text.slice(i, j + 1);
+        const close = text.indexOf(tag, j + 1);
+        if (close >= 0) {
+          i = close + tag.length;
+          continue;
+        }
+      }
+      i += 1;
+      continue;
+    }
+    if (sqlWordStart(c)) {
+      const start = i;
+      i += 1;
+      while (i < n && sqlWordPart(text.charCodeAt(i))) i += 1;
+      const word = text.slice(start, i);
+      const upper = word.toUpperCase();
+      if (SQL_KEYWORDS.has(upper) && word !== upper) {
+        return "SQL keywords are upper case: write '" + word + "' as '" + upper + "'";
+      }
+      continue;
+    }
+    i += 1;
+  }
+  return "";
+}
+
 // ---- statement caching --------------------------------------------------
 
 // Prepared statements, kept by their text.

@@ -6,8 +6,8 @@ const dir = fs.mkdtemp("/tmp/tandem-sqlite-");
 const path = dir + "/data.db";
 
 const db = sqlite.open(path);
-sqlite.exec(db, "create table t (k text primary key, n integer)");
-const put = sqlite.prepare(db, "insert into t (k, n) values (?, ?)");
+sqlite.exec(db, "CREATE TABLE t (k TEXT PRIMARY KEY, n INTEGER)");
+const put = sqlite.prepare(db, "INSERT INTO t (k, n) VALUES (?, ?)");
 for (const key of ["a", "b", "c"]) {
   sqlite.bind(put, 1, key);
   sqlite.bind(put, 2, key === "a" ? 1 : key === "b" ? 2 : 3);
@@ -16,13 +16,13 @@ for (const key of ["a", "b", "c"]) {
 sqlite.finalize(put);
 assert(sqlite.changes(db) === 1);
 
-sqlite.exec(db, "begin");
-sqlite.exec(db, "insert into t (k, n) values ('rolled-back', 99)");
-sqlite.exec(db, "rollback");
+sqlite.exec(db, "BEGIN");
+sqlite.exec(db, "INSERT INTO t (k, n) VALUES ('rolled-back', 99)");
+sqlite.exec(db, "ROLLBACK");
 sqlite.close(db);
 
 const again = sqlite.open(path);
-const rows = sqlite.prepare(again, "select n from t order by k");
+const rows = sqlite.prepare(again, "SELECT n FROM t ORDER BY k");
 let sum = 0;
 let count = 0;
 while (sqlite.step(rows)) {
@@ -33,11 +33,11 @@ sqlite.finalize(rows);
 assert(count === 3, "rows " + String(count));
 assert(sum === 6, "sum " + String(sum));
 
-sqlite.exec(again, "update t set n = n + 10 where k = 'a'");
+sqlite.exec(again, "UPDATE t SET n = n + 10 WHERE k = 'a'");
 assert(sqlite.changes(again) === 1);
-sqlite.exec(again, "delete from t where k = 'b'");
+sqlite.exec(again, "DELETE FROM t WHERE k = 'b'");
 assert(sqlite.changes(again) === 1);
-const left = sqlite.prepare(again, "select count(*), sum(n) from t");
+const left = sqlite.prepare(again, "SELECT count(*), sum(n) FROM t");
 assert(sqlite.step(left) === true);
 assert(sqlite.column(left, 0) === 2);
 assert(sqlite.column(left, 1) === 14, "sum " + String(sqlite.column(left, 1)));

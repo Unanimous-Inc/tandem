@@ -16,15 +16,15 @@ import * as sql from "../lib/sql/sql.tdm";
 import { open } from "../lib/sql/bsqlite.tdm";
 
 const db: sql.Connection = open("app.db");
-db.exec("create table if not exists users(id integer primary key, name text)", []);
+db.exec("CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT)", []);
 
-const insert = db.prepare("insert into users(name) values(?)");
+const insert = db.prepare("INSERT INTO users(name) VALUES(?)");
 insert.bind(["Ada"]);
 insert.step();
 insert.finalize();
 
 db.transaction(() => {
-  const read = db.prepare("select id, name from users where id > ?");
+  const read = db.prepare("SELECT id, name FROM users WHERE id > ?");
   read.bind([0]);
   while (read.step()) println(read.int(0), read.text(1));
   read.finalize();
@@ -87,10 +87,10 @@ import * as pg from "../lib/sql/pg.tdm";
 const db = pg.connect({
   host: "127.0.0.1", port: 5432, user: "app", password: "…", database: "app",
 });
-db.exec("create table if not exists users(id serial primary key, name text)", []);
-db.exec("insert into users(name) values($1)", ["Ada"]);
+db.exec("CREATE TABLE IF NOT EXISTS users(id SERIAL PRIMARY KEY, name TEXT)", []);
+db.exec("INSERT INTO users(name) VALUES($1)", ["Ada"]);
 
-const rows = db.query("select id, name from users where id > $1", [0]);
+const rows = db.query("SELECT id, name FROM users WHERE id > $1", [0]);
 for (let i = 0; i < rows.length; i++) println(rows[i][0], rows[i][1]);
 db.close();
 ```
