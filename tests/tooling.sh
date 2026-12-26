@@ -951,6 +951,46 @@ TDM
         fi
     fi
 
+    # `tandem run` keeps the binary it built under a key of the program's
+    # content: the same program with the same flags runs the cached binary,
+    # and an edited line is a different key. A cached binary is handed the
+    # arguments of this run, not those of the run that built it.
+    printf 'println("first");\n' >"$work/level/r.tdm"
+    out1=$(XDG_CACHE_HOME="$cache" "$tandem" run "$work/level/r.tdm" 2>&1)
+    out2=$(XDG_CACHE_HOME="$cache" "$tandem" run "$work/level/r.tdm" 2>&1)
+    printf 'println("second");\n' >"$work/level/r.tdm"
+    out3=$(XDG_CACHE_HOME="$cache" "$tandem" run "$work/level/r.tdm" 2>&1)
+    if [ "$out1" = "first" ] && [ "$out2" = "first" ] && [ "$out3" = "second" ]; then
+        ok run-cache-content
+    else
+        bad run-cache-content "got [$out1] [$out2] [$out3], want first first second"
+    fi
+    n=0
+    for d in "$cache"/tandem/run-*; do
+        [ -x "$d/prog" ] && n=$((n + 1))
+    done
+    if [ "$n" -eq 2 ]; then
+        ok run-cache-keys
+    else
+        bad run-cache-keys "expected one run entry per program content, found $n"
+    fi
+    printf 'println(argv[0]);\n' >"$work/level/a.tdm"
+    a1=$(XDG_CACHE_HOME="$cache" "$tandem" run "$work/level/a.tdm" one 2>&1)
+    a2=$(XDG_CACHE_HOME="$cache" "$tandem" run "$work/level/a.tdm" two 2>&1)
+    if [ "$a1" = "one" ] && [ "$a2" = "two" ]; then
+        ok run-cache-args
+    else
+        bad run-cache-args "got [$a1] [$a2], want one two"
+    fi
+    # --keep asks for the generated IR beside the binary, so it is never served
+    # from the cache.
+    k1=$(XDG_CACHE_HOME="$cache" "$tandem" run --keep "$work/level/r.tdm" 2>&1)
+    if [ "$k1" = "second" ]; then
+        ok run-keep
+    else
+        bad run-keep "got [$k1], want second"
+    fi
+
 fi
 
 # ---------------------------------------------------------------- toolchain
