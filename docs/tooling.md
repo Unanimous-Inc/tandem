@@ -271,8 +271,13 @@ A package is a directory with a `package.tdm` in it:
 ```
 name  = "geometry"
 entry = "src/main.tdm"
-deps  = ["./vendor/units", "../shared"]
+deps  = ["./vendor/units", "../shared", "redis"]
 ```
+
+A dependency with no `/` and no leading dot is an installed package, resolved
+by the same rule as `import { connect } from "redis"` (`$LOKI_PREFIX/lib/redis`,
+else `$HOME/.loki/lib/redis`, then `vendor/redis` or `redis` beside the
+package). A dependency that is a path stays relative to the package.
 
 ```
 $ bin/tandem pkg examples/app

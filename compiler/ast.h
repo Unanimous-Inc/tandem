@@ -1137,6 +1137,7 @@ struct Program {
 
 const char *module_basename(const Module *m);
 void module_init_order(Program *prog);
+char *package_find_dir(const char *from, const char *name, Buf *searched);
 
 bool class_is_subclass(ClassDecl *c, ClassDecl *base);
 bool class_implements(ClassDecl *c, IfaceDecl *iface);

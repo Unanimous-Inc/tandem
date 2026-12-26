@@ -22,6 +22,12 @@ import { greet } from "greeter.tdm";   // the same package
 Everything with a slash keeps working as it always did, so code that really
 means a file still names the file.
 
+A package's `package.tdm` may name its dependencies the same way: a bare entry
+in `deps` is an installed package, resolved exactly as a bare import is, so
+`deps = ["redis"]` and `import { connect } from "redis"` name the same package.
+A path entry (`"./vendor/units"`, `"../shared"`) stays a path relative to the
+package.
+
 ## Where packages live
 
 `loki` installs a package as a directory under the prefix, and the compiler
