@@ -93,8 +93,10 @@ test-leaks: bin/tandem
 
 # No-std mode: core builds with no runtime attached, alloc links only the heap
 # and collector subset, and a call above the tier is refused naming the tier.
+# The symbol guard then scans the linked binaries for forbidden symbols.
 test-nostd: bin/tandem
 	./tests/no-std.sh
+	./tests/no-std-symbols.sh
 
 # Rebuild the three tier hello-world binaries and print their sizes.
 measure-nostd: bin/tandem
