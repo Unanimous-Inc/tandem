@@ -333,6 +333,24 @@ for (const needle of ["tandem-run", "run button", "fn main"]) {
     fail(`docs/zed.md does not describe the gutter run button (${needle})`);
   }
 }
+for (const needle of [
+  "lsp.tdm-lsp",
+  "TANDEM_LSP",
+  "TANDEM_BIN",
+  "format_on_save",
+  "Highlighting",
+  "Quick fixes",
+  "Hover and definition",
+  "Document symbols",
+  "Signature help and inlay hints",
+  "Completion",
+  "Document links",
+  "29 snippets",
+]) {
+  if (!docs.includes(needle)) {
+    fail(`docs/zed.md does not mention ${needle}`);
+  }
+}
 
 const readme = readFileSync(path.join(root, "README.md"), "utf8");
 for (const needle of [".zed/tasks.json", "docs/zed.md", "tandem-run", "run button", "fn main"]) {
