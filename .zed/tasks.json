@@ -4,6 +4,25 @@
     "command": "make"
   },
   {
+    "label": "tandem: run current file",
+    "command": "bin/tandem",
+    "args": [
+      "run",
+      "\"$ZED_FILE\""
+    ],
+    "save": "current",
+    "allow_concurrent_runs": true
+  },
+  {
+    "label": "tandem: build current file",
+    "command": "bin/tandem",
+    "args": [
+      "build",
+      "\"$ZED_FILE\""
+    ],
+    "save": "current"
+  },
+  {
     "label": "tandem: test cases",
     "command": "bin/tandem",
     "args": [
