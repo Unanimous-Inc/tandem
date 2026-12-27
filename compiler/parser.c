@@ -1010,16 +1010,26 @@ static Node *parse_fn_decl(Parser *p, bool exported, bool is_default) {
 static char *parse_qualified_name(Parser *p) {
     const Token *first = expect(p, TOK_NAME, NULL, "a name");
     if (!at_punc(p, ".")) return arena_strdup(first->text);
-    Buf b;
-    buf_init(&b);
-    buf_str(&b, first->text);
+    size_t cap = first->len + 16;
+    char *out = (char *)arena_alloc(cap);
+    size_t len = first->len;
+    memcpy(out, first->text, len);
     while (at_punc(p, ".")) {
         p->i++;
-        buf_char(&b, '.');
-        buf_str(&b, expect(p, TOK_NAME, NULL, "a name")->text);
+        const Token *part = expect(p, TOK_NAME, NULL, "a name");
+        if (len + 1 + part->len + 1 > cap) {
+            size_t next_cap = cap * 2;
+            while (next_cap < len + 1 + part->len + 1) next_cap *= 2;
+            char *next = (char *)arena_alloc(next_cap);
+            memcpy(next, out, len);
+            out = next;
+            cap = next_cap;
+        }
+        out[len++] = '.';
+        memcpy(out + len, part->text, part->len);
+        len += part->len;
     }
-    char *out = arena_strdup(b.data);
-    free(b.data);
+    out[len] = 0;
     return out;
 }
 
