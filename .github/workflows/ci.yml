@@ -613,6 +613,14 @@ jobs:
         working-directory: site
         run: bun install --frozen-lockfile
 
+      - name: Install Chromium for the audit
+        working-directory: site
+        run: |
+          set -euo pipefail
+          bunx playwright install --with-deps chromium
+          chrome=$(bun -e 'const { chromium } = require("playwright-core"); process.stdout.write(chromium.executablePath())')
+          printf 'CHROME_PATH=%s\n' "$chrome" >> "$GITHUB_ENV"
+
       - name: Build the site
         working-directory: site
         run: bun run build
