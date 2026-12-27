@@ -6158,7 +6158,7 @@ static void shadow_var_push(IRGen *g, FnEmitter *f, Node *loop) {
     unsigned flags = 0;
     scan_fact(loop->as.forLoop.body, sym, NULL, &flags);
     if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return;
-    if (count_whole_subscripts(loop->as.forLoop.body, sym) < 2) return;
+    if (count_whole_subscripts(loop->as.forLoop.body, sym) < 1) return;
     char *slot = alloca_(f, "i64", str_fmt("is%d", f->shadowCount++));
     if (start->kind == N_NUM) {
         emit(f, "store i64 %lld, ptr %s, align 8", (long long)start->as.num.value,
