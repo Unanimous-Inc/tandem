@@ -66,6 +66,47 @@ To format on save, add this to Zed's `settings.json` (`zed: open settings`):
 }
 ```
 
+### Settings
+
+The extension honors Zed's `lsp.tdm-lsp` settings (`zed: open settings` opens
+the file). Every field is optional:
+
+```json
+{
+  "lsp": {
+    "tdm-lsp": {
+      "binary": {
+        "path": "/home/YOU/.local/bin/tdm-lsp",
+        "arguments": [],
+        "env": {
+          "TANDEM_BIN": "/home/YOU/.local/bin/tandem"
+        }
+      },
+      "initialization_options": {},
+      "settings": {}
+    }
+  }
+}
+```
+
+- `binary.path` names the server to run and wins over `TANDEM_LSP`, `tdm-lsp`
+  on `PATH` and the downloaded copy. Give an absolute path; `~` is not
+  expanded.
+- `binary.arguments` replace the server command's arguments; they are not
+  appended. With the downloaded copy the command is `node <script>`, so the
+  extension refuses a non-empty list; install `tdm-lsp` on `PATH` or set
+  `binary.path` to pass arguments.
+- `binary.env` is merged over the worktree's shell environment, so it can set
+  `TANDEM_BIN` or anything else the server reads.
+- `initialization_options` are sent to the server in `initialize`.
+- `settings` are returned as the server's workspace configuration.
+
+Without `binary.path`, the extension looks for `TANDEM_LSP`, then `tdm-lsp` on
+the worktree's `PATH`, then downloads `bin/tdm-lsp.mjs` from tandem.nvim at the
+commit it pins, checks it against the pinned sha256 and runs it with Zed's
+Node. With the downloaded copy it also runs `tandem --version` and refuses a
+compiler that is not Tandem 4.13.0.
+
 ## Project tasks
 
 `.zed/tasks.json` in this repository defines the tasks Zed offers when the
