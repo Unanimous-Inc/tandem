@@ -524,6 +524,8 @@ class Head {
   method: string = "";
   target: string = "";
   version: string = "";
+  status: f64 = 0;
+  reason: string = "";
   fields: Field[] = [];
 
   first(self: Head, name: string): string | null {
@@ -580,8 +582,17 @@ export fn parseHead(raw: f64[], limits: Limits): Head {
     throw new HttpError(505, "only HTTP/1.1 and HTTP/1.0 are served");
   }
 
+  head.fields = parseHeaderFields(lines, 1, limits.headers);
+  return head;
+}
+
+// The fields shared by a request head and a response head. `start` skips the
+// start line; an obs-fold or a non-ASCII value is refused the same way on both
+// sides of the connection.
+fn parseHeaderFields(lines: string[], start: f64, max: f64): Field[] {
+  const fields: Field[] = [];
   let count = 0;
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = start; i < lines.length; i++) {
     const line = lines[i];
     if (line.length === 0) continue;
     if (line[0] === " " || line[0] === "\t") {
@@ -598,10 +609,10 @@ export fn parseHead(raw: f64[], limits: Limits): Head {
     }
     if (!isValidHeaderValue(value)) throw new HttpError(400, "invalid header value");
     count++;
-    if (count > limits.headers) throw new HttpError(431, "too many header fields");
-    head.fields.push(new Field(name.toLowerCase(), value));
+    if (count > max) throw new HttpError(431, "too many header fields");
+    fields.push(new Field(name.toLowerCase(), value));
   }
-  return head;
+  return fields;
 }
 
 // How the body is framed, decided before a byte of it is read. `length` is -1
@@ -1862,4 +1873,202 @@ export fn create(handler: fn, options: any = {}): Server {
 export fn serve(handler: fn, options: any = {}): any {
   const server = create(handler, options);
   return { server: server, running: server.start() };
+}
+
+// ---- the client ---------------------------------------------------------
+
+// The client speaks HTTP/1.1 over a plain TCP socket. It is deliberately
+// narrower than the runtime's host helper: no TLS, no HTTP/2, and every
+// response body is bounded before it is read.
+export class ClientLimits {
+  head: f64 = 32768;
+  headers: f64 = 100;
+  body: f64 = 4 * 1024 * 1024;
+  redirects: f64 = 5;
+  pool: f64 = 4;
+  timeout: f64 = 30000;
+
+  merge(self: ClientLimits, given: any): ClientLimits {
+    const out = new ClientLimits();
+    if (kind given === "object" && given !== null) {
+      if (kind given.head === "number") out.head = given.head as f64;
+      if (kind given.headers === "number") out.headers = given.headers as f64;
+      if (kind given.body === "number") out.body = given.body as f64;
+      if (kind given.redirects === "number") out.redirects = given.redirects as f64;
+      if (kind given.pool === "number") out.pool = given.pool as f64;
+      if (kind given.timeout === "number") out.timeout = given.timeout as f64;
+    }
+    return out;
+  }
+}
+
+class ParsedUrl {
+  host: string = "";
+  port: f64 = 80;
+  path: string = "/";
+
+  constructor(self: ParsedUrl, host: string, port: f64, path: string) {
+    self.host = host;
+    self.port = port;
+    self.path = path;
+  }
+
+  origin(self: ParsedUrl): string {
+    return self.host + ":" + String(self.port);
+  }
+
+  hostHeader(self: ParsedUrl): string {
+    return self.port === 80 ? self.host : self.host + ":" + String(self.port);
+  }
+
+  text(self: ParsedUrl): string {
+    return "http://" + self.hostHeader() + self.path;
+  }
+}
+
+fn normalizeClientPath(raw: string): string {
+  let path = raw;
+  const hash = path.indexOf("#");
+  if (hash >= 0) path = path.slice(0, hash);
+  if (path.length === 0) return "/";
+  let query = "";
+  const q = path.indexOf("?");
+  if (q >= 0) {
+    query = path.slice(q);
+    path = path.slice(0, q);
+  }
+  if (!path.startsWith("/")) path = "/" + path;
+  const trailing = path.length > 1 && path.endsWith("/");
+  const out: string[] = [];
+  for (const seg of path.split("/")) {
+    if (seg.length === 0 || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length > 0) out.pop();
+      continue;
+    }
+    out.push(seg);
+  }
+  let clean = "/" + out.join("/");
+  if (trailing && clean !== "/") clean += "/";
+  return clean + query;
+}
+
+fn parseClientUrl(raw: string): ParsedUrl {
+  const text = raw.trim();
+  const sep = text.indexOf("://");
+  if (sep <= 0) throw new HttpError(400, "http URL must start with http://");
+  const scheme = text.slice(0, sep).toLowerCase();
+  if (scheme === "https") {
+    throw new HttpError(501, "the HTTP client does not support TLS (https)");
+  }
+  if (scheme !== "http") {
+    throw new HttpError(400, "unsupported URL scheme \"" + scheme + "\"");
+  }
+  let rest = text.slice(sep + 3);
+  const hash = rest.indexOf("#");
+  if (hash >= 0) rest = rest.slice(0, hash);
+  if (rest.length === 0) throw new HttpError(400, "http URL has no host");
+
+  let auth = rest;
+  let path = "/";
+  const slash = rest.indexOf("/");
+  const query = rest.indexOf("?");
+  let cut = slash;
+  if (query >= 0 && (cut < 0 || query < cut)) cut = query;
+  if (cut >= 0) {
+    auth = rest.slice(0, cut);
+    const tail = rest.slice(cut);
+    path = tail.startsWith("?") ? "/" + tail : tail;
+  }
+  if (auth.length === 0) throw new HttpError(400, "http URL has no host");
+  if (auth.indexOf("@") >= 0) {
+    throw new HttpError(400, "userinfo in an http URL is not supported");
+  }
+
+  let host = "";
+  let portText = "";
+  if (auth.startsWith("[")) {
+    const close = auth.indexOf("]");
+    if (close < 0) throw new HttpError(400, "unterminated IPv6 host in URL");
+    host = auth.slice(1, close);
+    const after = auth.slice(close + 1);
+    if (after.length > 0) {
+      if (!after.startsWith(":")) throw new HttpError(400, "malformed IPv6 authority");
+      portText = after.slice(1);
+    }
+  } else {
+    const colon = auth.lastIndexOf(":");
+    if (colon >= 0) {
+      host = auth.slice(0, colon);
+      portText = auth.slice(colon + 1);
+    } else {
+      host = auth;
+    }
+  }
+  if (host.length === 0) throw new HttpError(400, "http URL has no host");
+  if (host.indexOf(":") >= 0) {
+    throw new HttpError(400, "an IPv6 host must be bracketed in an http URL");
+  }
+  let port = 80;
+  if (portText.length > 0) {
+    if (!/^[0-9]+$/.test(portText)) throw new HttpError(400, "http URL has a malformed port");
+    port = parseInt(portText, 10);
+    if (port < 1 || port > 65535) throw new HttpError(400, "http URL port is out of range");
+  }
+  return new ParsedUrl(host.toLowerCase(), port, normalizeClientPath(path));
+}
+
+fn resolveClientUrl(base: ParsedUrl, location: string): ParsedUrl {
+  let target = location.trim();
+  const hash = target.indexOf("#");
+  if (hash >= 0) target = target.slice(0, hash);
+  if (target.length === 0) return base;
+  if (target.startsWith("http://") || target.startsWith("https://")) {
+    return parseClientUrl(target);
+  }
+  if (target.startsWith("//")) return parseClientUrl("http:" + target);
+  if (target.startsWith("/")) {
+    return parseClientUrl("http://" + base.hostHeader() + target);
+  }
+  if (target.startsWith("?")) {
+    const q = base.path.indexOf("?");
+    const path = q < 0 ? base.path : base.path.slice(0, q);
+    return new ParsedUrl(base.host, base.port, normalizeClientPath(path + target));
+  }
+  const q = base.path.indexOf("?");
+  const only = q < 0 ? base.path : base.path.slice(0, q);
+  const slash = only.lastIndexOf("/");
+  const dir = slash >= 0 ? only.slice(0, slash + 1) : "/";
+  return new ParsedUrl(base.host, base.port, normalizeClientPath(dir + target));
+}
+
+export fn parseClientHead(raw: f64[], limits: ClientLimits): Head {
+  if (raw.length > limits.head) {
+    throw new HttpError(431, "response head is larger than " + String(limits.head) + " bytes");
+  }
+  if (!bytes.isAscii(raw)) throw new HttpError(400, "response head is not ASCII");
+  const text = bytes.asciiText(raw);
+  const lines = text.split("\r\n");
+  if (lines.length === 0 || lines[0].length === 0) {
+    throw new HttpError(400, "empty response status line");
+  }
+  const first = lines[0];
+  const sp1 = first.indexOf(" ");
+  if (sp1 <= 0) throw new HttpError(400, "malformed response status line");
+  const version = first.slice(0, sp1);
+  if (version !== "HTTP/1.1" && version !== "HTTP/1.0") {
+    throw new HttpError(505, "only HTTP/1.1 and HTTP/1.0 responses are supported");
+  }
+  const rest = first.slice(sp1 + 1);
+  const sp2 = rest.indexOf(" ");
+  const codeText = sp2 < 0 ? rest : rest.slice(0, sp2);
+  if (!/^[0-9][0-9][0-9]$/.test(codeText)) {
+    throw new HttpError(400, "malformed response status code");
+  }
+  const head = new Head();
+  head.version = version;
+  head.status = parseInt(codeText, 10);
+  head.reason = sp2 < 0 ? "" : rest.slice(sp2 + 1);
+  head.fields = parseHeaderFields(lines, 1, limits.headers);
+  return head;
 }
