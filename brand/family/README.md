@@ -55,3 +55,4 @@ Tandem also carries the centered favicon at `site/public/favicon.svg` and `brand
 | 03 | hel | HEL | [mark](marks/hel-mark.svg) | [mono](marks/hel-mark-mono.svg) | Unanimous-Inc/hel | A bounded frame with one gate, a confined square and an oxide core: the confined sandbox runner. |
 | 04 | crush | CRUSH | [mark](marks/crush-mark.svg) | [mono](marks/crush-mark-mono.svg) | Unanimous-Inc/crush | Two solid triangles squeezing an oxide square: compression. |
 | 05 | spoke | SPOKE | [mark](marks/spoke-mark.svg) | [mono](marks/spoke-mark-mono.svg) | Unanimous-Inc/spoke | A wheel with an oxide hub: one hub, many spokes; one binary, many names. |
+| 06 | bell | BELL | [mark](marks/bell-mark.svg) | [mono](marks/bell-mark-mono.svg) | Unanimous-Inc/bell | A blocky bell with an oxide clapper: the terminal UI library. |
