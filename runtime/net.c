@@ -4979,6 +4979,70 @@ static int address_family(Str *host) {
     return 0;
 }
 
+// Completes a WebSocket handshake whose request head the caller has already
+// read (std/net/http parses and validates the upgrade before calling here).
+// The 101 response is written from `key` and the chosen subprotocol; any bytes
+// that arrived with the handshake are seeded into the connection's reader so
+// the first frame is not lost. The socket is registered the same way
+// `ws.accept` registers one, and every later ws.* call addresses it by fd.
+static Value ws_accept_request(Value fdv, Value keyv, Value options) {
+    int fd = (int)num_arg(fdv, -1);
+    if (fd < 0)
+        tandem_panic("ws.acceptRequest: expected a socket descriptor", 0, 0);
+    Str *key = str_arg(keyv);
+    uint8_t decoded[32];
+    if (key->len == 0 || key->len > 64 ||
+        tandem_base64_decode(key->data, key->len, decoded, false) != 16)
+        tandem_panic("ws.acceptRequest: the key is not a 16-byte base64 value", 0, 0);
+
+    const char *protocol = NULL;
+    Value protocol_value = V_UNDEF;
+    if (options != V_UNDEF && options != V_NULL) {
+        protocol_value = tandem_objmap_get(options, "protocol", 0, 0);
+        if (is_str(protocol_value)) {
+            Str *p = as_str(protocol_value);
+            if (p->len > 0 && !header_name_is_valid(p))
+                tandem_panic("ws.acceptRequest: the subprotocol is not an HTTP token",
+                             0, 0);
+            if (p->len > 0) protocol = p->data;
+        }
+    }
+
+    unsigned char *owned = NULL;
+    size_t buffered_len = 0;
+    const unsigned char *buffered = NULL;
+    if (options != V_UNDEF && options != V_NULL) {
+        Value buffered_value = tandem_objmap_get(options, "buffered", 0, 0);
+        if (buffered_value != V_UNDEF && buffered_value != V_NULL)
+            buffered = net_bytes(buffered_value, &owned, &buffered_len,
+                                 "ws.acceptRequest");
+    }
+
+    WsConn *w = (WsConn *)calloc(1, sizeof *w);
+    if (!w) tandem_panic("out of memory", 0, 0);
+    w->conn.fd = fd;
+    w->client = false;
+    w->reader.conn = &w->conn;
+    buf_init(&w->message);
+    if (buffered_len > 0) buf_add(&w->reader.buf, buffered, buffered_len);
+    free(owned);
+
+    Value accept = ws_accept_for(tandem_str_from_value(keyv));
+    Buf resp;
+    buf_init(&resp);
+    buf_str(&resp, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n");
+    buf_printf(&resp, "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n",
+               as_str(accept)->data);
+    if (protocol)
+        buf_printf(&resp, "Sec-WebSocket-Protocol: %s\r\n", protocol);
+    buf_str(&resp, "\r\n");
+    conn_write_all(&w->conn, resp.data ? resp.data : "", resp.len);
+    buf_free(&resp);
+
+    ws_register(w);
+    return from_double((double)fd);
+}
+
 // ---- host method entry points -------------------------------------------
 
 Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
@@ -5422,6 +5486,8 @@ Value tandem_ws_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
             return ws_accept(a0, argc >= 2 ? a1 : V_UNDEF,
                              argc >= 3 ? a2 : V_UNDEF,
                              argc >= 4 ? a3 : V_UNDEF);
+        case M_WS_ACCEPT_REQUEST:
+            return ws_accept_request(a0, a1, argc >= 3 ? a2 : V_UNDEF);
         case M_WS_SEND:
             return ws_send(a0, a1, WS_TEXT);
         case M_WS_SEND_BINARY:
