@@ -2389,7 +2389,7 @@ static void read_chunked(Reader *r, Buf *out) {
             }
             return;
         }
-        if (out->len + size > HTTP_MAX_BODY)
+        if (size > HTTP_MAX_BODY || out->len > HTTP_MAX_BODY - size)
             tandem_panic("http: body too large", 0, 0);
         if (!reader_exact(r, size, out))
             tandem_panic("http: truncated chunked body", 0, 0);
@@ -3946,8 +3946,8 @@ static void hpack_evict(Hpack *hp) {
 
 static void hpack_add(Hpack *hp, const char *name, const char *value) {
     size_t size = strlen(name) + strlen(value) + 32;
-    while (hp->size + size > hp->max) hpack_evict(hp);
     if (size > hp->max) return; // an entry larger than the table is not stored
+    while (hp->size + size > hp->max && hp->count > 0) hpack_evict(hp);
     if (hp->count == hp->cap) {
         size_t cap = hp->cap ? hp->cap * 2 : 16;
         HpackEntry *grown =
@@ -4004,7 +4004,7 @@ static Value hpack_string(const unsigned char *data, size_t *pos, size_t len) {
     if (*pos >= len) tandem_panic("hpack: truncated string", 0, 0);
     bool huff = (data[*pos] & 0x80) != 0;
     size_t n = hpack_int(data, pos, len, 7);
-    if (*pos + n > len) tandem_panic("hpack: truncated string", 0, 0);
+    if (n > len - *pos) tandem_panic("hpack: truncated string", 0, 0);
     Value out = huff ? huff_string(data + *pos, n)
                      : tandem_str_new((const char *)data + *pos, n);
     *pos += n;

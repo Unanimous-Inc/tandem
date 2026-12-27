@@ -1,0 +1,6 @@
+// flat(Infinity) on an array that contains itself stops at a depth bound.
+//! expect: Range error: array nests too deeply to flatten
+const a: any[] = [];
+a.push(a);
+a.flat(Infinity);
+println("unreachable");

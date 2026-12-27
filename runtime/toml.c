@@ -19,7 +19,10 @@ typedef struct {
     const char *s;
     size_t n, i;
     bool failed;
+    int depth;
 } Toml;
+
+#define TOML_MAX_DEPTH 128
 
 static void toml_ws(Toml *p) {
     while (p->i < p->n && (p->s[p->i] == ' ' || p->s[p->i] == '\t')) p->i++;
@@ -130,7 +133,20 @@ static Value toml_string(Toml *p) {
 
 static Value toml_value(Toml *p);
 
+static Value toml_array_inner(Toml *p);
+
 static Value toml_array(Toml *p) {
+    if (p->depth >= TOML_MAX_DEPTH) {
+        toml_fail(p, "the document nests too deeply");
+        return V_UNDEF;
+    }
+    p->depth++;
+    Value v = toml_array_inner(p);
+    p->depth--;
+    return v;
+}
+
+static Value toml_array_inner(Toml *p) {
     p->i++; // [
     Value arr = tandem_array_new(4);
     for (;;) {
@@ -170,7 +186,20 @@ static Value toml_array(Toml *p) {
 
 static void toml_key_path(Toml *p, char ***parts, size_t **lens, size_t *count);
 
+static Value toml_inline_inner(Toml *p);
+
 static Value toml_inline(Toml *p) {
+    if (p->depth >= TOML_MAX_DEPTH) {
+        toml_fail(p, "the document nests too deeply");
+        return V_UNDEF;
+    }
+    p->depth++;
+    Value v = toml_inline_inner(p);
+    p->depth--;
+    return v;
+}
+
+static Value toml_inline_inner(Toml *p) {
     p->i++; // {
     Value obj = tandem_objmap_new();
     for (;;) {
@@ -323,7 +352,7 @@ static Value toml_parse(Value v) {
         return V_UNDEF;
     }
     Str *s = str_view(v);
-    Toml p = {s->data, s->len, 0, false};
+    Toml p = {s->data, s->len, 0, false, 0};
     Value root = tandem_objmap_new();
     Value table = root;
     // The path of the current table, so a nested key lands in the right place.

@@ -1,0 +1,6 @@
+// A line that starts with `#` but is not an ATX heading is paragraph text,
+// not a block start that leaves the reader in place.
+//! stdout: ^markdown odd line ok$
+const html = md.toHtml("#+055/:=<}\n*)\t:\n");
+assert(html.includes("<p>#+055/:=&lt;} *)"), html);
+println("markdown odd line ok");

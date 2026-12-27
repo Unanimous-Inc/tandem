@@ -82,6 +82,15 @@ the block the program is on its own: a wrong pointer, a buffer that is too
 small or a lifetime that is too short is a C mistake with C consequences, and
 the compiler will not catch it.
 
+The same gate covers the C-string conversions: `cstr`, `cstrText` and
+`cstrFree` produce, read and release a `cstring`, so they too are only allowed
+inside an `unsafe { }` block. That is what keeps `cstring` and `ptr` values out
+of safe code entirely.
+
+```tandem-refused
+const c = cstr("hello");
+```
+
 ## Strings across the boundary
 
 A Tandem string is not a C string: it has a length, it may hold a NUL byte, and

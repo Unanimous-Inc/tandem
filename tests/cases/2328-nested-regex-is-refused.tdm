@@ -1,0 +1,6 @@
+// A pattern nested past the parser's depth bound is refused, not a stack
+// overflow.
+//! expect: Syntax error: the pattern nests too deeply
+const p = "(".repeat(300) + "a" + ")".repeat(300);
+new RegExp(p);
+println("unreachable");

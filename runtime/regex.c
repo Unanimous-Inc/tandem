@@ -81,7 +81,10 @@ typedef struct {
     int name_group[MAX_GROUPS];
     int nnames;
     bool usets; // the `v` flag: set notation is refused until it is implemented
+    int depth;
 } RParse;
+
+#define REGEX_MAX_DEPTH 256
 
 static RNode *rnode_new(RKind kind) {
     RNode *n = (RNode *)calloc(1, sizeof *n);
@@ -1170,8 +1173,16 @@ static RNode *parse_atom(RParse *rp) {
             rp->name_group[rp->nnames] = group;
             rp->nnames++;
         }
+        if (rp->depth >= REGEX_MAX_DEPTH) {
+            free(group_name);
+            parse_error(rp, "the pattern nests too deeply");
+            return NULL;
+        }
+        rp->depth++;
         RNode *inner = NULL;
-        if (!parse_alt(rp, &inner)) return NULL;
+        bool inner_ok = parse_alt(rp, &inner);
+        rp->depth--;
+        if (!inner_ok) return NULL;
         if (*rp->p != ')') {
             parse_error(rp, "missing ')'");
             return NULL;
@@ -1257,7 +1268,7 @@ static RNode *parse_term(RParse *rp) {
         const char *q = rp->p + 1;
         int lo = 0, digits = 0;
         while (isdigit((unsigned char)*q)) {
-            lo = lo * 10 + (*q - '0');
+            if (lo < 1000000) lo = lo * 10 + (*q - '0');
             q++;
             digits++;
         }
@@ -1268,7 +1279,7 @@ static RNode *parse_term(RParse *rp) {
             if (isdigit((unsigned char)*q)) {
                 hi = 0;
                 while (isdigit((unsigned char)*q)) {
-                    hi = hi * 10 + (*q - '0');
+                    if (hi < 1000000) hi = hi * 10 + (*q - '0');
                     q++;
                 }
             } else {
@@ -1969,7 +1980,7 @@ static bool regex_parse(const Regex *re, RNode **root, int *ngroups,
                         Value *names, const char **why) {
     const char *src = str_view(re->source)->data;
     RParse rp = {src, src, strlen(src), re->ignore_case, 0, NULL, {NULL}, {0}, 0,
-                 re->unicode_sets};
+                 re->unicode_sets, 0};
     if (why) *why = NULL;
     if (!parse_alt(&rp, root)) {
         rnode_free(*root);
