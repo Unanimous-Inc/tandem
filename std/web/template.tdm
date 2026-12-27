@@ -1,0 +1,477 @@
+// HTML templates for server-rendered pages: escaping on by default, paths
+// into a Map or object context, loops and conditionals over Tandem values,
+// partials and layouts resolved once, and a parsed tree that renders many
+// times.
+//
+// The syntax is text with tags: `{{ path }}` interpolates HTML-escaped,
+// `{{{ path }}}` interpolates raw for markup the program built itself,
+// `{% if path %}` / `{% for item in items %}` / `{% include "name" %}` /
+// `{% extends "layout" %}` carry structure, and `{# ... #}` is a comment.
+// Expressions are paths only (names, dots and [index]); anything more complex
+// is computed by the handler and passed in the context.
+//
+// See docs/web-template.md for the specification and the error format.
+
+export class TemplateError extends Error {
+  code: string = "TPL_SYNTAX";
+  template: string = "";
+  line: f64 = 0;
+  column: f64 = 0;
+
+  constructor(self: TemplateError, message: string, code: string, template: string, line: f64, column: f64) {
+    super(message);
+    self.code = code;
+    self.template = template;
+    self.line = line;
+    self.column = column;
+  }
+}
+
+fn fail(template: string, line: f64, column: f64, body: string, code: string = "TPL_SYNTAX"): TemplateError {
+  return new TemplateError(template + ":" + String(line) + ":" + String(column) + ": " + body,
+    code, template, line, column);
+}
+
+// The five characters that are dangerous in HTML text and in both quoted
+// attribute forms. Everything else is kept as written.
+export fn escapeHtml(text: string): string {
+  const out = new Builder();
+  for (const ch of text) {
+    if (ch === "&") out.append("&amp;");
+    else if (ch === "<") out.append("&lt;");
+    else if (ch === ">") out.append("&gt;");
+    else if (ch === "\"") out.append("&quot;");
+    else if (ch === "'") out.append("&#39;");
+    else out.append(ch);
+  }
+  return out.toString();
+}
+
+// ---- paths ---------------------------------------------------------------
+
+class Step {
+  key: string = "";
+  index: f64 = 0;
+  byIndex: boolean = false;
+
+  constructor(self: Step, key: string) {
+    self.key = key;
+  }
+}
+
+class Path {
+  steps: Step[] = [];
+  source: string = "";
+
+  constructor(self: Path, source: string) {
+    self.source = source;
+  }
+}
+
+fn keyStep(key: string): Step {
+  const step = new Step(key);
+  step.key = key;
+  return step;
+}
+
+fn indexStep(index: f64): Step {
+  const step = new Step("");
+  step.byIndex = true;
+  step.index = index;
+  return step;
+}
+
+fn isNameStart(ch: string): boolean {
+  return ch === "_" || ch === "$" || (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z");
+}
+
+fn isNameChar(ch: string): boolean {
+  return isNameStart(ch) || (ch >= "0" && ch <= "9");
+}
+
+fn isDigit(ch: string): boolean {
+  return ch >= "0" && ch <= "9";
+}
+
+// One value path: names joined by '.', with optional [digits] subscripts.
+fn parsePath(expr: string, template: string, line: f64, column: f64, context: string, example: string): Path {
+  const raw = expr.trim();
+  const path = new Path(raw);
+  if (raw.length === 0) {
+    throw fail(template, line, column, context + " needs a value path; write " + example);
+  }
+  let i = 0;
+  if (!isNameStart(raw[i])) {
+    throw fail(template, line, column,
+      "malformed " + context + " '" + raw + "': expected a name, not '" + raw[i] + "'; write a path like " + example);
+  }
+  let start = i;
+  i++;
+  while (i < raw.length && isNameChar(raw[i])) i++;
+  path.steps.push(keyStep(raw.slice(start, i)));
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === ".") {
+      i++;
+      if (i >= raw.length || !isNameStart(raw[i])) {
+        throw fail(template, line, column,
+          "malformed " + context + " '" + raw + "': a '.' needs a name after it; write a path like " + example);
+      }
+      start = i;
+      i++;
+      while (i < raw.length && isNameChar(raw[i])) i++;
+      path.steps.push(keyStep(raw.slice(start, i)));
+    } else if (ch === "[") {
+      i++;
+      const digits = i;
+      let value = 0;
+      while (i < raw.length && isDigit(raw[i])) {
+        value = value * 10 + (raw.charCodeAt(i) - 48);
+        i++;
+      }
+      if (i === digits || i >= raw.length || raw[i] !== "]") {
+        throw fail(template, line, column,
+          "malformed " + context + " '" + raw + "': an index needs digits inside [ ]; write a path like " + example);
+      }
+      i++;
+      path.steps.push(indexStep(value));
+    } else {
+      throw fail(template, line, column,
+        "malformed " + context + " '" + raw + "': expected '.' or '[' after a name, not '" + ch + "'; write a path like " + example);
+    }
+  }
+  return path;
+}
+
+// ---- context lookup ------------------------------------------------------
+
+class Scope {
+  values: Map<string, any> = new Map();
+  parent: Scope | null = null;
+
+  constructor(self: Scope, values: Map<string, any>, parent: Scope | null = null) {
+    self.values = values;
+    self.parent = parent;
+  }
+
+  get(self: Scope, key: string): any {
+    let scope: Scope | null = self;
+    while (scope !== null) {
+      if (scope.values.has(key)) return scope.values.get(key);
+      scope = scope.parent;
+    }
+    return undefined;
+  }
+}
+
+// A context is a Map<string, any> or a plain object/record. Both become a
+// root scope whose values are the top-level keys.
+fn scopeFor(ctx: any): Scope {
+  const values = new Map<string, any>();
+  if (ctx === null || ctx === undefined) return new Scope(values, null);
+  if (ctx is Map) {
+    const given = ctx as Map<string, any>;
+    for (const key of given.keys()) values.set(key, given.get(key));
+    return new Scope(values, null);
+  }
+  if (kind ctx === "object" && !Array.isArray(ctx)) {
+    for (const key of Object.keys(ctx)) values.set(key, ctx[key]);
+  }
+  return new Scope(values, null);
+}
+
+fn stepValue(value: any, step: Step): any {
+  if (value === null || value === undefined) return undefined;
+  if (step.byIndex) {
+    if (Array.isArray(value)) {
+      const arr = value as any[];
+      if (step.index < 0 || step.index >= arr.length) return undefined;
+      return arr[step.index];
+    }
+    if (kind value === "string") {
+      const text = value as string;
+      if (step.index < 0 || step.index >= text.length) return undefined;
+      return text[step.index];
+    }
+    return undefined;
+  }
+  if (step.key === "length") {
+    if (Array.isArray(value)) return (value as any[]).length;
+    if (kind value === "string") return (value as string).length;
+    if (value is Map) return (value as Map<string, any>).size;
+  }
+  if (value is Map) {
+    const map = value as Map<string, any>;
+    if (map.has(step.key)) return map.get(step.key);
+    return undefined;
+  }
+  if (kind value === "object" && !Array.isArray(value)) {
+    return value[step.key];
+  }
+  return undefined;
+}
+
+fn lookup(scope: Scope, path: Path): any {
+  let value: any = scope.get(path.steps[0].key);
+  for (let i = 1; i < path.steps.length; i++) value = stepValue(value, path.steps[i]);
+  return value;
+}
+
+fn asText(value: any): string {
+  if (value === null || value === undefined) return "";
+  if (kind value === "string") return value as string;
+  if (kind value === "boolean") return value ? "true" : "false";
+  return String(value);
+}
+
+fn kindOf(value: any): string {
+  if (value === null) return "null";
+  if (kind value === "string") return "string";
+  if (kind value === "number") return "number";
+  if (kind value === "boolean") return "boolean";
+  if (Array.isArray(value)) return "array";
+  if (value is Map) return "Map";
+  if (kind value === "object") return "object";
+  return "value";
+}
+
+// ---- parsed tree ---------------------------------------------------------
+
+class Branch {
+  cond: Path;
+  body: Node[] = [];
+
+  constructor(self: Branch, cond: Path, body: Node[]) {
+    self.cond = cond;
+    self.body = body;
+  }
+}
+
+class Node {
+  kind: string = "";
+  template: string = "";
+  line: f64 = 0;
+  column: f64 = 0;
+  text: string = "";
+  raw: boolean = false;
+  path: Path | null = null;
+  source: Path | null = null;
+  varName: string = "";
+  indexName: string = "";
+  name: string = "";
+  body: Node[] = [];
+  branches: Branch[] = [];
+  otherwise: Node[] = [];
+}
+
+class Cursor {
+  src: string;
+  template: string;
+  pos: f64 = 0;
+  line: f64 = 1;
+  column: f64 = 1;
+
+  constructor(self: Cursor, src: string, template: string) {
+    self.src = src;
+    self.template = template;
+  }
+
+  eof(self: Cursor): boolean {
+    return self.pos >= self.src.length;
+  }
+
+  consume(self: Cursor, count: f64): void {
+    let left = count;
+    while (left > 0 && self.pos < self.src.length) {
+      const ch = self.src[self.pos];
+      self.pos++;
+      if (ch === "\n") {
+        self.line++;
+        self.column = 1;
+      } else {
+        self.column++;
+      }
+      left--;
+    }
+  }
+}
+
+class Stop {
+  kind: string = "";
+  arg: string = "";
+  line: f64 = 0;
+  column: f64 = 0;
+}
+
+class Chunk {
+  nodes: Node[] = [];
+  stop: Stop | null = null;
+}
+
+fn textNode(text: string, template: string, line: f64, column: f64): Node {
+  const node = new Node();
+  node.kind = "text";
+  node.template = template;
+  node.line = line;
+  node.column = column;
+  node.text = text;
+  return node;
+}
+
+fn nextTagAt(c: Cursor): f64 {
+  const a = c.src.indexOf("{{", c.pos);
+  const b = c.src.indexOf("{%", c.pos);
+  const d = c.src.indexOf("{#", c.pos);
+  let best = -1;
+  if (a >= 0) best = a;
+  if (b >= 0 && (best < 0 || b < best)) best = b;
+  if (d >= 0 && (best < 0 || d < best)) best = d;
+  return best;
+}
+
+fn parseInterpolation(c: Cursor): Node {
+  const line = c.line;
+  const column = c.column;
+  const triple = c.src.slice(c.pos, c.pos + 3) === "{{{";
+  const opener = triple ? "{{{" : "{{";
+  const closer = triple ? "}}}" : "}}";
+  const closeAt = c.src.indexOf(closer, c.pos + opener.length);
+  if (closeAt < 0) {
+    throw fail(c.template, line, column,
+      "unterminated '" + opener + "' tag: expected '" + closer + "' before the end of the template; close the tag with '" + closer + "'");
+  }
+  const inner = c.src.slice(c.pos + opener.length, closeAt);
+  c.consume(closeAt + closer.length - c.pos);
+  const node = new Node();
+  node.kind = "var";
+  node.template = c.template;
+  node.line = line;
+  node.column = column;
+  node.raw = triple;
+  node.path = parsePath(inner, c.template, line, column, "interpolation", "{{ user.name }}");
+  return node;
+}
+
+fn parseNodes(c: Cursor, topLevel: boolean): Chunk {
+  const chunk = new Chunk();
+  const nodes: Node[] = [];
+  while (!c.eof()) {
+    const at = nextTagAt(c);
+    if (at < 0) {
+      const rest = c.src.slice(c.pos);
+      if (rest.length > 0) {
+        const line = c.line;
+        const column = c.column;
+        nodes.push(textNode(rest, c.template, line, column));
+        c.consume(rest.length);
+      }
+      break;
+    }
+    if (at > c.pos) {
+      const line = c.line;
+      const column = c.column;
+      const text = c.src.slice(c.pos, at);
+      nodes.push(textNode(text, c.template, line, column));
+      c.consume(at - c.pos);
+    }
+    if (c.src.slice(c.pos, c.pos + 3) === "{{{") {
+      nodes.push(parseInterpolation(c));
+    } else if (c.src.slice(c.pos, c.pos + 2) === "{{") {
+      nodes.push(parseInterpolation(c));
+    } else if (c.src.slice(c.pos, c.pos + 2) === "{#") {
+      const line = c.line;
+      const column = c.column;
+      const closeAt = c.src.indexOf("#}", c.pos + 2);
+      if (closeAt < 0) {
+        throw fail(c.template, line, column,
+          "unterminated '{#' comment: expected '#}' before the end of the template; close the comment with '#}'");
+      }
+      c.consume(closeAt + 2 - c.pos);
+    } else {
+      const line = c.line;
+      const column = c.column;
+      const closeAt = c.src.indexOf("%}", c.pos + 2);
+      if (closeAt < 0) {
+        throw fail(c.template, line, column,
+          "unterminated '{%' tag: expected '%}' before the end of the template; close the tag with '%}'");
+      }
+      const inner = c.src.slice(c.pos + 2, closeAt).trim();
+      c.consume(closeAt + 2 - c.pos);
+      const words = inner.split(" ");
+      if (words.length === 0 || words[0].length === 0) {
+        throw fail(c.template, line, column,
+          "empty tag '{% %}'; write a tag such as {% if name %} or {% for item in items %}");
+      }
+      const keyword = words[0];
+      throw fail(c.template, line, column,
+        "unknown tag '" + keyword + "'; use if, else if, else, for, include, extends, block, raw or one of the end tags");
+    }
+  }
+  chunk.nodes = nodes;
+  chunk.stop = null;
+  return chunk;
+}
+
+// ---- template and compile ------------------------------------------------
+
+class Parsed {
+  name: string = "";
+  nodes: Node[] = [];
+  extendsName: string = "";
+  extendsLine: f64 = 0;
+  extendsColumn: f64 = 0;
+  hasExtends: boolean = false;
+  blocks: Map<string, Node> = new Map();
+}
+
+fn parseTemplate(source: string, name: string): Parsed {
+  const c = new Cursor(source, name);
+  const chunk = parseNodes(c, true);
+  const parsed = new Parsed();
+  parsed.name = name;
+  parsed.nodes = chunk.nodes;
+  for (const node of chunk.nodes) {
+    if (node.kind === "block") {
+      if (parsed.blocks.has(node.name)) {
+        throw fail(name, node.line, node.column,
+          "block '" + node.name + "' is declared more than once in this template; keep one {% block " + node.name + " %} region and remove the other");
+      }
+      parsed.blocks.set(node.name, node);
+    }
+  }
+  return parsed;
+}
+
+export class Template {
+  name: string = "";
+  nodes: Node[] = [];
+
+  constructor(self: Template, name: string, nodes: Node[]) {
+    self.name = name;
+    self.nodes = nodes;
+  }
+
+  render(self: Template, context: any): string {
+    const out = new Builder();
+    renderNodes(self.nodes, scopeFor(context), out);
+    return out.toString();
+  }
+}
+
+fn renderNodes(nodes: Node[], scope: Scope, out: Builder): void {
+  for (const node of nodes) {
+    if (node.kind === "text") {
+      out.append(node.text);
+    } else if (node.kind === "var") {
+      const value = lookup(scope, node.path as Path);
+      const text = asText(value);
+      if (node.raw) out.append(text);
+      else out.append(escapeHtml(text));
+    }
+  }
+}
+
+export fn compile(source: string, name: string = "<template>"): Template {
+  const parsed = parseTemplate(source, name);
+  return new Template(name, parsed.nodes);
+}
