@@ -81,7 +81,14 @@ verified and what happened. "Done" means code + test + docs in this tree.
   instruction and branch-miss counts are the stable evidence and the timer is
   directional. The passing bintree rows retire identical instructions before and
   after: `bintree 16 4` x3 544,071,419 vs 544,069,974, `bintree 14 2` x3
-  125,604,341 vs 125,604,663.
+  125,604,341 vs 125,604,663. The 25-round 22-row gate against clean main at
+  `63ebe8c2` (rotated arms on core 0, load 26.6-52.3) has the two passing rows
+  at **-12.3%** (`bintree 14 2`) and **-1.4%** (`bintree 16 4`), and the target
+  row `levenshtein-matrix 8 x4000` at **-8.6%**. The non-passing rows scatter
+  -37.1% to +70.4%; the `levenshtein-rows` 512 and 2048 regressions retire the
+  same instructions (+0.001%) and move their branch misses into `t_fn_2`
+  (250k-294k -> 3.80M-5.19M), a code-layout shift rather than extra work in the
+  helper. The full table is in the PR body.
 - **Pricing the two representation fixes for the same row: a flattened matrix
   and cheap small-array allocation** (27 December 2026). Both were priced from
   the 8 x40000 profile, which records 208.7M Tandem instructions against C's
