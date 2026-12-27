@@ -5,6 +5,7 @@ import { initHeroInstrument } from './hero';
 const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 const fineQuery = window.matchMedia('(hover: hover) and (pointer: fine)');
 const reduced = () => reduceQuery.matches;
+const cssScrollTimeline = typeof CSS !== 'undefined' && CSS.supports('animation-timeline: scroll()');
 const HEADER_OFFSET = 84;
 let lenis: Lenis | null = null;
 
@@ -195,24 +196,36 @@ const initCursor = () => {
    -------------------------------------------------------------------------- */
 const initScrollProgress = () => {
   const bar = document.querySelector<HTMLElement>('[data-scroll-progress]');
-  if (!bar) return;
+  if (!bar || (cssScrollTimeline && !reduced())) return;
   let queued = false;
+  let max = 0;
+  const measure = () => {
+    max = document.documentElement.scrollHeight - window.innerHeight;
+  };
   const paint = () => {
     queued = false;
-    const max = document.documentElement.scrollHeight - window.innerHeight;
     const p = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
-    bar.style.transform = `scaleX(${p})`;
+    bar.style.transform = `scaleX(${p.toFixed(4)})`;
   };
-  window.addEventListener(
-    'scroll',
-    () => {
-      if (queued) return;
-      queued = true;
-      requestAnimationFrame(paint);
-    },
-    { passive: true },
-  );
-  window.addEventListener('resize', paint);
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(paint);
+  };
+  window.addEventListener('scroll', queue, { passive: true });
+  window.addEventListener('resize', () => {
+    measure();
+    queue();
+  });
+  window.addEventListener('load', () => {
+    measure();
+    queue();
+  });
+  document.fonts?.ready.then(() => {
+    measure();
+    queue();
+  });
+  measure();
   paint();
 };
 
@@ -318,14 +331,46 @@ const initFloatCards = () => {
   if (!layer || reduced() || !fineQuery.matches) return;
   const cards = [...layer.querySelectorAll<HTMLElement>('[data-float]')];
   if (!cards.length) return;
+  if (cssScrollTimeline) {
+    // Scroll parallax is a scroll() timeline in v3.css. Only the cursor
+    // parallax is scripted, and it runs on pointermove, never on scroll.
+    const inner = cards.map((slot, i) => ({ el: slot.querySelector<HTMLElement>('.float-card'), depth: Number(slot.dataset.floatDepth || 1), dir: Number(slot.style.getPropertyValue('--float-dir')) || (i % 2 === 0 ? -1 : 1) }));
+    let mx = 0;
+    let my = 0;
+    let queued = false;
+    const paintPointer = () => {
+      queued = false;
+      for (const card of inner) {
+        if (!card.el) continue;
+        const x = mx * 12 * card.depth;
+        const y = my * 16 * card.depth;
+        card.el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) rotate(${(card.dir * mx * 3).toFixed(2)}deg)`;
+      }
+    };
+    window.addEventListener(
+      'pointermove',
+      (event) => {
+        if (event.pointerType !== 'mouse') return;
+        mx = (event.clientX / window.innerWidth - 0.5) * 2;
+        my = (event.clientY / window.innerHeight - 0.5) * 2;
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(paintPointer);
+      },
+      { passive: true },
+    );
+    return;
+  }
   let scrollY = window.scrollY;
   let mx = 0;
   let my = 0;
   let queued = false;
+  let span = 1;
+  const measure = () => {
+    span = Math.max(1, document.documentElement.scrollHeight - (window.innerHeight || 800));
+  };
   const paint = () => {
     queued = false;
-    const vh = window.innerHeight || 800;
-    const span = Math.max(1, document.documentElement.scrollHeight - vh);
     const progress = Math.min(1, Math.max(0, scrollY / span));
     cards.forEach((card, i) => {
       const depth = Number(card.dataset.floatDepth || 1);
@@ -359,6 +404,15 @@ const initFloatCards = () => {
     },
     { passive: true },
   );
+  window.addEventListener('resize', () => {
+    measure();
+    queue();
+  });
+  window.addEventListener('load', () => {
+    measure();
+    queue();
+  });
+  measure();
   paint();
 };
 
@@ -626,7 +680,7 @@ const initThree = () => {
         void boot();
       }
     },
-    { rootMargin: '240px 0px' },
+    { rootMargin: '80px 0px' },
   );
   waiter.observe(host);
 };
