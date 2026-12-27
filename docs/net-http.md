@@ -192,8 +192,8 @@ Every limit is checked before a byte is trusted, and every refusal is named:
 
 | limit | default | answered |
 | --- | --- | --- |
-| request line | 8192 bytes | 414 |
-| head | 32768 bytes | 431 |
+| request line | 8192 bytes | 431 |
+| head (request line + headers) | 32768 bytes | 431 |
 | header fields | 100 | 431 |
 | body | 1 MiB | 413 |
 | upload chunk | 65536 bytes | chunk size ceiling in streaming mode |
@@ -202,8 +202,13 @@ Every limit is checked before a byte is trusted, and every refusal is named:
 | multipart part headers | 8192 bytes | 431 |
 | connections | 256 | 503 |
 | requests per connection | 100 | connection closed |
+| idle keep-alive | 30000 ms | connection closed silently |
+| header deadline | 10000 ms | 408 and connection closed |
+| shutdown grace | 5000 ms | remaining connections closed after drain |
 
-`create(handler, { limits: { body: 4096 } })` overrides them.
+`create(handler, { limits: { body: 4096 } })` overrides them, including
+`requestLine`, `head`, `headers`, `body`, `connections`, `requestsPerConnection`,
+`idleTimeout`, `headerTimeout` and `shutdownGrace`.
 
 The framing refusals are the security-relevant ones, and they are deliberate:
 
@@ -220,13 +225,27 @@ The framing refusals are the security-relevant ones, and they are deliberate:
 Each connection is an async function, so the runtime's event loop interleaves
 them while their sockets wait: there is no thread per connection, and nothing
 blocks the loop except synchronous file I/O. Keep-alive is HTTP/1.1's default and
-is dropped by `Connection: close`, by a framing error, or by the runtime's
-30-second socket timeout on an idle connection.
+is dropped by `Connection: close`, by a framing error, or when an idle socket
+passes `limits.idleTimeout`.
+
+A request head gets a single deadline from its first byte: a client that sends
+half a header and stalls is answered with `408` and the connection closes, rather
+than occupying a task forever. The deadline is armed as a silent socket timeout,
+so expiry is a clean end of stream rather than a runtime panic. Request-line and
+header-block byte caps are a `431`; a body over `limits.body` is a `413` before it
+is read, and a chunked body is a `413` as soon as its next chunk crosses the cap.
+Each refusal carries `Connection: close` and the server closes the socket.
 
 `stop()` sets the flag and then connects to the listener to wake the parked
 `accept`, which is the only way to interrupt it without leaving an accept reading
 a closed descriptor. The loop then closes the listener and returns `server.port`
 when its promise settles.
+
+`await server.shutdown()` is the graceful form: it stops accepting immediately,
+waits up to `limits.shutdownGrace` (or an explicit millisecond argument) for
+in-flight responses to finish writing, and then closes whatever connections are
+still open. `stop()` remains the immediate stop for tests and shutdown paths that
+have already drained their work.
 
 ## WebSocket upgrades
 
