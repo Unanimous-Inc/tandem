@@ -81,3 +81,18 @@ stack.
 A first, then C and D (both small). B only if a real program can overflow a
 coroutine stack. Keep the stackful model: it is why `yield`/`await` are single
 calls.
+
+## The wasm target
+
+wasm32 has no way to swap the engine's call stack from C, so the wasm build
+does not use the machine-stack switch above. Each coroutine there is a separate
+promising wasm flow (WebAssembly JSPI). `coro.c`'s switch becomes two
+suspending host imports — `tandem_wasm_switch(from, to)` and
+`tandem_wasm_sleep(ms)` — and the host (`playground/wasi-shim.js`) keeps one
+resolver per flow, resumes a target by resolving the flow it suspended on at
+its previous switch, or starts a new coroutine through the exported
+`tandem_wasm_coro_start`. The scheduler is flow 0; timers are driven by the
+host event loop through the sleep import. Which switches, timers and promises
+work is the same in both models; what differs is the runtime requirement (an
+engine with JSPI) and the absence of descriptor waits and the worker pool,
+which have no host equivalent in the wasm runtime.

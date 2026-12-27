@@ -1,0 +1,25 @@
+// Wasm tooling case: a generator and an awaited promise run through the
+// playground shim's JSPI flow scheduler. The generator yields and is resumed;
+// delay(ms) suspends on a timer driven by the host event loop.
+fn* counter(limit: f64) {
+  let i = 0;
+  while (i < limit) {
+    yield i;
+    i++;
+  }
+}
+
+async fn value(id: f64, ms: f64): string {
+  await delay(ms);
+  return "value-" + id;
+}
+
+const c = counter(3);
+const a = c.next();
+const b = c.next();
+assert(a.value === 0 && b.value === 1, "generator yielded " + a.value + "," + b.value);
+const got = await value(7, 1);
+assert(got === "value-7", "await gave " + got);
+const all = await Promise.all([value(1, 2), value(2, 1)]);
+assert(all[0] === "value-1" && all[1] === "value-2", "all differs");
+println("async ok");

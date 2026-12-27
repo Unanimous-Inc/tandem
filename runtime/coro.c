@@ -16,12 +16,32 @@
 #include <time.h>
 #include <errno.h>
 #include <poll.h>
+#if !defined(__wasm__)
 #include <sys/mman.h>
+#endif
 #include <unistd.h>
 
 // ---- stack switching ----------------------------------------------------
+//
+// wasm32 has no way to swap the engine's call stack from C. Coroutines there
+// are separate JSPI (WebAssembly JavaScript Promise Integration) flows: the
+// wasm module asks the host to switch from one flow to another through two
+// suspending imports, and the host resumes the target, either by resolving a
+// flow that was suspended at an earlier switch or by starting a new coroutine
+// flow through the exported tandem_wasm_coro_start. The host owns the event
+// loop that timers run on.
 
-#if defined(__APPLE__) && defined(__aarch64__)
+#if defined(__wasm__)
+__attribute__((import_module("tandem"), import_name("tandem_wasm_switch")))
+void tandem_wasm_switch(void *from, void *to);
+__attribute__((import_module("tandem"), import_name("tandem_wasm_sleep")))
+void tandem_wasm_sleep(int ms);
+void *tandem_get_sp(void) { return NULL; }
+void tandem_coro_switch(void **save_sp, void *new_sp) {
+    (void)save_sp;
+    (void)new_sp;
+}
+#elif defined(__APPLE__) && defined(__aarch64__)
 // Apple arm64 (Darwin) ABI: x19-x28, fp (x29), lr (x30) and the low halves
 // of v8-v15 (d8-d15) are callee-saved. The switch saves them on the caller's
 // stack, swaps the stack pointer, restores the same set from the target stack
@@ -109,6 +129,20 @@ Coro *tandem_current_coro = NULL;
 void *tandem_scheduler_sp = NULL;
 Value tandem_argv_value = 0;
 
+// Switch from one flow to another. NULL on either side means the scheduler:
+// `from` is the coroutine giving up control (or the scheduler itself) and `to`
+// is the coroutine that runs next (or the scheduler). The native path saves
+// the machine stack pointer; the wasm path hands the two coroutine pointers to
+// the host and returns when the host resumes this flow.
+static void coro_switch_raw(Coro *from, Coro *to) {
+#if defined(__wasm__)
+    tandem_wasm_switch(from, to);
+#else
+    tandem_coro_switch(from ? &from->sp : &tandem_scheduler_sp,
+                       to ? to->sp : tandem_scheduler_sp);
+#endif
+}
+
 // ---- coroutine stacks ---------------------------------------------------
 
 typedef struct StackNode {
@@ -121,6 +155,11 @@ static StackNode *stack_pool = NULL;
 static size_t default_stack_size = 256u << 10;
 
 static void *stack_alloc(size_t size) {
+#if defined(__wasm__)
+    // No machine stack to give: the engine keeps each coroutine's stack.
+    (void)size;
+    return NULL;
+#else
     for (StackNode **n = &stack_pool; *n; n = &(*n)->next) {
         if ((*n)->size == size) {
             StackNode *hit = *n;
@@ -158,14 +197,20 @@ static void *stack_alloc(size_t size) {
     }
     return mem;
 #endif
+#endif
 }
 
 static void stack_release(void *base, size_t size) {
+#if defined(__wasm__)
+    (void)base;
+    (void)size;
+#else
     StackNode *n = (StackNode *)malloc(sizeof(StackNode));
     n->base = base;
     n->size = size;
     n->next = stack_pool;
     stack_pool = n;
+#endif
 }
 
 // ---- promises -----------------------------------------------------------
@@ -947,7 +992,7 @@ bool tandem_wait_fd_ms(int fd, int events, double timeout_ms) {
     if (fd_waiters) fd_waiters->prev = w;
     fd_waiters = w;
     c->resumer = NULL;
-    tandem_coro_switch(&c->sp, tandem_scheduler_sp);
+    coro_switch_raw(c, NULL);
     bool ok = !w->timed_out;
     free(w);
     return ok;
@@ -1014,6 +1059,12 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
         for (int i = 0; i < 6; i++) c->args[i] = i < argc ? argv[i] : V_UNDEF;
     }
 
+#if defined(__wasm__)
+    c->stack = NULL;
+    c->stack_size = 0;
+    c->sp = NULL;
+    c->frame_top = NULL;
+#else
     c->stack = stack_alloc(stack_size);
     c->stack_size = stack_size;
     c->frame_top = NULL;
@@ -1036,6 +1087,7 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
     for (int i = 0; i < 6; i++) frame[i] = 0;
     *(uint64_t *)(top - 8) = (uint64_t)(uintptr_t)&coro_entry;
     c->sp = (void *)frame;
+#endif
 #endif
     return c;
 }
@@ -1080,9 +1132,26 @@ static void coro_entry(void) {
     } else if (c->promise) {
         tandem_promise_resolve(ptr_value(c->promise), r);
     }
-    tandem_coro_switch(&c->sp,
-                       c->resumer ? c->resumer->sp : tandem_scheduler_sp);
+    coro_switch_raw(c, c->resumer);
 }
+
+#if defined(__wasm__)
+// The host calls this export to start a coroutine flow that has never run.
+// It does the bookkeeping the native path does on the way into a stack switch
+// and then enters the coroutine body; the body ends at its first switch, which
+// suspends this flow until the host resumes it.
+__attribute__((export_name("tandem_wasm_coro_start")))
+void tandem_wasm_coro_start(void *ptr) {
+    Coro *c = (Coro *)ptr;
+    Coro *prev = tandem_current_coro;
+    Frame *prev_frames = tandem_frame_top;
+    if (prev) prev->frame_top = prev_frames;
+    tandem_frame_top = c->frame_top;
+    tandem_current_coro = c;
+    if (c->state == 0) c->state = 1;
+    coro_entry();
+}
+#endif
 
 Value tandem_coro_newv_self(Value self, Value fn, int argc, Value *argv) {
     return ptr_value(coro_alloc(fn, argc, argv, default_stack_size, self));
@@ -1120,7 +1189,7 @@ bool tandem_coro_resume_raw(Value coro, Value sent, Value *out) {
     tandem_frame_top = c->frame_top;
     tandem_current_coro = c;
     if (c->state == 0) c->state = 1;
-    tandem_coro_switch(prev ? &prev->sp : &tandem_scheduler_sp, c->sp);
+    coro_switch_raw(prev, c);
     tandem_current_coro = prev;
     if (prev) c->frame_top = tandem_frame_top;
     tandem_frame_top = prev_frames;
@@ -1210,8 +1279,7 @@ Value tandem_yield(Value v) {
         tandem_promise_resolve(ptr_value(p), tandem_make_result(v, false));
     }
     c->resume_value = v;
-    tandem_coro_switch(&c->sp,
-                       c->resumer ? c->resumer->sp : tandem_scheduler_sp);
+    coro_switch_raw(c, c->resumer);
     return c->sent;
 }
 
@@ -1288,7 +1356,7 @@ Value tandem_await(Value v, int line, int col) {
     p->handled = 1;
 
     c->resumer = NULL;
-    tandem_coro_switch(&c->sp, tandem_scheduler_sp);
+    coro_switch_raw(c, NULL);
 
     if (c->resume_error) {
         // A rejected await is a catchable exception.
@@ -1309,8 +1377,7 @@ void tandem_fail_in_coro(const char *message) {
     c->state = 2;
     c->result = err;
     tandem_promise_reject(ptr_value(c->promise), err);
-    tandem_coro_switch(&c->sp,
-                       c->resumer ? c->resumer->sp : tandem_scheduler_sp);
+    coro_switch_raw(c, c->resumer);
 }
 
 // ---- async iteration ----------------------------------------------------
@@ -1342,7 +1409,7 @@ static void resume_from_scheduler(Coro *c) {
     tandem_frame_top = c->frame_top;
     tandem_current_coro = c;
     if (c->state == 0) c->state = 1;
-    tandem_coro_switch(&tandem_scheduler_sp, c->sp);
+    coro_switch_raw(NULL, c);
     tandem_current_coro = NULL;
     c->frame_top = tandem_frame_top;
     tandem_frame_top = sched_frames;
@@ -1377,6 +1444,17 @@ static void fire_timers(void) {
 // finished native job. The worker pool writes a byte to its wake pipe on
 // completion, so one poll set covers all three.
 static void poll_waiters(void) {
+#if defined(__wasm__)
+    // No descriptors to poll in the wasm runtime: wait out the next timer on
+    // the host's event loop, then fire whatever came due. The sleep is a
+    // suspending import, so the browser stays responsive while it waits.
+    double wasm_now = now_ms();
+    int wasm_wait = -1;
+    if (timer_count > 0) wasm_wait = poll_timeout(timers[0].deadline - wasm_now);
+    if (wasm_wait > 0) tandem_wasm_sleep(wasm_wait);
+    fire_timers();
+    return;
+#endif
     size_t n = 0;
     for (FdWaiter *w = fd_waiters; w; w = w->next) n++;
     int wake = tandem_pool_event_fd();

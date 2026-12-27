@@ -1,0 +1,25 @@
+// Generators and async in the browser playground. Coroutines run as JSPI
+// flows; timers are driven by the page's event loop.
+
+fn* counter(limit: f64) {
+  let i = 0;
+  while (i < limit) {
+    yield i;
+    i++;
+  }
+}
+
+const seen = [];
+for (const v of counter(5)) {
+  seen.push(v);
+}
+println("generator:", seen.join(","));
+
+async fn value(id: f64, ms: f64): string {
+  await delay(ms);
+  return "value-" + id;
+}
+
+println("one:", await value(1, 1));
+const all = await Promise.all([value(2, 2), value(3, 1)]);
+println("all:", all.join(" "));

@@ -1170,6 +1170,18 @@ if wanted wasm; then
                     bad wasm-no-fs "stub message missing: $(printf '%s' "$nofs_out" | tr '\n' '|')" ;;
             esac
         fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-async.tdm" -o "$wasm_dir/async.wasm" \
+                >"$wasm_dir/async.build" 2>&1; then
+            bad wasm-async-build "$(tr '\n' '|' <"$wasm_dir/async.build")"
+        else
+            async_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/async.wasm" 2>&1 || true)
+            if [ "$async_out" = "async ok" ]; then
+                ok wasm-async
+            else
+                bad wasm-async "the wasm async program printed: $(printf '%s' "$async_out" | tr '\n' '|')"
+            fi
+        fi
     fi
 fi
 
