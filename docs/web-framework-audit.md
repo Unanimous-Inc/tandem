@@ -23,7 +23,8 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
 | dev server | **present** | `tandem web dev` (`compiler/web.c`) builds the app, serves a static root on `127.0.0.1`, injects the SSE live-reload client into HTML, rebuilds on source changes and serves a 500 build-error page; cases 2290-2291. Production `tandem web build` emits a deployable out-dir with the compiled server, content-hashed static assets, rewritten HTML references and cache policy; cases 2384-2385, `docs/web-dev.md`. |
 | templating | **present** | `std/web/template`: HTML escaping by default with `{{{ … }}}` as the explicit raw escape, `{{ path }}` interpolation over a Map/object context, loops and conditionals, compile-time includes and `extends`/`block` layouts, a filter pipeline (`upper`, `lower`, `length`, `default`, `date`) and the escape-context matrix for HTML attribute, URL-component and JavaScript-string positions via `escapeAttr`/`escapeUrl`/`escapeJs`/`escapeIn` or the terminal `attr`/`url`/`js` filters, and a parsed `Template` that renders many times (`docs/web-template.md`; cases 2260-2267). |
 | WebSocket | **present** | runtime `ws.connect accept acceptRequest send sendBinary recv ping close isOpen`, cases 149, 150, 153, 192, 2257-2259; client and server speak text, binary, fragmented, ping/pong and close-code framing and negotiate `permessage-deflate`. `std/net/http` has the upgrade hook: a route answers `upgradeWebSocket(req, session, options?)`, the router sees an ordinary GET, the server validates the handshake and hands the parsed key, selected subprotocol, buffered frame bytes and deflate choice to `ws.acceptRequest`; cases 2241-2243, `docs/net-http.md`. |
-| streaming | **present** | responses stream: `Response.streamWith`, `Writer` with chunked framing, assets stream in 64 KiB windows (`docs/web-assets.md`). Requests stream with `streaming: true`: `req.bodyStream` (`BodyStream.read/readAll/text/discard`) de-frames fixed-length and chunked bodies under the `limits.body` cap in `uploadChunk` pieces (`docs/net-http.md`, cases 2245-2248), and the std server can gzip buffered responses. No SSE helper. |
+| streaming | **present** | responses stream: `Response.streamWith`, `Writer` with chunked framing, assets stream in 64 KiB windows (`docs/web-assets.md`). Requests stream with `streaming: true`: `req.bodyStream` (`BodyStream.read/readAll/text/discard`) de-frames fixed-length and chunked bodies under the `limits.body` cap in `uploadChunk` pieces (`docs/net-http.md`, cases 2245-2248), and the std server can gzip buffered responses. |
+| server-sent events | **present** | `SseWriter` over a streamed response emits id/event/retry fields, automatic `: resync <id>` comments, keepalive `: ping` comments, and blocks on socket write as backpressure. `SseClient` reads through `Client.openStream`, parses the line grammar, reconnects with `Last-Event-ID`, and honours the server's `retry` (`docs/net-http.md`; cases 2294-2297). |
 | body parsing | **present** | urlencoded `Request.form()`, `Request.json()`, query `Request.queryParam` with percent-decoding, multipart `Request.multipart()`, and byte/string conversion in `std/net/bytes` (`docs/net-http.md`). |
 | error answers | **present** | `Server.handle` catches handler errors: `HttpError` keeps its status, anything else is a 500; the router lets the same errors reach the server. The App layer renders clean 404/405/500 pages with JSON negotiation and an `Allow` header on a 405 (`std/web/app.tdm`). |
 | application layer | **present** | `std/web/app`: an `App` owns routes and a `(ctx, next)` middleware chain over `std/web/router`, error pages, static mounts, session and CSRF wiring, form/JSON/TOON body parsing, template rendering with layouts, redirects and cookie helpers (`docs/web-framework.md`; cases 2372-2375, 2378 and 2388-2389). |
@@ -34,9 +35,6 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
 1. **TLS and HTTP/2 on the std server** — the runtime listener has certificates
    and ALPN, but `std/net/http` is still plain HTTP/1.1; a deployment puts TLS
    in front of it.
-2. **Server-sent events** — a streaming response exists, but there is no SSE
-   helper in `std/`.
-
 ## Landed in this stack
 
 - **Routing and middleware** — `std/web/router` with literal, `:param` and
@@ -56,6 +54,10 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
   the handler as a bounded `BodyStream` (`streaming: true`) with fixed-length
   and chunked framing, plus optional response gzip; cases 2245-2248;
   `docs/net-http.md`.
+- **Server-sent events** — `std/net/http` `SseWriter` over streamed responses
+  with id/event/retry fields, resync comments, keepalive pings and socket
+  backpressure, and `SseClient` over `Client.openStream` with parsing,
+  reconnect and `Last-Event-ID`; cases 2294-2297; `docs/net-http.md`.
 - **Application layer** — `std/web/app` with routes and middleware, clean error
   pages, static mounts, session/CSRF wiring, form/JSON/TOON bodies, templates
   with layouts, redirects and cookies, plus `examples/web-app`; cases
@@ -70,4 +72,3 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
 | unit | what it changes | size |
 | --- | --- | --- |
 | TLS/HTTP/2 on the std server | runtime listener with certificate and h2, `Server` options and an ALPN branch; tests with the existing test certificate | one PR, C + std |
-| SSE helper | a small chunked `text/event-stream` writer over `Response.streamWith` and `Writer` | small |
