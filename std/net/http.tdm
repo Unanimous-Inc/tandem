@@ -462,15 +462,39 @@ class Reader {
   buf: f64[] = [];
   eof: boolean = false;
   scanned: f64 = 0;
+  deadlineAt: f64 = 0;
+  timedOut: boolean = false;
 
   constructor(self: Reader, fd: f64) {
     self.fd = fd;
   }
 
+  // Set a silent socket timeout for the next read: expiry reads as end of
+  // stream, so the server can answer or close without a runtime panic.
+  arm(self: Reader, ms: f64): void {
+    self.timedOut = false;
+    self.deadlineAt = ms > 0 ? Date.now() + ms : 0;
+  }
+
+  disarm(self: Reader): void {
+    self.deadlineAt = 0;
+  }
+
   fill(self: Reader): boolean {
     if (self.eof) return false;
+    let wait = 30000;
+    if (self.deadlineAt > 0) {
+      const left = self.deadlineAt - Date.now();
+      if (left <= 0) {
+        self.timedOut = true;
+        return false;
+      }
+      wait = left;
+    }
+    net.setTimeout(self.fd, wait, false);
     const chunk = net.recvBytes(self.fd, 16384);
     if (chunk.length === 0) {
+      if (self.deadlineAt > 0 && Date.now() >= self.deadlineAt) self.timedOut = true;
       self.eof = true;
       return false;
     }
@@ -480,14 +504,19 @@ class Reader {
 
   // The bytes before `marker`, consuming the marker too. `null` at end of
   // stream before the marker arrived. Answers `[head, ok]` where ok is false
-  // when the limit was passed.
-  until(self: Reader, marker: f64[], limit: f64): f64[] | null {
+  // when the limit was passed. `idleMs` bounds a wait before the first byte,
+  // and `headerMs` bounds the whole head once that first byte arrives.
+  until(self: Reader, marker: f64[], limit: f64, idleMs: f64 = 0, headerMs: f64 = 0): f64[] | null {
+    self.timedOut = false;
+    let started = self.buf.length > 0;
+    self.arm(started ? headerMs : idleMs);
     for (;;) {
       const at = bytes.indexOf(self.buf, marker, self.scanned > marker.length ? self.scanned - marker.length : 0);
       if (at >= 0) {
         const head = bytes.sliceOf(self.buf, 0, at);
         self.buf = bytes.sliceOf(self.buf, at + marker.length);
         self.scanned = 0;
+        self.disarm();
         return head;
       }
       if (self.buf.length > limit) {
@@ -496,6 +525,10 @@ class Reader {
       self.scanned = self.buf.length;
       if (!self.fill()) {
         return null;
+      }
+      if (!started && self.buf.length > 0) {
+        started = true;
+        self.arm(headerMs);
       }
     }
     return null;
