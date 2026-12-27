@@ -20,7 +20,7 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
 | multipart | **missing** | `Uploads.put` refuses `multipart/` with a 415 (`assets.tdm:599-600`); `docs/web-assets.md:53-54` says "A multipart parser is a later unit". `Request.form()` reads urlencoded only (`http.tdm:152`). |
 | static files | **present** | `std/web/assets`: `Assets.handle` (ETag, ranges, conditional, compression, traversal and symlink refusal, content-hash cache policy) (`assets.tdm:192`); `Uploads.put` sniffs the type from bytes (`assets.tdm:491,585`); cases 2230-2234. |
 | templating | **missing** | no HTML template engine and no HTML escape helper in `std/`; the only markup call is `md.toHtml` (`SPEC.md:525`), a Markdown renderer. The language's template literals interpolate without escaping. |
-| WebSocket | **partial** | runtime side present: `ws.connect accept send sendBinary recv ping close isOpen` (`SPEC.md:532`, `runtime/net.c:3575`), cases 149, 150, 153, 192. But `std/net/http` has no upgrade hook: `ws.accept(fd)` reads the handshake itself, and the connection loop has already consumed it (`docs/net-http.md:115`). |
+| WebSocket | **present** | runtime `ws.connect accept acceptRequest send sendBinary recv ping close isOpen` (`SPEC.md:532`, `runtime/net.c:3575`), cases 149, 150, 153, 192. `std/net/http` has the upgrade hook: a route answers `http.upgradeWebSocket(req, session, options?)`, the router sees an ordinary GET, the server validates the handshake and hands the parsed key, selected subprotocol and buffered frame bytes to `ws.acceptRequest`; cases 2241-2243, `docs/net-http.md`. |
 | streaming | **partial** | responses stream: `Response.streamWith` (`http.tdm:290`), `Writer` with chunked framing (`http.tdm:550`), assets stream in 64 KiB windows (`docs/web-assets.md:30`). Requests do not: `readBody` buffers the whole body under a 1 MiB limit (`http.tdm:499,837`, `docs/net-http.md:81`), so a large upload or a slow request holds the value in memory. No SSE helper. |
 | body parsing | **present** | urlencoded `Request.form()` (`http.tdm:152`), `Request.json()` (`http.tdm:169`), query `Request.queryParam` with percent-decoding (`http.tdm:173`), byte/string conversion in `std/net/bytes`. Multipart is the gap. |
 | error answers | **present** | `Server.handle` catches handler errors: `HttpError` keeps its status, anything else is a 500 (`http.tdm:783-785,841`). |
@@ -43,9 +43,10 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
    on by default. Needs a short design first: what the syntax is, how
    interpolation is escaped, how layouts/partials compose, and whether it is a
    module over strings or something the compiler sees. `md.toHtml` is not it.
-5. **WebSocket upgrade on the HTTP server** — the runtime primitives exist, but
-   the std server must hand the socket over before the handshake is consumed.
-   Blocked on one runtime entry point (or an upgrade hook in the std loop).
+5. **WebSocket upgrade on the HTTP server** — landed: `std/net/http`'s
+   `upgradeWebSocket` with the runtime's `ws.acceptRequest`, subprotocol
+   selection, handshake refusals, buffered-frame handoff and router dispatch
+   (cases 2241-2243, `docs/net-http.md`).
 6. **Request streaming** — for uploads past the 1 MiB request limit and for
    large bodies that should go to disk, `readBody` needs a streaming mode.
 
@@ -55,7 +56,7 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
 | --- | --- | --- |
 | multipart parser | new `std/web/multipart.tdm` over `f64[]` bytes: boundary scan, part headers, name/filename, per-part and total limits, nested/traversed filenames refused; one wiring function for `uploads.put` to store file parts; two cases (text fields + file part; refusal shapes) and a doc page | one focused PR, ~300 lines + 2 cases |
 | template story | first a spec (syntax, auto-escaping, loops/conditionals, layouts, how a handler returns a `Response`); then a small module with `escape`, a renderer, and a case per behavior | spec first, then ~1-2 PRs |
-| WebSocket upgrade in `std/net/http` | one runtime entry point that completes a handshake from an already-read request (or `ws.acceptRequest`), plus the std loop's upgrade branch and a case over a socket | one PR, touches C and std |
+| WebSocket upgrade in `std/net/http` | landed: `ws.acceptRequest` completes a handshake from an already-read request, the std loop's upgrade branch and three cases over a socket (2241-2243) | done |
 | request body streaming | `Limits.body` streaming path in `readBody` + a handler-readable reader, with upload-to-disk using it; tests for chunked and fixed-length | one PR |
 | TLS/HTTP/2 on the std server | runtime listener with certificate and h2, `Server` options and an ALPN branch; tests with the existing test certificate | one PR, C + std |
 | gzip handler output | optional in std server; assets already compress what they serve | small |
