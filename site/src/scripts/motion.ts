@@ -197,22 +197,34 @@ const initScrollProgress = () => {
   const bar = document.querySelector<HTMLElement>('[data-scroll-progress]');
   if (!bar) return;
   let queued = false;
+  let max = 0;
+  const measure = () => {
+    max = document.documentElement.scrollHeight - window.innerHeight;
+  };
   const paint = () => {
     queued = false;
-    const max = document.documentElement.scrollHeight - window.innerHeight;
     const p = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
-    bar.style.transform = `scaleX(${p})`;
+    bar.style.transform = `scaleX(${p.toFixed(4)})`;
   };
-  window.addEventListener(
-    'scroll',
-    () => {
-      if (queued) return;
-      queued = true;
-      requestAnimationFrame(paint);
-    },
-    { passive: true },
-  );
-  window.addEventListener('resize', paint);
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(paint);
+  };
+  window.addEventListener('scroll', queue, { passive: true });
+  window.addEventListener('resize', () => {
+    measure();
+    queue();
+  });
+  window.addEventListener('load', () => {
+    measure();
+    queue();
+  });
+  document.fonts?.ready.then(() => {
+    measure();
+    queue();
+  });
+  measure();
   paint();
 };
 
@@ -322,10 +334,12 @@ const initFloatCards = () => {
   let mx = 0;
   let my = 0;
   let queued = false;
+  let span = 1;
+  const measure = () => {
+    span = Math.max(1, document.documentElement.scrollHeight - (window.innerHeight || 800));
+  };
   const paint = () => {
     queued = false;
-    const vh = window.innerHeight || 800;
-    const span = Math.max(1, document.documentElement.scrollHeight - vh);
     const progress = Math.min(1, Math.max(0, scrollY / span));
     cards.forEach((card, i) => {
       const depth = Number(card.dataset.floatDepth || 1);
@@ -359,6 +373,15 @@ const initFloatCards = () => {
     },
     { passive: true },
   );
+  window.addEventListener('resize', () => {
+    measure();
+    queue();
+  });
+  window.addEventListener('load', () => {
+    measure();
+    queue();
+  });
+  measure();
   paint();
 };
 
