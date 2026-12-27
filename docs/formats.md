@@ -76,9 +76,9 @@ Compression and archives sit beside them: `gzip`, `zlib`, `tar`, `zip`, `lz4`,
 `snappy`, `zstd`, `xz` and `crush`. `crush.compress(data, name?)` writes a `.cr`
 container v1 holding one file (the name defaults to `data`) and
 `crush.decompress(blob)` reads it back, checking the header, index, block and
-content CRC-32C; a block coded with the BWT engine is refused by name. Each
-block is parsed with a price-driven optimal LZ parse over the shared token
-grammar and stored (kind 1) when the coded form would not be smaller.
+content CRC-32C. Each block is parsed with a price-driven optimal LZ parse
+over the shared token grammar and stored (kind 1) when the coded form would
+not be smaller.
 
 `crush.extractTo(blob, dir)` streams an archive out to a directory: it walks
 each file's block list, decodes one block at a time into a temporary file, and
@@ -110,4 +110,42 @@ file, checks each block and the whole content against the trailer, and answers
 one-file call: a multi-file archive is refused by name. The crush CLI lists,
 tests and extracts what these write, and a CLI archive of a tree reads here.
 The compressor tries stored, LZ and BWT per block and keeps the smallest; the
-engine that wins is recorded in the block's kind.
+engine that wins is recorded in the block's kind. A cheap printable gate
+offers a block to the BWT engine only when a 4096-point sample is at least
+95% text.
+
+## crush on a fixed corpus
+
+Measured on beasted (Intel i7-7600U, Linux, under varying load) on
+27 December 2026:
+
+- `mixed.bin`, 4,194,303 bytes: 2 MiB of pseudo-random words from a 50-word
+  list, 1 MiB of LCG binary integers, and 1 MiB of sparse zero runs with
+  short random tails (fixed seed 1234).
+- `repo.tar`, 18,944,000 bytes: `git archive --format=tar HEAD` of the tandem
+  repository at c16831dd.
+
+Single-threaded runs (`crush -j 1`). Runtime times are `Date.now()` around
+`crush.compress` / `crush.decompress` in a Tandem program (median of 15 paired
+rounds). CLI, gzip and zstd times are the wall clock of one process including
+read/write; gzip -d and zstd -d write to `/dev/null`. Times are ms.
+`bench/crush/run.sh` regenerates the corpus and prints the numbers.
+
+| corpus | tool | archive bytes | ratio | compress | decompress |
+| --- | --- | ---: | ---: | ---: | ---: |
+| mixed.bin | gzip -6 | 1,581,143 | 0.377 | 336 | 21 |
+| mixed.bin | zstd -3 | 1,622,270 | 0.387 | 36 | 22 |
+| mixed.bin | crush CLI | 1,495,569 | 0.357 | 15,557 | 457 |
+| mixed.bin | crush runtime | 1,484,230 | 0.354 | 7,251 | 178 |
+| repo.tar | gzip -6 | 9,627,569 | 0.508 | 1,196 | 123 |
+| repo.tar | zstd -3 | 9,529,292 | 0.503 | 271 | 62 |
+| repo.tar | crush CLI | 9,013,518 | 0.476 | 73,895 | 1,613 |
+| repo.tar | crush runtime | 9,273,603 | 0.489 | 20,905 | 658 |
+
+crush sits near gzip on ratio and is much slower; the BWT attempt on every
+block was the biggest avoidable cost. In 15 paired, alternating rounds of the
+same corpus, the printable gate took repo.tar compression from a 24.7 s
+median to 20.9 s (paired median delta -5.3 s, range -14.1 s to +2.4 s) while
+the archive grew 0.16% (8,910,397 to 8,924,673 code points); mixed.bin was
+unchanged within the noise (paired median delta -0.46 s, range -2.4 s to
++2.6 s) because its text half still takes the BWT path.

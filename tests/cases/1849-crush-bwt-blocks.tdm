@@ -28,4 +28,16 @@ const dir = "tests/cases/lib/crush/";
   assert(crush.decompress(own) === words, "the BWT round trip differs");
 }
 
+{
+  // A binary block never pays for the BWT attempt: the printable sample
+  // skips it, so the block stays stored or LZ.
+  let raw = "";
+  for (let i = 0; i < 8192; i++) {
+    raw += String.fromCharCode((i * 37 + Math.floor(i / 256) * 11) % 256);
+  }
+  const b = crush.compress(raw, "binary");
+  assert(b.charCodeAt(12) !== 3, "a binary block was coded with BWT");
+  assert(crush.decompress(b) === raw, "the binary block did not round-trip");
+}
+
 println("crush BWT blocks");
