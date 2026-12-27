@@ -83,6 +83,92 @@ A program that reaches for a missing subsystem keeps running until the call
 arrives; the stub raises a Tandem error whose message says the subsystem is not
 available in the wasm build. Nothing silently returns a fake value.
 
+## What does not work yet
+
+Not in v1:
+
+- sockets and HTTP (`net`, `fetch`, WebSocket, DNS)
+- files and directories
+- processes (`spawn`, `exec`, arguments beyond `argv[0]`)
+- OS threads and the worker pool
+- signals and the stack-overflow guard
+- `dlopen` and FFI
+- coroutines, `async`/`await`, promises and timers (the native runtime switches
+  real machine stacks; the browser has no stack switching without JSPI)
+- sqlite, image, tui, crypto and compression formats
+
+Other limits recorded by the design note: pointers are 4 bytes; there is no
+`mmap` (the arena uses `calloc`); the conservative GC is disabled in v1 because
+wasm locals can live in registers rather than linear memory, so the arena grows
+for the life of the page and a reload starts clean; memory is capped at 4 GiB.
+
+The compiler itself does not run in the browser. `compiler/build.c` forks
+`clang`, reads `/proc/self/exe` and uses processes and a filesystem, and
+backend and sysroot would have to be compiled to wasm (tens of megabytes).
+The playground therefore uses a hosted compile endpoint: the page sends the
+source to a small Node server, the server runs the native compiler with the
+wasm target, and the page receives the module bytes and runs them with the
+WASI shim. The server only parses and compiles, never runs the program
+server-side.
+
+On the tree this page was written against, `bin/tandem wasm` fails at the link
+step:
+
+```text
+wasm-ld: error: .../wasm-builtins-....o: undefined symbol: tandem_toon_method
+clang: error: linker command failed with exit code 1 (use -v to see invocation)
+tandem: wasm build failed
+```
+
+`runtime/builtins.c` calls `tandem_toon_method`, which is defined in
+`runtime/toon.c`; `toon.c` is not in the wasm runtime source list in
+`compiler/build.c` yet. Every wasm link carries that reference, so no module
+is produced until the TOON codec is added to the subset.
+
+## The browser playground
+
+| File | Role |
+| --- | --- |
+| `playground/index.html` | editor, example picker and output pane; calls `/compile` and instantiates the wasm module |
+| `playground/wasi-shim.js` | the `wasi_snapshot_preview1` imports the browser provides: `fd_write`, `proc_exit`, `clock_time_get`, `random_get`, `args_*`, `environ_*` and a few `fd_*` calls |
+| `playground/server.mjs` | serves the page and answers `POST /compile` by running `bin/tandem wasm` on the posted source |
+| `playground/examples/*.tdm` | starter programs that use the language core only |
+
+Start it with the server script:
+
+```sh
+node playground/server.mjs 8787
+# open http://127.0.0.1:8787
+```
+
+`POST /compile` takes `{ "source": "..." }` and answers `{ ok, wasm, ms }` or
+`{ ok: false, error }`; the page decodes the wasm bytes and runs them through
+the same shim the command-line loader uses:
+
+```sh
+node playground/run-wasm.mjs /tmp/hello.wasm
+```
+
+The language core program below runs natively with `bin/tandem run` and prints
+one line; it is the kind of program the playground examples cover.
+
+```tandem
+const nums = [1, 2, 3, 4];
+const squares = nums.map((n) => n * n);
+println(JSON.stringify(squares));
+```
+
+Output:
+
+```text
+[1,4,9,16]
+```
+
+The design note is
+[`docs/wasm-playground.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/wasm-playground.md)
+and the playground has its own
+[`README.md`](https://github.com/Unanimous-Inc/tandem/blob/main/playground/README.md).
+
 ## See also
 
 - [Standard library](/docs/language/standard-library)
