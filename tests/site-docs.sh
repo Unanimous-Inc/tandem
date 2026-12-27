@@ -247,7 +247,7 @@ check_blocks() {
     name=blocks
     wanted "$name" || return
 
-    total=0; compiled=0; schematic=0; refused=0
+    total=0; compiled=0; schematic=0; refused=0; stated_ok=0
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         rel=${f#"$docsdir"/}
@@ -263,11 +263,34 @@ check_blocks() {
             if [ "$kind" = refused ]; then
                 block_lines "$f" "$start" "$end" > "$work/block.tdm"
                 out=$("$tandem" check "$work/block.tdm" 2>&1)
-                if [ -n "$out" ]; then
-                    refused=$((refused + 1))
-                else
+                if [ -z "$out" ]; then
                     bad "$name: $rel:$start is marked refused and compiles" \
                         "$rel:$start carries a \`\`\`tandem-refused fence, and \`tandem check\` accepted it with no diagnostic -- the page claims a refusal the compiler does not perform"
+                    continue
+                fi
+                refused=$((refused + 1))
+                # A sample that states the refusal in a // comment must be
+                # answered with that message, not merely with some diagnostic.
+                stated=$(awk '
+                    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+                    {
+                        p = index($0, "//")
+                        if (p == 0) next
+                        s = trim(substr($0, p + 2))
+                        if (s ~ /^(Type error:|Use after move:|Error:|Cannot )/ || s ~ /is not a keyword/) {
+                            print s
+                            exit
+                        }
+                    }
+                ' "$work/block.tdm")
+                if [ -n "$stated" ]; then
+                    if printf '%s\n' "$out" | grep -Fq -- "$stated"; then
+                        stated_ok=$((stated_ok + 1))
+                    else
+                        first=$(printf '%s\n' "$out" | head -1 | sed "s#$work/block.tdm#$rel:$start#")
+                        bad "$name: $rel:$start states a refusal the compiler does not give" \
+                            "$rel:$start states: $stated; the compiler answers: $first"
+                    fi
                 fi
                 continue
             fi
@@ -290,7 +313,7 @@ check_blocks() {
         done < "$work/blocks.txt"
     done < "$work/files.txt"
 
-    ok "$name: $total fences in the site docs -- $compiled compile, $schematic import a reader-supplied module, $refused refused"
+    ok "$name: $total fences in the site docs -- $compiled compile, $schematic import a reader-supplied module, $refused refused ($stated_ok with the stated message)"
 }
 
 for g in $known_groups; do
