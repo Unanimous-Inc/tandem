@@ -174,3 +174,507 @@ static uint32_t store_u32_le(const unsigned char *p) {
            ((uint32_t)p[3] << 24);
 }
 
+// ------------------------------------------------------------- range coder
+
+typedef struct {
+    uint64_t low;
+    uint32_t range;
+    unsigned char cache;
+    uint64_t cache_size;
+    CBuf out;
+} RangeEnc;
+
+static void rc_shift_low(RangeEnc *e) {
+    if ((uint32_t)e->low < 0xFF000000u || (e->low >> 32) != 0) {
+        unsigned carry = (unsigned)((e->low >> 32) & 0xFFu);
+        unsigned temp = e->cache;
+        for (;;) {
+            cbuf_byte(&e->out, (unsigned)((temp + carry) & 0xFFu));
+            temp = 0xFFu;
+            e->cache_size--;
+            if (e->cache_size == 0) break;
+        }
+        e->cache = (unsigned char)((e->low >> 24) & 0xFFu);
+    }
+    e->cache_size++;
+    e->low = (uint32_t)(e->low << 8);
+}
+
+static void rc_enc_bit(RangeEnc *e, uint16_t *p, int bit) {
+    uint32_t prob = *p;
+    uint32_t bound = (e->range >> 11) * prob;
+    if (bit == 0) {
+        e->range = bound;
+        *p = (uint16_t)(prob + ((CRUSH_PROB_TOTAL - prob) >> CRUSH_MOVE_BITS));
+    } else {
+        e->low += bound;
+        e->range -= bound;
+        *p = (uint16_t)(prob - (prob >> CRUSH_MOVE_BITS));
+    }
+    while (e->range < CRUSH_TOP) {
+        e->range <<= 8;
+        rc_shift_low(e);
+    }
+}
+
+static void rc_enc_direct(RangeEnc *e, uint32_t value, int nbits) {
+    for (int i = nbits - 1; i >= 0; i--) {
+        e->range >>= 1;
+        if ((value >> i) & 1u) e->low += e->range;
+        while (e->range < CRUSH_TOP) {
+            e->range <<= 8;
+            rc_shift_low(e);
+        }
+    }
+}
+
+typedef struct {
+    uint32_t code;
+    uint32_t range;
+    const unsigned char *buf;
+    size_t len, pos;
+} RangeDec;
+
+static unsigned rd_next(RangeDec *d) {
+    if (d->pos >= d->len) return 0;
+    return d->buf[d->pos++];
+}
+
+static int rd_bit(RangeDec *d, uint16_t *p) {
+    uint32_t prob = *p;
+    uint32_t bound = (d->range >> 11) * prob;
+    int bit;
+    if (d->code < bound) {
+        d->range = bound;
+        *p = (uint16_t)(prob + ((CRUSH_PROB_TOTAL - prob) >> CRUSH_MOVE_BITS));
+        bit = 0;
+    } else {
+        d->code -= bound;
+        d->range -= bound;
+        *p = (uint16_t)(prob - (prob >> CRUSH_MOVE_BITS));
+        bit = 1;
+    }
+    while (d->range < CRUSH_TOP) {
+        d->range <<= 8;
+        d->code = (d->code << 8) | rd_next(d);
+    }
+    return bit;
+}
+
+static uint32_t rd_direct(RangeDec *d, int nbits) {
+    uint32_t v = 0;
+    for (int i = 0; i < nbits; i++) {
+        d->range >>= 1;
+        uint32_t bit = 0;
+        if (d->code >= d->range) {
+            d->code -= d->range;
+            bit = 1;
+        }
+        v = (v << 1) | bit;
+        while (d->range < CRUSH_TOP) {
+            d->range <<= 8;
+            d->code = (d->code << 8) | rd_next(d);
+        }
+    }
+    return v;
+}
+
+// ------------------------------------------------------------------ models
+
+typedef struct {
+    uint16_t choice, choice2;
+    uint16_t low[CRUSH_POS_STATES * 8];
+    uint16_t mid[CRUSH_POS_STATES * 8];
+    uint16_t high[256];
+} LenModel;
+
+typedef struct {
+    uint16_t is_match[CRUSH_STATES * CRUSH_POS_STATES];
+    uint16_t is_rep[CRUSH_STATES];
+    uint16_t is_rep0[CRUSH_STATES];
+    uint16_t is_rep1[CRUSH_STATES];
+    uint16_t is_rep2[CRUSH_STATES];
+    LenModel len;
+    LenModel rlen;
+    uint16_t lit[16 * 256];
+    uint16_t pos_slot[CRUSH_POS_STATES * 64];
+    uint16_t spec_pos[128];
+    uint16_t align[16];
+} LzModels;
+
+static void fill_probs(uint16_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) p[i] = CRUSH_PROB_TOTAL / 2;
+}
+
+static void models_init(LzModels *m) {
+    fill_probs(m->is_match, sizeof m->is_match / sizeof m->is_match[0]);
+    fill_probs(m->is_rep, CRUSH_STATES);
+    fill_probs(m->is_rep0, CRUSH_STATES);
+    fill_probs(m->is_rep1, CRUSH_STATES);
+    fill_probs(m->is_rep2, CRUSH_STATES);
+    m->len.choice = m->len.choice2 = CRUSH_PROB_TOTAL / 2;
+    fill_probs(m->len.low, sizeof m->len.low / sizeof m->len.low[0]);
+    fill_probs(m->len.mid, sizeof m->len.mid / sizeof m->len.mid[0]);
+    fill_probs(m->len.high, 256);
+    m->rlen.choice = m->rlen.choice2 = CRUSH_PROB_TOTAL / 2;
+    fill_probs(m->rlen.low, sizeof m->rlen.low / sizeof m->rlen.low[0]);
+    fill_probs(m->rlen.mid, sizeof m->rlen.mid / sizeof m->rlen.mid[0]);
+    fill_probs(m->rlen.high, 256);
+    fill_probs(m->lit, sizeof m->lit / sizeof m->lit[0]);
+    fill_probs(m->pos_slot, sizeof m->pos_slot / sizeof m->pos_slot[0]);
+    fill_probs(m->spec_pos, sizeof m->spec_pos / sizeof m->spec_pos[0]);
+    fill_probs(m->align, 16);
+}
+
+static void enc_tree(RangeEnc *e, uint16_t *p, uint32_t sym, int nbits) {
+    uint32_t m = 1;
+    for (int i = nbits - 1; i >= 0; i--) {
+        int b = (int)((sym >> i) & 1u);
+        rc_enc_bit(e, &p[m], b);
+        m = (m << 1) | (uint32_t)b;
+    }
+}
+
+static uint32_t dec_tree(RangeDec *d, uint16_t *p, int nbits) {
+    uint32_t m = 1;
+    for (int i = 0; i < nbits; i++) {
+        int b = rd_bit(d, &p[m]);
+        m = (m << 1) | (uint32_t)b;
+    }
+    return m - (1u << nbits);
+}
+
+static void enc_rev(RangeEnc *e, uint16_t *p, uint32_t sym, int nbits) {
+    uint32_t m = 1;
+    for (int i = 0; i < nbits; i++) {
+        int b = (int)((sym >> i) & 1u);
+        rc_enc_bit(e, &p[m], b);
+        m = (m << 1) | (uint32_t)b;
+    }
+}
+
+static uint32_t dec_rev(RangeDec *d, uint16_t *p, int nbits) {
+    uint32_t m = 1;
+    uint32_t sym = 0;
+    for (int i = 0; i < nbits; i++) {
+        int b = rd_bit(d, &p[m]);
+        m = (m << 1) | (uint32_t)b;
+        sym |= (uint32_t)b << i;
+    }
+    return sym;
+}
+
+static void enc_len(RangeEnc *e, LenModel *lm, int pos_base, uint32_t len) {
+    uint32_t v = len - 2;
+    if (v < 8) {
+        rc_enc_bit(e, &lm->choice, 0);
+        enc_tree(e, lm->low + pos_base * 8, v, 3);
+        return;
+    }
+    rc_enc_bit(e, &lm->choice, 1);
+    v -= 8;
+    if (v < 8) {
+        rc_enc_bit(e, &lm->choice2, 0);
+        enc_tree(e, lm->mid + pos_base * 8, v, 3);
+        return;
+    }
+    rc_enc_bit(e, &lm->choice2, 1);
+    v -= 8;
+    enc_tree(e, lm->high, v, 8);
+}
+
+static uint32_t dec_len(RangeDec *d, LenModel *lm, int pos_base) {
+    if (rd_bit(d, &lm->choice) == 0)
+        return 2 + dec_tree(d, lm->low + pos_base * 8, 3);
+    if (rd_bit(d, &lm->choice2) == 0)
+        return 10 + dec_tree(d, lm->mid + pos_base * 8, 3);
+    return 18 + dec_tree(d, lm->high, 8);
+}
+
+static uint32_t pos_slot_of(uint32_t dist) {
+    if (dist < 4) return dist;
+    uint32_t n = 0;
+    uint32_t v = dist;
+    while (v >= 2) {
+        v >>= 1;
+        n++;
+    }
+    return (n << 1) | ((dist >> (n - 1)) & 1u);
+}
+
+static int len_pos_state(uint32_t len) {
+    uint32_t v = len - 2;
+    return v < CRUSH_POS_STATES ? (int)v : CRUSH_POS_STATES - 1;
+}
+
+static void enc_dist(RangeEnc *e, LzModels *m, uint32_t dist, uint32_t len) {
+    uint32_t slot = pos_slot_of(dist);
+    int ls = len_pos_state(len);
+    enc_tree(e, m->pos_slot + ls * 64, slot, 6);
+    if (slot < 4) return;
+    uint32_t footer = (slot >> 1) - 1;
+    uint32_t base = (2u | (slot & 1u)) << footer;
+    uint32_t reduced = dist - base;
+    if (slot < 14) {
+        enc_rev(e, m->spec_pos + (base - slot), reduced, (int)footer);
+    } else {
+        rc_enc_direct(e, reduced >> 4, (int)footer - 4);
+        enc_rev(e, m->align, reduced & 15u, 4);
+    }
+}
+
+static uint32_t dec_dist(RangeDec *d, LzModels *m, uint32_t len) {
+    int ls = len_pos_state(len);
+    uint32_t slot = dec_tree(d, m->pos_slot + ls * 64, 6);
+    if (slot < 4) return slot;
+    uint32_t footer = (slot >> 1) - 1;
+    uint32_t base = (2u | (slot & 1u)) << footer;
+    uint32_t reduced;
+    if (slot < 14) {
+        reduced = dec_rev(d, m->spec_pos + (base - slot), (int)footer);
+    } else {
+        uint32_t high = rd_direct(d, (int)footer - 4);
+        uint32_t low = dec_rev(d, m->align, 4);
+        reduced = (high << 4) | low;
+    }
+    return base + reduced;
+}
+
+static int state_lit(int s) {
+    if (s < 4) return 0;
+    if (s < 10) return s - 3;
+    return s - 6;
+}
+
+static int state_match(int s) { return s < 7 ? 7 : 10; }
+static int state_rep(int s) { return s < 7 ? 8 : 11; }
+
+static int lit_ctx(const unsigned char *data, size_t p) {
+    return p == 0 ? 0 : (int)(data[p - 1] >> 4);
+}
+
+// --------------------------------------------------------------- LZ engine
+
+#define CRUSH_HASH_BITS 17
+#define CRUSH_HASH_SIZE (1u << CRUSH_HASH_BITS)
+
+typedef struct {
+    const unsigned char *data;
+    size_t n;
+    int32_t *head;
+    int32_t *prev;
+    size_t ins;
+} Finder;
+
+static uint32_t finder_hash(const unsigned char *d, size_t n, size_t i) {
+    if (i + 4 > n) return 0;
+    uint32_t h = (uint32_t)d[i] | ((uint32_t)d[i + 1] << 8) |
+                 ((uint32_t)d[i + 2] << 16) | ((uint32_t)d[i + 3] << 24);
+    h *= 2654435761u;
+    return (h >> 9) & (CRUSH_HASH_SIZE - 1);
+}
+
+static void finder_insert_upto(Finder *f, size_t target) {
+    while (f->ins < target && f->ins + 4 <= f->n) {
+        uint32_t h = finder_hash(f->data, f->n, f->ins);
+        f->prev[f->ins] = f->head[h];
+        f->head[h] = (int32_t)f->ins;
+        f->ins++;
+    }
+}
+
+static size_t finder_match_len(const unsigned char *d, size_t a, size_t b, size_t limit) {
+    size_t l = 0;
+    while (l < limit && d[a + l] == d[b + l]) l++;
+    return l;
+}
+
+static int lz_compress(const unsigned char *data, size_t n, CBuf *out) {
+    int32_t *head = (int32_t *)malloc(CRUSH_HASH_SIZE * sizeof(int32_t));
+    int32_t *prev = (int32_t *)malloc((n + 1) * sizeof(int32_t));
+    if (!head || !prev) {
+        free(head);
+        free(prev);
+        return 0;
+    }
+    for (size_t i = 0; i < CRUSH_HASH_SIZE; i++) head[i] = -1;
+    for (size_t i = 0; i <= n; i++) prev[i] = -1;
+    Finder f = {data, n, head, prev, 0};
+    RangeEnc e;
+    memset(&e, 0, sizeof e);
+    e.range = 0xFFFFFFFFu;
+    e.cache_size = 1;
+    e.out.ok = true;
+    LzModels *m = (LzModels *)malloc(sizeof(LzModels));
+    if (!m) {
+        free(head);
+        free(prev);
+        return 0;
+    }
+    models_init(m);
+
+    uint32_t reps[4] = {1, 1, 1, 1};
+    int state = 0;
+    size_t p = 0;
+    while (p < n) {
+        finder_insert_upto(&f, p);
+        size_t limit = n - p < CRUSH_MAX_MATCH ? n - p : CRUSH_MAX_MATCH;
+        size_t blen = 0;
+        uint32_t bdist = 0;
+        if (limit >= 2) {
+            for (int i = 0; i < 4; i++) {
+                uint32_t d = reps[i];
+                if (d > 0 && (size_t)d <= p) {
+                    size_t l = finder_match_len(data, p, p - d, limit);
+                    if (l >= 2 && l > blen) {
+                        blen = l;
+                        bdist = d;
+                    }
+                }
+            }
+        }
+        if (limit >= 3) {
+            int32_t q = head[finder_hash(data, n, p)];
+            int steps = 0;
+            while (q >= 0 && steps < 32) {
+                if ((size_t)q >= p) break;
+                size_t l = finder_match_len(data, p, (size_t)q, limit);
+                if (l > blen) {
+                    blen = l;
+                    bdist = (uint32_t)(p - (size_t)q);
+                }
+                steps++;
+                if (blen >= 96) break;
+                int32_t nx = prev[q];
+                if (nx < 0 || nx >= q) break;
+                q = nx;
+            }
+        }
+        int pos_state = (int)(p & 3u);
+        if (blen < 2) {
+            rc_enc_bit(&e, &m->is_match[state * CRUSH_POS_STATES + pos_state], 0);
+            int ctx = lit_ctx(data, p);
+            enc_tree(&e, m->lit + ctx * 256, data[p], 8);
+            state = state_lit(state);
+            p++;
+            continue;
+        }
+        rc_enc_bit(&e, &m->is_match[state * CRUSH_POS_STATES + pos_state], 1);
+        int rep_idx = -1;
+        for (int i = 0; i < 4; i++)
+            if (reps[i] == bdist) rep_idx = i;
+        if (rep_idx >= 0) {
+            rc_enc_bit(&e, &m->is_rep[state], 1);
+            if (rep_idx == 0) {
+                rc_enc_bit(&e, &m->is_rep0[state], 0);
+            } else {
+                rc_enc_bit(&e, &m->is_rep0[state], 1);
+                if (rep_idx == 1) {
+                    rc_enc_bit(&e, &m->is_rep1[state], 0);
+                } else {
+                    rc_enc_bit(&e, &m->is_rep1[state], 1);
+                    rc_enc_bit(&e, &m->is_rep2[state], rep_idx == 2 ? 0 : 1);
+                }
+            }
+            enc_len(&e, &m->rlen, 0, (uint32_t)blen);
+            uint32_t v = reps[rep_idx];
+            for (int j = rep_idx; j > 0; j--) reps[j] = reps[j - 1];
+            reps[0] = v;
+            state = state_rep(state);
+        } else {
+            rc_enc_bit(&e, &m->is_rep[state], 0);
+            enc_len(&e, &m->len, pos_state, (uint32_t)blen);
+            enc_dist(&e, m, bdist, (uint32_t)blen);
+            reps[3] = reps[2];
+            reps[2] = reps[1];
+            reps[1] = reps[0];
+            reps[0] = bdist;
+            state = state_match(state);
+        }
+        p += blen;
+        finder_insert_upto(&f, p);
+    }
+    for (int i = 0; i < 5; i++) rc_shift_low(&e);
+    free(m);
+    free(head);
+    free(prev);
+    if (!e.out.ok) {
+        free(e.out.data);
+        return 0;
+    }
+    *out = e.out;
+    return 1;
+}
+
+static const char *lz_decompress(const unsigned char *src, size_t slen, size_t raw_len, CBuf *out) {
+    if (slen < 5) return "truncated LZ stream";
+    RangeDec d;
+    d.code = 0;
+    d.range = 0xFFFFFFFFu;
+    d.buf = src;
+    d.len = slen;
+    d.pos = 5;
+    for (int i = 0; i < 5; i++) d.code = (d.code << 8) | src[i];
+    LzModels *m = (LzModels *)malloc(sizeof(LzModels));
+    if (!m) return "out of memory decompressing";
+    models_init(m);
+    uint32_t reps[4] = {1, 1, 1, 1};
+    int state = 0;
+    out->ok = true;
+    while (out->len < raw_len) {
+        size_t p = out->len;
+        int pos_state = (int)(p & 3u);
+        if (rd_bit(&d, &m->is_match[state * CRUSH_POS_STATES + pos_state]) == 0) {
+            int ctx = lit_ctx(out->data, p);
+            uint32_t b = dec_tree(&d, m->lit + ctx * 256, 8);
+            if (!cbuf_put(out, &(unsigned char){(unsigned char)b}, 1)) {
+                free(m);
+                return "out of memory decompressing";
+            }
+            state = state_lit(state);
+            continue;
+        }
+        uint32_t len, dist;
+        if (rd_bit(&d, &m->is_rep[state]) == 1) {
+            int i = 0;
+            if (rd_bit(&d, &m->is_rep0[state]) == 1) {
+                if (rd_bit(&d, &m->is_rep1[state]) == 1)
+                    i = rd_bit(&d, &m->is_rep2[state]) == 0 ? 2 : 3;
+                else
+                    i = 1;
+            }
+            len = dec_len(&d, &m->rlen, 0);
+            dist = reps[i];
+            uint32_t v = reps[i];
+            for (int j = i; j > 0; j--) reps[j] = reps[j - 1];
+            reps[0] = v;
+            state = state_rep(state);
+        } else {
+            len = dec_len(&d, &m->len, pos_state);
+            dist = dec_dist(&d, m, len);
+            reps[3] = reps[2];
+            reps[2] = reps[1];
+            reps[1] = reps[0];
+            reps[0] = dist;
+            state = state_match(state);
+        }
+        if (dist == 0 || dist > p || len < 2) {
+            free(m);
+            return "corrupt LZ match";
+        }
+        size_t start = p - dist;
+        size_t k = 0;
+        while (k < len && out->len < raw_len) {
+            unsigned char b = out->data[start + k];
+            if (!cbuf_put(out, &b, 1)) {
+                free(m);
+                return "out of memory decompressing";
+            }
+            k++;
+        }
+    }
+    free(m);
+    return NULL;
+}
+
+
