@@ -481,6 +481,7 @@ class Reader {
 
   disarm(self: Reader): void {
     self.deadlineAt = 0;
+    net.setTimeout(self.fd, 30000, false);
   }
 
   fill(self: Reader): boolean {
