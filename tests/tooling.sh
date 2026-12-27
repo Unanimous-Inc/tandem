@@ -939,6 +939,27 @@ TDM
             bad pkg-bare-dep-missing "$(tr '\n' '|' <"$work/nodep.err")"
         fi
 
+        # A bare dependency checked out beside the package walks upward like
+        # the compiler's loader does, and a .tdm suffix names the same package.
+        mkdir -p "$work/besidepkg/app" "$work/besidepkg/units"
+        printf 'name = "units"\nentry = "main.tdm"\ndeps = []\n' \
+            >"$work/besidepkg/units/package.tdm"
+        printf 'export fn two(): f64 { return 2; }\n' >"$work/besidepkg/units/main.tdm"
+        printf 'name = "app"\nentry = "main.tdm"\ndeps = ["units.tdm"]\n' \
+            >"$work/besidepkg/app/package.tdm"
+        printf 'import { two } from "units";\nprintln(two());\n' \
+            >"$work/besidepkg/app/main.tdm"
+        if LOKI_PREFIX="$work/besidepkg/nope" "$tandem" run "$work/besidepkg/app" \
+                >"$work/besidepkg.out" 2>"$work/besidepkg.err"; then
+            if grep -q "^2$" "$work/besidepkg.out"; then
+                ok pkg-bare-dep-beside
+            else
+                bad pkg-bare-dep-beside "output: $(tr '\n' '|' <"$work/besidepkg.out")"
+            fi
+        else
+            bad pkg-bare-dep-beside "$(tr '\n' '|' <"$work/besidepkg.err")"
+        fi
+
         # Building a package directory builds its entry, with dependencies
         # initialised first.
         cat >"$work/pkgs/app/main.tdm" <<'TDM'
