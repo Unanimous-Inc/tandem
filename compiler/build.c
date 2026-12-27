@@ -908,7 +908,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
 
 static const char *const WASM_RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "objects.c", "regex.c", "unicode.c",
-    "path.c", "guard.c", "toon.c", "wasm.c", NULL
+    "path.c", "guard.c", "toon.c", "coro.c", "wasm.c", NULL
 };
 
 static uint64_t wasm_fnv(uint64_t h, const void *data, size_t n) {
