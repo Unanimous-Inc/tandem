@@ -112,6 +112,7 @@ enum {
     HOST_IMAGE = 64,
     HOST_CANVAS = 65,
     HOST_TOON = 66,
+    HOST_CRUSH = 67,
 };
 // ---- methods -------------------------------------------------------------
 
