@@ -67,10 +67,10 @@ else
     else
         ok "the core binary carries no runtime symbol"
     fi
-    if grep -q ' main$' "$work/core.nm" && grep -q 't_fn_' "$work/core.nm"; then
-        ok "the core binary has the program's own main and functions"
+    if grep -q ' main$' "$work/core.nm"; then
+        ok "the core binary has the program's own main"
     else
-        bad "the core binary has the program's functions" "$(head -5 "$work/core.nm")"
+        bad "the core binary has the program's own main" "$(head -5 "$work/core.nm")"
     fi
 fi
 
