@@ -7286,16 +7286,151 @@ static Val emit_logical(IRGen *g, FnEmitter *f, Node *e) {    Val left = emit_ex
     return out;
 }
 
+// A select on two doubles written as a select of their bit patterns. The
+// backend lowers an i64 select to a conditional move; an f64 select it may
+// lower to a data-dependent branch, which is the mispredict the Levenshtein
+// inner loop paid on every cell.
+static char *select_double(FnEmitter *f, char *cond, char *a, char *b) {
+    char *ab = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", ab, a);
+    char *bb = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", bb, b);
+    char *bits = tmp(f);
+    emit(f, "%s = select i1 %s, i64 %s, i64 %s", bits, cond, ab, bb);
+    char *out = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", out, bits);
+    return out;
+}
+
+// A numeric expression whose evaluation has no side effect and cannot panic:
+// names, literals, unary minus and arithmetic or comparisons over those. Reads
+// that can panic or allocate (an index) are not here, because a select may
+// evaluate both arms where a branch test would have evaluated one.
+static bool pure_number_node(Node *e) {
+    if (!e) return false;
+    switch (e->kind) {
+        case N_NUM: return true;
+        case N_NAME: return e->as.name.sym != NULL;
+        case N_UNARY:
+            return e->as.unary.op == OP_NEG && pure_number_node(e->as.unary.arg);
+        case N_BINARY: {
+            BinOp op = e->as.binary.op;
+            if (op == OP_MOD || op == OP_AND || op == OP_OR || op == OP_NULLISH)
+                return false;
+            return pure_number_node(e->as.binary.left) &&
+                   pure_number_node(e->as.binary.right);
+        }
+        case N_TERNARY:
+            return pure_number_node(e->as.ternary.cond) &&
+                   pure_number_node(e->as.ternary.then) &&
+                   pure_number_node(e->as.ternary.els);
+        default: return false;
+    }
+}
+
+// The operand of a comparison whose two sides are read once and selected
+// between. A numeric read is allowed here because the comparison itself
+// evaluates it on every path anyway; it is never evaluated a second time.
+static bool cmp_operand_node(Node *e) {
+    if (!e) return false;
+    if (e->kind == N_INDEX) {
+        return !e->as.index.optional &&
+               cmp_operand_node(e->as.index.index) &&
+               e->as.index.object && e->as.index.object->kind == N_NAME &&
+               e->as.index.object->as.name.sym != NULL;
+    }
+    if (e->kind == N_UNARY)
+        return e->as.unary.op == OP_NEG &&
+               cmp_operand_node(e->as.unary.arg);
+    if (e->kind == N_BINARY) {
+        BinOp op = e->as.binary.op;
+        if (op == OP_MOD || op == OP_AND || op == OP_OR || op == OP_NULLISH)
+            return false;
+        return cmp_operand_node(e->as.binary.left) &&
+               cmp_operand_node(e->as.binary.right);
+    }
+    if (e->kind == N_TERNARY)
+        return cmp_operand_node(e->as.ternary.cond) &&
+               cmp_operand_node(e->as.ternary.then) &&
+               cmp_operand_node(e->as.ternary.els);
+    return pure_number_node(e);
+}
+
+static bool same_number_node(Node *a, Node *b) {
+    if (a == b) return true;
+    if (!a || !b || a->kind != b->kind) return false;
+    switch (a->kind) {
+        case N_NUM: return a->as.num.value == b->as.num.value;
+        case N_NAME:
+            return a->as.name.sym && a->as.name.sym == b->as.name.sym;
+        case N_UNARY:
+            return a->as.unary.op == b->as.unary.op &&
+                   same_number_node(a->as.unary.arg, b->as.unary.arg);
+        case N_BINARY:
+            return a->as.binary.op == b->as.binary.op &&
+                   same_number_node(a->as.binary.left, b->as.binary.left) &&
+                   same_number_node(a->as.binary.right, b->as.binary.right);
+        case N_INDEX:
+            return !a->as.index.optional && !b->as.index.optional &&
+                   same_number_node(a->as.index.object, b->as.index.object) &&
+                   same_number_node(a->as.index.index, b->as.index.index);
+        case N_TERNARY:
+            return same_number_node(a->as.ternary.cond, b->as.ternary.cond) &&
+                   same_number_node(a->as.ternary.then, b->as.ternary.then) &&
+                   same_number_node(a->as.ternary.els, b->as.ternary.els);
+        default: return false;
+    }
+}
+
+// Whether `sym` is read anywhere in `e`. Used to keep an eagerly evaluated
+// ternary arm to leaves the condition has already read, so no binding is read
+// on a path that did not read it before.
+static bool node_has_sym(Node *e, Sym *sym) {
+    if (!e) return false;
+    if (e->kind == N_NAME) return e->as.name.sym == sym;
+    if (e->kind == N_INDEX)
+        return node_has_sym(e->as.index.object, sym) ||
+               node_has_sym(e->as.index.index, sym);
+    if (e->kind == N_UNARY) return node_has_sym(e->as.unary.arg, sym);
+    if (e->kind == N_BINARY)
+        return node_has_sym(e->as.binary.left, sym) ||
+               node_has_sym(e->as.binary.right, sym);
+    if (e->kind == N_TERNARY)
+        return node_has_sym(e->as.ternary.cond, sym) ||
+               node_has_sym(e->as.ternary.then, sym) ||
+               node_has_sym(e->as.ternary.els, sym);
+    return false;
+}
+
+static bool arm_backed_by_cond(Node *arm, Node *cond) {
+    if (!arm) return false;
+    if (arm->kind == N_NUM) return true;
+    if (arm->kind == N_NAME)
+        return arm->as.name.sym && node_has_sym(cond, arm->as.name.sym);
+    if (arm->kind == N_UNARY)
+        return arm_backed_by_cond(arm->as.unary.arg, cond);
+    if (arm->kind == N_BINARY)
+        return arm_backed_by_cond(arm->as.binary.left, cond) &&
+               arm_backed_by_cond(arm->as.binary.right, cond);
+    return false;
+}
+
 static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
-    if (e->t && e->t->k == TY_NUMBER && e->as.ternary.then &&
-        e->as.ternary.els && e->as.ternary.then->kind == N_NUM &&
-        e->as.ternary.els->kind == N_NUM) {
+    Node *tnode = e->as.ternary.then;
+    Node *enode = e->as.ternary.els;
+    Node *tcond = e->as.ternary.cond;
+    Ty *ty = e->t ? e->t : T_unknown;
+    if (ty->k == TY_NUMBER && pure_number_node(tnode) && pure_number_node(enode) &&
+        arm_backed_by_cond(tnode, tcond) && arm_backed_by_cond(enode, tcond)) {
         Val cv = emit_expr(g, f, e->as.ternary.cond);
         char *cnd = to_cond(g, f, e->as.ternary.cond, cv);
-        char *out = tmp(f);
-        emit(f, "%s = select i1 %s, double %s, double %s", out, cnd,
-             double_lit(e->as.ternary.then->as.num.value),
-             double_lit(e->as.ternary.els->as.num.value));
+        Val av = emit_expr(g, f, tnode);
+        char *ad = unbox(g, f, av, tnode->t ? tnode->t : T_f64, tnode->line,
+                         tnode->col);
+        Val bv = emit_expr(g, f, enode);
+        char *bd = unbox(g, f, bv, enode->t ? enode->t : T_f64, enode->line,
+                         enode->col);
+        char *out = select_double(f, cnd, ad, bd);
         Val v = {out, REP_DOUBLE};
         return v;
     }
