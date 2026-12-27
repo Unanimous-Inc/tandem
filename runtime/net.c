@@ -5133,7 +5133,10 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
         case M_NET_SET_TIMEOUT: {
             int fd = (int)num_arg(a0, -1);
             double ms = num_arg(a1, 0);
-            timeout_set(fd, ms > 0 ? ms : -1);
+            // A server may want a timeout to read as end of stream rather than
+            // as a fatal error: `net.setTimeout(fd, ms, false)` does that.
+            bool strict = argc < 3 || tandem_truthy(a2);
+            timeout_put(fd, ms > 0 ? ms : -1, strict);
             return V_UNDEF;
         }
         case M_NET_UDP_BIND: {
