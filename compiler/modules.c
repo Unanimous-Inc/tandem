@@ -380,3 +380,56 @@ void module_init_order(Program *prog) {
     prog->initOrder.len = 0;
     visit_module(prog->mainModule, &prog->initOrder);
 }
+
+static const char *tier_label(int tier) {
+    return tier == TIER_CORE ? "core" : tier == TIER_ALLOC ? "alloc" : "std";
+}
+
+static int module_tier(const Module *m) {
+    return m && m->tierAttr >= 0 ? m->tierAttr : TIER_STD;
+}
+
+static const char *module_label(const Module *m) {
+    if (!m || !m->path) return "module";
+    const char *p = strstr(m->path, "/lib/");
+    if (p) return p + 1;
+    p = strstr(m->path, "/std/");
+    if (p) return p + 1;
+    if (strncmp(m->path, "lib/", 4) == 0 || strncmp(m->path, "std/", 4) == 0)
+        return m->path;
+    return module_basename(m);
+}
+
+// Every module declares the tier it needs. A module may only import modules of
+// its own tier or lower, and a program may only import modules its own tier can
+// link. The import line is reported because that is where the reader can act.
+void validate_module_tiers(Program *prog, int program_tier) {
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        int mt = module_tier(m);
+        for (int j = 0; j < m->imports.len; j++) {
+            ImportSpec *imp = m->imports.data[j];
+            if (!imp->target) continue;
+            int tt = module_tier(imp->target);
+            const char *label = module_label(imp->target);
+            const char *saved_file = g_err_file;
+            g_err_file = m->path;
+            if (m == prog->mainModule) {
+                if (tt > program_tier) {
+                    compile_error(imp->line, imp->col,
+                                  "'%s' needs the %s tier, and this program links only the %s tier "
+                                  "(no-std); add #![tier = \"%s\"] or build without --no-std",
+                                  label, tier_label(tt), tier_label(program_tier),
+                                  tier_label(tt));
+                }
+            } else if (tt > mt) {
+                compile_error(imp->line, imp->col,
+                              "'%s' needs the %s tier, and '%s' declares only the %s tier; "
+                              "add #![tier = \"%s\"] to the module",
+                              label, tier_label(tt), module_label(m), tier_label(mt),
+                              tier_label(tt));
+            }
+            g_err_file = saved_file;
+        }
+    }
+}
