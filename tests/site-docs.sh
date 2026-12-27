@@ -94,6 +94,10 @@ fi
 frontmatter_records() {
     awk -v file="$2" '
         function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+        function bare(s) {
+            if (s ~ /^".*"$/ || s ~ /^\x27.*\x27$/) return substr(s, 2, length(s) - 2)
+            return s
+        }
         NR == 1 {
             if ($0 ~ /^---[ \t]*$/) { inside = 1; next }
             printf "noopen\t1\t\t\n"
@@ -110,7 +114,7 @@ frontmatter_records() {
                 next
             }
             key = trim(substr(line, 1, colon - 1))
-            val = trim(substr(line, colon + 1))
+            val = bare(trim(substr(line, colon + 1)))
             printf "field\t%d\t%s\t%s\n", NR, key, val
         }
         END { if (inside && !closed) printf "noclose\t1\t\t\n" }
@@ -172,6 +176,24 @@ check_frontmatter() {
                     file_bad=1
                 fi
             done
+        fi
+
+        if [ "$file_bad" -eq 0 ]; then
+            [ -z "$title_val" ] && {
+                bad "$name: $rel:$title_line title is empty" \
+                    "title must be a non-empty string"
+                file_bad=1
+            }
+            [ -z "$description_val" ] && {
+                bad "$name: $rel:$description_line description is empty" \
+                    "description must be a non-empty string"
+                file_bad=1
+            }
+            [ -z "$section_val" ] && {
+                bad "$name: $rel:$section_line section is empty" \
+                    "section must be a non-empty string"
+                file_bad=1
+            }
         fi
 
         if [ "$file_bad" -eq 0 ]; then
