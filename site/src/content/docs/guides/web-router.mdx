@@ -59,6 +59,72 @@ order with the first one outermost, and they also wrap the 404, 405 and
 `OPTIONS` answers. A handler that throws reaches the server as it would without
 the router: `HttpError` keeps its status, anything else is a 500.
 
+## A complete example
+
+The program below registers a logging layer, four routes (a literal, a
+parameter, a tail wildcard and a POST) and a custom not-found handler, starts
+the router on the runtime's HTTP server on an ephemeral port, and makes one
+request per case. It imports `std` by path from the repository root; adjust
+the paths to where your project keeps `std/`.
+
+```tandem
+import * as web from "./std/net/http.tdm";
+import * as routing from "./std/web/router.tdm";
+
+const app = new routing.Router();
+
+app.use((req, next) => {
+  println("--> " + req.method + " " + req.path);
+  return next();
+});
+
+app.get("/", () => web.Response.html("<h1>home</h1>"));
+app.get("/users/:id", (req, ctx) => "user " + ctx.params.get("id"));
+app.get("/files/*rest", (req, ctx) => "file " + ctx.params.get("rest"));
+app.post("/users", () => web.Response.status(201, "created"));
+app.notFound((req) => web.Response.status(404, "no route for " + req.path));
+
+const server = web.create(app.handler(), { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const home = http.get(base + "/");
+println(home.status, home.headers["content-type"]);
+const user = http.get(base + "/users/a%20b");
+println(user.status, user.body);
+const file = http.get(base + "/files/docs/readme.md");
+println(file.status, file.body);
+const created = http.post(base + "/users", "");
+println(created.status, created.body);
+const wrong = http.delete(base + "/users/7");
+println(wrong.status, wrong.headers["allow"]);
+const gone = http.get(base + "/nope");
+println(gone.status, gone.body);
+
+server.stop();
+```
+
+Output:
+
+```text
+--> GET /
+200 text/html; charset=utf-8
+--> GET /users/a%20b
+200 user a b
+--> GET /files/docs/readme.md
+200 file docs/readme.md
+--> POST /users
+201 created
+--> DELETE /users/7
+405 GET, HEAD
+--> GET /nope
+404 no route for /nope
+```
+
+The `DELETE` on `/users/7` is the `405` path: the route exists for `GET` (and
+its `HEAD` fallback), so the answer names the methods the path does have. The
+percent-encoded parameter `a%20b` is decoded once to `a b`.
+
 ## What the web stack does not do yet
 
 The framework audit against `std/` and the runtime records what a
