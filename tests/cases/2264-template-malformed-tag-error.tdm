@@ -102,7 +102,7 @@ assert(wrongClose.message.includes("close the 'if' with '{% endif %}' first"), w
 const env = new tpl.Templates();
 env.add("page", "{% include \"card\" %}");
 const missingPartial = refusal(() => env.compile("page"));
-assert(missingPartial.message.includes("page.tdm:1:1: template 'card' is not registered"), missingPartial.message);
+assert(missingPartial.message.includes("page:1:1: template 'card' is not registered"), missingPartial.message);
 assert(missingPartial.message.includes("templates.add(\"card\", source)"), missingPartial.message);
 assert(missingPartial.code === "TPL_REFUSED", missingPartial.code);
 
@@ -112,19 +112,19 @@ assert(missingTop.message.includes("templates.add(\"absent\", source)"), missing
 
 env.add("p", "{% extends \"base\" %}{% block content %}x{% endblock %}");
 const missingLayout = refusal(() => env.compile("p"));
-assert(missingLayout.message.includes("p.tdm:1:1: layout 'base' is not registered"), missingLayout.message);
+assert(missingLayout.message.includes("p:1:1: layout 'base' is not registered"), missingLayout.message);
 assert(missingLayout.message.includes("templates.add(\"base\", source)"), missingLayout.message);
 
 env.add("base", "<main>{% block content %}{% endblock %}</main>");
 env.add("side", "{% extends \"base\" %}{% block sidebar %}x{% endblock %}");
 const unknownBlock = refusal(() => env.compile("side"));
-assert(unknownBlock.message.includes("side.tdm:1:21: block 'sidebar' is not defined by layout 'base'"),
+assert(unknownBlock.message.includes("side:1:21: block 'sidebar' is not defined by layout 'base'"),
   unknownBlock.message);
 assert(unknownBlock.message.includes("add {% block sidebar %}{% endblock %} to the layout"), unknownBlock.message);
 
 env.add("stray", "{% extends \"base\" %}\nhello");
 const outside = refusal(() => env.compile("stray"));
-assert(outside.message.includes("stray.tdm:2:1: content outside a block in a template that extends 'base': 'hello'"),
+assert(outside.message.includes("stray:2:1: content outside a block in a template that extends 'base': 'hello'"),
   outside.message);
 assert(outside.message.includes("move it inside a {% block name %}...{% endblock %} region"), outside.message);
 
@@ -135,7 +135,7 @@ assert(duplicate.message.includes("block 'content' is declared more than once"),
 env.add("cycle-a", "{% include \"cycle-b\" %}");
 env.add("cycle-b", "{% include \"cycle-a\" %}");
 const cycle = refusal(() => env.compile("cycle-a"));
-assert(cycle.message.includes("cycle-b.tdm:1:1: include 'cycle-a' closes an include cycle (cycle-a -> cycle-b -> cycle-a)"),
+assert(cycle.message.includes("cycle-b:1:1: include 'cycle-a' closes an include cycle (cycle-a -> cycle-b -> cycle-a)"),
   cycle.message);
 assert(cycle.message.includes("remove one of the includes"), cycle.message);
 

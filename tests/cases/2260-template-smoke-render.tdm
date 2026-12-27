@@ -32,7 +32,7 @@ ctx.set("meta", new Map<string, any>([["count", 3]]));
 const deep = tpl.compile(
   "{{ items[0].title }}|{{ items.length }}|{{ label[1] }}|{{ label.length }}|{{ meta.count }}|{{ items[9].title }}",
   "deep.tdm");
-assert(deep.render(ctx) === "One|2|b|abc|3|", deep.render(ctx));
+assert(deep.render(ctx) === "One|2|b|3|3|", deep.render(ctx));
 
 // A comment emits nothing and the surrounding text stays byte-exact.
 assert(tpl.compile("a{# this is ignored #}b").render({}) === "ab");
