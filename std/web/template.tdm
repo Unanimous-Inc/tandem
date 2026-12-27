@@ -932,7 +932,7 @@ fn compileNamed(reg: Templates, name: string, stack: string[]): Template {
 
 fn resolveTemplate(parsed: Parsed, reg: Templates | null, stack: string[]): Template {
   if (!parsed.hasExtends) {
-    const nodes = resolveNodes(parsed.nodes, reg, stack, new Map<string, Node[]>());
+    const nodes = resolveNodes(parsed.nodes, reg, stack, new Map<string, any>());
     return new Template(parsed.name, nodes);
   }
   if (reg === null) {
@@ -972,7 +972,7 @@ fn resolveTemplate(parsed: Parsed, reg: Templates | null, stack: string[]): Temp
       }
     }
   }
-  const overrides = new Map<string, Node[]>();
+  const overrides = new Map<string, any>();
   for (const blockName of base.blocks.keys()) {
     let body: Node[] = (base.blocks.get(blockName) as Node).body;
     for (let ci = 0; ci < chain.length - 1; ci++) {
@@ -995,7 +995,7 @@ fn resolveTemplate(parsed: Parsed, reg: Templates | null, stack: string[]): Temp
   return new Template(parsed.name, nodes);
 }
 
-fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides: Map<string, Node[]>): Node[] {
+fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides: Map<string, any>): Node[] {
   const out: Node[] = [];
   for (const node of nodes) {
     if (node.kind === "include") {
@@ -1045,7 +1045,7 @@ fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides
       continue;
     }
     if (node.kind === "block") {
-      const none = new Map<string, Node[]>();
+      const none = new Map<string, any>();
       let body: Node[] = node.body;
       if (overrides.has(node.name)) body = overrides.get(node.name) as Node[];
       for (const child of resolveNodes(body, reg, stack, none)) out.push(child);
@@ -1060,6 +1060,6 @@ fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides
 export fn compile(source: string, name: string = "<template>"): Template {
   const parsed = parseTemplate(source, name);
   const stack: string[] = [];
-  const nodes = resolveNodes(parsed.nodes, null, stack, new Map<string, Node[]>());
+  const nodes = resolveNodes(parsed.nodes, null, stack, new Map<string, any>());
   return new Template(name, nodes);
 }
