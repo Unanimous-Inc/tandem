@@ -61,3 +61,76 @@ record's column order, and an empty list is refused.
 `Record<string, sql.SqlValue>` keyed by the selected column names read from the
 statement's own column list. A projection costs what it names.
 
+## Filters
+
+A filter is a plain Tandem object. Its keys are column names and its top-level
+entries are ANDed:
+
+- A bare value is equality: `{ name: "Ada" }` is `"name" = ?`.
+- `null` is `IS NULL`, and `{ not: null }` is `IS NOT NULL`.
+- An array is `IN (...)`: `{ id: [1, 2, 3] }` is `"id" IN (?, ?, ?)`.
+- An operator object uses one fixed name from this closed table, and an
+  unknown name is refused with the list of names that exist:
+
+| Name | SQL |
+| --- | --- |
+| `eq` / `ne` | `= ?` / `<> ?` (`IS NULL` / `IS NOT NULL` when null) |
+| `lt` / `lte` / `gt` / `gte` | `<`, `<=`, `>`, `>=` |
+| `atLeast` / `atMost` | `>=`, `<=` (the same two, spelled for readability) |
+| `in` | `IN (?, ...)` |
+| `like` | `LIKE ?` |
+| `not` | `<> ?` (or `IS NOT NULL` when its value is null) |
+
+Several operators in one column object are ANDed in insertion order.
+`{ or: [filter, filter] }` and `{ not: filter }` are the two combinators, so a
+compound predicate is nested objects rather than a string:
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+
+const c = db.compileFind("bsqlite", "users", {
+  where: {
+    or: [{ name: { like: "A%" } }, { age: { gte: 65 } }],
+    not: { deletedAt: { not: null } },
+  },
+});
+println(c.sql);
+```
+
+That compiles to
+`SELECT * FROM "users" WHERE (("name" LIKE ?) OR ("age" >= ?)) AND NOT ("deletedAt" IS NOT NULL)`.
+Empty `in` and empty `or` are refused.
+
+There is no door for a raw SQL fragment, and no filter key may be a string of
+SQL. Every column name is validated as a bare identifier and quoted, every
+operator is chosen from the table above, and every value is a `sql.SqlValue`
+(`number`, `string`, `boolean`, `null` or a byte array) checked by
+`sql.bindValue` so the placeholder count and the bound list cannot disagree.
+`update` and `remove` require a `where` filter; an empty object is refused with
+a sentence saying to narrow it, and a statement that touches every row must be
+written as raw SQL through `conn.exec`.
+
+## The closed shape and what it refuses
+
+Every refusal is a thrown error naming the thing to fix, before any statement
+reaches the engine. Refusals are `DbError` (`code = "DB_REFUSED"`), with
+`sql.SqlError` from the value check:
+
+- an unknown filter operator, with the allowed names;
+- a filter column, table, order or projection name that is not a bare
+  identifier, with the name as written;
+- a value that is not a `sql.SqlValue`, naming the parameter position;
+- an empty `patch`, an empty `values` object, an empty `columns` list, an empty
+  `order` list or an empty `createMany` list;
+- an empty `in` list, an empty array used as an equality list, an empty `or`
+  list or an empty `where`;
+- an `update` or `remove` with no `where`, or an empty `where`;
+- an unknown connection driver, naming the driver;
+- an operator object that is empty, `lt`/`lte`/`gt`/`gte`/`atLeast`/`atMost`/
+  `like` given null, `in` given something that is not an array, `or` given
+  something that is not a list, or `not` given something that is not an
+  object;
+- a `limit` or `offset` that is not a whole number of zero or more, or an order
+  `desc` that is not a boolean;
+- `createMany` rows that do not carry the first row's columns.
+
