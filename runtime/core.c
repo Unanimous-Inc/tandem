@@ -180,6 +180,12 @@ static size_t arena_limit_bytes(void) {
     return arena_limit = limit;
 }
 
+static void arena_limit_oom(void) {
+    fprintf(stderr, "Tandem: out of memory: arena limit reached (%zu bytes)\n",
+            arena_limit_bytes());
+    exit(1);
+}
+
 static bool gc_enabled = false;
 static bool gc_running = false;
 static bool gc_stress = false;
@@ -707,15 +713,19 @@ static void wasm_recycle_chunks(void) {
 }
 #endif
 
-static void arena_new_chunk(size_t want) {
+static bool arena_new_chunk(size_t want) {
+    size_t limit = arena_limit_bytes();
+    if (arena_total >= limit || want > limit - arena_total) return false;
 #if defined(__wasm__)
     // A wasm page pays for any memory it reserves, so the arena grows one
     // small chunk at a time and the collector makes the heap reuse it.
     size_t size = 256u << 10;
 #else
-    size_t size = 64u << 20;
+    size_t size = TANDEM_ARENA_CHUNK_DEFAULT;
 #endif
     while (size < want) size *= 2;
+    size_t remaining = limit - arena_total;
+    if (size > remaining) size = remaining;
 #if defined(__wasm__)
     // Reuse a spare chunk that fits before asking the engine for more memory.
     for (Chunk **pp = &spare_chunks; *pp;) {
@@ -731,7 +741,7 @@ static void arena_new_chunk(size_t want) {
             chunks = c;
             arena_ptr = c->base;
             arena_end = c->base + c->size;
-            return;
+            return true;
         }
         pp = &c->next;
     }
@@ -781,6 +791,8 @@ static void arena_new_chunk(size_t want) {
     chunks = c;
     arena_ptr = c->base;
     arena_end = c->base + size;
+    arena_total += size;
+    return true;
 }
 
 // Reuses a freed block, splitting it when the remainder is worth keeping.
@@ -853,7 +865,17 @@ void *tandem_alloc(size_t size) {
         // Record the old chunk's usage before arena_ptr moves to the new one.
         Chunk *cur = chunks;
         size_t used = cur ? (size_t)(arena_ptr - cur->base) : 0;
-        arena_new_chunk(total);
+        if (!arena_new_chunk(total)) {
+            if (gc_enabled) {
+                gc_collect();
+                void *reused = free_take(size);
+                if (reused) {
+                    gc_allocated += size;
+                    return reused;
+                }
+            }
+            arena_limit_oom();
+        }
         if (cur) cur->used = used;
     }
     Block *b = (Block *)arena_ptr;
