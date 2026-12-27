@@ -4685,6 +4685,13 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                               arity_message(str_fmt("'%s'", sym->name), info->min,
                                             info->max, args->len));
             e->as.call.builtinId = info->id;
+            if ((info->id == B_CSTR || info->id == B_CSTR_FREE ||
+                 info->id == B_CSTR_TEXT) &&
+                !A->unsafeDepth)
+                compile_error(e->line, e->col,
+                              "'%s' converts to or from a C string: a `cstring` is only "
+                              "allowed inside an `unsafe { }` block",
+                              sym->name);
             if (info->id == B_STRING && args->len == 1 && args->data[0]->t &&
                 args->data[0]->t->k == TY_ENUM &&
                 args->data[0]->t->en->sym)
