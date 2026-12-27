@@ -525,7 +525,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `gzip`, `zlib` | `gzip.compress/decompress`; `zlib.deflate inflate deflateRaw inflateRaw deflateSync inflateSync deflateRawSync inflateRawSync gzipSync gunzipSync crc32 crc32c` |
 | `stream` | `reader writer read write flush close` |
 | `tar`, `zip` | `read write count entry data find close` |
-| `lz4`, `snappy`, `zstd`, `xz` | `compress decompress` |
+| `lz4`, `snappy`, `zstd`, `xz`, `crush` | `compress decompress` |
 | `csv`, `toml`, `cbor`, `msgpack`, `yaml`, `proto`, `md`, `toon` | `csv.parse/stringify`, `toml.parse`, `cbor.encode/decode`, `msgpack.encode/decode`, `yaml.parse`, `proto.encode/decode`, `md.toHtml`, `toon.parse/stringify` (TOON is the preferred default document format; see [docs/formats.md](docs/formats.md)) |
 | `fs` | sync calls with `*Sync` aliases and promise forms (`fs.promises.*` / `*Async`): `readFile readFileBytes writeFile appendFile exists stat lstat access mkdir mkdtemp mkstemp readdir rmdir rm unlink rename copyFile cp realpath readlink symlink link chmod chown lchown utimes lutimes truncate`; descriptors: `open close read readBytes write fstat fsync fdatasync ftruncate fchmod fchown futimes lseek`; plus `fchmodSync futimesSync lutimesSync statfs readv writev glob constants watch watchRead watchClose`; constants `fs.O_RDONLY O_WRONLY O_RDWR O_CREAT O_TRUNC O_NOFOLLOW S_IRWXU R_OK COPYFILE_EXCL` etc. Node-style errors (`ENOENT: …`) |
 | `path` | `join resolve basename dirname extname normalize relative isAbsolute sep delimiter` |
@@ -533,7 +533,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `URLSearchParams` | `new URLSearchParams(text?)`, `append get getAll set delete has keys values entries forEach toString size` |
 | `net` | `listen accept connect send recv sendBytes recvBytes close localPort setTimeout udpBind udpConnect udpSend udpRecv udpSendBytes udpRecvBytes resolve resolveMx resolveTxt resolveSrv shutdown peerAddress localAddress setBroadcast isIP isIPv4 isIPv6 available isConnected socketType listenUnix connectUnix noDelay setNoDelay keepAlive setKeepAlive ttl setTtl recvBuffer sendBuffer setRecvBuffer setSendBuffer` (sockets are f64 descriptors, non-blocking, 30 s default timeout) |
 | `http` | `request get post put patch delete head listen serve serveOnce urlEncode urlDecode statusText validateHeaderName validateHeaderValue isValidHeaderName isValidHeaderValue dateHeader parseDateHeader parseCookie header parseSetCookie formatSetCookie`; requests take `(url, headers?, body?, options?)` and return `{ status statusText headers body url alpn }`; `https`/`wss` use system OpenSSL |
-| `ws` | `connect accept send sendBinary recv ping close isOpen` |
+| `ws` | `connect accept acceptRequest send sendBinary recv ping close isOpen`; `acceptRequest(fd, key, options?)` completes a handshake a server has already read (`options`: `protocol`, `buffered`) |
 | `h2` | `connect request read close` |
 | `dns` | `lookup lookupAsync reverse reverseAsync getServers getDefaultResultOrder setDefaultResultOrder lookupService` |
 | `os` | POSIX/host surface: `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv environ homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid` (109 names; full list in docs/os.md) |
@@ -548,7 +548,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `dyn` | `open sym value libs` |
 | `env`, `argv` | built-in host values: `env` is an object of environment strings; `argv` is the program's arguments |
 
-One call form per host object: `cbor.encode(v)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
+One call form per host object: `cbor.encode(v)`, `crush.compress(s, name?)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `crush.compress(s, name?)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
 
 ## 13. CLI
 

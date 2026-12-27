@@ -431,7 +431,7 @@ static Value dyn_trampoline(Value self, int argc, Value *argv) {
     int max = (int)to_double(f->cells[3]);
     if (argc < min || argc > max) {
         char msg[512];
-        Str *named = is_str(f->cells[4]) ? as_str(f->cells[4]) : NULL;
+        Str *named = is_str(f->cells[4]) ? str_view(f->cells[4]) : NULL;
         snprintf(msg, sizeof msg, "DynError: %s takes %d argument%s, called with %d",
                  named ? named->data : "an export", min, max == 1 ? "" : "s", argc);
         tandem_dyn_error("EARITY", msg);
@@ -457,7 +457,7 @@ static DynLib *as_lib(Value v, int line, int col) {
 // Load a library. `spec` is a path, or a name the resolver searches for.
 Value tandem_dyn_open(Value spec, int line, int col) {
     Value specv = tandem_str_from_value(spec);
-    const char *wanted = as_str(specv)->data;
+    const char *wanted = str_view(specv)->data;
     char searched[1024];
     char *path = resolve_spec(wanted, searched, sizeof searched);
     if (!path) {
@@ -572,7 +572,7 @@ static int export_at(Value exports, const char *name) {
     Arr *a = as_arr(exports);
     size_t n = strlen(name);
     for (uint32_t i = 0; i < a->len; i++) {
-        Str *row = as_str(a->data[i]);
+        Str *row = str_view(a->data[i]);
         if (row->len > n && row->data[n] == '\t' && memcmp(row->data, name, n) == 0)
             return (int)i;
     }
@@ -580,7 +580,7 @@ static int export_at(Value exports, const char *name) {
 }
 
 static const char *export_sig(Value exports, int at) {
-    Str *row = as_str(as_arr(exports)->data[at]);
+    Str *row = str_view(as_arr(exports)->data[at]);
     char *tab = memchr(row->data, '\t', row->len);
     return tab ? tab + 1 : "";
 }
@@ -589,11 +589,11 @@ static const char *export_sig(Value exports, int at) {
 Value tandem_dyn_sym(Value libv, Value namev, Value expect, int line, int col) {
     DynLib *lib = as_lib(libv, line, col);
     Value name_s = tandem_str_from_value(namev);
-    const char *name = as_str(name_s)->data;
+    const char *name = str_view(name_s)->data;
     int at = export_at(lib->exports, name);
     if (at < 0) {
         char msg[1400];
-        snprintf(msg, sizeof msg, "DynError: '%s' does not export '%s'", as_str(lib->name)->data,
+        snprintf(msg, sizeof msg, "DynError: '%s' does not export '%s'", str_view(lib->name)->data,
                  name);
         tandem_dyn_error("ENOSYM", msg);
         return V_UNDEF;
@@ -601,12 +601,12 @@ Value tandem_dyn_sym(Value libv, Value namev, Value expect, int line, int col) {
     const char *sig = export_sig(lib->exports, at);
     if (expect != V_UNDEF && expect != V_NULL) {
         Value want_s = tandem_str_from_value(expect);
-        const char *want = as_str(want_s)->data;
+        const char *want = str_view(want_s)->data;
         if (!sig_equal(want, sig)) {
             char msg[1600];
             snprintf(msg, sizeof msg,
                      "DynError: '%s' exports '%s' as %s, and this program expects %s",
-                     as_str(lib->name)->data, name, sig, want);
+                     str_view(lib->name)->data, name, sig, want);
             tandem_dyn_error("ESIG", msg);
             return V_UNDEF;
         }
@@ -618,7 +618,7 @@ Value tandem_dyn_sym(Value libv, Value namev, Value expect, int line, int col) {
         char msg[1400];
         snprintf(msg, sizeof msg,
                  "DynError: '%s' lists '%s' in its surface but carries no code for it",
-                 as_str(lib->name)->data, name);
+                 str_view(lib->name)->data, name);
         tandem_dyn_error("ENOLOAD", msg);
         return V_UNDEF;
     }

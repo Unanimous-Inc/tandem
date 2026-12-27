@@ -60,7 +60,7 @@ Value tandem_ffi_cstring_new(Value s) {
         tandem_panic("cstr() expects a string", 0, 0);
         return V_UNDEF;
     }
-    Str *str = as_str(s);
+    Str *str = str_view(s);
     if (str->len != strlen(str->data)) {
         tandem_panic("cstr() refuses a string holding a NUL byte: a C string "
                      "ends there, so the call would read a shortened copy",

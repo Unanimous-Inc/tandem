@@ -51,6 +51,7 @@ const initTour = (root: HTMLElement) => {
   const choices = qa<HTMLButtonElement>('[data-choice]');
   const chips = qa<HTMLElement>('[data-chip]');
   const answers = qa<HTMLButtonElement>('[data-tour-answer]');
+  const beats = qa<HTMLElement>('.tour-beat');
 
   if (!codeEl || !charsEl || !linesEl || !noteEl || !tandemEl || !outputEl) return;
 
@@ -282,6 +283,7 @@ const initTour = (root: HTMLElement) => {
     stopStream();
     step = n;
     root.dataset.step = String(n);
+    beats.forEach((beat) => beat.toggleAttribute('inert', Number(beat.dataset.beat) !== n));
     if (countEl) countEl.textContent = `${String(n).padStart(2, '0')} / 04`;
     ticks.forEach((tick, index) => tick.classList.toggle('is-on', index < n));
     beep(n === 3 ? 520 : 700, 0.05, 0.02);
@@ -322,7 +324,11 @@ const initTour = (root: HTMLElement) => {
   const focusables = () =>
     qa<HTMLElement>(
       'button:not([disabled]):not([tabindex="-1"]), a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
-    ).filter((el) => el.offsetParent !== null && !el.closest('[hidden]'));
+    ).filter((el) => {
+      if (el.closest('[hidden]') || el.getClientRects().length === 0) return false;
+      const style = getComputedStyle(el);
+      return style.visibility !== 'hidden' && style.display !== 'none';
+    });
 
   const onKeydown = (event: KeyboardEvent) => {
     if (closing || !root.classList.contains('is-open')) return;
@@ -337,7 +343,10 @@ const initTour = (root: HTMLElement) => {
       const first = list[0];
       const last = list[list.length - 1];
       const active = document.activeElement as HTMLElement | null;
-      if (event.shiftKey && active === first) {
+      if (!active || !list.includes(active)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      } else if (event.shiftKey && active === first) {
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && active === last) {

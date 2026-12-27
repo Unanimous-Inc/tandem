@@ -1,7 +1,7 @@
 // Cyanotype code colours, mapped from brand/design-system/tokens.css:
 //   --cy-code-bg #070A0F, --cy-code-fg / --cy-code-string #E9EEF0,
 //   --cy-code-keyword #7089FF (--cy-cobalt-text), --cy-code-number #FF7F93 (--cy-oxide-text),
-//   --cy-code-comment #5D6C7F, --cy-code-function #C4CFD7, --cy-code-punctuation #8C9AAA.
+//   --cy-code-comment #8C9AAA, --cy-code-function #C4CFD7, --cy-code-punctuation #8C9AAA.
 export const cyanotypeTheme = {
   name: 'cyanotype',
   type: 'dark',
@@ -13,7 +13,7 @@ export const cyanotypeTheme = {
     { settings: { foreground: '#E9EEF0' } },
     {
       scope: ['comment', 'punctuation.definition.comment', 'string.comment'],
-      settings: { foreground: '#5D6C7F' },
+      settings: { foreground: '#8C9AAA' },
     },
     {
       scope: [

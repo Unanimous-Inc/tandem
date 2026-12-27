@@ -1,0 +1,49 @@
+//! exit: 0
+// A WebSocket handshake through the std HTTP server: the route sees an
+// ordinary GET whose Request says it is an upgrade, and the handler answers
+// `upgradeWebSocket`. The server writes the 101 through ws.acceptRequest,
+// echoes the subprotocol the server prefers, and hands the socket to the
+// session after the handshake.
+import * as web from "../../std/net/http.tdm";
+
+let sawUpgrade = false;
+
+const server = web.create((req) => {
+  if (req.path !== "/chat") return new web.Response(404, "no route");
+  sawUpgrade = req.isWebSocketUpgrade();
+  return web.upgradeWebSocket(req, (sock) => {
+    ws.send(sock, "welcome");
+    ws.recv(sock);
+  }, { protocols: ["chat", "superchat"] });
+}, { port: 0 });
+const port = server.port;
+const running = server.start();
+
+const fd = net.connect("127.0.0.1", port);
+net.send(fd,
+  "GET /chat HTTP/1.1\r\n" +
+  "Host: 127.0.0.1:" + String(port) + "\r\n" +
+  "Upgrade: WebSocket\r\n" +
+  "Connection: keep-alive, Upgrade\r\n" +
+  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+  "Sec-WebSocket-Version: 13\r\n" +
+  "Sec-WebSocket-Protocol: superchat, chat\r\n\r\n");
+
+let head = "";
+while (head.indexOf("\r\n\r\n") < 0) {
+  const chunk = net.recv(fd, 4096);
+  if (chunk.length === 0) break;
+  head += chunk;
+}
+assert(head.startsWith("HTTP/1.1 101 Switching Protocols\r\n"));
+assert(head.indexOf("Upgrade: websocket\r\n") >= 0);
+assert(head.indexOf("Connection: Upgrade\r\n") >= 0);
+// RFC 6455's own example key answers with this accept value.
+assert(head.indexOf("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n") >= 0);
+// The server's preference order wins over the client's order.
+assert(head.indexOf("Sec-WebSocket-Protocol: chat\r\n") >= 0);
+assert(head.indexOf("Sec-WebSocket-Protocol: superchat\r\n") < 0);
+assert(sawUpgrade);
+
+net.close(fd);
+server.stop();

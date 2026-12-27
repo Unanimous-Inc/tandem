@@ -57,7 +57,7 @@ rather than faked. `Object.isFrozen`, `Object.isSealed` and
 | --- | --- | --- |
 | `gzip`, `zlib` | Compression | `gzip.compress/decompress`; `zlib.deflate inflate deflateRaw inflateRaw deflateSync inflateSync deflateRawSync inflateRawSync gzipSync gunzipSync crc32 crc32c` |
 | `tar`, `zip` | Archives | `read write count entry data find close` |
-| `lz4`, `snappy`, `zstd`, `xz` | Fast and general compression codecs | `compress decompress` |
+| `lz4`, `snappy`, `zstd`, `xz`, `crush` | Fast and general compression codecs | `compress decompress` |
 | `csv` | CSV | `csv.parse/stringify` |
 | `toml` | TOML | `toml.parse` |
 | `cbor` | CBOR | `cbor.encode/decode` |
@@ -74,7 +74,7 @@ rather than faked. `Object.isFrozen`, `Object.isSealed` and
 `zlib.deflate` writes an RFC 1950 stream with an Adler-32 trailer;
 `zlib.deflateRaw` writes the DEFLATE stream alone; `gzip.compress` writes gzip
 bytes. Both inflate forms verify the trailer and throw on a corrupt or
-truncated stream. One call form per module: `cbor.encode(v)`, `csv.parse(s)`,
+truncated stream. One call form per module: `cbor.encode(v)`, `crush.compress(s, name?)`, `csv.parse(s)`,
 `gzip.compress(s)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`,
 `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`,
 `TOON.parse(s)`/`TOON.stringify(v)`, `toml.parse(s)`,

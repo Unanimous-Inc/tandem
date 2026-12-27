@@ -123,6 +123,15 @@ export class Request {
     return self.headers.has(name.toLowerCase());
   }
 
+  // Whether the request asks to switch protocols to WebSocket: the `Upgrade`
+  // field names `websocket` and `Connection` names `upgrade`, both compared
+  // as comma-separated tokens. `upgradeWebSocket` checks the rest of the
+  // handshake (version, key and subprotocols) before the socket is handed on.
+  isWebSocketUpgrade(self: Request): boolean {
+    return headerHasToken(self, "upgrade", "websocket") &&
+      headerHasToken(self, "connection", "upgrade");
+  }
+
   // A cookie value, already percent-decoded once. `null` when the cookie is
   // absent, so an empty value and no value are different answers.
   cookie(self: Request, name: string): string | null {
@@ -291,6 +300,128 @@ export class Response {
     self.stream = producer;
     return self;
   }
+}
+
+fn headerHasToken(req: Request, name: string, token: string): boolean {
+  const raw = req.header(name);
+  if (raw === null) return false;
+  for (const part of raw.split(",")) {
+    if (part.trim().toLowerCase() === token) return true;
+  }
+  return false;
+}
+
+fn parseProtocolList(raw: string | null): string[] {
+  const out: string[] = [];
+  if (raw === null) return out;
+  for (const part of raw.split(",")) {
+    const token = part.trim();
+    if (token.length > 0) out.push(token);
+  }
+  return out;
+}
+
+// A Sec-WebSocket-Key is the base64 of sixteen bytes: 22 data characters and
+// two padding characters. Checking the shape before the handshake is written
+// means a malformed key gets an answer instead of a 101 and a broken stream.
+fn validWebSocketKey(key: string): boolean {
+  if (key.length !== 24 || key[22] !== "=" || key[23] !== "=") return false;
+  for (let i = 0; i < 22; i++) {
+    const c = key[i].codePointAt(0);
+    const letter = (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
+    const digit = c >= 0x30 && c <= 0x39;
+    if (!letter && !digit && c !== 0x2b && c !== 0x2f) return false;
+  }
+  try {
+    base64.decode(key);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// A handler's answer that switches the connection to WebSocket. The server
+// writes the 101 through `ws.acceptRequest` once it has this response, so the
+// handshake bytes it already read are never read twice.
+export class WebSocketResponse extends Response {
+  key: string = "";
+  protocol: string = "";
+  session: fn | null = null;
+
+  constructor(self: WebSocketResponse, key: string, protocol: string, session: fn) {
+    super(101);
+    self.key = key;
+    self.protocol = protocol;
+    self.session = session;
+  }
+}
+
+// The upgrade handler's answer for a WebSocket route. It checks the handshake
+// itself and answers a plain Response on a refusal (400 malformed, 426 wrong
+// version with `Sec-WebSocket-Version: 13`, 405 non-GET), so a router route can
+// return its result without a separate branch. On success the session
+// receives the socket descriptor after the 101 has been written and every
+// `ws.send` / `ws.recv` / `ws.close` works on it.
+//
+// `options.protocols` is the server's subprotocol preference list (or
+// `options.protocol` for a single one): the first entry the client offered in
+// `Sec-WebSocket-Protocol` is selected and echoed. When a list is given and
+// none of it was offered, the handshake is refused with 400 rather than
+// silently dropping the subprotocol the handler insists on.
+export fn upgradeWebSocket(req: Request, session: fn, options: any = {}): Response {
+  if (req.method !== "GET") {
+    const res = new Response(405, "websocket upgrades must be GET");
+    return res.set("allow", "GET");
+  }
+  if (req.version !== "HTTP/1.1") {
+    return new Response(400, "websocket upgrades require HTTP/1.1");
+  }
+  if (!headerHasToken(req, "upgrade", "websocket")) {
+    return new Response(400, "missing Upgrade: websocket");
+  }
+  if (!headerHasToken(req, "connection", "upgrade")) {
+    return new Response(400, "missing Connection: Upgrade");
+  }
+  if (req.header("sec-websocket-version") !== "13") {
+    const res = new Response(426, "unsupported WebSocket version");
+    return res.set("sec-websocket-version", "13");
+  }
+  const key = req.header("sec-websocket-key");
+  if (key === null || !validWebSocketKey(key)) {
+    return new Response(400, "missing or invalid Sec-WebSocket-Key");
+  }
+
+  const wanted: string[] = [];
+  if (kind options.protocols === "object" && options.protocols !== null) {
+    for (const offered of options.protocols as string[]) {
+      if (kind offered !== "string" || !isValidHeaderName(offered as string)) {
+        throw new Error("websocket: a subprotocol must be a non-empty HTTP token");
+      }
+      wanted.push(offered as string);
+    }
+  } else if (kind options.protocol === "string") {
+    const one = options.protocol as string;
+    if (!isValidHeaderName(one)) {
+      throw new Error("websocket: a subprotocol must be a non-empty HTTP token");
+    }
+    wanted.push(one);
+  }
+
+  let selected = "";
+  if (wanted.length > 0) {
+    const offered = parseProtocolList(req.header("sec-websocket-protocol"));
+    for (const candidate of wanted) {
+      if (offered.indexOf(candidate) >= 0) {
+        selected = candidate;
+        break;
+      }
+    }
+    if (selected.length === 0) {
+      return new Response(400, "no requested WebSocket subprotocol is supported");
+    }
+  }
+
+  return new WebSocketResponse(key, selected, session);
 }
 
 // ---- reading a connection ----------------------------------------------
@@ -760,6 +891,7 @@ export class Server {
   private async handle(self: Server, fd: f64): any {
     const reader = new Reader(fd);
     let count = 0;
+    let upgraded = false;
     try {
       while (self.running && count < self.limits.requestsPerConnection) {
         const raw = reader.until(bytes.CRLFCRLF, self.limits.head);
@@ -776,6 +908,25 @@ export class Server {
         const answer = await Promise.resolve(self.handler(req));
         const res = toResponse(answer);
         self.served++;
+        if (res is WebSocketResponse) {
+          // The request head was read here, so ws.accept cannot read it again:
+          // hand the key, the chosen subprotocol and any bytes already buffered
+          // to ws.acceptRequest, which writes the 101 and registers the socket.
+          const up = res as WebSocketResponse;
+          const sock = ws.acceptRequest(fd, up.key, {
+            protocol: up.protocol,
+            buffered: reader.buf,
+          });
+          reader.buf = [];
+          upgraded = true;
+          try {
+            await Promise.resolve((up.session as fn)(sock));
+          } catch (e) {
+            self.failed++;
+          }
+          ws.close(sock);
+          break;
+        }
         const keep = await Promise.resolve(writeResponse(fd, req, res, self.limits));
         if (!keep) break;
         count++;
@@ -787,7 +938,7 @@ export class Server {
       self.report(fd, status, message);
     }
     self.tasks.delete(fd);
-    net.close(fd);
+    if (!upgraded) net.close(fd);
     self.live--;
     return self.served;
   }

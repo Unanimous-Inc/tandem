@@ -72,8 +72,8 @@ static const char *opt_string(Value o, const char *key, size_t *len) {
         *len = 0;
         return NULL;
     }
-    *len = as_str(v)->len;
-    return as_str(v)->data;
+    *len = str_view(v)->len;
+    return str_view(v)->data;
 }
 
 static bool opt_number(Value o, const char *key, double *out) {
@@ -429,7 +429,7 @@ Value tandem_zip_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
             tandem_throw(tandem_error_new("Type error: zip.read expects the archive's bytes"));
             return V_UNDEF;
         }
-        Str *s = as_str(a0);
+        Str *s = str_view(a0);
         int slot = -1;
         for (int i = 0; i < ZIP_MAX; i++)
             if (!g_zips[i].open) {
@@ -517,7 +517,7 @@ Value tandem_zip_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
             tandem_throw(tandem_error_new("Type error: zip.find expects a name"));
             return V_UNDEF;
         }
-        Str *s = as_str(a1);
+        Str *s = str_view(a1);
         for (size_t i = 0; i < a->count; i++) {
             ZipEntry *e = &a->entries[i];
             if (e->name_len == s->len && memcmp(a->buf + e->name_at, s->data, s->len) == 0)

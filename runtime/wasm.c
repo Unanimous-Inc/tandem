@@ -150,6 +150,11 @@ Value tandem_lz4_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
     return wasm_unsupported("lz4");
 }
 
+Value tandem_crush_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
+    (void)id; (void)argc; (void)a0; (void)a1; (void)a2;
+    return wasm_unsupported("crush");
+}
+
 Value tandem_os_method_many(uint32_t id, int argc, Value *argv) {
     (void)id; (void)argc; (void)argv;
     return wasm_unsupported("os");

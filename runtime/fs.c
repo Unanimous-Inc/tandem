@@ -240,7 +240,7 @@ static void fs_need(int argc, int n, const char *name) {
 
 static Str *arg_str(Value v, const char *what) {
     if (!is_str(v)) fs_type_error(what, "a string");
-    return as_str(v);
+    return str_view(v);
 }
 
 // Paths go to the kernel as C strings, so a NUL inside one would silently
@@ -348,7 +348,7 @@ static int arg_flags(Value v, const char *what) {
     if (v == V_UNDEF) {
         flags = O_RDONLY;
     } else if (is_str(v)) {
-        Str *s = as_str(v);
+        Str *s = str_view(v);
         if (memchr(s->data, 0, s->len)) fs_type_error(what, "a valid flag string");
         flags = string_flags(s->data);
         if (flags < 0) {
@@ -951,7 +951,7 @@ static const unsigned char *arg_bytes(Value v, unsigned char **owned,
                                       size_t *len, const char *what) {
     *owned = NULL;
     if (is_str(v)) {
-        Str *s = as_str(v);
+        Str *s = str_view(v);
         *len = s->len;
         return (const unsigned char *)s->data;
     }
@@ -1701,12 +1701,12 @@ static Value glob_value(const char *pattern, Value opts) {
 
     StrList excl = {NULL, 0, 0};
     if (is_str(exclude)) {
-        strlist_push(&excl, strdup(as_str(exclude)->data));
+        strlist_push(&excl, strdup(str_view(exclude)->data));
     } else if (is_arr(exclude)) {
         double n = tandem_array_length(exclude);
         for (double i = 0; i < n; i++) {
             Value v = tandem_array_get(exclude, i);
-            if (is_str(v)) strlist_push(&excl, strdup(as_str(v)->data));
+            if (is_str(v)) strlist_push(&excl, strdup(str_view(v)->data));
         }
     }
 
@@ -2773,9 +2773,9 @@ static Value scan_files_async(int argc, Value a0, Value a1) {
     char **paths = (char **)calloc(nfiles ? nfiles : 1, sizeof *paths);
     char *needle = (char *)malloc(nlen ? nlen : 1);
     bool ok = b && files && paths && needle;
-    if (ok && nlen) memcpy(needle, as_str(a1)->data, nlen);
+    if (ok && nlen) memcpy(needle, str_view(a1)->data, nlen);
     for (size_t i = 0; ok && i < nfiles; i++) {
-        paths[i] = strdup(as_str(tandem_array_get(a0, (double)i))->data);
+        paths[i] = strdup(str_view(tandem_array_get(a0, (double)i))->data);
         if (!paths[i]) ok = false;
     }
     if (!ok) {
@@ -3041,7 +3041,7 @@ static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
                 if (is_str(ex)) {
                     j->strs = (char **)calloc(1, sizeof(char *));
                     cap = 1;
-                    if (j->strs) j->strs[j->nstrs++] = strdup(as_str(ex)->data);
+                    if (j->strs) j->strs[j->nstrs++] = strdup(str_view(ex)->data);
                 } else if (is_arr(ex)) {
                     double n = tandem_array_length(ex);
                     cap = (size_t)n;
@@ -3049,7 +3049,7 @@ static Value fs_async_method(uint32_t id, int argc, Value a0, Value a1,
                     for (double i = 0; j->strs && i < n; i++) {
                         Value v = tandem_array_get(ex, i);
                         if (is_str(v))
-                            j->strs[j->nstrs++] = strdup(as_str(v)->data);
+                            j->strs[j->nstrs++] = strdup(str_view(v)->data);
                     }
                 }
                 (void)cap;

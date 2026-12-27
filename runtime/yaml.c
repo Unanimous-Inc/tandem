@@ -387,7 +387,7 @@ static Value yaml_block(YDoc *d, int indent) {
         while (kn > 0 && key[kn - 1] == ' ') key[--kn] = 0;
         if (key[0] == '"' || key[0] == '\'') {
             Value kv = yaml_quoted(key, NULL, l->line_no);
-            Str *s = as_str(kv);
+            Str *s = str_view(kv);
             kn = s->len < sizeof key - 1 ? s->len : sizeof key - 1;
             memcpy(key, s->data, kn);
             key[kn] = 0;
@@ -421,7 +421,7 @@ static Value yaml_parse(Value v) {
         tandem_throw(tandem_error_new("Type error: yaml.parse expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     YDoc d = {NULL, 0, 0};
     size_t cap = 32;
     d.lines = (YLine *)calloc(cap, sizeof(YLine));

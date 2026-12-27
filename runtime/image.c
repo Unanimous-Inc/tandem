@@ -123,7 +123,7 @@ static void str_copy(Value v, char *dst, size_t cap) {
         dst[0] = 0;
         return;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     size_t n = s->len < cap - 1 ? s->len : cap - 1;
     memcpy(dst, s->data, n);
     dst[n] = 0;
@@ -275,7 +275,7 @@ static Image *decode_bytes(const unsigned char *data, size_t len, const char *op
 
 static Value image_decode(Value bytes) {
     if (!is_str(bytes)) return img_type_error("image.decode", "expects a string of bytes");
-    Str *s = as_str(bytes);
+    Str *s = str_view(bytes);
     char why[256];
     Image *im = decode_bytes((const unsigned char *)s->data, s->len, "image.decode", why,
                              sizeof why);
@@ -300,14 +300,14 @@ static Value image_decode_file(Value pathv) {
 
 static Value image_format(Value bytes) {
     if (!is_str(bytes)) return img_type_error("image.format", "expects a string of bytes");
-    Str *s = as_str(bytes);
+    Str *s = str_view(bytes);
     const char *name = format_name(sniff((const unsigned char *)s->data, s->len));
     return tandem_str_new(name, strlen(name));
 }
 
 static Value image_info(Value bytes) {
     if (!is_str(bytes)) return img_type_error("image.info", "expects a string of bytes");
-    Str *s = as_str(bytes);
+    Str *s = str_view(bytes);
     const unsigned char *d = (const unsigned char *)s->data;
     size_t n = s->len;
     ImgFormat f = sniff(d, n);
@@ -383,7 +383,7 @@ static Value image_from_rgba(Value wv, Value hv, Value bytes) {
     int w = int_arg(wv, 0, "image.fromRGBA");
     int h = int_arg(hv, 0, "image.fromRGBA");
     if (!is_str(bytes)) return img_type_error("image.fromRGBA", "expects a string of bytes");
-    Str *s = as_str(bytes);
+    Str *s = str_view(bytes);
     ImgErr err;
     if (!img_alloc_ok(w, h, &err)) return img_fail("image.fromRGBA", err.msg);
     if (s->len != (size_t)w * (size_t)h * 4)
@@ -529,7 +529,7 @@ static Value image_save(Value hv, Value pathv, Value fmtv, Value qualityv) {
     }
     Value enc = image_encode(hv, tandem_str_new(fmt, strlen(fmt)), qualityv, V_UNDEF, V_UNDEF);
     if (!is_str(enc)) return V_UNDEF;
-    Str *s = as_str(enc);
+    Str *s = str_view(enc);
     FILE *fp = fopen(path, "wb");
     if (!fp) return img_fail("image.save", "the file could not be opened for writing");
     size_t wrote = fwrite(s->data, 1, s->len, fp);
@@ -809,7 +809,7 @@ static Value canvas_op_measure_text(Value hv, Value textv) {
     Canvas *c = canvas_of(hv, "canvas.measureText", NULL);
     if (!c) return V_UNDEF;
     if (!is_str(textv)) return img_type_error("canvas.measureText", "expects a string");
-    Str *s = as_str(textv);
+    Str *s = str_view(textv);
     char *text = (char *)malloc(s->len + 1);
     if (!text) return img_fail("canvas.measureText", "out of memory");
     memcpy(text, s->data, s->len);
@@ -828,7 +828,7 @@ static Value canvas_text_draw(Value hv, Value textv, Value xv, Value yv, bool st
     Canvas *c = canvas_of(hv, stroke ? "canvas.strokeText" : "canvas.fillText", NULL);
     if (!c) return V_UNDEF;
     if (!is_str(textv)) return img_type_error("canvas.fillText", "expects a string");
-    Str *s = as_str(textv);
+    Str *s = str_view(textv);
     char *text = (char *)malloc(s->len + 1);
     if (!text) return img_fail("canvas.fillText", "out of memory");
     memcpy(text, s->data, s->len);

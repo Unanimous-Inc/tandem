@@ -63,6 +63,17 @@ From a checkout, `make` builds `bin/tandem` (needs `cc`, `make` and `clang`);
 `make test` runs the suite and `make test-docs` checks the documentation
 against the compiler.
 
+## Zed
+
+The [zed-tandem](https://github.com/Unanimous-Inc/zed-tandem) extension adds
+Tandem highlighting, an outline, snippets, diagnostics and formatting through
+`tdm-lsp`. This repository ships `.zed/tasks.json` with project tasks for
+building the compiler, running, building, checking, formatting and linting the
+current file, and running the test suites, examples and benchmarks. Open the
+checkout in Zed and run the `task: spawn` action (`alt-shift-t` on Linux by
+default); [docs/zed.md](docs/zed.md) lists every task and shows how to copy the
+file tasks into your own project.
+
 ## Documentation
 
 - [SPEC.md](SPEC.md) — the language specification: types, syntax, traps,
@@ -74,8 +85,11 @@ against the compiler.
   [filesystem](docs/filesystem.md), [tooling](docs/tooling.md) and
   [formats](docs/formats.md) (TOON, the preferred default, beside JSON and
   the rest of the document family), the [db table API](docs/db-api.md) over
-  SQLite and PostgreSQL, and
+  SQLite and PostgreSQL, [HTML templates](docs/web-template.md) for
+  server-rendered pages, and
   [reference divergences](docs/reference-divergences.md).
+- [docs/zed.md](docs/zed.md) — using Tandem in Zed: the extension, the language
+  server, snippets and the project tasks.
 - Benchmarks: against `clang -O2` C over 22 workloads, 2 of 22 rows are at or
   under 1.00x and the geomean is 2.08x — see
   [docs/benchmark-results.md](docs/benchmark-results.md).

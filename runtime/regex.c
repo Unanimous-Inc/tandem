@@ -1967,7 +1967,7 @@ static void free_names(RParse *rp) {
 // keeps it on the object, and a search that only needs the tree passes NULL.
 static bool regex_parse(const Regex *re, RNode **root, int *ngroups,
                         Value *names, const char **why) {
-    const char *src = as_str(re->source)->data;
+    const char *src = str_view(re->source)->data;
     RParse rp = {src, src, strlen(src), re->ignore_case, 0, NULL, {NULL}, {0}, 0,
                  re->unicode_sets};
     if (why) *why = NULL;
@@ -2027,7 +2027,7 @@ static ProgEntry prog_cache[PROG_CACHE_MAX];
 static int prog_cache_count;
 
 static char *prog_key(const Regex *re, size_t *klen) {
-    Str *p = as_str(re->source), *f = as_str(re->flags);
+    Str *p = str_view(re->source), *f = str_view(re->flags);
     char *k = malloc(p->len + f->len + 2);
     if (!k) return NULL;
     memcpy(k, p->data, p->len);
@@ -2131,7 +2131,7 @@ static bool regex_run(const Regex *re, const char *str, size_t len, size_t start
 
 static bool flags_parse(Value flags, bool *d, bool *g, bool *i, bool *m, bool *s,
                         bool *y, bool *u, bool *v) {
-    Str *f = as_str(flags);
+    Str *f = str_view(flags);
     bool seen[128] = {false};
     for (uint32_t k = 0; k < f->len; k++) {
         int c = (unsigned char)f->data[k];
@@ -2224,7 +2224,7 @@ Value tandem_regex_new(Value pattern, Value flags, int line, int col) {
             snprintf(buf, sizeof buf, "Syntax error: %s", why);
         else
             snprintf(buf, sizeof buf, "Syntax error: invalid regular expression /%s/",
-                     as_str(pattern)->data);
+                     str_view(pattern)->data);
         tandem_panic(buf, line, col);
     }
     re->ngroups = ngroups;
@@ -2366,7 +2366,7 @@ static void update_last(Regex *re, const Run *run, bool matched) {
 
 static Value regex_test(Regex *re, Value strv) {
     Value sv = arg_string(strv, "test");
-    Str *s = as_str(sv);
+    Str *s = str_view(sv);
     size_t start = (re->global || re->sticky) && re->lastIndex > 0
                        ? (size_t)re->lastIndex
                        : 0;
@@ -2382,7 +2382,7 @@ static Value regex_test(Regex *re, Value strv) {
 Value tandem_regex_search(Value rev, Value strv) {
     Regex *re = (Regex *)to_ptr(rev);
     Value sv = arg_string(strv, "search");
-    Str *s = as_str(sv);
+    Str *s = str_view(sv);
     Run run;
     if (!run_at(re, s->data, s->len, 0, &run)) return from_double(-1);
     return from_double(tandem_str_cp_index(s, run.start));
@@ -2390,7 +2390,7 @@ Value tandem_regex_search(Value rev, Value strv) {
 
 static Value regex_exec(Regex *re, Value strv) {
     Value sv = arg_string(strv, "exec");
-    Str *s = as_str(sv);
+    Str *s = str_view(sv);
     size_t start = (re->global || re->sticky) && re->lastIndex > 0
                        ? (size_t)re->lastIndex
                        : 0;
@@ -2405,7 +2405,7 @@ static Value regex_exec(Regex *re, Value strv) {
 
 static Value regex_match(Regex *re, Value strv) {
     Value sv = arg_string(strv, "match");
-    Str *s = as_str(sv);
+    Str *s = str_view(sv);
     if (!re->global) {
         Run run;
         if (!regex_run(re, s->data, s->len, 0, false, &run)) return V_NULL;
@@ -2430,7 +2430,7 @@ static Value regex_match(Regex *re, Value strv) {
 
 static Value regex_match_all(Regex *re, Value strv) {
     Value sv = arg_string(strv, "matchAll");
-    Str *s = as_str(sv);
+    Str *s = str_view(sv);
     if (!re->global) {
         const char *msg = "Type error: matchAll requires a global regular expression";
         tandem_throw(tandem_str_new(msg, strlen(msg)));
@@ -2555,9 +2555,9 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
     Str *r = NULL;
     if (!fn_repl) {
         rv = arg_string(replv, "replace");
-        r = as_str(rv);
+        r = str_view(rv);
     }
-    Str *s = as_str(sv);
+    Str *s = str_view(sv);
 
     char *out = NULL;
     size_t olen = 0, ocap = 0;
@@ -2597,8 +2597,8 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
                 return V_UNDEF;
             }
             Value text = tandem_str_from_value(got);
-            tandem_buf_add(&out, &olen, &ocap, as_str(text)->data,
-                           as_str(text)->len);
+            tandem_buf_add(&out, &olen, &ocap, str_view(text)->data,
+                           str_view(text)->len);
         } else {
             expand_replacement(s->data, s->len, &run, re, r->data, r->len,
                                &out, &olen, &ocap);
@@ -2617,7 +2617,7 @@ static Value regex_replace(Regex *re, Value strv, Value replv) {
 
 static Value regex_split(Regex *re, Value strv, Value limv) {
     Value sv = arg_string(strv, "split");
-    Str *s = as_str(sv);
+    Str *s = str_view(sv);
     long limit = limv == V_UNDEF ? LONG_MAX
                                 : (long)tandem_to_number(limv, "split limit", 0, 0);
     if (limit < 0) limit = LONG_MAX;
@@ -2671,9 +2671,9 @@ static Value regex_to_string(Regex *re) {
     char *out = NULL;
     size_t len = 0, cap = 0;
     tandem_buf_str(&out, &len, &cap, "/");
-    tandem_buf_str(&out, &len, &cap, as_str(re->source)->data);
+    tandem_buf_str(&out, &len, &cap, str_view(re->source)->data);
     tandem_buf_str(&out, &len, &cap, "/");
-    tandem_buf_str(&out, &len, &cap, as_str(re->flags)->data);
+    tandem_buf_str(&out, &len, &cap, str_view(re->flags)->data);
     Value v = tandem_str_new(out ? out : "", len);
     free(out);
     return v;
