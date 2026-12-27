@@ -7870,13 +7870,19 @@ static bool int_expr_range(FnEmitter *f, Node *e, long long *lo, long long *hi) 
             rl = al - bh;
             rh = ah - bl;
         } else {
-            long long p[4] = {al * bl, al * bh, ah * bl, ah * bh};
-            rl = p[0];
-            rh = p[0];
+            __int128 p0 = (__int128)al * bl;
+            __int128 p1 = (__int128)al * bh;
+            __int128 p2 = (__int128)ah * bl;
+            __int128 p3 = (__int128)ah * bh;
+            __int128 mn = p0, mx = p0;
+            __int128 all[4] = {p0, p1, p2, p3};
             for (int i = 1; i < 4; i++) {
-                if (p[i] < rl) rl = p[i];
-                if (p[i] > rh) rh = p[i];
+                if (all[i] < mn) mn = all[i];
+                if (all[i] > mx) mx = all[i];
             }
+            if (mn < -(INT_LOOP_SAFE * 4LL) || mx > INT_LOOP_SAFE * 4LL) return false;
+            rl = (long long)mn;
+            rh = (long long)mx;
         }
         if (rl < -INT_LOOP_SAFE * 4 || rh > INT_LOOP_SAFE * 4) return false;
         *lo = rl;
