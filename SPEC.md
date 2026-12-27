@@ -479,6 +479,60 @@ println(memory.readString(buf, 0, 5), memory.size(buf));   // hello 64
 memory.free(buf);
 ```
 
+### Memory safety
+
+**Safe Tandem code cannot corrupt memory.** A program written without `unsafe`
+has no raw pointers and no address arithmetic; its manual-buffer path
+(`memory.alloc`/`memory.free`) is bounds- and lifetime-checked; it cannot read
+or write outside an array, string or manual buffer; and neither a
+use-after-free nor a double-free is reachable from it.
+
+How that holds:
+
+- **No pointers in the language surface.** Values are numbers, booleans,
+  strings, arrays, objects, classes and functions. The two machine-address
+  types, `ptr` and `cstring`, reach a program only through an `extern`
+  declaration or the C-string conversions, and both are refused outside an
+  `unsafe { }` block. Nothing in safe code can produce, store or dereference
+  one.
+- **Automatic allocation and collection.** Strings, arrays, objects and
+  closures live in a conservative, non-moving mark-and-sweep collector. The
+  collector marks every block a word points into — interior pointers resolve
+  to their block — scans saved coroutine stacks and the event loop's roots,
+  and invalidates a swept block before reusing it, so a stale pointer cannot
+  keep or resurrect it. A value that is still reachable is never freed.
+- **Bounds on every access.** Array indexing and string indexing are checked
+  against the length (`Range error: array index … is out of bounds`). Manual
+  buffers are checked for liveness and bounds on every read and write (`Use
+  after free`, `Double free`, `Range error: buffer access is out of bounds`),
+  their ownership is tracked by the compiler (`Use after move`, borrows), and
+  their size is capped.
+- **Checked length arithmetic.** Every buffer growth (string append, array
+  growth, joins, `Builder`, parsers) and every length taken from an input or
+  a program number is bounded or overflow-checked before it is used, and a
+  request that is too large is a range error rather than a wrapped allocation.
+- **Bounded recursion on untrusted input.** JSON, YAML, TOML, TOON, CBOR,
+  MessagePack, HTTP and regular-expression parsing cap nesting depth; a
+  malformed or deeply nested document is refused with a catchable error
+  instead of exhausting the stack. Invalid UTF-8 is treated as bytes (each
+  bad byte one code point) and never reads out of bounds.
+- **C runtime audit.** String and array growth, integer length math, GC
+  marking, coroutines/promises/event loop lifetimes, sockets, HTTP/1 and
+  HTTP/2 framing, HPACK, and crypto were audited for out-of-bounds access,
+  integer overflow, use-after-free and unbounded recursion; the fuzz and
+  collector-stress passes are `tests/fuzz.sh` and `make test-leaks-stress`.
+
+The guarantee stops at exactly one place: **the `unsafe { }` block.** Inside
+it, calling a C function or converting through `cstr`/`cstrText`/`cstrFree`
+hands addresses to C. A wrong pointer, a buffer that is too small, a lifetime
+that ends while C still holds the address, or a C library that misbehaves is a
+C bug with C consequences, and the compiler does not check it. The gate is
+lexical and static, so a reader can see where the guarantee ends:
+
+```tandem-refused
+const c = cstr("hello");
+```
+
 ## 11. Syntax and diagnostic traps (exact compiler messages)
 
 | Code | Compiler says |
