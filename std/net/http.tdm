@@ -2220,6 +2220,7 @@ export class Client {
       hops++;
       u = next;
     }
+    return new Response(500);
   }
 
   get(self: Client, url: string, options: any = {}): Response {
