@@ -136,7 +136,7 @@ prints `hello, Tandem`. `tandem build hello.tdm -o hello && ./hello` writes and 
 
 ### 1.7 Version policy
 
-Tandem is rolling release like Arch: there is no LTS, and the latest release is the supported version. An older release may be installed (for example with `--version`), but it is unsupported — `tandem update` or `brew upgrade tandem` moves the install to current.
+Tandem is rolling release like Arch: there is no LTS, and the latest release is the supported version. An older release may be installed (for example with `--version`), but it is unsupported — `tandem update` or `brew upgrade tandem` moves the install to current. The number scheme is in `docs/versioning.md`.
 
 ### 1.8 Requirements
 
@@ -880,5 +880,5 @@ println(counts.get("the"), counts.get("cat"), counts.size);   // 2 1 4
 
 - [`SPEC.md`](https://github.com/Unanimous-Inc/tandem/blob/main/SPEC.md) — the language specification every table in §3 mirrors; `make test-docs` compiles each block.
 - [`README.md`](https://github.com/Unanimous-Inc/tandem/blob/main/README.md) — install and build.
-- [`docs/`](https://github.com/Unanimous-Inc/tandem/tree/main/docs) — reference and design notes: `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `reference-divergences.md` and more.
+- [`docs/`](https://github.com/Unanimous-Inc/tandem/tree/main/docs) — reference and design notes: `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `formats.md`, `sql.md`, `db-api.md`, `web-router.md`, `wasm-playground.md`, `modules.md`, `reference-divergences.md` and more.
 - This guide: <https://tandem.artificialx.dev/AGENTS.md>.
