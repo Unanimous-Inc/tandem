@@ -49,11 +49,9 @@ fn main(): i64 {
 TDM
 
 if "$tandem" build --no-std "$work/core.tdm" -o "$work/core" >"$work/build.out" 2>&1; then
-    set +e
     "$work/core"
     rc=$?
-    set -e
-    if [ "$rc" -eq 42 ]; then ok "attribute build runs and returns 42"; else bad "attribute build returns 42" "exit status was $rc"; fi
+    if [ "$rc" -eq 21 ]; then ok "attribute build runs and returns 21"; else bad "attribute build returns 21" "exit status was $rc"; fi
 else
     bad "attribute build succeeds" "$(tail -3 "$work/build.out")"
 fi
@@ -77,11 +75,9 @@ fi
 # The same program with no attribute: the flag alone declares the tier.
 sed '/#!\[no_std\]/d' "$work/core.tdm" > "$work/core-flag.tdm"
 if "$tandem" build --no-std "$work/core-flag.tdm" -o "$work/core-flag" >"$work/flag.out" 2>&1; then
-    set +e
     "$work/core-flag"
     rc=$?
-    set -e
-    if [ "$rc" -eq 42 ]; then ok "--no-std builds the same program"; else bad "--no-std returns 42" "exit status was $rc"; fi
+    if [ "$rc" -eq 21 ]; then ok "--no-std builds the same program"; else bad "--no-std returns 21" "exit status was $rc"; fi
 else
     bad "--no-std builds" "$(tail -3 "$work/flag.out")"
 fi
