@@ -2420,6 +2420,94 @@ export class Client {
     return new Response(500);
   }
 
+  async openStream(self: Client, method: string, url: string, options: any = {}): any {
+    const name = method.toUpperCase();
+    if (name.length === 0) throw new HttpError(400, "request method is empty");
+    for (const ch of name) {
+      if (!isTokenChar(ch.codePointAt(0))) throw new HttpError(400, "request method is not a token");
+    }
+    const u = parseClientUrl(url);
+    const headers = normalizeClientHeaders(options.headers);
+    const bodyBytes = clientBodyBytes(options.body);
+    const hasBody = options.body !== null && options.body !== undefined;
+    let timeout = self.limits.timeout;
+    if (kind options.timeout === "number") timeout = options.timeout as f64;
+    const deadline = timeout > 0 ? Date.now() + timeout : 0;
+
+    let fd = -1;
+    try {
+      fd = net.connect(u.host, u.port);
+    } catch (e) {
+      throw new HttpError(502, "could not connect to " + u.hostHeader() + ": " + String(e));
+    }
+    const conn = new PooledConnection(u.origin(), fd);
+    try {
+      const outHeaders: any = new Map();
+      for (const [key, value] of headers) outHeaders.set(key, value);
+      if (!outHeaders.has("host")) outHeaders.set("host", u.hostHeader());
+      if (!outHeaders.has("user-agent")) outHeaders.set("user-agent", "tandem");
+      if (!outHeaders.has("accept")) outHeaders.set("accept", "*/*");
+      if (!outHeaders.has("connection")) {
+        outHeaders.set("connection", self.keepAlive ? "keep-alive" : "close");
+      }
+      if (!outHeaders.has("cookie")) {
+        const cookieHeader = self.jar.header(u.host, u.path);
+        if (cookieHeader.length > 0) outHeaders.set("cookie", cookieHeader);
+      }
+      if (!outHeaders.has("accept-encoding")) outHeaders.set("accept-encoding", "identity");
+      if (hasBody) {
+        outHeaders.set("content-length", String(bodyBytes.length));
+      } else if (name === "POST" || name === "PUT" || name === "PATCH") {
+        outHeaders.set("content-length", "0");
+      }
+      let head = name + " " + u.path + " HTTP/1.1\r\n";
+      for (const [key, value] of outHeaders) head += key + ": " + value + "\r\n";
+      head += "\r\n";
+      if (deadline > 0 && Date.now() >= deadline) {
+        throw new HttpError(408, "the request timed out");
+      }
+      try {
+        net.send(conn.fd, head);
+        if (bodyBytes.length > 0) net.sendBytes(conn.fd, bodyBytes);
+      } catch (e) {
+        throw new HttpError(502, "could not send the request: " + String(e));
+      }
+      const probe = new ClientReader(conn.fd, deadline);
+      let raw = await probe.until(bytes.CRLFCRLF, self.limits.head);
+      if (raw === null) throw new HttpError(502, "connection closed before the response head");
+      let respHead = parseClientHead(raw, self.limits);
+      while (respHead.status >= 100 && respHead.status < 200) {
+        raw = await probe.until(bytes.CRLFCRLF, self.limits.head);
+        if (raw === null) throw new HttpError(502, "connection closed before the response head");
+        respHead = parseClientHead(raw, self.limits);
+      }
+      for (const field of respHead.fields) {
+        if (field.name === "set-cookie") self.jar.store(u.host, u.path, field.value);
+      }
+      let chunked = false;
+      let remaining = 0;
+      const noBody = name === "HEAD" || respHead.status === 204 || respHead.status === 304;
+      if (!noBody) {
+        const hasTE = respHead.all("transfer-encoding").length > 0;
+        const hasCL = respHead.all("content-length").length > 0;
+        if (!hasTE && !hasCL) {
+          throw new HttpError(502, "response has no Content-Length or chunked framing");
+        }
+        const frame = framing(respHead);
+        chunked = frame.chunked;
+        remaining = frame.length;
+      }
+      const reader = new Reader(conn.fd);
+      reader.buf = probe.buf;
+      reader.eof = probe.eof;
+      return new ClientStream(respHead.status, respHead.fields, u.text(), conn, reader,
+                              chunked, remaining, noBody);
+    } catch (e) {
+      conn.close();
+      throw e;
+    }
+  }
+
   async get(self: Client, url: string, options: any = {}): any {
     return await self.request("GET", url, options);
   }
@@ -2579,6 +2667,100 @@ export class Client {
       }
     }
     return new ExchangeResult(res, reusable);
+  }
+}
+
+// A response whose body is read as it arrives instead of buffered whole. The
+// SSE reader is built on it; `read` answers the next chunk (at most 64 KiB) or
+// an empty array at the end, and `close` drops the connection.
+export class ClientStream {
+  status: f64 = 0;
+  fields: Field[] = [];
+  url: string = "";
+  conn: PooledConnection;
+  reader: Reader;
+  chunked: boolean = false;
+  remaining: f64 = 0;
+  bodyless: boolean = false;
+  ended: boolean = false;
+
+  constructor(self: ClientStream, status: f64, fields: Field[], url: string,
+              conn: PooledConnection, reader: Reader, chunked: boolean,
+              remaining: f64, bodyless: boolean) {
+    self.status = status;
+    self.fields = fields;
+    self.url = url;
+    self.conn = conn;
+    self.reader = reader;
+    self.chunked = chunked;
+    self.remaining = remaining;
+    self.bodyless = bodyless;
+  }
+
+  get(self: ClientStream, name: string): string | null {
+    const lower = name.toLowerCase();
+    for (const field of self.fields) {
+      if (field.name === lower) return field.value;
+    }
+    return null;
+  }
+
+  read(self: ClientStream): f64[] {
+    if (self.ended || self.bodyless) return [];
+    if (self.chunked) {
+      const line = self.reader.until(bytes.CRLF, MAX_LINE);
+      if (line === null) {
+        self.ended = true;
+        return [];
+      }
+      let text = bytes.asciiText(line);
+      const semi = text.indexOf(";");
+      if (semi >= 0) text = text.slice(0, semi);
+      text = text.trim();
+      if (text.length === 0 || !/^[0-9a-fA-F]+$/.test(text)) {
+        throw new HttpError(400, "invalid chunk size");
+      }
+      const size = parseInt(text, 16);
+      if (size === 0) {
+        for (;;) {
+          const trailer = self.reader.until(bytes.CRLF, MAX_LINE);
+          if (trailer === null) break;
+          if (trailer.length === 0) break;
+        }
+        self.ended = true;
+        return [];
+      }
+      const data = self.reader.exactly(size);
+      if (data.length !== size) {
+        self.ended = true;
+        return data;
+      }
+      const tail = self.reader.exactly(2);
+      if (tail.length !== 2 || tail[0] !== bytes.CR || tail[1] !== bytes.LF) {
+        throw new HttpError(400, "chunk is not followed by CRLF");
+      }
+      return data;
+    }
+    if (self.remaining <= 0) {
+      self.ended = true;
+      return [];
+    }
+    const want = self.remaining < 65536 ? self.remaining : 65536;
+    const data = self.reader.exactly(want);
+    if (data.length === 0) {
+      self.ended = true;
+      return [];
+    }
+    self.remaining -= data.length;
+    if (self.remaining <= 0) self.ended = true;
+    return data;
+  }
+
+  close(self: ClientStream): void {
+    if (!self.ended || self.conn.fd >= 0) {
+      self.conn.close();
+    }
+    self.ended = true;
   }
 }
 
