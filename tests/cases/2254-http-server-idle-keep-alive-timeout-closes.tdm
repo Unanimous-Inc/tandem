@@ -1,0 +1,60 @@
+//! exit: 0
+// A keep-alive connection that stops sending closes after the configured idle
+// timeout, and a connection that keeps sending is served normally.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => "hi", { port: 0, limits: { idleTimeout: 80 } });
+const port = server.port;
+const running = server.start();
+
+fn headerOf(head: string, name: string): string {
+  for (const line of head.split("\r\n")) {
+    const at = line.indexOf(":");
+    if (at > 0 && line.slice(0, at).toLowerCase() === name) return line.slice(at + 1).trim();
+  }
+  return "";
+}
+
+fn readOne(fd: f64): any {
+  let all = "";
+  while (true) {
+    const end = all.indexOf("\r\n\r\n");
+    if (end >= 0) {
+      const head = all.slice(0, end);
+      const length = Number(headerOf(head, "content-length"));
+      if (all.length >= end + 4 + length) {
+        return {
+          status: Number(head.split(" ")[1]),
+          body: all.slice(end + 4, end + 4 + length),
+          rest: all.slice(end + 4 + length),
+        };
+      }
+    }
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    all += chunk;
+  }
+  return { status: 0, body: "", rest: all };
+}
+
+const fd = net.connect("127.0.0.1", port);
+net.send(fd, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+const first = readOne(fd);
+assert(first.status === 200 && first.body === "hi");
+net.send(fd, "GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+const second = readOne(fd);
+assert(second.status === 200 && second.body === "hi");
+
+const started = Date.now();
+const tail = net.recv(fd, 16);
+const waited = Date.now() - started;
+assert(tail.length === 0);
+assert(waited >= 30 && waited < 2000);
+net.close(fd);
+
+// The listener is still healthy after an idle connection goes away.
+const after = http.get("http://127.0.0.1:" + String(port) + "/");
+assert(after.status === 200 && after.body === "hi");
+
+server.stop();
+println("idle keep-alive timeout ok");

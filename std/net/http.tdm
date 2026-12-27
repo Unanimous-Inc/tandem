@@ -9,12 +9,15 @@
 // the document, the stylesheet, the script and every image on it. So this is a
 // real connection loop over the same sockets: a request comes in, the handler
 // answers, the connection stays open for the next one, and it closes on the
-// client's word, on a framing error, or when it has been idle for the runtime's
-// socket timeout.
+// client's word, on a framing error, after the configured idle keep-alive
+// timeout, or when a request head stalls past its deadline.
 //
 // Every limit is a number in `Limits`, checked before a byte is trusted:
 //
-//   * request line 8 KiB, head 32 KiB, 100 header fields, body 1 MiB;
+//   * request line 8 KiB, head 32 KiB, 100 header fields, body 1 MiB, both
+//     overflows answered as 431 and 413 respectively;
+//   * an idle keep-alive socket closes after `idleTimeout`, and a head that
+//     starts and then stalls is answered with 408 after `headerTimeout`;
 //   * a body with both `Content-Length` and `Transfer-Encoding` is refused
 //     (that is the request-smuggling shape, not a request);
 //   * two different `Content-Length` values are refused, `Transfer-Encoding`
@@ -51,6 +54,12 @@ export class Limits {
   requestsPerConnection: f64 = 100;
   connections: f64 = 256;
   uploadChunk: f64 = 65536;
+  // Milliseconds a keep-alive connection may sit without sending a byte.
+  idleTimeout: f64 = 30000;
+  // Milliseconds a request head may take once its first byte has arrived.
+  headerTimeout: f64 = 10000;
+  // How long a graceful shutdown waits for in-flight connections.
+  shutdownGrace: f64 = 5000;
 }
 
 // ---- header fields ------------------------------------------------------
@@ -456,15 +465,40 @@ class Reader {
   buf: f64[] = [];
   eof: boolean = false;
   scanned: f64 = 0;
+  deadlineAt: f64 = 0;
+  timedOut: boolean = false;
 
   constructor(self: Reader, fd: f64) {
     self.fd = fd;
   }
 
+  // Set a silent socket timeout for the next read: expiry reads as end of
+  // stream, so the server can answer or close without a runtime panic.
+  arm(self: Reader, ms: f64): void {
+    self.timedOut = false;
+    self.deadlineAt = ms > 0 ? Date.now() + ms : 0;
+  }
+
+  disarm(self: Reader): void {
+    self.deadlineAt = 0;
+    net.setTimeout(self.fd, 30000, false);
+  }
+
   fill(self: Reader): boolean {
     if (self.eof) return false;
+    let wait = 30000;
+    if (self.deadlineAt > 0) {
+      const left = self.deadlineAt - Date.now();
+      if (left <= 0) {
+        self.timedOut = true;
+        return false;
+      }
+      wait = left;
+    }
+    net.setTimeout(self.fd, wait, false);
     const chunk = net.recvBytes(self.fd, 16384);
     if (chunk.length === 0) {
+      if (self.deadlineAt > 0 && Date.now() >= self.deadlineAt) self.timedOut = true;
       self.eof = true;
       return false;
     }
@@ -474,14 +508,19 @@ class Reader {
 
   // The bytes before `marker`, consuming the marker too. `null` at end of
   // stream before the marker arrived. Answers `[head, ok]` where ok is false
-  // when the limit was passed.
-  until(self: Reader, marker: f64[], limit: f64): f64[] | null {
+  // when the limit was passed. `idleMs` bounds a wait before the first byte,
+  // and `headerMs` bounds the whole head once that first byte arrives.
+  until(self: Reader, marker: f64[], limit: f64, idleMs: f64 = 0, headerMs: f64 = 0): f64[] | null {
+    self.timedOut = false;
+    let started = self.buf.length > 0;
+    self.arm(started ? headerMs : idleMs);
     for (;;) {
       const at = bytes.indexOf(self.buf, marker, self.scanned > marker.length ? self.scanned - marker.length : 0);
       if (at >= 0) {
         const head = bytes.sliceOf(self.buf, 0, at);
         self.buf = bytes.sliceOf(self.buf, at + marker.length);
         self.scanned = 0;
+        self.disarm();
         return head;
       }
       if (self.buf.length > limit) {
@@ -490,6 +529,10 @@ class Reader {
       self.scanned = self.buf.length;
       if (!self.fill()) {
         return null;
+      }
+      if (!started && self.buf.length > 0) {
+        started = true;
+        self.arm(headerMs);
       }
     }
     return null;
@@ -556,7 +599,9 @@ export fn parseHead(raw: f64[], limits: Limits): Head {
   const text = bytes.asciiText(raw);
   const lines = text.split("\r\n");
   if (lines.length === 0 || lines[0].length === 0) throw new HttpError(400, "empty request line");
-  if (lines[0].length > limits.requestLine) throw new HttpError(414, "request line is too long");
+  if (lines[0].length > limits.requestLine) {
+    throw new HttpError(431, "request line is larger than " + String(limits.requestLine) + " bytes");
+  }
 
   const head = new Head();
   const first = lines[0];
@@ -573,8 +618,9 @@ export fn parseHead(raw: f64[], limits: Limits): Head {
     const c = ch.codePointAt(0);
     if (!isTokenChar(c)) throw new HttpError(400, "method is not a token");
   }
-  if (head.target.length === 0 || head.target.length > MAX_TARGET) {
-    throw new HttpError(414, "request target is empty or too long");
+  if (head.target.length === 0) throw new HttpError(400, "request target is empty");
+  if (head.target.length > MAX_TARGET) {
+    throw new HttpError(431, "request target is larger than " + String(MAX_TARGET) + " bytes");
   }
   if (head.version !== "HTTP/1.1" && head.version !== "HTTP/1.0") {
     throw new HttpError(505, "only HTTP/1.1 and HTTP/1.0 are served");
@@ -1661,8 +1707,16 @@ export class Server {
     let upgraded = false;
     try {
       while (self.running && count < self.limits.requestsPerConnection) {
-        const raw = reader.until(bytes.CRLFCRLF, self.limits.head);
-        if (raw === null) break;
+        const raw = reader.until(bytes.CRLFCRLF, self.limits.head,
+          self.limits.idleTimeout, self.limits.headerTimeout);
+        if (raw === null) {
+          // An idle keep-alive wait closes silently. A head that started and
+          // then stalled is a refusal the client can understand.
+          if (reader.timedOut && reader.buf.length > 0) {
+            self.report(fd, 408, "request headers timed out");
+          }
+          break;
+        }
         if (raw.length === 0) {
           // A bare CRLF before the request line is tolerated once by the
           // grammar; a stream of them is a client sending nothing.
@@ -1798,6 +1852,9 @@ export class Server {
   }
 
   private report(self: Server, fd: f64, status: f64, message: string): void {
+    // The read that failed may have left a tiny deadline on the socket; give
+    // the refusal itself a normal window to leave.
+    net.setTimeout(fd, 5000, false);
     let text = message;
     if (text.length > 512) text = text.slice(0, 512);
     const body = bytes.fromText(text + "\n");
@@ -1823,6 +1880,33 @@ export class Server {
       // A listener already gone needs no waking.
     }
   }
+
+  // Stop accepting, let every in-flight connection finish its current answer,
+  // and only then return. Connections still open after the grace period are
+  // closed so a stalled client cannot hold a shutdown forever.
+  async shutdown(self: Server, graceMs: f64 = -1): any {
+    if (!self.running && self.live === 0) return;
+    self.stop();
+    const grace = graceMs >= 0 ? graceMs : self.limits.shutdownGrace;
+    const deadline = Date.now() + grace;
+    while (self.live > 0 && Date.now() < deadline) {
+      await delay(5);
+    }
+    if (self.live > 0) {
+      for (const fd of self.tasks.keys()) {
+        try {
+          net.close(fd as f64);
+        } catch (e) {
+          // A connection that already closed needs no second close.
+        }
+      }
+      let spins = 0;
+      while (self.live > 0 && spins < 100) {
+        await delay(1);
+        spins++;
+      }
+    }
+  }
 }
 
 export fn create(handler: fn, options: any = {}): Server {
@@ -1838,6 +1922,9 @@ export fn create(handler: fn, options: any = {}): Server {
     }
     if (kind given.connections === "number") limits.connections = given.connections;
     if (kind given.uploadChunk === "number") limits.uploadChunk = given.uploadChunk;
+    if (kind given.idleTimeout === "number") limits.idleTimeout = given.idleTimeout;
+    if (kind given.headerTimeout === "number") limits.headerTimeout = given.headerTimeout;
+    if (kind given.shutdownGrace === "number") limits.shutdownGrace = given.shutdownGrace;
   }
   const host: string = kind options.host === "string" ? options.host as string : "127.0.0.1";
   const port: f64 = kind options.port === "number" ? options.port as f64 : 0;
