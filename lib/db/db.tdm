@@ -650,6 +650,9 @@ export class Table {
     if (options !== null && options !== undefined) {
       if (options.where !== undefined) opts.where = options.where;
       if (options.columns !== undefined) opts.columns = options.columns;
+      if (options.join !== undefined) opts.join = options.join;
+      if (options.groupBy !== undefined) opts.groupBy = options.groupBy;
+      if (options.aggregates !== undefined) opts.aggregates = options.aggregates;
       if (options.order !== undefined) opts.order = options.order;
       if (options.offset !== undefined) opts.offset = options.offset;
     }
