@@ -24,6 +24,8 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -809,6 +811,517 @@ static const char *lz_decompress(const unsigned char *src, size_t slen, size_t r
 }
 
 
+// --------------------------------------------------------------- BWT engine
+//
+// Kind 3, matching the reference engine: a block is cut into pieces of at
+// most 1 MiB; each piece is suffix-sorted (prefix doubling), transformed,
+// move-to-front coded, its zero runs written as RUNA/RUNB in bijective base
+// 2, and the symbols coded with a four-context rANS (context = the previous
+// symbol's bucket). The piece header is the original length, the primary row
+// and the symbol count, then the four frequency tables (258 symbols each,
+// summing to 4096) and the rANS stream.
+
+#define CRUSH_BWT_SCALE_BITS 12u
+#define CRUSH_BWT_SCALE (1u << CRUSH_BWT_SCALE_BITS)
+#define CRUSH_BWT_RANS_L (1u << 23)
+#define CRUSH_BWT_SYMS 258
+#define CRUSH_BWT_RUN_A 256
+#define CRUSH_BWT_RUN_B 257
+#define CRUSH_BWT_NCTX 4
+#define CRUSH_BWT_PIECE (1u << 20)
+
+typedef struct {
+    uint16_t freq[CRUSH_BWT_NCTX][CRUSH_BWT_SYMS];
+    uint16_t cum[CRUSH_BWT_NCTX][CRUSH_BWT_SYMS];
+} BwtTables;
+
+static int crush_bwt_ctx(unsigned s) {
+    if (s == 0) return 0;
+    if (s < 4) return 1;
+    if (s < 16) return 2;
+    return 3;
+}
+
+// Suffix array of data + a sentinel that sorts before every byte: indices
+// 0..n, with n the sentinel suffix.
+static bool crush_bwt_sa(const unsigned char *data, size_t n, uint32_t **sa_out) {
+    size_t N = n + 1;
+    uint32_t *s = (uint32_t *)malloc(N * sizeof(uint32_t));
+    uint32_t *sa = (uint32_t *)malloc(N * sizeof(uint32_t));
+    uint32_t *rank = (uint32_t *)malloc(N * sizeof(uint32_t));
+    uint32_t *r = (uint32_t *)malloc(N * sizeof(uint32_t));
+    uint32_t *tmp = (uint32_t *)malloc(N * sizeof(uint32_t));
+    uint32_t *cnt = (uint32_t *)calloc(N + 2, sizeof(uint32_t));
+    if (!s || !sa || !rank || !r || !tmp || !cnt) {
+        free(s);
+        free(sa);
+        free(rank);
+        free(r);
+        free(tmp);
+        free(cnt);
+        return false;
+    }
+    uint32_t maxv = 0;
+    for (size_t i = 0; i < n; i++) {
+        s[i] = (uint32_t)data[i] + 1u;
+        if (s[i] > maxv) maxv = s[i];
+    }
+    s[n] = 0;
+    uint32_t cnt0[260];
+    memset(cnt0, 0, sizeof cnt0);
+    for (size_t i = 0; i < N; i++) cnt0[s[i]]++;
+    uint32_t sum = 0;
+    for (uint32_t v = 0; v <= maxv; v++) {
+        uint32_t c = cnt0[v];
+        cnt0[v] = sum;
+        sum += c;
+    }
+    for (size_t i = 0; i < N; i++) sa[cnt0[s[i]]++] = (uint32_t)i;
+    uint32_t classes = 1;
+    rank[sa[0]] = 0;
+    for (size_t i = 1; i < N; i++) {
+        if (s[sa[i]] != s[sa[i - 1]]) classes++;
+        rank[sa[i]] = classes - 1;
+    }
+    size_t k = 1;
+    while (classes < N) {
+        uint32_t maxk = classes + 1;
+        memset(cnt, 0, maxk * sizeof(uint32_t));
+        for (size_t j = 0; j < N; j++) {
+            uint32_t i = sa[j];
+            uint32_t key2 = i + k < N ? rank[i + k] + 1 : 0;
+            cnt[key2]++;
+        }
+        for (uint32_t v = 1; v < maxk; v++) cnt[v] += cnt[v - 1];
+        for (size_t j = N; j-- > 0;) {
+            uint32_t i = sa[j];
+            uint32_t key2 = i + k < N ? rank[i + k] + 1 : 0;
+            tmp[--cnt[key2]] = i;
+        }
+        memset(cnt, 0, maxk * sizeof(uint32_t));
+        for (size_t j = 0; j < N; j++) cnt[rank[tmp[j]]]++;
+        for (uint32_t v = 1; v < maxk; v++) cnt[v] += cnt[v - 1];
+        for (size_t j = N; j-- > 0;) {
+            uint32_t i = tmp[j];
+            sa[--cnt[rank[i]]] = i;
+        }
+        r[sa[0]] = 0;
+        for (size_t j = 1; j < N; j++) {
+            uint32_t a = sa[j], b = sa[j - 1];
+            uint32_t ka = a + k < N ? rank[a + k] + 1 : 0;
+            uint32_t kb = b + k < N ? rank[b + k] + 1 : 0;
+            uint32_t diff = (rank[a] != rank[b] || ka != kb) ? 1u : 0u;
+            r[a] = r[b] + diff;
+        }
+        classes = r[sa[N - 1]] + 1;
+        uint32_t *sw = rank;
+        rank = r;
+        r = sw;
+        k <<= 1;
+        if (k >= N) break;
+    }
+    free(s);
+    free(rank);
+    free(r);
+    free(tmp);
+    free(cnt);
+    *sa_out = sa;
+    return true;
+}
+
+static bool crush_bwt_forward(const unsigned char *data, size_t n, unsigned char **out,
+                              size_t *out_len, uint32_t *primary) {
+    *out = NULL;
+    *out_len = 0;
+    *primary = 0;
+    if (n == 0) return true;
+    uint32_t *sa = NULL;
+    if (!crush_bwt_sa(data, n, &sa)) return false;
+    unsigned char *l = (unsigned char *)malloc(n + 1);
+    if (!l) {
+        free(sa);
+        return false;
+    }
+    for (size_t i = 0; i < n + 1; i++) {
+        uint32_t p = sa[i];
+        if (p == 0) {
+            *primary = (uint32_t)i;
+            l[i] = 0;
+        } else {
+            l[i] = data[p - 1];
+        }
+    }
+    free(sa);
+    *out = l;
+    *out_len = n + 1;
+    return true;
+}
+
+static bool crush_bwt_inverse(const unsigned char *bwt, size_t len, uint32_t primary,
+                              unsigned char *out, size_t out_len) {
+    if (len == 0 || primary >= len || out_len + 1 != len) return false;
+    uint32_t counts[256];
+    uint32_t start[256];
+    uint32_t seen[256];
+    memset(counts, 0, sizeof counts);
+    memset(seen, 0, sizeof seen);
+    for (size_t i = 0; i < len; i++)
+        if (i != primary) counts[bwt[i]]++;
+    uint32_t sum = 1;
+    for (int i = 0; i < 256; i++) {
+        start[i] = sum;
+        sum += counts[i];
+    }
+    uint32_t *lf = (uint32_t *)malloc(len * sizeof(uint32_t));
+    if (!lf) return false;
+    for (size_t i = 0; i < len; i++) {
+        if (i == primary) {
+            lf[i] = 0;
+            continue;
+        }
+        uint32_t c = bwt[i];
+        lf[i] = start[c] + seen[c]++;
+    }
+    uint32_t row = primary;
+    for (size_t i = len; i-- > 0;) {
+        if (row >= len) {
+            free(lf);
+            return false;
+        }
+        if (i < out_len) out[i] = bwt[row];
+        row = lf[row];
+    }
+    free(lf);
+    return row == primary;
+}
+
+static void crush_mtf_encode(const unsigned char *in, size_t n, unsigned char *out) {
+    unsigned char tab[256];
+    for (int i = 0; i < 256; i++) tab[i] = (unsigned char)i;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char b = in[i];
+        unsigned pos = 0;
+        while (tab[pos] != b) pos++;
+        out[i] = (unsigned char)pos;
+        if (pos) {
+            memmove(tab + 1, tab, pos);
+            tab[0] = b;
+        }
+    }
+}
+
+static void crush_mtf_decode(const unsigned char *in, size_t n, unsigned char *out) {
+    unsigned char tab[256];
+    for (int i = 0; i < 256; i++) tab[i] = (unsigned char)i;
+    for (size_t i = 0; i < n; i++) {
+        unsigned pos = in[i];
+        unsigned char v = tab[pos];
+        out[i] = v;
+        if (pos) {
+            memmove(tab + 1, tab, pos);
+            tab[0] = v;
+        }
+    }
+}
+
+static uint16_t *crush_rle_encode(const unsigned char *mtf, size_t n, size_t *out_n) {
+    uint16_t *out = (uint16_t *)malloc((n * 2 + 4) * sizeof(uint16_t));
+    if (!out) return NULL;
+    size_t on = 0, i = 0;
+    while (i < n) {
+        if (mtf[i] == 0) {
+            size_t run = 0;
+            while (i < n && mtf[i] == 0) {
+                run++;
+                i++;
+            }
+            size_t v = run;
+            while (v > 0) {
+                if (v & 1u) {
+                    out[on++] = CRUSH_BWT_RUN_A;
+                    v = (v - 1) / 2;
+                } else {
+                    out[on++] = CRUSH_BWT_RUN_B;
+                    v = (v - 2) / 2;
+                }
+            }
+        } else {
+            out[on++] = mtf[i++];
+        }
+    }
+    *out_n = on;
+    return out;
+}
+
+static bool crush_rle_decode(const uint16_t *syms, size_t nsyms, size_t want,
+                             unsigned char *out) {
+    size_t on = 0, i = 0;
+    while (i < nsyms && on < want) {
+        unsigned s = syms[i];
+        if (s == CRUSH_BWT_RUN_A || s == CRUSH_BWT_RUN_B) {
+            size_t run = 0, weight = 1;
+            while (i < nsyms && (syms[i] == CRUSH_BWT_RUN_A || syms[i] == CRUSH_BWT_RUN_B)) {
+                if (syms[i] == CRUSH_BWT_RUN_A) run += weight;
+                else run += 2 * weight;
+                weight *= 2;
+                i++;
+                if (run > want) return false;
+            }
+            if (run > want - on) return false;
+            for (size_t k = 0; k < run; k++) out[on++] = 0;
+        } else {
+            if (s > 255) return false;
+            out[on++] = (unsigned char)s;
+            i++;
+        }
+    }
+    return on == want;
+}
+
+static void crush_bwt_tables(const uint16_t *syms, size_t n, BwtTables *t) {
+    static const uint32_t ZERO[CRUSH_BWT_SYMS] = {0};
+    uint32_t counts[CRUSH_BWT_NCTX][CRUSH_BWT_SYMS];
+    for (int c = 0; c < CRUSH_BWT_NCTX; c++) memcpy(counts[c], ZERO, sizeof ZERO);
+    int ctx = 0;
+    for (size_t i = 0; i < n; i++) {
+        counts[ctx][syms[i]]++;
+        ctx = crush_bwt_ctx(syms[i]);
+    }
+    memset(t, 0, sizeof *t);
+    for (int c = 0; c < CRUSH_BWT_NCTX; c++) {
+        uint32_t total = 0;
+        for (int s = 0; s < CRUSH_BWT_SYMS; s++) total += counts[c][s];
+        if (total == 0) {
+            t->freq[c][0] = (uint16_t)CRUSH_BWT_SCALE;
+            t->cum[c][0] = 0;
+            continue;
+        }
+        int best = 0;
+        for (int s = 1; s < CRUSH_BWT_SYMS; s++)
+            if (counts[c][s] > counts[c][best]) best = s;
+        for (int s = 0; s < CRUSH_BWT_SYMS; s++) {
+            if (counts[c][s] > 0) {
+                uint32_t f = (uint32_t)(((uint64_t)counts[c][s] * CRUSH_BWT_SCALE) / total);
+                if (f < 1) f = 1;
+                t->freq[c][s] = (uint16_t)f;
+            }
+        }
+        uint32_t sum = 0;
+        for (int s = 0; s < CRUSH_BWT_SYMS; s++) sum += t->freq[c][s];
+        if (sum < CRUSH_BWT_SCALE) {
+            t->freq[c][best] = (uint16_t)(t->freq[c][best] + (CRUSH_BWT_SCALE - sum));
+        } else if (sum > CRUSH_BWT_SCALE) {
+            uint32_t over = sum - CRUSH_BWT_SCALE;
+            while (over > 0) {
+                int bi = -1;
+                for (int s = 0; s < CRUSH_BWT_SYMS; s++)
+                    if (t->freq[c][s] > 1 && (bi < 0 || t->freq[c][s] > t->freq[c][bi])) bi = s;
+                if (bi < 0) break;
+                uint32_t d = (uint32_t)t->freq[c][bi] - 1;
+                if (d > over) d = over;
+                t->freq[c][bi] = (uint16_t)(t->freq[c][bi] - d);
+                over -= d;
+            }
+        }
+        uint32_t acc = 0;
+        for (int s = 0; s < CRUSH_BWT_SYMS; s++) {
+            t->cum[c][s] = (uint16_t)acc;
+            acc += t->freq[c][s];
+        }
+    }
+}
+
+static bool crush_bwt_rans_encode(const uint16_t *syms, size_t n, const BwtTables *t, CBuf *out) {
+    unsigned char *ctxs = (unsigned char *)malloc(n ? n : 1);
+    if (!ctxs) return false;
+    int ctx = 0;
+    for (size_t i = 0; i < n; i++) {
+        ctxs[i] = (unsigned char)ctx;
+        ctx = crush_bwt_ctx(syms[i]);
+    }
+    uint32_t state = CRUSH_BWT_RANS_L;
+    CBuf rev;
+    memset(&rev, 0, sizeof rev);
+    rev.ok = true;
+    for (size_t i = n; i-- > 0;) {
+        unsigned s = syms[i];
+        int c = ctxs[i];
+        uint32_t f = t->freq[c][s];
+        uint32_t start = t->cum[c][s];
+        uint32_t x_max = ((CRUSH_BWT_RANS_L >> CRUSH_BWT_SCALE_BITS) << 8) * f;
+        while (state >= x_max) {
+            cbuf_byte(&rev, state & 0xFFu);
+            state >>= 8;
+        }
+        state = ((state / f) << CRUSH_BWT_SCALE_BITS) + (state % f) + start;
+    }
+    for (int k = 0; k < 4; k++) cbuf_byte(&rev, (state >> (8 * k)) & 0xFFu);
+    free(ctxs);
+    if (!rev.ok) {
+        free(rev.data);
+        return false;
+    }
+    out->ok = true;
+    for (size_t i = rev.len; i-- > 0;) cbuf_byte(out, rev.data[i]);
+    free(rev.data);
+    return out->ok;
+}
+
+static bool crush_bwt_rans_decode(const unsigned char *src, size_t len, size_t nsyms,
+                                  const BwtTables *t, uint16_t *out, size_t *consumed) {
+    if (len < 4) return false;
+    uint32_t state = ((uint32_t)src[0] << 24) | ((uint32_t)src[1] << 16) |
+                     ((uint32_t)src[2] << 8) | (uint32_t)src[3];
+    size_t pos = 4;
+    uint16_t *lut = (uint16_t *)calloc(CRUSH_BWT_NCTX * CRUSH_BWT_SCALE, sizeof(uint16_t));
+    if (!lut) return false;
+    for (int c = 0; c < CRUSH_BWT_NCTX; c++) {
+        for (int s = 0; s < CRUSH_BWT_SYMS; s++) {
+            uint32_t f = t->freq[c][s];
+            uint32_t start = t->cum[c][s];
+            for (uint32_t k = 0; k < f && start + k < CRUSH_BWT_SCALE; k++)
+                lut[c * CRUSH_BWT_SCALE + start + k] = (uint16_t)s;
+        }
+    }
+    int ctx = 0;
+    for (size_t i = 0; i < nsyms; i++) {
+        uint32_t slot = state & (CRUSH_BWT_SCALE - 1);
+        unsigned s = lut[ctx * CRUSH_BWT_SCALE + slot];
+        uint32_t f = t->freq[ctx][s];
+        uint32_t start = t->cum[ctx][s];
+        if (f == 0) {
+            free(lut);
+            return false;
+        }
+        state = f * (state >> CRUSH_BWT_SCALE_BITS) + slot - start;
+        while (state < CRUSH_BWT_RANS_L && pos < len) {
+            state = (state << 8) | src[pos++];
+        }
+        out[i] = (uint16_t)s;
+        ctx = crush_bwt_ctx(s);
+    }
+    free(lut);
+    *consumed = pos;
+    return true;
+}
+
+static bool crush_bwt_compress(const unsigned char *data, size_t n, CBuf *out) {
+    size_t pos = 0;
+    while (pos < n) {
+        size_t take = n - pos < CRUSH_BWT_PIECE ? n - pos : CRUSH_BWT_PIECE;
+        unsigned char *l = NULL;
+        size_t llen = 0;
+        uint32_t primary = 0;
+        if (!crush_bwt_forward(data + pos, take, &l, &llen, &primary)) return false;
+        unsigned char *mtf = (unsigned char *)malloc(llen);
+        if (!mtf) {
+            free(l);
+            return false;
+        }
+        crush_mtf_encode(l, llen, mtf);
+        free(l);
+        size_t nsyms = 0;
+        uint16_t *syms = crush_rle_encode(mtf, llen, &nsyms);
+        free(mtf);
+        if (!syms) return false;
+        BwtTables *t = (BwtTables *)malloc(sizeof *t);
+        if (!t) {
+            free(syms);
+            return false;
+        }
+        crush_bwt_tables(syms, nsyms, t);
+        cbuf_u32(out, (uint32_t)take);
+        cbuf_u32(out, primary);
+        cbuf_u32(out, (uint32_t)nsyms);
+        for (int c = 0; c < CRUSH_BWT_NCTX; c++)
+            for (int s = 0; s < CRUSH_BWT_SYMS; s++) {
+                uint16_t f = t->freq[c][s];
+                unsigned char b[2] = {(unsigned char)f, (unsigned char)(f >> 8)};
+                cbuf_put(out, b, 2);
+            }
+        bool ok = crush_bwt_rans_encode(syms, nsyms, t, out);
+        free(t);
+        free(syms);
+        if (!ok || !out->ok) return false;
+        pos += take;
+    }
+    return out->ok;
+}
+
+static const char *crush_bwt_decompress(const unsigned char *src, size_t len, size_t raw_len,
+                                        unsigned char *out) {
+    size_t pos = 0, on = 0;
+    while (on < raw_len) {
+        if (pos + 12 > len) return "truncated BWT block";
+        uint32_t piece_len = (uint32_t)src[pos] | ((uint32_t)src[pos + 1] << 8) |
+                             ((uint32_t)src[pos + 2] << 16) | ((uint32_t)src[pos + 3] << 24);
+        uint32_t primary = (uint32_t)src[pos + 4] | ((uint32_t)src[pos + 5] << 8) |
+                           ((uint32_t)src[pos + 6] << 16) | ((uint32_t)src[pos + 7] << 24);
+        uint32_t nsyms = (uint32_t)src[pos + 8] | ((uint32_t)src[pos + 9] << 8) |
+                         ((uint32_t)src[pos + 10] << 16) | ((uint32_t)src[pos + 11] << 24);
+        pos += 12;
+        if (piece_len == 0 || piece_len > CRUSH_BWT_PIECE || on + piece_len > raw_len)
+            return "bad BWT piece length";
+        if (nsyms == 0 || nsyms > piece_len * 2 + 64) return "bad BWT symbol count";
+        if (pos + (size_t)CRUSH_BWT_NCTX * CRUSH_BWT_SYMS * 2 > len)
+            return "truncated BWT frequency table";
+        BwtTables *t = (BwtTables *)malloc(sizeof *t);
+        if (!t) return "out of memory decompressing";
+        memset(t, 0, sizeof *t);
+        for (int c = 0; c < CRUSH_BWT_NCTX; c++) {
+            uint32_t acc = 0;
+            for (int s = 0; s < CRUSH_BWT_SYMS; s++) {
+                uint32_t f = (uint32_t)src[pos] | ((uint32_t)src[pos + 1] << 8);
+                pos += 2;
+                t->freq[c][s] = (uint16_t)f;
+                t->cum[c][s] = (uint16_t)acc;
+                acc += f;
+            }
+            if (acc != CRUSH_BWT_SCALE) {
+                free(t);
+                return "BWT frequency table does not add up";
+            }
+        }
+        uint16_t *syms = (uint16_t *)malloc((size_t)nsyms * sizeof(uint16_t));
+        if (!syms) {
+            free(t);
+            return "out of memory decompressing";
+        }
+        size_t consumed = 0;
+        bool ok = crush_bwt_rans_decode(src + pos, len - pos, nsyms, t, syms, &consumed);
+        free(t);
+        if (!ok) {
+            free(syms);
+            return "corrupt BWT rANS stream";
+        }
+        pos += consumed;
+        unsigned char *mtf = (unsigned char *)malloc((size_t)piece_len + 1);
+        if (!mtf) {
+            free(syms);
+            return "out of memory decompressing";
+        }
+        bool rle_ok = crush_rle_decode(syms, nsyms, (size_t)piece_len + 1, mtf);
+        free(syms);
+        if (!rle_ok) {
+            free(mtf);
+            return "zero-run decode did not fill the piece";
+        }
+        unsigned char *bwt = (unsigned char *)malloc((size_t)piece_len + 1);
+        if (!bwt) {
+            free(mtf);
+            return "out of memory decompressing";
+        }
+        crush_mtf_decode(mtf, (size_t)piece_len + 1, bwt);
+        free(mtf);
+        bool inv_ok = crush_bwt_inverse(bwt, (size_t)piece_len + 1, primary, out + on, piece_len);
+        free(bwt);
+        if (!inv_ok) return "BWT inverse failed";
+        on += piece_len;
+    }
+    if (pos != len) return "trailing bytes in the BWT block";
+    return NULL;
+}
+
 // ------------------------------------------------------------- block coding
 
 static const char *crush_compress_block(const unsigned char *raw, size_t n,
@@ -825,12 +1338,36 @@ static const char *crush_compress_block(const unsigned char *raw, size_t n,
         free(coded.data);
         return "out of memory compressing";
     }
-    if (coded.len < n) {
+    uint8_t best_kind = coded.len < n ? CRUSH_KIND_LZ : CRUSH_KIND_STORED;
+    size_t best_len = coded.len < n ? coded.len : n;
+    CBuf bwt;
+    memset(&bwt, 0, sizeof bwt);
+    if (n >= 4096) {
+        bwt.ok = true;
+        if (!crush_bwt_compress(raw, n, &bwt)) {
+            free(bwt.data);
+            bwt.data = NULL;
+            bwt.len = 0;
+        }
+        if (bwt.len > 0 && bwt.len < best_len) {
+            best_kind = CRUSH_KIND_BWT;
+            best_len = bwt.len;
+        }
+    }
+    if (best_kind == CRUSH_KIND_LZ) {
         *kind_out = CRUSH_KIND_LZ;
         *payload = coded;
+        free(bwt.data);
+        return NULL;
+    }
+    if (best_kind == CRUSH_KIND_BWT) {
+        *kind_out = CRUSH_KIND_BWT;
+        *payload = bwt;
+        free(coded.data);
         return NULL;
     }
     free(coded.data);
+    free(bwt.data);
     *kind_out = CRUSH_KIND_STORED;
     if (!cbuf_put(payload, raw, n)) return "out of memory compressing";
     return NULL;
@@ -1696,7 +2233,19 @@ static const char *crush_decode_block(const unsigned char *buf, size_t n, const 
         } else if (rkind == CRUSH_KIND_LZ) {
             err = lz_decompress(payload, (size_t)renc, (size_t)rraw, &raw);
         } else if (rkind == CRUSH_KIND_BWT) {
-            err = "BWT blocks are not supported yet";
+            if (rraw > (1ull << 24)) {
+                err = "BWT block is too large";
+            } else {
+                unsigned char *tmp = (unsigned char *)malloc((size_t)rraw ? (size_t)rraw : 1);
+                if (!tmp) {
+                    err = "out of memory decompressing";
+                } else {
+                    err = crush_bwt_decompress(payload, (size_t)renc, (size_t)rraw, tmp);
+                    if (!err && !cbuf_put(&raw, tmp, (size_t)rraw))
+                        err = "out of memory decompressing";
+                    free(tmp);
+                }
+            }
         } else {
             err = "unknown block engine";
         }
@@ -1847,6 +2396,235 @@ static Value crush_extract(Value blob) {
     return out;
 }
 
+// ---- extracting to a directory
+
+// A stored name never escapes the output directory: relative, no empty
+// component, no "." or "..".
+static bool crush_safe_path(const char *p) {
+    if (!p || !p[0] || p[0] == '/') return false;
+    const char *s = p;
+    for (;;) {
+        const char *slash = strchr(s, '/');
+        size_t n = slash ? (size_t)(slash - s) : strlen(s);
+        if (n == 0) return false;
+        if (n == 1 && s[0] == '.') return false;
+        if (n == 2 && s[0] == '.' && s[1] == '.') return false;
+        if (!slash) break;
+        s = slash + 1;
+    }
+    return true;
+}
+
+static const char *crush_mkdir_p(const char *path) {
+    char buf[4096];
+    size_t len = strlen(path);
+    if (len == 0 || len >= sizeof buf) return "path is too long";
+    memcpy(buf, path, len + 1);
+    for (size_t i = 1; i < len; i++) {
+        if (buf[i] != '/') continue;
+        buf[i] = 0;
+        if (mkdir(buf, 0755) != 0 && errno != EEXIST) return "cannot create a directory";
+        buf[i] = '/';
+    }
+    if (mkdir(buf, 0755) != 0 && errno != EEXIST) return "cannot create a directory";
+    return NULL;
+}
+
+static bool crush_write_fd(int fd, const unsigned char *data, size_t n) {
+    size_t off = 0;
+    while (off < n) {
+        ssize_t w = write(fd, data + off, n - off);
+        if (w < 0) {
+            if (errno == EINTR) continue;
+            return false;
+        }
+        off += (size_t)w;
+    }
+    return true;
+}
+
+static const char *crush_extract_to_impl(const unsigned char *buf, size_t n, const char *dir,
+                                         size_t *files_out) {
+    CrushArchive a;
+    const char *err = crush_archive_open(buf, n, &a);
+    if (err) {
+        crush_archive_free(&a);
+        return err;
+    }
+    typedef struct {
+        char *tmp;
+        char *dest;
+    } PendingFile;
+    PendingFile *pend = NULL;
+    if ((err = crush_mkdir_p(dir))) goto done;
+    if (a.nfiles) {
+        pend = (PendingFile *)calloc(a.nfiles, sizeof(PendingFile));
+        if (!pend) {
+            err = "out of memory decompressing";
+            goto done;
+        }
+    }
+    uint32_t content = 0xFFFFFFFFu;
+    uint64_t total = 0;
+    size_t written = 0;
+    for (size_t i = 0; i < a.nfiles && !err; i++) {
+        ArcFile *f = &a.files[i];
+        if (!crush_safe_path(f->path)) {
+            err = "the archive has an unsafe file path";
+            break;
+        }
+        char dest[4096];
+        if (snprintf(dest, sizeof dest, "%s/%s", dir, f->path) >= (int)sizeof dest) {
+            err = "path is too long";
+            break;
+        }
+        char parent[4096];
+        memcpy(parent, dest, strlen(dest) + 1);
+        char *slash = strrchr(parent, '/');
+        if (slash) {
+            *slash = 0;
+            if ((err = crush_mkdir_p(parent))) break;
+        }
+        char tmp[4200];
+        if (snprintf(tmp, sizeof tmp, "%s.crush-part.%ld", dest, (long)getpid()) >= (int)sizeof tmp) {
+            err = "path is too long";
+            break;
+        }
+        unlink(tmp);
+        int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (fd < 0) {
+            err = "cannot create an output file";
+            break;
+        }
+        uint64_t got = 0;
+        for (size_t j = 0; j < f->nids && !err; j++) {
+            CBuf block;
+            memset(&block, 0, sizeof block);
+            block.ok = true;
+            err = crush_decode_block(buf, n, &a, f->ids[j], &block);
+            if (!err && !crush_write_fd(fd, block.data, block.len))
+                err = "cannot write an output file";
+            if (!err) {
+                content = crush_crc_update(content, block.data, block.len);
+                total += block.len;
+                got += block.len;
+            }
+            free(block.data);
+        }
+        if (close(fd) != 0 && !err) err = "cannot write an output file";
+        if (!err && got != f->size) err = "file came out the wrong size";
+        if (err) {
+            unlink(tmp);
+            break;
+        }
+        chmod(tmp, (mode_t)(f->mode & 0777));
+        pend[written].tmp = crush_strdup_n(tmp, strlen(tmp));
+        pend[written].dest = crush_strdup_n(dest, strlen(dest));
+        if (!pend[written].tmp || !pend[written].dest) {
+            err = "out of memory decompressing";
+            break;
+        }
+        written++;
+    }
+    if (!err && (total != a.content_len || (content ^ 0xFFFFFFFFu) != a.content_crc))
+        err = "content checksum does not match";
+    if (!err) {
+        // Every file is whole, so the temporary names can become the real ones.
+        for (size_t i = 0; i < written; i++) {
+            if (rename(pend[i].tmp, pend[i].dest) != 0) {
+                err = "cannot rename an output file into place";
+                break;
+            }
+        }
+    }
+    if (err) {
+        // Still inside the temp names: the extract refuses and leaves no file.
+        for (size_t i = 0; i < written; i++) {
+            if (pend[i].tmp) unlink(pend[i].tmp);
+        }
+    }
+    if (!err) {
+        for (size_t i = 0; i < written; i++) free(pend[i].tmp);
+        for (size_t i = 0; i < written; i++) free(pend[i].dest);
+        free(pend);
+        pend = NULL;
+        for (size_t i = 0; i < a.ndirs && !err; i++) {
+            if (!crush_safe_path(a.dirs[i].path)) {
+                err = "the archive has an unsafe directory path";
+                break;
+            }
+            char dest[4096];
+            if (snprintf(dest, sizeof dest, "%s/%s", dir, a.dirs[i].path) >= (int)sizeof dest) {
+                err = "path is too long";
+                break;
+            }
+            err = crush_mkdir_p(dest);
+        }
+        for (size_t i = 0; i < a.nlinks && !err; i++) {
+            ArcLink *l = &a.links[i];
+            if (!crush_safe_path(l->path)) {
+                err = "the archive has an unsafe link path";
+                break;
+            }
+            char dest[4096];
+            if (snprintf(dest, sizeof dest, "%s/%s", dir, l->path) >= (int)sizeof dest) {
+                err = "path is too long";
+                break;
+            }
+            char parent[4096];
+            memcpy(parent, dest, strlen(dest) + 1);
+            char *slash = strrchr(parent, '/');
+            if (slash) {
+                *slash = 0;
+                if ((err = crush_mkdir_p(parent))) break;
+            }
+            if (symlink(l->target, dest) != 0) {
+                err = "cannot create a symbolic link";
+                break;
+            }
+        }
+        if (!err && files_out) *files_out = written;
+    }
+    if (pend) {
+        for (size_t i = 0; i < written; i++) {
+            free(pend[i].tmp);
+            free(pend[i].dest);
+        }
+        free(pend);
+    }
+done:
+    crush_archive_free(&a);
+    return err;
+}
+
+static Value crush_extract_to(Value blob, Value dirv) {
+    if (!is_str(blob)) {
+        tandem_throw(tandem_error_new("Type error: crush.extractTo expects an archive string"));
+        return V_UNDEF;
+    }
+    if (!is_str(dirv)) {
+        tandem_throw(tandem_error_new("Type error: crush.extractTo expects a directory path"));
+        return V_UNDEF;
+    }
+    Str *s = str_view(tandem_str_from_value(blob));
+    Str *ds = str_view(tandem_str_from_value(dirv));
+    char *dir = crush_strdup_n(ds->data, ds->len);
+    if (!dir) {
+        tandem_throw(tandem_error_new("crush.extractTo: out of memory"));
+        return V_UNDEF;
+    }
+    size_t files = 0;
+    const char *err = crush_extract_to_impl((const unsigned char *)s->data, s->len, dir, &files);
+    free(dir);
+    if (err) {
+        char msg[220];
+        snprintf(msg, sizeof msg, "crush.extractTo: %s", err);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    return from_double((double)files);
+}
+
 static const char *crush_extract_single(const unsigned char *buf, size_t n, CBuf *out) {
     CrushArchive a;
     const char *err = crush_archive_open(buf, n, &a);
@@ -1972,6 +2750,8 @@ Value tandem_crush_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
         return crush_list(a0);
     case M_CRUSH_EXTRACT:
         return crush_extract(a0);
+    case M_CRUSH_EXTRACT_TO:
+        return crush_extract_to(a0, a1);
     default:
         tandem_throw(tandem_error_new("crush: unknown method"));
         return V_UNDEF;

@@ -1,0 +1,31 @@
+// crush: BWT blocks (kind 3).
+//
+// bwt.cr and words.cr were written by the reference crush CLI with
+// `--engine bwt`: one sentence repeated (9,000 bytes) and 100 KB of a
+// deterministic word stream. The runtime decodes both, and its own chooser
+// picks BWT for the word stream (kind 3) and round-trips it.
+
+const dir = "tests/cases/lib/crush/";
+
+{
+  const blob = fs.readFileSync(dir + "bwt.cr");
+  const text = fs.readFileSync(dir + "bwt.txt");
+  assert(blob.charCodeAt(12) === 3, "the fixture block kind is not BWT: " + blob.charCodeAt(12));
+  assert(crush.decompress(blob) === text, "the BWT block decoded differently");
+  const entries = crush.extract(blob);
+  assert(entries[0].data === text, "extract of a BWT block differs");
+}
+
+{
+  const cli = fs.readFileSync(dir + "words.cr");
+  const words = fs.readFileSync(dir + "words.txt");
+  assert(cli.charCodeAt(12) === 3, "the word archive is not BWT: " + cli.charCodeAt(12));
+  assert(crush.decompress(cli) === words, "the word-text BWT archive decodes differently");
+
+  const own = crush.compress(words, "words.txt");
+  assert(own.charCodeAt(12) === 3, "the runtime did not choose BWT: kind " + own.charCodeAt(12));
+  assert(own.length < 20000, "BWT archive length: " + own.length);
+  assert(crush.decompress(own) === words, "the BWT round trip differs");
+}
+
+println("crush BWT blocks");
