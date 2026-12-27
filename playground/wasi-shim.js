@@ -27,7 +27,39 @@ function writeBytes(instance, ptr, bytes) {
 }
 
 async function load(wasmBytes) {
-  const state = { instance: null };
+  if (typeof WebAssembly.Suspending !== 'function' ||
+      typeof WebAssembly.promising !== 'function') {
+    throw new Error('this wasm module needs WebAssembly JSPI (stack switching): ' +
+      'run it in Node 26 or a browser with JSPI enabled');
+  }
+  const state = { instance: null, flows: new Map(), started: new Set(), flowError: null };
+  state.fail = (e) => { if (!state.flowError) state.flowError = e; };
+
+  // Coroutine flows. Every coroutine (and the scheduler, key 0) is a separate
+  // promising wasm invocation. A switch suspends the current flow and resumes
+  // the target by resolving the flow it suspended on earlier, or by starting
+  // its tandem_wasm_coro_start export the first time.
+  const resumeFlow = (key) => {
+    if (state.flowError) return;
+    const pending = state.flows.get(key);
+    if (pending) {
+      state.flows.delete(key);
+      pending();
+      return;
+    }
+    if (key === 0 || state.started.has(key)) return;
+    state.started.add(key);
+    const start = new WebAssembly.promising(state.instance.exports.tandem_wasm_coro_start);
+    start(key).catch((e) => state.fail(e));
+  };
+  const tandem = {
+    tandem_wasm_switch: new WebAssembly.Suspending((from, to) => new Promise((resolve) => {
+      state.flows.set(from, resolve);
+      resumeFlow(to);
+    })),
+    tandem_wasm_sleep: new WebAssembly.Suspending(
+      (ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+  };
 
   const impl = {
       fd_write(fd, iovsPtr, iovsLen, nwrittenPtr) {
@@ -127,7 +159,7 @@ async function load(wasmBytes) {
       return name in target ? target[name] : () => ERRNO_NOSYS;
     },
   });
-  const imports = { wasi_snapshot_preview1: wasi };
+  const imports = { wasi_snapshot_preview1: wasi, tandem };
 
   const { instance } = await WebAssembly.instantiate(wasmBytes, imports);
   state.instance = instance;
@@ -139,10 +171,13 @@ export async function runWasm(wasmBytes, { onOutput = () => {} } = {}) {
   state.onOutput = onOutput;
   let exitCode = 0;
   try {
-    state.instance.exports._start();
+    const start = new WebAssembly.promising(state.instance.exports._start);
+    await start();
+    if (state.flowError) throw state.flowError;
   } catch (e) {
-    if (e instanceof WasmExit) exitCode = e.code;
-    else throw e;
+    const error = state.flowError || e;
+    if (error instanceof WasmExit) exitCode = error.code;
+    else throw error;
   }
   return exitCode;
 }
