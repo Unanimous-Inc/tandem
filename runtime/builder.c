@@ -271,6 +271,64 @@ Value tandem_builder_take(Value bv) {
 // before it starts, asks for the write cursor, stores the literal bytes
 // itself and ends the run. Nothing allocates or can raise between begin and
 // end, so the raw cursor stays inside the reserved block.
+// Write `total` bytes built from repeating the `lit_bytes`-byte little-endian
+// pattern in `bits`. The running loop this replaces did one 4-byte store per
+// piece; a qword at a time with a tail is the same bytes without the loop.
+static void builder_fill_pattern(char *dst, size_t total, uint64_t bits,
+                                 int lit_bytes) {
+    uint64_t pat = 0;
+    for (int i = 0; i < 8; i += lit_bytes) pat |= bits << (8 * i);
+    size_t i = 0;
+    while (i + 8 <= total) {
+        memcpy(dst + i, &pat, 8);
+        i += 8;
+    }
+    if (i + 4 <= total) {
+        uint32_t p = (uint32_t)pat;
+        memcpy(dst + i, &p, 4);
+        i += 4;
+    }
+    if (i + 2 <= total) {
+        uint16_t p = (uint16_t)pat;
+        memcpy(dst + i, &p, 2);
+        i += 2;
+    }
+    if (i < total) dst[i] = (char)(pat & 0xffu);
+}
+
+// The whole counted literal loop in one call: work out how many times the
+// loop would run, reserve the space once, and fill the pattern. Returns 1 when
+// it answered, including the zero-trip case; 0 when the loop has to run
+// normally (a count too large to fill here, or no room).
+size_t tandem_builder_lit_fill(Value bv, Value from_v, Value to_v,
+                               int inclusive, uint64_t bits, int lit_bytes,
+                               int ascii) {
+    Builder *b = inst_builder(bv);
+    double from = to_double(from_v), to = to_double(to_v);
+    double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
+    if (!(count > 0)) return 1;
+    if (count > 16777216.0 || lit_bytes <= 0 || lit_bytes > 8) return 0;
+    size_t total = (size_t)count * (size_t)lit_bytes;
+    size_t len = b_len(b);
+    size_t need = len + total;
+    if (need < len) return 0;
+    size_t want = need > BUILD_INLINE_MAX ? need : (size_t)BUILD_INLINE + 1;
+    if (!b->buf || b->shared || need > b_cap(b)) builder_grow(b, want);
+    if (!b->buf || need > b_cap(b)) return 0;
+    char *dst = b_data(b) + len;
+    builder_fill_pattern(dst, total, bits, lit_bytes);
+    if (!ascii) {
+        b_set_ascii(b, false);
+        b_set_cplen(b, STR_CPLEN_UNKNOWN);
+    } else {
+        uint32_t cp = b_cplen(b);
+        if (cp != STR_CPLEN_UNKNOWN) b_set_cplen(b, cp + (uint32_t)total);
+    }
+    b_set_len(b, (uint32_t)need);
+    dst[total] = 0;
+    return 1;
+}
+
 size_t tandem_builder_lit_begin(Value bv, Value from_v, Value to_v,
                                 int inclusive, int lit_bytes, int ascii) {
     Builder *b = inst_builder(bv);
