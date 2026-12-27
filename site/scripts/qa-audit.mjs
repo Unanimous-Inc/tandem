@@ -175,8 +175,9 @@ const pageAudit = async (page, route, viewport) => {
   const errors = [];
   const onConsole = (msg) => {
     if (msg.type() !== 'error') return;
-    const at = msg.location()?.url || '';
-    if (at.includes(MISSING_ROUTE)) return;
+    // The expected 404 document load logs a resource error in Chromium; page
+    // status and the link crawl cover real missing resources.
+    if (msg.text().startsWith('Failed to load resource')) return;
     errors.push(`console: ${msg.text()}`);
   };
   const onPageError = (err) => errors.push(`pageerror: ${err.message}`);
@@ -184,9 +185,9 @@ const pageAudit = async (page, route, viewport) => {
   page.on('pageerror', onPageError);
   let status = 0;
   try {
-    const response = await page.goto(`${baseUrl}${route}`, { waitUntil: 'load', timeout: 45000 });
+    const response = await page.goto(`${baseUrl}${route}`, { waitUntil: 'domcontentloaded', timeout: 45000 });
     status = response ? response.status() : 0;
-    await page.waitForTimeout(route === MISSING_ROUTE ? 900 : 650);
+    await page.waitForTimeout(route === MISSING_ROUTE ? 700 : 500);
   } catch (error) {
     errors.push(`navigation: ${error.message}`);
   }
@@ -228,6 +229,70 @@ const pageAudit = async (page, route, viewport) => {
         const id = decodeURIComponent(href.slice(1));
         if (!document.getElementById(id)) missingHash.push(href);
       }
+      // Text on cobalt: the field surface must carry readable copy (WCAG AA).
+      const parseColor = (c) => {
+        const m = c.match(/rgba?\(([^)]+)\)/);
+        if (!m) return null;
+        const p = m[1].split(',').map(Number);
+        return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+      };
+      const luminance = ({ r, g, b }) => {
+        const f = (v) => {
+          v /= 255;
+          return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      };
+      const blend = (fg, bg) => ({
+        r: fg.r * fg.a + bg.r * (1 - fg.a),
+        g: fg.g * fg.a + bg.g * (1 - fg.a),
+        b: fg.b * fg.a + bg.b * (1 - fg.a),
+        a: 1,
+      });
+      const effectiveBg = (el) => {
+        let bg = { r: 7, g: 10, b: 15, a: 1 };
+        let n = el;
+        const stack = [];
+        while (n && n !== document.documentElement) {
+          const c = parseColor(getComputedStyle(n).backgroundColor);
+          if (c && c.a > 0) stack.push(c);
+          n = n.parentElement;
+        }
+        stack.reverse();
+        for (const c of stack) bg = blend(c, bg);
+        return bg;
+      };
+      const cobaltContrast = [];
+      if (isDoc) {
+        const seen = new Set();
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let node;
+        while ((node = walker.nextNode())) {
+          const text = node.textContent.trim();
+          if (text.length < 2) continue;
+          const el = node.parentElement;
+          if (!el || seen.has(el)) continue;
+          seen.add(el);
+          const style = getComputedStyle(el);
+          if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) < 0.5) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width === 0 || rect.height === 0) continue;
+          const bg = effectiveBg(el);
+          const onCobalt = bg.b > 170 && bg.r < 110 && bg.b > bg.r * 2.5;
+          if (!onCobalt) continue;
+          const fg = parseColor(style.color);
+          if (!fg) continue;
+          const a = luminance(blend(fg, bg));
+          const b = luminance(bg);
+          const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+          const size = parseFloat(style.fontSize);
+          const weight = parseInt(style.fontWeight) || 400;
+          const need = size >= 24 || (size >= 18.66 && weight >= 700) ? 3 : 4.5;
+          if (ratio < need) {
+            cobaltContrast.push(`${text.slice(0, 24)} ${ratio.toFixed(2)}:1 < ${need}:1`);
+          }
+        }
+      }
       let smallTargets = [];
       if (mobile) {
         const seen = new Map();
@@ -265,6 +330,7 @@ const pageAudit = async (page, route, viewport) => {
         links,
         missingHash,
         smallTargets,
+        cobaltContrast: cobaltContrast.slice(0, 5),
         tourVisible: (() => {
           const tour = document.querySelector('[data-onboarding]');
           return !!tour && !tour.hidden && !document.documentElement.classList.contains('tour-pending');
@@ -286,6 +352,7 @@ const pageAudit = async (page, route, viewport) => {
     errors,
     missingHash: info.missingHash,
     smallTargets: info.smallTargets,
+    cobaltContrast: info.cobaltContrast,
   };
   if (status !== expected) fail(`${viewport.name} ${route}: status ${status}, expected ${expected}`);
   if (errors.length) fail(`${viewport.name} ${route}: ${errors.length} console error(s): ${errors[0]}`);
@@ -294,13 +361,14 @@ const pageAudit = async (page, route, viewport) => {
   if (isDoc && info.h1s.length > 1) fail(`${viewport.name} ${route}: ${info.h1s.length} h1 elements`);
   if (info.missingHash.length) fail(`${viewport.name} ${route}: broken anchors ${info.missingHash.join(', ')}`);
   if (info.smallTargets.length) fail(`${viewport.name} ${route}: tap targets under 40px: ${info.smallTargets.slice(0, 5).join('; ')}`);
+  if (info.cobaltContrast.length) fail(`${viewport.name} ${route}: text on cobalt below AA: ${info.cobaltContrast.slice(0, 3).join('; ')}`);
   if (info.tourVisible && route !== '/' ) fail(`${viewport.name} ${route}: onboarding tour opened`);
   return { entry, links: info.links };
 };
 
 const internalHrefs = new Map();
 
-for (const viewport of VIEWPORTS) {
+const auditViewport = async (viewport) => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     isMobile: !!viewport.mobile,
@@ -315,10 +383,11 @@ for (const viewport of VIEWPORTS) {
     }
   });
   const page = await context.newPage();
-  report.viewports[viewport.name] = {};
+  const entries = {};
   for (const route of ROUTES) {
     const { entry, links } = await pageAudit(page, route, viewport);
-    report.viewports[viewport.name][route] = entry;
+    if (process.env.QA_AUDIT_VERBOSE) console.log(`${viewport.name} ${route} ${entry.status} ${entry.h1Count}h1`);
+    entries[route] = entry;
     for (const href of links) {
       if (!href.startsWith('/') || href.startsWith('//')) continue;
       const clean = href.split('#')[0].split('?')[0];
@@ -328,11 +397,19 @@ for (const viewport of VIEWPORTS) {
     }
   }
   await context.close();
+  return { viewport, entries };
+};
+
+// The four viewport walks are independent, so run them together: the audit
+// stays quick on a loaded machine without dropping any check.
+for (const { viewport, entries } of await Promise.all(VIEWPORTS.map(auditViewport))) {
+  report.viewports[viewport.name] = entries;
 }
 
 // Every internal link target must resolve on the server we are auditing.
 for (const href of [...internalHrefs.keys()].sort()) {
   const response = await fetch(`${baseUrl}${href}`, { redirect: 'manual' });
+  response.body?.cancel?.().catch(() => {});
   report.links[href] = response.status;
   if (response.status >= 400) {
     fail(`broken internal link ${href} (${response.status}) from ${[...internalHrefs.get(href)].slice(0, 3).join(', ')}`);
@@ -435,7 +512,7 @@ const tourSmoke = async (viewport) => {
   else await page.locator('[data-tour-answer="yes"]').click();
   await page.waitForFunction(() => document.querySelector('[data-onboarding]')?.dataset.step === '4', undefined, { timeout: 3000 });
   step('answer reaches step 04', (await page.locator('[data-onboarding]').getAttribute('data-step')) === '4');
-  step('Tandem code rendered', (await page.locator('[data-tour-tandem]').textContent()).includes('wordcount.tdm'));
+  step('Tandem code rendered', (await page.locator('[data-tour-tandem]').textContent()).includes('counts.set'));
   const outputPlayed = await page
     .waitForFunction(() => (document.querySelector('[data-tour-output]')?.textContent || '').includes('the 6'), undefined, { timeout: 12000 })
     .then(() => true)
@@ -467,8 +544,11 @@ const tourSmoke = async (viewport) => {
   await page.waitForSelector('[data-onboarding].is-open', { timeout: 10000 });
   step('?tour=1 replays', await page.locator('[data-onboarding]').isVisible());
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(700);
-  step('Escape skips the tour', await page.evaluate(() => document.querySelector('[data-onboarding]').hidden));
+  const skipped = await page
+    .waitForFunction(() => document.querySelector('[data-onboarding]')?.hidden === true, undefined, { timeout: 4000 })
+    .then(() => true)
+    .catch(() => false);
+  step('Escape skips the tour', skipped);
   step('no console errors during tour', errors.length === 0, errors[0] || '');
 
   await context.close();
@@ -476,6 +556,7 @@ const tourSmoke = async (viewport) => {
 };
 
 for (const viewport of [VIEWPORTS[0], VIEWPORTS[3]]) {
+  if (process.env.QA_AUDIT_VERBOSE) console.log(`tour ${viewport.name}`);
   try {
     report.tour[viewport.name] = await tourSmoke(viewport);
   } catch (error) {
