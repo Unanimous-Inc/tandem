@@ -917,22 +917,26 @@ void generate_core_ir(Analyzed *a, Buf *out, int tier) {
     memset(&g, 0, sizeof g);
     g.tier = tier;
     g.mod = m;
-    if (m->imports.len > 0)
-        compile_error(m->imports.data[0]->line, m->imports.data[0]->col,
-                      "'import' needs the alloc tier, which this program does not link");
     if (tier != TIER_CORE)
         compile_error(0, 0,
                       "the alloc tier is not implemented in this build: only core and std "
                       "are available");
+    module_init_order(prog);
 
     // Collect top-level functions and globals first, so calls can name
-    // functions defined later and functions can reference globals.
+    // functions defined later and functions can reference globals. Imported
+    // core modules are part of the same IR, in dependency order.
     FnNode *mainfn = NULL;
     for (int i = 0; i < m->body.len; i++) {
         Node *st = m->body.data[i];
-        if (st->kind == N_FN_DECL) {
-            if (strcmp(st->as.fnDecl.fn->name, "main") == 0) mainfn = st->as.fnDecl.fn;
-        } else if (st->kind == N_DECL) {
+        if (st->kind == N_FN_DECL && strcmp(st->as.fnDecl.fn->name, "main") == 0)
+            mainfn = st->as.fnDecl.fn;
+    }
+    for (int mi = 0; mi < prog->initOrder.len; mi++) {
+        Module *mm = prog->initOrder.data[mi];
+        for (int i = 0; i < mm->body.len; i++) {
+            Node *st = mm->body.data[i];
+            if (st->kind != N_DECL) continue;
             Sym *s = st->as.decl.sym;
             Ty *t = st->as.decl.ann ? ann_to_ty(st->as.decl.ann)
                                     : (st->as.decl.init ? st->as.decl.init->t : NULL);
@@ -963,9 +967,13 @@ void generate_core_ir(Analyzed *a, Buf *out, int tier) {
 
     // Function definitions. LLVM treats a definition as its own declaration,
     // and a call to a function defined later resolves at the end of the module.
-    for (int i = 0; i < m->body.len; i++) {
-        Node *st = m->body.data[i];
-        if (st->kind == N_FN_DECL) emit_function(&g, st->as.fnDecl.fn, NULL, out, &mainfn);
+    for (int mi = 0; mi < prog->initOrder.len; mi++) {
+        Module *mm = prog->initOrder.data[mi];
+        for (int i = 0; i < mm->body.len; i++) {
+            Node *st = mm->body.data[i];
+            if (st->kind == N_FN_DECL)
+                emit_function(&g, st->as.fnDecl.fn, NULL, out, &mainfn);
+        }
     }
 
     // The C entry: top-level statements, then `main` when the program declares
@@ -978,23 +986,26 @@ void generate_core_ir(Analyzed *a, Buf *out, int tier) {
     buf_init(&g.body);
     g.retTy = CORE_VOID;
     g.terminated = false;
-    for (int i = 0; i < m->body.len; i++) {
-        Node *st = m->body.data[i];
-        if (st->kind == N_FN_DECL) continue;
-        if (st->kind == N_DECL) {
-            Sym *s = st->as.decl.sym;
-            CoreBinding *b = global_find(&g, s->id);
-            if (st->as.decl.init) {
-                Val v = emit_expr(&g, st->as.decl.init);
-                assign_binding(&g, b, v);
+    bool term = false;
+    for (int mi = 0; mi < prog->initOrder.len && !term; mi++) {
+        Module *mm = prog->initOrder.data[mi];
+        for (int i = 0; i < mm->body.len && !term; i++) {
+            Node *st = mm->body.data[i];
+            if (st->kind == N_FN_DECL) continue;
+            if (st->kind == N_DECL) {
+                Sym *s = st->as.decl.sym;
+                CoreBinding *b = global_find(&g, s->id);
+                if (st->as.decl.init) {
+                    Val v = emit_expr(&g, st->as.decl.init);
+                    assign_binding(&g, b, v);
+                }
+                continue;
             }
-            continue;
+            if (st->kind == N_EXTERN_DECL || st->kind == N_CLASS_DECL ||
+                st->kind == N_IFACE_DECL || st->kind == N_TYPE_ALIAS)
+                tier_error(&g, st, TIER_ALLOC, "this declaration");
+            term = emit_stmt(&g, st);
         }
-        if (st->kind == N_EXTERN_DECL || st->kind == N_CLASS_DECL ||
-            st->kind == N_IFACE_DECL || st->kind == N_TYPE_ALIAS)
-            tier_error(&g, st, TIER_ALLOC, "this declaration");
-        bool term = emit_stmt(&g, st);
-        if (term) break;
     }
     Buf main_body;
     buf_init(&main_body);
