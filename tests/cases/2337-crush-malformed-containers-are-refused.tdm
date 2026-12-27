@@ -1,0 +1,41 @@
+// The .cr reader refuses truncated archives, forged lengths, zero-length
+// block records and block offsets whose sum wraps. The malformed archives are
+// fixed byte strings with valid header and index CRC-32C, so each one reaches
+// the checked field it names instead of failing an earlier checksum.
+//! stdout: ^crush malformed ok$
+fn refusal(blob: string): string {
+  try {
+    crush.decompress(blob);
+  } catch (e) {
+    return String(e);
+  }
+  return "";
+}
+
+fn expectRefusal(blob: string, needle: string, label: string): void {
+  const message = refusal(blob);
+  assert(message.includes(needle), label + ": " + message);
+}
+
+const payload = "crush adversarial case payload ".repeat(10);
+const base = crush.compress(payload, "case.txt");
+assert(crush.decompress(base) === payload, "the valid archive did not round trip");
+
+expectRefusal("\x43\x52\x55\x53\x48\x01", "not a crush archive", "truncated header");
+
+expectRefusal(
+  "\x43\x52\x55\x53\x48\x01\x01\x12\x3f\x57\x6f\x02\x01\x01\x01\x78\xa4\x03\x00\x00\x00\x01\x00\x01\x0c\x00\x00\x01\x00\x00\x43\x52\x5a\x45\x0c\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xf6\x50\x5d\xb2\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+  "the index is outside the archive",
+  "oversized index length");
+
+expectRefusal(
+  "\x43\x52\x55\x53\x48\x01\x01\x12\x3f\x57\x6f\x02\x01\x01\x01\x78\xa4\x03\x00\x00\x00\x01\x00\x01\x0c\x00\x00\x01\x00\x00\x43\x52\x5a\x45\x0c\x00\x00\x00\x00\x00\x00\x00\x12\x00\x00\x00\xf6\x50\x5d\xb2\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+  "block record is outside the archive",
+  "zero-length block");
+
+expectRefusal(
+  "\x43\x52\x55\x53\x48\x01\x01\x12\x3f\x57\x6f\x02\x01\x01\x01\x78\xa4\x03\x00\x00\x00\x01\x00\x02\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01\x07\x00\x01\x07\x00\x01\x00\x00\x43\x52\x5a\x45\x0c\x00\x00\x00\x00\x00\x00\x00\x1e\x00\x00\x00\x0a\x79\x39\xbb\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+  "truncated index",
+  "wrapped block offset");
+
+println("crush malformed ok");

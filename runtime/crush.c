@@ -1584,7 +1584,7 @@ static const char *crush_archive_open(const unsigned char *buf, size_t n, CrushA
         f->nanos = (uint32_t)cur_varint(&c);
         f->size = cur_varint(&c);
         uint64_t nids = cur_varint(&c);
-        if (c.bad || nids > (1ull << 24)) return "truncated index";
+        if (c.bad || nids > (1ull << 24) || nids > (c.len - c.pos)) return "truncated index";
         f->nids = (size_t)nids;
         if (nids) {
             f->ids = (uint64_t *)malloc((size_t)nids * sizeof(uint64_t));
@@ -1592,15 +1592,20 @@ static const char *crush_archive_open(const unsigned char *buf, size_t n, CrushA
         }
         int64_t prev = 0;
         for (size_t j = 0; j < f->nids; j++) {
-            int64_t id = prev + zigzag_decode(cur_varint(&c));
+            int64_t delta = zigzag_decode(cur_varint(&c));
             if (c.bad) return "truncated index";
+            if ((delta > 0 && prev > INT64_MAX - delta) ||
+                (delta < 0 && prev < INT64_MIN - delta))
+                return "block id outside the index";
+            int64_t id = prev + delta;
             if (id < 0) return "block id outside the index";
             f->ids[j] = (uint64_t)id;
             prev = id;
         }
     }
     uint64_t nblocks = cur_varint(&c);
-    if (c.bad || nblocks > (1ull << 24)) return "truncated index";
+    if (c.bad || nblocks > (1ull << 24) || nblocks > (c.len - c.pos) / 4)
+        return "truncated index";
     a->nblocks = (size_t)nblocks;
     if (nblocks) {
         a->blocks = (BlockRec *)calloc((size_t)nblocks, sizeof(BlockRec));
@@ -1609,7 +1614,10 @@ static const char *crush_archive_open(const unsigned char *buf, size_t n, CrushA
     uint64_t prev_off = 0;
     for (size_t i = 0; i < a->nblocks; i++) {
         BlockRec *b = &a->blocks[i];
-        b->off = prev_off + cur_varint(&c);
+        uint64_t delta_off = cur_varint(&c);
+        if (c.bad) return "truncated index";
+        if (delta_off > UINT64_MAX - prev_off) return "truncated index";
+        b->off = prev_off + delta_off;
         b->rec_len = cur_varint(&c);
         b->raw_len = cur_varint(&c);
         unsigned kind = cur_u8(&c);

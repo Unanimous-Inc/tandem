@@ -1,0 +1,33 @@
+// TOON round-trips the values it can write, and malformed documents are
+// refused with a catchable error.
+//! stdout: ^toon roundtrip ok$
+const values: any[] = [
+  { id: 1, name: "Ada", tags: ["a", "b"], nested: { ok: true } },
+  [{ sku: "A1", qty: 2 }, { sku: "B2", qty: 1 }],
+  { empty: [], missing: null, text: "a:b\nline" },
+  [1, "two", false, null],
+];
+for (const value of values) {
+  const text = TOON.stringify(value);
+  const back = TOON.parse(text);
+  assert(JSON.stringify(back) === JSON.stringify(value), "round trip differs: " + text);
+}
+
+let refused = 0;
+const malformed = [
+  "a: \"unterminated",
+  "a[2]: 1",
+  "a:\n   b: 1",
+  "x[1]{a,b}:\n  1",
+  "a: 1\na: 2",
+  "a: 1\nhello",
+];
+for (const text of malformed) {
+  try {
+    TOON.parse(text);
+  } catch (e) {
+    refused++;
+  }
+}
+assert(refused === malformed.length, "malformed TOON was not refused: " + refused);
+println("toon roundtrip ok");

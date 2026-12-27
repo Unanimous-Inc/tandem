@@ -60,6 +60,7 @@ static bool yaml_split(const char *text, size_t len, YLine *out) {
     }
     end = hash;
     while (end > start && (text[end - 1] == ' ' || text[end - 1] == '\t')) end--;
+    if (end < start) end = start;
     out->text = (char *)malloc(end - start + 1);
     if (!out->text) return false;
     memcpy(out->text, text + start, end - start);
