@@ -261,7 +261,14 @@ check_blocks() {
                 continue
             fi
             if [ "$kind" = refused ]; then
-                refused=$((refused + 1))
+                block_lines "$f" "$start" "$end" > "$work/block.tdm"
+                out=$("$tandem" check "$work/block.tdm" 2>&1)
+                if [ -n "$out" ]; then
+                    refused=$((refused + 1))
+                else
+                    bad "$name: $rel:$start is marked refused and compiles" \
+                        "$rel:$start carries a \`\`\`tandem-refused fence, and \`tandem check\` accepted it with no diagnostic -- the page claims a refusal the compiler does not perform"
+                fi
                 continue
             fi
             block_lines "$f" "$start" "$end" > "$work/block.tdm"
