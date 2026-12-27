@@ -69,6 +69,55 @@ Framing is the server's: a handler's own `Content-Length`, `Transfer-Encoding`
 and `Connection` fields are dropped, because a handler that sets them can only
 disagree with the bytes that follow.
 
+## Request body streaming
+
+By default a request body is read before the handler runs, under the `body`
+limit, and `req.body` is the whole value. For an upload that is larger than a
+convenience limit, create the server with `streaming: true`:
+
+```tandem
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => {
+  if (req.path !== "/upload") return new web.Response(404, "no route");
+  const body = req.bodyStream as web.BodyStream;
+  let total = 0;
+  while (true) {
+    const chunk = body.read();          // at most uploadChunk bytes
+    if (chunk.length === 0) break;
+    total += chunk.length;
+  }
+  return web.Response.json({ total: total });
+}, { port: 8080, streaming: true, limits: { body: 16 * 1024 * 1024 } });
+```
+
+In streaming mode the request head is still parsed first, but the body is
+handed over as a `BodyStream` in `req.bodyStream` and `req.body` stays empty.
+`BodyStream` understands both framings:
+
+- `read()` returns the next chunk (at most `limits.uploadChunk`, default 64
+  KiB) or an empty array at the end; chunked framing is de-framed as it is read
+  and chunk extensions and trailers are consumed;
+- `readAll()` returns the rest concatenated under the same cap, `text()` decodes
+  it as UTF-8, and `discard()` drops the rest.
+
+The body never grows in memory past one chunk. The total is still bounded by
+`limits.body`: a fixed `Content-Length` over the cap is answered 413 before the
+handler runs, and a chunked body is answered 413 as soon as its next chunk
+crosses the cap. If a handler answers without reading the full body, the server
+does not drain it: it marks the connection `Connection: close` instead of
+reusing a socket with unread bytes on it.
+
+## Compressing responses
+
+`create(handler, { gzip: true })` compresses a buffered response body with gzip
+when the request's `Accept-Encoding` accepts gzip and the handler has not set
+its own `content-encoding`. The response gets `Content-Encoding: gzip`, a
+`Vary: accept-encoding`, and a `Content-Length` of the compressed size. Bodies
+that are not needed (204/304/HEAD), range responses (206), streaming responses
+and bodies that are not valid UTF-8 are left as they are; `Accept-Encoding:
+gzip;q=0` and `identity` are not compressed.
+
 ## Limits
 
 Every limit is checked before a byte is trusted, and every refusal is named:
@@ -79,6 +128,7 @@ Every limit is checked before a byte is trusted, and every refusal is named:
 | head | 32768 bytes | 431 |
 | header fields | 100 | 431 |
 | body | 1 MiB | 413 |
+| upload chunk | 65536 bytes | chunk size ceiling in streaming mode |
 | connections | 256 | 503 |
 | requests per connection | 100 | connection closed |
 
@@ -168,6 +218,6 @@ sent.
   deployment puts TLS in front of it, which is what a reverse proxy is for, so
   a `wss://` WebSocket terminates at that proxy and reaches this server as a
   plain `ws://` upgrade.
-- **No automatic gzip of handler output.** The runtime's one-shot server does
-  that; here the asset module compresses what it serves, and a handler that wants
-  a compressed body sets `content-encoding` itself.
+- **No automatic gzip of streaming output.** `gzip: true` compresses buffered
+  responses only; a streamed response sets its own `content-encoding` if it
+  wants one.
