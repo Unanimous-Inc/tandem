@@ -25,8 +25,8 @@ Files:
 - `wasi-shim.js` — the `wasi_snapshot_preview1` imports the browser provides
 - `server.mjs` — static server + `/compile` endpoint
 - `examples/` — starter programs (language core, TOON, async, `05-memory.tdm`
-  for the collected heap, and `06-fetch.tdm` for the host fetch bridge; no
-  filesystem or real sockets)
+  for the collected heap, `06-fetch.tdm` for the host fetch bridge and
+  `07-stream.tdm` for a chunked streamed response; no filesystem or sockets)
 
 `run-wasm.mjs` accepts program arguments after the module path, which the
 benchmark script `benchmarks/bench-wasm.sh` uses.
