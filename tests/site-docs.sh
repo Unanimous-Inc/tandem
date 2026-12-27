@@ -43,7 +43,7 @@ skip_group() {
 }
 
 filter=${1:-}
-known_groups="frontmatter blocks"
+known_groups="frontmatter"
 
 wanted() {
     case "$1" in
@@ -83,6 +83,106 @@ if [ ! -s "$work/files.txt" ]; then
     bad "site docs: no MDX files" \
         "$docsdir exists and holds no .mdx file"
 fi
+
+# ---- frontmatter ----------------------------------------------------------
+
+# The frontmatter block of a file as "<kind>\t<line>\t<key>\t<value>" records:
+#   field    a key: value line
+#   syntax   a non-blank line with no colon
+#   noopen   line 1 is not ---
+#   noclose  the closing --- is missing
+frontmatter_records() {
+    awk -v file="$2" '
+        function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+        NR == 1 {
+            if ($0 ~ /^---[ \t]*$/) { inside = 1; next }
+            printf "noopen\t1\t\t\n"
+            exit
+        }
+        inside && /^---[ \t]*$/ { closed = 1; exit }
+        inside {
+            line = $0
+            sub(/\r$/, "", line)
+            if (line ~ /^[ \t]*$/ || line ~ /^[ \t]*#/) next
+            colon = index(line, ":")
+            if (colon == 0) {
+                printf "syntax\t%d\t\t%s\n", NR, line
+                next
+            }
+            key = trim(substr(line, 1, colon - 1))
+            val = trim(substr(line, colon + 1))
+            printf "field\t%d\t%s\t%s\n", NR, key, val
+        }
+        END { if (inside && !closed) printf "noclose\t1\t\t\n" }
+    ' "$1"
+}
+
+check_frontmatter() {
+    name=frontmatter
+    wanted "$name" || return
+
+    files=0
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        files=$((files + 1))
+        rel=${f#"$docsdir"/}
+        frontmatter_records "$f" "$rel" > "$work/fm.txt"
+
+        has_title=0; has_description=0; has_section=0; has_order=0
+        file_bad=0
+        while IFS=$'\t' read -r kind line key val; do
+            case "$kind" in
+                noopen)
+                    bad "$name: $rel:1 has no frontmatter" \
+                        "the file must open with a --- block carrying title, description, section and order"
+                    file_bad=1
+                    ;;
+                noclose)
+                    bad "$name: $rel:1 frontmatter is never closed" \
+                        "the --- block that opens on line 1 has no closing ---"
+                    file_bad=1
+                    ;;
+                syntax)
+                    bad "$name: $rel:$line is not a key: value pair" \
+                        "frontmatter line: ${val:0:72}"
+                    file_bad=1
+                    ;;
+                field)
+                    case "$key" in
+                        title) has_title=1; title_line=$line; title_val=$val ;;
+                        description) has_description=1; description_line=$line; description_val=$val ;;
+                        section) has_section=1; section_line=$line; section_val=$val ;;
+                        order) has_order=1; order_line=$line; order_val=$val ;;
+                    esac
+                    ;;
+            esac
+        done < "$work/fm.txt"
+
+        if [ "$file_bad" -eq 0 ]; then
+            for key in title description section order; do
+                case "$key" in
+                    title) present=$has_title ;;
+                    description) present=$has_description ;;
+                    section) present=$has_section ;;
+                    order) present=$has_order ;;
+                esac
+                if [ "$present" -eq 0 ]; then
+                    bad "$name: $rel has no $key" \
+                        "frontmatter must carry title, description, section and order"
+                    file_bad=1
+                fi
+            done
+        fi
+
+        if [ "$file_bad" -eq 0 ]; then
+            ok "$name: $rel"
+        fi
+    done < "$work/files.txt"
+}
+
+for g in $known_groups; do
+    "check_$g"
+done
 
 printf '\n%d ok, %d failed, %d skipped\n' "$pass" "$fail" "$skip"
 [ "$fail" -eq 0 ]
