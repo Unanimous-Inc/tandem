@@ -420,8 +420,21 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
     }
     let list = "";
     for (let i = 0; i < cols.length; i++) {
+      const entry = cols[i];
       if (i > 0) list += ", ";
-      list += quotedIdentifier("column", cols[i]);
+      if (kind entry === "string") {
+        list += quotedIdentifier("column", entry);
+      } else if (entry !== null && kind entry === "object" && !Array.isArray(entry)) {
+        if (kind entry.column !== "string") {
+          throw refused("db: column item " + String(i) + " needs a 'column' name");
+        }
+        if (kind entry.as !== "string") {
+          throw refused("db: column item " + String(i) + " needs an 'as' name");
+        }
+        list += quotedIdentifier("column", entry.column) + " AS " + quotedIdentifier("column", entry.as);
+      } else {
+        throw refused("db: column item " + String(i) + " must be a column name or { column, as }");
+      }
     }
     projection = list;
   }
