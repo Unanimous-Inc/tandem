@@ -64,6 +64,37 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
+- **Pricing the two representation fixes for the same row: a flattened matrix
+  and cheap small-array allocation** (27 December 2026). Both were priced from
+  the 8 x40000 profile, which records 208.7M Tandem instructions against C's
+  51.8M; the DP function itself is 90.7M (43.5%) and the other 118.0M (57%) is
+  array construction, allocation and collection. The wall bound below assumes
+  removed instructions scale proportionally into time, which the row's 6.36x
+  time ratio makes a ceiling, not a promise.
+  - **Flattened 2-D numeric matrix.** One allocation and one contiguous buffer
+    per matrix instead of ten array objects and ten payloads per round. It can
+    remove the 31.6% of instructions in `tandem_alloc` + `gc_collect` and the
+    2.4% in `tandem_array_push`, but still has to zero the flat buffer (the
+    12.0% `tandem_array_fill_loop` stays unless the representation also stops
+    initialising interior cells). The ceiling is therefore about 34% of
+    instructions (about 71M), leaving ~138M against C's 51.8M (2.66x) and a
+    timed ratio near 4.2x from 6.36x. Even removing the fill too leaves the
+    90.7M DP floor (1.77x instructions, roughly 2.7x time). It reaches only the
+    matrix rows -- five of the twenty-two -- and changes the type's layout and
+    every index path; not worth opening alone for a row that still cannot pass.
+  - **Cheap small-array allocation (packed header and payload).** An `Arr` and
+    its small payload share one block, so a small array is one allocation and
+    one GC block instead of two; the representation is otherwise the same. It
+    reaches every row that builds small arrays (matrix, rows, collection), not
+    just the matrix rows. The ceiling is the allocation and collection share,
+    31.6% of the row (65.9M): halving the block count saves about half of that,
+    ~33M instructions (15.8%), taking 208.7M -> ~176M (3.4x C) and the time
+    ratio from 6.36x toward ~5.4x. Cost on a passing row: the bintree rows do
+    not build arrays in their timed loop and retire the same instructions; the
+    array rows need an embedded-buffer flag in the header, and rows that grow
+    past the packed capacity still fall back to a separate buffer. **This
+    is the larger reach per unit of risk and the next representation unit if
+    the row is re-opened.**
 - **An empty `number[]` starts with room for sixteen elements** — after
   4.13.0. `let prev: number[] = []` asked `tandem_array_new_numbers` for four
   slots, and the Levenshtein row fill immediately needed `n + 1`: for n = 8
