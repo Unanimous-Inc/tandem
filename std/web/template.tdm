@@ -1,0 +1,1066 @@
+// HTML templates for server-rendered pages: escaping on by default, paths
+// into a Map or object context, loops and conditionals over Tandem values,
+// partials and layouts resolved once, and a parsed tree that renders many
+// times.
+//
+// The syntax is text with tags: `{{ path }}` interpolates HTML-escaped,
+// `{{{ path }}}` interpolates raw for markup the program built itself,
+// `{% if path %}` / `{% for item in items %}` / `{% include "name" %}` /
+// `{% extends "layout" %}` carry structure, and `{# ... #}` is a comment.
+// Expressions are paths only (names, dots and [index]); anything more complex
+// is computed by the handler and passed in the context.
+//
+// See docs/web-template.md for the specification and the error format.
+
+export class TemplateError extends Error {
+  code: string = "TPL_SYNTAX";
+  template: string = "";
+  line: f64 = 0;
+  column: f64 = 0;
+
+  constructor(self: TemplateError, message: string, code: string, template: string, line: f64, column: f64) {
+    super(message);
+    self.code = code;
+    self.template = template;
+    self.line = line;
+    self.column = column;
+  }
+}
+
+fn fail(template: string, line: f64, column: f64, body: string, code: string = "TPL_SYNTAX"): TemplateError {
+  return new TemplateError(template + ":" + String(line) + ":" + String(column) + ": " + body,
+    code, template, line, column);
+}
+
+// The five characters that are dangerous in HTML text and in both quoted
+// attribute forms. Everything else is kept as written.
+export fn escapeHtml(text: string): string {
+  const out = new Builder();
+  for (const ch of text) {
+    if (ch === "&") out.append("&amp;");
+    else if (ch === "<") out.append("&lt;");
+    else if (ch === ">") out.append("&gt;");
+    else if (ch === "\"") out.append("&quot;");
+    else if (ch === "'") out.append("&#39;");
+    else out.append(ch);
+  }
+  return out.toString();
+}
+
+// ---- paths ---------------------------------------------------------------
+
+class Step {
+  key: string = "";
+  index: f64 = 0;
+  byIndex: boolean = false;
+
+  constructor(self: Step, key: string) {
+    self.key = key;
+  }
+}
+
+class Path {
+  steps: Step[] = [];
+  source: string = "";
+
+  constructor(self: Path, source: string) {
+    self.source = source;
+  }
+}
+
+fn keyStep(key: string): Step {
+  const step = new Step(key);
+  step.key = key;
+  return step;
+}
+
+fn indexStep(index: f64): Step {
+  const step = new Step("");
+  step.byIndex = true;
+  step.index = index;
+  return step;
+}
+
+fn isNameStart(ch: string): boolean {
+  return ch === "_" || ch === "$" || (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z");
+}
+
+fn isNameChar(ch: string): boolean {
+  return isNameStart(ch) || (ch >= "0" && ch <= "9");
+}
+
+fn isDigit(ch: string): boolean {
+  return ch >= "0" && ch <= "9";
+}
+
+// One value path: names joined by '.', with optional [digits] subscripts.
+fn parsePath(expr: string, template: string, line: f64, column: f64, context: string, example: string): Path {
+  const raw = expr.trim();
+  const path = new Path(raw);
+  if (raw.length === 0) {
+    throw fail(template, line, column, context + " needs a value path; write " + example);
+  }
+  let i = 0;
+  if (!isNameStart(raw[i])) {
+    throw fail(template, line, column,
+      "malformed " + context + " '" + raw + "': expected a name, not '" + raw[i] + "'; write a path like " + example);
+  }
+  let start = i;
+  i++;
+  while (i < raw.length && isNameChar(raw[i])) i++;
+  path.steps.push(keyStep(raw.slice(start, i)));
+  while (i < raw.length) {
+    const ch = raw[i];
+    if (ch === ".") {
+      i++;
+      if (i >= raw.length || !isNameStart(raw[i])) {
+        throw fail(template, line, column,
+          "malformed " + context + " '" + raw + "': a '.' needs a name after it; write a path like " + example);
+      }
+      start = i;
+      i++;
+      while (i < raw.length && isNameChar(raw[i])) i++;
+      path.steps.push(keyStep(raw.slice(start, i)));
+    } else if (ch === "[") {
+      i++;
+      const digits = i;
+      let value = 0;
+      while (i < raw.length && isDigit(raw[i])) {
+        value = value * 10 + (raw.charCodeAt(i) - 48);
+        i++;
+      }
+      if (i === digits || i >= raw.length || raw[i] !== "]") {
+        throw fail(template, line, column,
+          "malformed " + context + " '" + raw + "': an index needs digits inside [ ]; write a path like " + example);
+      }
+      i++;
+      path.steps.push(indexStep(value));
+    } else {
+      throw fail(template, line, column,
+        "malformed " + context + " '" + raw + "': expected '.' or '[' after a name, not '" + ch + "'; write a path like " + example);
+    }
+  }
+  return path;
+}
+
+// ---- context lookup ------------------------------------------------------
+
+class Scope {
+  values: any = new Map();
+  parent: Scope | null = null;
+
+  constructor(self: Scope, values: any, parent: Scope | null = null) {
+    self.values = values;
+    self.parent = parent;
+  }
+
+  get(self: Scope, key: string): any {
+    let scope: Scope | null = self;
+    while (scope !== null) {
+      if (scope.values.has(key)) return scope.values.get(key);
+      scope = scope.parent;
+    }
+    return undefined;
+  }
+}
+
+// A context is a Map<string, any> or a plain object/record. Both become a
+// root scope whose values are the top-level keys.
+fn scopeFor(ctx: any): Scope {
+  const values = new Map();
+  if (ctx === null || ctx === undefined) return new Scope(values, null);
+  if (ctx is Map) {
+    const given = ctx as any;
+    for (const key of given.keys()) values.set(key, given.get(key));
+    return new Scope(values, null);
+  }
+  if (kind ctx === "object" && !Array.isArray(ctx)) {
+    for (const key of Object.keys(ctx)) values.set(key, ctx[key]);
+  }
+  return new Scope(values, null);
+}
+
+fn stepValue(value: any, step: Step): any {
+  if (value === null || value === undefined) return undefined;
+  if (step.byIndex) {
+    if (Array.isArray(value)) {
+      const arr = value as any[];
+      if (step.index < 0 || step.index >= arr.length) return undefined;
+      return arr[step.index];
+    }
+    if (kind value === "string") {
+      const text = value as string;
+      if (step.index < 0 || step.index >= text.length) return undefined;
+      return text[step.index];
+    }
+    return undefined;
+  }
+  if (step.key === "length") {
+    if (Array.isArray(value)) return (value as any[]).length;
+    if (kind value === "string") return (value as string).length;
+    if (value is Map) return (value as any).size;
+  }
+  if (value is Map) {
+    const map = value as any;
+    if (map.has(step.key)) return map.get(step.key);
+    return undefined;
+  }
+  if (kind value === "object" && !Array.isArray(value)) {
+    return value[step.key];
+  }
+  return undefined;
+}
+
+fn lookup(scope: Scope, path: Path): any {
+  let value: any = scope.get(path.steps[0].key);
+  for (let i = 1; i < path.steps.length; i++) value = stepValue(value, path.steps[i]);
+  return value;
+}
+
+fn asText(value: any): string {
+  if (value === null || value === undefined) return "";
+  if (kind value === "string") return value as string;
+  if (kind value === "boolean") return value ? "true" : "false";
+  return String(value);
+}
+
+fn kindOf(value: any): string {
+  if (value === null) return "null";
+  if (kind value === "string") return "string";
+  if (kind value === "number") return "number";
+  if (kind value === "boolean") return "boolean";
+  if (Array.isArray(value)) return "array";
+  if (value is Map) return "Map";
+  if (kind value === "object") return "object";
+  return "value";
+}
+
+// ---- parsed tree ---------------------------------------------------------
+
+class Branch {
+  cond: Path;
+  body: Node[] = [];
+
+  constructor(self: Branch, cond: Path, body: Node[]) {
+    self.cond = cond;
+    self.body = body;
+  }
+}
+
+class Node {
+  kind: string = "";
+  template: string = "";
+  line: f64 = 0;
+  column: f64 = 0;
+  text: string = "";
+  raw: boolean = false;
+  path: Path | null = null;
+  source: Path | null = null;
+  varName: string = "";
+  indexName: string = "";
+  name: string = "";
+  body: Node[] = [];
+  branches: Branch[] = [];
+  otherwise: Node[] = [];
+}
+
+class Cursor {
+  src: string;
+  template: string;
+  pos: f64 = 0;
+  line: f64 = 1;
+  column: f64 = 1;
+
+  constructor(self: Cursor, src: string, template: string) {
+    self.src = src;
+    self.template = template;
+  }
+
+  eof(self: Cursor): boolean {
+    return self.pos >= self.src.length;
+  }
+
+  consume(self: Cursor, count: f64): void {
+    let left = count;
+    while (left > 0 && self.pos < self.src.length) {
+      const ch = self.src[self.pos];
+      self.pos++;
+      if (ch === "\n") {
+        self.line++;
+        self.column = 1;
+      } else {
+        self.column++;
+      }
+      left--;
+    }
+  }
+}
+
+class Stop {
+  kind: string = "";
+  text: string = "";
+  arg: string = "";
+  line: f64 = 0;
+  column: f64 = 0;
+}
+
+class Chunk {
+  nodes: Node[] = [];
+  stop: Stop | null = null;
+}
+
+fn textNode(text: string, template: string, line: f64, column: f64): Node {
+  const node = new Node();
+  node.kind = "text";
+  node.template = template;
+  node.line = line;
+  node.column = column;
+  node.text = text;
+  return node;
+}
+
+fn nextTagAt(c: Cursor): f64 {
+  const a = c.src.indexOf("{{", c.pos);
+  const b = c.src.indexOf("{%", c.pos);
+  const d = c.src.indexOf("{#", c.pos);
+  let best = -1;
+  if (a >= 0) best = a;
+  if (b >= 0 && (best < 0 || b < best)) best = b;
+  if (d >= 0 && (best < 0 || d < best)) best = d;
+  return best;
+}
+
+fn parseInterpolation(c: Cursor): Node {
+  const line = c.line;
+  const column = c.column;
+  const triple = c.src.slice(c.pos, c.pos + 3) === "{{{";
+  const opener = triple ? "{{{" : "{{";
+  const closer = triple ? "}}}" : "}}";
+  const closeAt = c.src.indexOf(closer, c.pos + opener.length);
+  if (closeAt < 0) {
+    throw fail(c.template, line, column,
+      "unterminated '" + opener + "' tag: expected '" + closer + "' before the end of the template; close the tag with '" + closer + "'");
+  }
+  const inner = c.src.slice(c.pos + opener.length, closeAt);
+  c.consume(closeAt + closer.length - c.pos);
+  const node = new Node();
+  node.kind = "var";
+  node.template = c.template;
+  node.line = line;
+  node.column = column;
+  node.raw = triple;
+  node.path = parsePath(inner, c.template, line, column, "interpolation", "{{ user.name }}");
+  return node;
+}
+
+fn splitWords(text: string): string[] {
+  const words: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i++;
+    if (i >= text.length) break;
+    const start = i;
+    while (i < text.length && text[i] !== " " && text[i] !== "\t" && text[i] !== "\n" && text[i] !== "\r") i++;
+    words.push(text.slice(start, i));
+  }
+  return words;
+}
+
+fn unclosedError(template: string, line: f64, column: f64, open: string, close: string): TemplateError {
+  return fail(template, line, column,
+    "unclosed '{% " + open + " %}' tag: expected '{% " + close + " %}' before the end of the template; close it with '{% " + close + " %}'");
+}
+
+fn unexpectedStop(template: string, stop: Stop, open: string, close: string): TemplateError {
+  return fail(template, stop.line, stop.column,
+    "unexpected '{% " + stop.text + " %}' inside '{% " + open + " %}'; close the '" + open + "' with '{% " + close + " %}' first");
+}
+
+class ForHeader {
+  varName: string = "";
+  indexName: string = "";
+  source: Path | null = null;
+}
+
+fn scanIdent(text: string, start: f64): f64 {
+  if (start >= text.length || !isNameStart(text[start])) return start;
+  let i = start + 1;
+  while (i < text.length && isNameChar(text[i])) i++;
+  return i;
+}
+
+fn skipSpaces(text: string, start: f64): f64 {
+  let i = start;
+  while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i++;
+  return i;
+}
+
+fn parseForHeader(inner: string, template: string, line: f64, column: f64): ForHeader {
+  const header = new ForHeader();
+  const rest = inner.slice(3);
+  let i = skipSpaces(rest, 0);
+  const nameStart = i;
+  i = scanIdent(rest, i);
+  if (i === nameStart) {
+    throw fail(template, line, column,
+      "for needs an item name after 'for' (got '" + inner + "'); write {% for item in items %}");
+  }
+  header.varName = rest.slice(nameStart, i);
+  i = skipSpaces(rest, i);
+  if (i < rest.length && rest[i] === ",") {
+    i++;
+    i = skipSpaces(rest, i);
+    const indexStart = i;
+    i = scanIdent(rest, i);
+    if (i === indexStart) {
+      throw fail(template, line, column,
+        "for needs an index name after ',' (got '" + inner + "'); write {% for item, i in items %}");
+    }
+    header.indexName = rest.slice(indexStart, i);
+    i = skipSpaces(rest, i);
+  }
+  if (rest.slice(i, i + 2) !== "in" || (i + 2 < rest.length && isNameChar(rest[i + 2]))) {
+    throw fail(template, line, column,
+      "for needs 'in' between the item name and the list (got '" + inner + "'); write {% for item in items %}");
+  }
+  i = skipSpaces(rest, i + 2);
+  if (i >= rest.length) {
+    throw fail(template, line, column,
+      "for needs a list path after 'in' (got '" + inner + "'); write {% for item in items %}");
+  }
+  header.source = parsePath(rest.slice(i), template, line, column, "for source", "{% for item in items %}");
+  return header;
+}
+
+fn parseQuotedName(inner: string, keyword: string, template: string, line: f64, column: f64): string {
+  const rest = inner.slice(keyword.length).trim();
+  const n = rest.length;
+  const hint = rest.length > 0 && rest.indexOf(" ") < 0 ? rest : "name";
+  if (n < 2) {
+    throw fail(template, line, column,
+      keyword + " needs a quoted template name (got " + rest + "); write {% " + keyword + " \"" + hint + "\" %}");
+  }
+  const quote = rest[0];
+  if ((quote !== "\"" && quote !== "'") || rest[n - 1] !== quote) {
+    throw fail(template, line, column,
+      keyword + " needs a quoted template name (got " + rest + "); write {% " + keyword + " \"" + hint + "\" %}");
+  }
+  const name = rest.slice(1, n - 1);
+  if (name.length === 0 || name.indexOf(quote) >= 0 || name.trim() !== name) {
+    throw fail(template, line, column,
+      keyword + " needs a template name inside quotes (got " + rest + "); write {% " + keyword + " \"name\" %}");
+  }
+  return name;
+}
+
+fn isBlockName(text: string): boolean {
+  if (text.length === 0 || !isNameStart(text[0])) return false;
+  for (let i = 1; i < text.length; i++) {
+    const ch = text[i];
+    if (!isNameChar(ch) && ch !== "-") return false;
+  }
+  return true;
+}
+
+fn parseBlock(c: Cursor, name: string, line: f64, column: f64): Node {
+  const node = new Node();
+  node.kind = "block";
+  node.template = c.template;
+  node.line = line;
+  node.column = column;
+  node.name = name;
+  const chunk = parseNodes(c, false);
+  if (chunk.stop === null) throw unclosedError(c.template, line, column, "block", "endblock");
+  const stop = chunk.stop as Stop;
+  if (stop.kind !== "endblock") throw unexpectedStop(c.template, stop, "block", "endblock");
+  node.body = chunk.nodes;
+  return node;
+}
+
+fn parseIf(c: Cursor, firstCond: Path, line: f64, column: f64): Node {
+  const node = new Node();
+  node.kind = "if";
+  node.template = c.template;
+  node.line = line;
+  node.column = column;
+  let cond = firstCond;
+  while (true) {
+    const chunk = parseNodes(c, false);
+    const stop = chunk.stop;
+    if (stop === null) throw unclosedError(c.template, line, column, "if", "endif");
+    const at = stop as Stop;
+    if (at.kind === "endif") {
+      node.branches.push(new Branch(cond, chunk.nodes));
+      return node;
+    }
+    if (at.kind === "elseif") {
+      node.branches.push(new Branch(cond, chunk.nodes));
+      cond = parsePath(at.arg, c.template, at.line, at.column, "if condition", "{% if user.active %}");
+      continue;
+    }
+    if (at.kind === "else") {
+      node.branches.push(new Branch(cond, chunk.nodes));
+      const tail = parseNodes(c, false);
+      if (tail.stop === null) throw unclosedError(c.template, line, column, "if", "endif");
+      const last = tail.stop as Stop;
+      if (last.kind !== "endif") throw unexpectedStop(c.template, last, "if", "endif");
+      node.otherwise = tail.nodes;
+      return node;
+    }
+    throw unexpectedStop(c.template, at, "if", "endif");
+  }
+  return node;
+}
+
+fn parseFor(c: Cursor, header: ForHeader, line: f64, column: f64): Node {
+  const node = new Node();
+  node.kind = "for";
+  node.template = c.template;
+  node.line = line;
+  node.column = column;
+  node.varName = header.varName;
+  node.indexName = header.indexName;
+  node.source = header.source;
+  const chunk = parseNodes(c, false);
+  if (chunk.stop === null) throw unclosedError(c.template, line, column, "for", "endfor");
+  const stop = chunk.stop as Stop;
+  if (stop.kind !== "endfor") throw unexpectedStop(c.template, stop, "for", "endfor");
+  node.body = chunk.nodes;
+  return node;
+}
+
+fn parseNodes(c: Cursor, topLevel: boolean): Chunk {
+  const chunk = new Chunk();
+  const nodes: Node[] = [];
+  while (!c.eof()) {
+    const at = nextTagAt(c);
+    if (at < 0) {
+      const rest = c.src.slice(c.pos);
+      if (rest.length > 0) {
+        const line = c.line;
+        const column = c.column;
+        nodes.push(textNode(rest, c.template, line, column));
+        c.consume(rest.length);
+      }
+      break;
+    }
+    if (at > c.pos) {
+      const line = c.line;
+      const column = c.column;
+      const text = c.src.slice(c.pos, at);
+      nodes.push(textNode(text, c.template, line, column));
+      c.consume(at - c.pos);
+    }
+    if (c.src.slice(c.pos, c.pos + 3) === "{{{") {
+      nodes.push(parseInterpolation(c));
+    } else if (c.src.slice(c.pos, c.pos + 2) === "{{") {
+      nodes.push(parseInterpolation(c));
+    } else if (c.src.slice(c.pos, c.pos + 2) === "{#") {
+      const line = c.line;
+      const column = c.column;
+      const closeAt = c.src.indexOf("#}", c.pos + 2);
+      if (closeAt < 0) {
+        throw fail(c.template, line, column,
+          "unterminated '{#' comment: expected '#}' before the end of the template; close the comment with '#}'");
+      }
+      c.consume(closeAt + 2 - c.pos);
+    } else {
+      const line = c.line;
+      const column = c.column;
+      const closeAt = c.src.indexOf("%}", c.pos + 2);
+      if (closeAt < 0) {
+        throw fail(c.template, line, column,
+          "unterminated '{%' tag: expected '%}' before the end of the template; close the tag with '%}'");
+      }
+      const inner = c.src.slice(c.pos + 2, closeAt).trim();
+      c.consume(closeAt + 2 - c.pos);
+      const words = splitWords(inner);
+      if (words.length === 0) {
+        throw fail(c.template, line, column,
+          "empty tag '{% %}'; write a tag such as {% if name %} or {% for item in items %}");
+      }
+      const keyword = words[0];
+      if (keyword === "endif" || keyword === "endfor" || keyword === "endblock" || keyword === "endraw") {
+        if (words.length !== 1) {
+          throw fail(c.template, line, column,
+            keyword + " takes no arguments (got '" + inner + "'); write {% " + keyword + " %}");
+        }
+        const stop = new Stop();
+        stop.kind = keyword;
+        stop.text = inner;
+        stop.line = line;
+        stop.column = column;
+        chunk.nodes = nodes;
+        chunk.stop = stop;
+        return chunk;
+      }
+      if (keyword === "else") {
+        const stop = new Stop();
+        stop.text = inner;
+        stop.line = line;
+        stop.column = column;
+        if (words.length === 1) {
+          stop.kind = "else";
+          chunk.nodes = nodes;
+          chunk.stop = stop;
+          return chunk;
+        }
+        if (words.length === 3 && words[1] === "if") {
+          stop.kind = "elseif";
+          stop.arg = words[2];
+          chunk.nodes = nodes;
+          chunk.stop = stop;
+          return chunk;
+        }
+        throw fail(c.template, line, column,
+          "else takes one value path after 'else if' (got '" + inner + "'); write {% else %} or {% else if name %}");
+      }
+      if (keyword === "if") {
+        if (words.length !== 2) {
+          throw fail(c.template, line, column,
+            "if needs one value path (got '" + inner + "'); write {% if name %}");
+        }
+        const cond = parsePath(words[1], c.template, line, column, "if condition", "{% if user.active %}");
+        nodes.push(parseIf(c, cond, line, column));
+        continue;
+      }
+      if (keyword === "for") {
+        const header = parseForHeader(inner, c.template, line, column);
+        nodes.push(parseFor(c, header, line, column));
+        continue;
+      }
+      if (keyword === "raw") {
+        if (words.length !== 1) {
+          throw fail(c.template, line, column,
+            "raw takes no arguments (got '" + inner + "'); write {% raw %} or {% endraw %}");
+        }
+        const contentStart = c.pos;
+        let openAt = c.pos;
+        let endOpen = -1;
+        let endClose = -1;
+        while (true) {
+          const open = c.src.indexOf("{%", openAt);
+          if (open < 0) break;
+          const close = c.src.indexOf("%}", open + 2);
+          if (close < 0) break;
+          const endWords = splitWords(c.src.slice(open + 2, close).trim());
+          if (endWords.length === 1 && endWords[0] === "endraw") {
+            endOpen = open;
+            endClose = close;
+            break;
+          }
+          openAt = close + 2;
+        }
+        if (endOpen < 0) throw unclosedError(c.template, line, column, "raw", "endraw");
+        const content = c.src.slice(contentStart, endOpen);
+        if (content.length > 0) nodes.push(textNode(content, c.template, c.line, c.column));
+        c.consume(endClose + 2 - c.pos);
+        continue;
+      }
+      if (keyword === "include") {
+        const node = new Node();
+        node.kind = "include";
+        node.template = c.template;
+        node.line = line;
+        node.column = column;
+        node.name = parseQuotedName(inner, "include", c.template, line, column);
+        nodes.push(node);
+        continue;
+      }
+      if (keyword === "block") {
+        if (!topLevel) {
+          throw fail(c.template, line, column,
+            "block must sit at the top level of the template; move it out of the if, for or block it is inside");
+        }
+        if (words.length !== 2 || !isBlockName(words[1])) {
+          throw fail(c.template, line, column,
+            "block needs one name (got '" + inner + "'); write {% block content %}...{% endblock %}");
+        }
+        nodes.push(parseBlock(c, words[1], line, column));
+        continue;
+      }
+      if (keyword === "extends") {
+        if (!topLevel) {
+          throw fail(c.template, line, column,
+            "extends must be the first tag of a template; move it to the top level before any other tag");
+        }
+        const node = new Node();
+        node.kind = "extends";
+        node.template = c.template;
+        node.line = line;
+        node.column = column;
+        node.name = parseQuotedName(inner, "extends", c.template, line, column);
+        nodes.push(node);
+        continue;
+      }
+      throw fail(c.template, line, column,
+        "unknown tag '" + keyword + "'; use if, else if, else, for, include, extends, block, raw or one of the end tags");
+    }
+  }
+  chunk.nodes = nodes;
+  chunk.stop = null;
+  return chunk;
+}
+
+// ---- template and compile ------------------------------------------------
+
+class Parsed {
+  name: string = "";
+  nodes: Node[] = [];
+  extendsName: string = "";
+  extendsLine: f64 = 0;
+  extendsColumn: f64 = 0;
+  hasExtends: boolean = false;
+  blocks: any = new Map();
+}
+
+fn strayStopError(name: string, stop: Stop): TemplateError {
+  let open = "if";
+  let close = "endif";
+  if (stop.kind === "endfor") {
+    open = "for";
+    close = "endfor";
+  } else if (stop.kind === "endblock") {
+    open = "block";
+    close = "endblock";
+  } else if (stop.kind === "endraw") {
+    open = "raw";
+    close = "endraw";
+  }
+  return fail(name, stop.line, stop.column,
+    "unexpected '{% " + stop.text + " %}' with no open '" + open + "'; remove it or add the matching '{% " + open + " ... %}'");
+}
+
+fn snippet(text: string): string {
+  const words = splitWords(text);
+  let out = "";
+  for (let i = 0; i < words.length && i < 6; i++) {
+    if (i > 0) out += " ";
+    out += words[i];
+  }
+  if (out.length > 40) out = out.slice(0, 40);
+  return out;
+}
+
+fn nodeLabel(kind: string): string {
+  if (kind === "var") return "interpolation";
+  if (kind === "if") return "if";
+  if (kind === "for") return "for";
+  if (kind === "include") return "include";
+  return kind;
+}
+
+fn parseTemplate(source: string, name: string): Parsed {
+  const c = new Cursor(source, name);
+  const chunk = parseNodes(c, true);
+  if (chunk.stop !== null) throw strayStopError(name, chunk.stop as Stop);
+  const parsed = new Parsed();
+  parsed.name = name;
+  const kept: Node[] = [];
+  let ext: Node | null = null;
+  let seenContent = false;
+  for (const node of chunk.nodes) {
+    if (node.kind === "extends") {
+      if (ext !== null) {
+        throw fail(name, node.line, node.column,
+          "a template can extend only one layout; remove the extra {% extends \"" + node.name + "\" %}");
+      }
+      if (seenContent) {
+        throw fail(name, node.line, node.column,
+          "'{% extends %}' must be the first tag of the template; move it to the top, before any other text or tag");
+      }
+      ext = node;
+      continue;
+    }
+    if (!(node.kind === "text" && node.text.trim().length === 0)) seenContent = true;
+    kept.push(node);
+  }
+  if (ext !== null) {
+    const extNode = ext as Node;
+    parsed.hasExtends = true;
+    parsed.extendsName = extNode.name;
+    parsed.extendsLine = extNode.line;
+    parsed.extendsColumn = extNode.column;
+  }
+  for (const node of kept) {
+    if (node.kind === "block") {
+      if (parsed.blocks.has(node.name)) {
+        throw fail(name, node.line, node.column,
+          "block '" + node.name + "' is declared more than once in this template; keep one {% block " + node.name + " %} region and remove the other");
+      }
+      parsed.blocks.set(node.name, node);
+    }
+  }
+  if (ext !== null) {
+    for (const node of kept) {
+      if (node.kind === "block") continue;
+      if (node.kind === "text") {
+        if (node.text.trim().length === 0) continue;
+        throw fail(name, node.line, node.column,
+          "content outside a block in a template that extends '" + parsed.extendsName + "': '" + snippet(node.text.trim()) +
+          "'; move it inside a {% block name %}...{% endblock %} region");
+      }
+      throw fail(name, node.line, node.column,
+        "tag '" + nodeLabel(node.kind) + "' outside a block in a template that extends '" + parsed.extendsName +
+        "'; move it inside a {% block name %}...{% endblock %} region");
+    }
+  }
+  parsed.nodes = kept;
+  return parsed;
+}
+
+export class Template {
+  name: string = "";
+  nodes: Node[] = [];
+
+  constructor(self: Template, name: string, nodes: Node[]) {
+    self.name = name;
+    self.nodes = nodes;
+  }
+
+  render(self: Template, context: any): string {
+    const out = new Builder();
+    renderNodes(self.nodes, scopeFor(context), out);
+    return out.toString();
+  }
+}
+
+fn renderFor(node: Node, scope: Scope, out: Builder): void {
+  const source = node.source as Path;
+  const list = lookup(scope, source);
+  if (list === null || list === undefined) return;
+  if (Array.isArray(list)) {
+    const arr = list as any[];
+    for (let i = 0; i < arr.length; i++) {
+      renderLoop(node, scope, arr[i], i, out);
+    }
+    return;
+  }
+  if (list is Map) {
+    const map = list as any;
+    let i = 0;
+    for (const value of map.values()) {
+      renderLoop(node, scope, value, i, out);
+      i++;
+    }
+    return;
+  }
+  if (kind list === "string") {
+    const text = list as string;
+    let i = 0;
+    for (const ch of text) {
+      renderLoop(node, scope, ch, i, out);
+      i++;
+    }
+    return;
+  }
+  throw fail(node.template, node.line, node.column,
+    "loop source '" + source.source + "' is a " + kindOf(list) +
+    "; loop over an array, a Map or a string, or guard it with {% if %}", "TPL_RENDER");
+}
+
+fn renderLoop(node: Node, scope: Scope, value: any, index: f64, out: Builder): void {
+  const frame = new Map();
+  frame.set(node.varName, value);
+  if (node.indexName.length > 0) frame.set(node.indexName, index);
+  renderNodes(node.body, new Scope(frame, scope), out);
+}
+
+fn renderNodes(nodes: Node[], scope: Scope, out: Builder): void {
+  for (const node of nodes) {
+    if (node.kind === "text") {
+      out.append(node.text);
+    } else if (node.kind === "var") {
+      const value = lookup(scope, node.path as Path);
+      const text = asText(value);
+      if (node.raw) out.append(text);
+      else out.append(escapeHtml(text));
+    } else if (node.kind === "if") {
+      let taken = false;
+      for (const branch of node.branches) {
+        if (lookup(scope, branch.cond)) {
+          renderNodes(branch.body, scope, out);
+          taken = true;
+          break;
+        }
+      }
+      if (!taken) renderNodes(node.otherwise, scope, out);
+    } else if (node.kind === "for") {
+      renderFor(node, scope, out);
+    }
+  }
+}
+
+export class Templates {
+  sources: any = new Map();
+  compiled: any = new Map();
+
+  add(self: Templates, name: string, source: string): Templates {
+    self.sources.set(name, source);
+    self.compiled.delete(name);
+    return self;
+  }
+
+  has(self: Templates, name: string): boolean {
+    return self.sources.has(name);
+  }
+
+  compile(self: Templates, name: string): Template {
+    if (self.compiled.has(name)) return self.compiled.get(name) as Template;
+    if (!self.sources.has(name)) {
+      throw new TemplateError("<templates>:0:0: template '" + name + "' is not registered; add it with templates.add(\"" + name + "\", source) before compiling it",
+        "TPL_REFUSED", "<templates>", 0, 0);
+    }
+    const stack: string[] = [];
+    return compileNamed(self, name, stack);
+  }
+
+  render(self: Templates, name: string, context: any): string {
+    return self.compile(name).render(context);
+  }
+}
+
+fn compileNamed(reg: Templates, name: string, stack: string[]): Template {
+  if (reg.compiled.has(name)) return reg.compiled.get(name) as Template;
+  const source = reg.sources.get(name) as string;
+  const parsed = parseTemplate(source, name);
+  stack.push(name);
+  const template = resolveTemplate(parsed, reg, stack);
+  stack.pop();
+  reg.compiled.set(name, template);
+  return template;
+}
+
+fn resolveTemplate(parsed: Parsed, reg: Templates | null, stack: string[]): Template {
+  if (!parsed.hasExtends) {
+    const nodes = resolveNodes(parsed.nodes, reg, stack, new Map());
+    return new Template(parsed.name, nodes);
+  }
+  if (reg === null) {
+    throw fail(parsed.name, parsed.extendsLine, parsed.extendsColumn,
+      "extends '" + parsed.extendsName + "' needs a template registry; compile through Templates with templates.add(\"" +
+      parsed.extendsName + "\", source) before compiling this template", "TPL_REFUSED");
+  }
+  const chain: Parsed[] = [parsed];
+  const names: string[] = [parsed.name];
+  let current = parsed;
+  while (current.hasExtends) {
+    const parentName = current.extendsName;
+    if (names.indexOf(parentName) >= 0) {
+      throw fail(current.name, current.extendsLine, current.extendsColumn,
+        "extends '" + parentName + "' closes an inheritance cycle (" + names.join(" -> ") + " -> " + parentName +
+        "); remove one of the extends tags", "TPL_REFUSED");
+    }
+    if (!reg.sources.has(parentName)) {
+      throw fail(current.name, current.extendsLine, current.extendsColumn,
+        "layout '" + parentName + "' is not registered; add it with templates.add(\"" + parentName +
+        "\", source) before compiling '" + current.name + "'", "TPL_REFUSED");
+    }
+    const parentParsed = parseTemplate(reg.sources.get(parentName) as string, parentName);
+    chain.push(parentParsed);
+    names.push(parentName);
+    current = parentParsed;
+  }
+  const base = chain[chain.length - 1];
+  for (let ci = 0; ci < chain.length - 1; ci++) {
+    const derived = chain[ci];
+    for (const blockName of derived.blocks.keys()) {
+      if (!base.blocks.has(blockName)) {
+        const blockNode = derived.blocks.get(blockName) as Node;
+        throw fail(derived.name, blockNode.line, blockNode.column,
+          "block '" + blockName + "' is not defined by layout '" + base.name + "'; add {% block " + blockName +
+          " %}{% endblock %} to the layout, or rename the block", "TPL_REFUSED");
+      }
+    }
+  }
+  const overrides = new Map();
+  for (const blockName of base.blocks.keys()) {
+    let body: Node[] = (base.blocks.get(blockName) as Node).body;
+    for (let ci = 0; ci < chain.length - 1; ci++) {
+      if (chain[ci].blocks.has(blockName)) {
+        body = (chain[ci].blocks.get(blockName) as Node).body;
+        break;
+      }
+    }
+    overrides.set(blockName, body);
+  }
+  let pushed = 0;
+  for (const n of names) {
+    if (stack.indexOf(n) < 0) {
+      stack.push(n);
+      pushed++;
+    }
+  }
+  const nodes = resolveNodes(base.nodes, reg, stack, overrides);
+  for (let i = 0; i < pushed; i++) stack.pop();
+  return new Template(parsed.name, nodes);
+}
+
+fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides: any): Node[] {
+  const out: Node[] = [];
+  for (const node of nodes) {
+    if (node.kind === "include") {
+      if (reg === null) {
+        throw fail(node.template, node.line, node.column,
+          "include '" + node.name + "' needs a template registry; compile through Templates with templates.add(\"" + node.name + "\", source) before compiling this template",
+          "TPL_REFUSED");
+      }
+      if (!reg.sources.has(node.name)) {
+        throw fail(node.template, node.line, node.column,
+          "template '" + node.name + "' is not registered; add it with templates.add(\"" + node.name + "\", source) before compiling this template",
+          "TPL_REFUSED");
+      }
+      if (stack.indexOf(node.name) >= 0) {
+        throw fail(node.template, node.line, node.column,
+          "include '" + node.name + "' closes an include cycle (" + stack.join(" -> ") + " -> " + node.name + "); remove one of the includes",
+          "TPL_REFUSED");
+      }
+      const target = compileNamed(reg, node.name, stack);
+      for (const child of target.nodes) out.push(child);
+      continue;
+    }
+    if (node.kind === "if") {
+      const copy = new Node();
+      copy.kind = "if";
+      copy.template = node.template;
+      copy.line = node.line;
+      copy.column = node.column;
+      for (const branch of node.branches) {
+        copy.branches.push(new Branch(branch.cond, resolveNodes(branch.body, reg, stack, overrides)));
+      }
+      copy.otherwise = resolveNodes(node.otherwise, reg, stack, overrides);
+      out.push(copy);
+      continue;
+    }
+    if (node.kind === "for") {
+      const copy = new Node();
+      copy.kind = "for";
+      copy.template = node.template;
+      copy.line = node.line;
+      copy.column = node.column;
+      copy.varName = node.varName;
+      copy.indexName = node.indexName;
+      copy.source = node.source;
+      copy.body = resolveNodes(node.body, reg, stack, overrides);
+      out.push(copy);
+      continue;
+    }
+    if (node.kind === "block") {
+      const none = new Map();
+      let body: Node[] = node.body;
+      if (overrides.has(node.name)) body = overrides.get(node.name) as Node[];
+      for (const child of resolveNodes(body, reg, stack, none)) out.push(child);
+      continue;
+    }
+    if (node.kind === "extends") continue;
+    out.push(node);
+  }
+  return out;
+}
+
+export fn compile(source: string, name: string = "<template>"): Template {
+  const parsed = parseTemplate(source, name);
+  const stack: string[] = [];
+  const nodes = resolveNodes(parsed.nodes, null, stack, new Map());
+  return new Template(name, nodes);
+}

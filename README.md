@@ -85,7 +85,8 @@ file tasks into your own project.
   [filesystem](docs/filesystem.md), [tooling](docs/tooling.md) and
   [formats](docs/formats.md) (TOON, the preferred default, beside JSON and
   the rest of the document family), the [db table API](docs/db-api.md) over
-  SQLite and PostgreSQL, and
+  SQLite and PostgreSQL, [HTML templates](docs/web-template.md) for
+  server-rendered pages, and
   [reference divergences](docs/reference-divergences.md).
 - [docs/zed.md](docs/zed.md) — using Tandem in Zed: the extension, the language
   server, snippets and the project tasks.
