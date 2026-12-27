@@ -4,6 +4,8 @@
 // Run through tests/fuzz.sh (TANDEM_GC_STRESS=1 adds a collection per
 // allocation).
 
+import * as tpl from "../../std/web/template.tdm";
+
 fn lcg(s: i64): i64 {
   return (s * 48271) % 2147483647;
 }
@@ -35,6 +37,9 @@ fn exercise(s: string): void {
   try { md.toHtml(s); } catch (e) { }
   try { JSON.stringify(JSON.parse(s)); } catch (e) { }
   try { TOON.stringify({ "t": s, "n": s.length }); } catch (e) { }
+  try { const v = TOON.parse(s); TOON.parse(TOON.stringify(v)); } catch (e) { }
+  try { tpl.compile(s).render({}); } catch (e) { }
+  try { crush.decompress(s); } catch (e) { }
   try { s.split(""); } catch (e) { }
 }
 
@@ -50,6 +55,7 @@ const seeds = [
 let rounds = 200;
 const rv = env.get("TANDEM_FUZZ_ROUNDS");
 if (rv !== undefined) rounds = parseInt(rv, 10);
+const crushBase = crush.compress("crush fuzz: " + "abcdef0123456789".repeat(64), "fuzz.txt");
 for (let r: i64 = 0; r < rounds; r++) {
   for (const s of seeds) {
     exercise(s);
@@ -60,5 +66,10 @@ for (let r: i64 = 0; r < rounds; r++) {
   }
   exercise(make_input(r + 1, 1));
   exercise(make_input(r + 1, 2));
+  try { crush.decompress(crushBase); } catch (e) { }
+  try { crush.decompress(crushBase.slice(0, r % crushBase.length)); } catch (e) { }
+  const depth = r % 160;
+  const deep = "{% if a %}".repeat(depth) + "x" + "{% endif %}".repeat(depth);
+  try { tpl.compile(deep, "fuzz.tdm"); } catch (e) { }
 }
 println("fuzz ok");
