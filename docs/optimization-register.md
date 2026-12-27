@@ -80,6 +80,15 @@ verified and what happened. "Done" means code + test + docs in this tree.
   -4.11% (IQR -8.04% to -0.13%)**; the arena limit still collects and retries
   the free list before the OOM message. Cases 2350 and 2351.
 
+- **`nbody` was the last pair above C: its profile before this unit** (27
+  December 2026). On clean main `aa2117b7` the `nbody 200000` row ran 129.95M
+  instructions and ~101M cycles against C's 118.79M and ~81.0M, and the 1M row
+  ran in the same ratio: the pair's loop is dominated by the interaction
+  arithmetic and the array header reads in the kernel, while the C twin takes
+  plain pointers and `-O2` scalar operations. Two seams were left: the
+  generated code never asked for the host CPU target, and a whole loop counter
+  needed two subscripts before an integer mirror was kept, so nbody's outer
+  `for (let i = 0; i < n; i++)` still converted the counter for each address.
 - **Packed small arrays: the header and its payload live in one block** — after
   4.13.0. An array with capacity at most 16 now allocates `sizeof(Arr) + cap *
   sizeof(Value)` bytes in one block; `Arr.flags` marks the payload as following
