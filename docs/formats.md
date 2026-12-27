@@ -110,4 +110,23 @@ file, checks each block and the whole content against the trailer, and answers
 one-file call: a multi-file archive is refused by name. The crush CLI lists,
 tests and extracts what these write, and a CLI archive of a tree reads here.
 The compressor tries stored, LZ and BWT per block and keeps the smallest; the
-engine that wins is recorded in the block's kind.
+engine that wins is recorded in the block's kind. A cheap printable gate
+offers a block to the BWT engine only when a 4096-point sample is at least
+95% text.
+
+## crush on a fixed corpus
+
+Measured on beasted (Intel i7-7600U, Linux, under varying load) on
+27 December 2026:
+
+- `mixed.bin`, 4,194,303 bytes: 2 MiB of pseudo-random words from a 50-word
+  list, 1 MiB of LCG binary integers, and 1 MiB of sparse zero runs with
+  short random tails (fixed seed 1234).
+- `repo.tar`, 18,944,000 bytes: `git archive --format=tar HEAD` of the tandem
+  repository at c16831dd.
+
+Single-threaded runs (`crush -j 1`). Runtime times are `Date.now()` around
+`crush.compress` / `crush.decompress` in a Tandem program (median of 15 paired
+rounds). CLI, gzip and zstd times are the wall clock of one process including
+read/write; gzip -d and zstd -d write to `/dev/null`. Times are ms.
+`bench/crush/run.sh` regenerates the corpus and prints the numbers.
