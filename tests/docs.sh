@@ -26,6 +26,8 @@
 #             or fails only with `Undefined variable` (a fragment whose names
 #             come from the prose around it), and every ```tandem-refused block
 #             is refused
+#   tiers     the module tier table in docs/no-std.md equals the table generated
+#             from the first-line declarations in every lib/ and std/ module
 #
 # A ```tandem-refused fence is how a document shows what the compiler refuses:
 # a language reference that can only show what compiles cannot explain a type
@@ -94,7 +96,7 @@ wanted() {
     esac
 }
 
-known_groups="version keywords types flags blocks"
+known_groups="version keywords types flags blocks tiers"
 
 if [ -n "$filter" ]; then
     matched=0
@@ -542,6 +544,26 @@ EOF
     done
 
     ok "$name: $total blocks in the documents -- $compiled whole programs compile, $fragments fragments fail only on names the prose supplies, $schematic import a module the reader supplies, $refused are refused as shown"
+}
+
+
+group_tiers() {
+    name=tiers
+    if ! wanted "$name"; then return; fi
+
+    generated=$work/module-tiers.txt
+    if ! bash "$root/tools/module-tiers.sh" > "$generated" 2> "$work/module-tiers.err"; then
+        bad "$name: every module declares its tier" "$(head -3 "$work/module-tiers.err")"
+        return
+    fi
+    awk '/<!-- module-tiers:start -->/ { inb = 1; next } /<!-- module-tiers:end -->/ { inb = 0; next } inb { print }' \
+        "$root/docs/no-std.md" > "$work/doc-module-tiers.txt"
+    if cmp -s "$generated" "$work/doc-module-tiers.txt"; then
+        ok "$name: docs/no-std.md lists every module's declared tier"
+    else
+        first=$(diff -u "$work/doc-module-tiers.txt" "$generated" | sed -n '3p')
+        bad "$name: docs/no-std.md lists every module's declared tier" "table drift: $first -- regenerate with tools/module-tiers.sh"
+    fi
 }
 
 for g in $known_groups; do
