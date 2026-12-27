@@ -1,0 +1,25 @@
+//! stdout: ^builder literal handover ok$
+//
+// A builder filled by the literal loop still has to reserve, hand out and
+// reset the way one filled piece by piece does: the string from toString()
+// stays alive across a later fill, and take() hands the block over and leaves
+// the builder usable.
+let bad = 0;
+
+const b = new Builder();
+for (let i = 0; i < 5; i++) {
+  b.append("wxyz");
+}
+const held = b.toString();
+if (held !== "wxyzwxyzwxyzwxyzwxyz") bad++;
+b.append("end");
+if (held !== "wxyzwxyzwxyzwxyzwxyz") bad++;
+if (b.toString() !== "wxyzwxyzwxyzwxyzwxyzend") bad++;
+
+const taken = b.take();
+if (taken !== "wxyzwxyzwxyzwxyzwxyzend") bad++;
+if (b.toString() !== "") bad++;
+b.append("next");
+if (b.toString() !== "next") bad++;
+
+println(bad === 0 ? "builder literal handover ok" : "builder literal handover bad " + bad);

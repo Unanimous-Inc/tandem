@@ -482,6 +482,29 @@ first appears in; the release note follows the tag.
   gate passes on the two passing rows, and the numbers above are the verdict
   on the rest.
 
+- **Builder literal loops fill the buffer in one call** — 27 December 2026
+  (open PR). The `string-parts` loop `for (let i = 0; i < N; i++)
+  parts.append("abcd")` was already recognized by the emitter, but it still ran
+  one appending iteration per piece: a fourteen-instruction loop body with an
+  `f64` counter and its NaN guard. `tandem_builder_lit_fill` now computes the
+  trip count from the same floor/ceil rule, reserves once, and fills the
+  repeated 1/2/4/8-byte pattern a qword at a time; the generic loop remains as
+  the fallback for a count above 16,777,216 or a refused growth. A regression
+  case in the new tests also pinned a pre-existing bug: a heap-backed builder
+  returned by `toString()` was not detached before an append that fit in its
+  spare capacity, so the caller's string changed. Cases 2341-2345 cover the
+  fill count, non-zero start, inclusive and fractional bounds, non-ASCII code
+  points, parity with the generic loop, handover, and the shared detach.
+
+  **Measured** against clean main at `c16831d` (beasted, 15 alternating rounds
+  on `taskset -c 0`, load 7.72-13.74, candidate codegen head `4cf2a07`):
+  `string-parts` **-66.70%** paired median (IQR -78.82% to -43.00%), 0.881 ms
+  -> 0.255 ms; C median 0.061 ms; retired instructions 38,741,400 ->
+  37,542,000 (**-3.10%**). Passing rows re-measured over 31 rounds: `bintree`
+  14x2 -8.26%, 16x4 -0.78%, neither >2% slower. Untouched rows are instruction
+  flat and within the load scatter. The row still fails against C; the full
+  22-row table is in `docs/benchmark-results.md`.
+
 ## Measured and not shipped
 
 Work that was built, measured, and left out because the number did not earn its

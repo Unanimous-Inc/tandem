@@ -1388,3 +1388,63 @@ picture is meaningful). It also does not compare against the native table's
 numbers from `838b800d`; those were measured under different load and a
 different compiler setting. `benchmarks/bench-wasm.sh` reproduces the table's
 median times.
+
+## Paired measurement: Builder literal fill (27 December 2026)
+
+The largest remaining wall gap was `string-parts` (8.86x, 0.505 ms against C
+0.057 ms at `838b800d`). The loop there is `for (let i = 0; i < N; i++)
+parts.append("abcd")`, which the emitter already recognized but still ran one
+appending iteration per piece (fourteen instructions a piece, with an `f64`
+counter and its NaN guard). This pass answers that counted literal append in
+one runtime call: `tandem_builder_lit_fill` computes the trip count, reserves
+the buffer once, and fills the repeated 1/2/4/8-byte pattern a qword at a time.
+The generic loop remains as the fallback when the count is too large or the
+buffer cannot be grown. A separate bug found by the new tests is fixed in the
+same unit: a heap-backed builder handed out by `toString()` was not detached
+before an append that still fit in its capacity, so the handed-out string
+changed under the caller.
+
+Base: clean `main` `c16831dd2b33cd5293c1c034ca10b5c0ed9f833912ff1d7518e1c82c770cc754`.
+Candidate codegen head measured: `4cf2a07c9f6b563e1ed0768195235145e5581e4f0747b3d5067d450fab631f1b`
+(the later commits are the runtime detach fix, tests and documentation;
+current head `d0b20abe82eb753f1b116d52b3bcd3553d3f03f13ce25295a22a2a3d35038710`).
+Machine: beasted x86-64, 4 threads, 27 December 2026, 15 alternating rounds
+per row on `taskset -c 0`, load 7.72-13.74 beside each row; `repeat` scales
+the workload's loop argument or `BENCH_REPEAT` to roughly 150 ms per region.
+C is the `benchmarks/<row>.c` twin at `clang-23 -O2 -lm` (median of three).
+The table includes the untouched rows as well as the target; the two passing
+rows were re-measured separately with 31 alternating rounds because the
+15-round pass put them inside the load scatter: `bintree` 14 x2 **-8.26%**
+(IQR -19.97%/+8.99%) and 16 x4 **-0.78%** (IQR -7.49%/+7.82%), neither more
+than 2% slower. Every row the change does not touch has retired instructions
+flat to two decimal places.
+
+| workload | size | repeat | base ms | candidate ms | C ms | paired median delta | IQR | instructions base | candidate | delta |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| levenshtein-matrix | 8 4000 | 54 | 10.691 | 9.060 | 1.089 | -3.99% | -36.26% / +16.94% | 22,042,462 | 22,042,875 | +0.00% |
+| levenshtein-matrix | 32 300 | 63 | 21.172 | 18.890 | 1.316 | -10.50% | -28.24% / +29.40% | 11,079,321 | 11,077,598 | -0.02% |
+| levenshtein-matrix | 128 20 | 75 | 3.485 | 3.697 | 1.952 | -3.72% | -22.79% / +26.96% | 8,047,542 | 8,048,348 | +0.01% |
+| levenshtein-matrix | 512 1 | 126 | 2.263 | 3.214 | 0.825 | +25.39% | -30.63% / +108.34% | 6,142,514 | 6,142,572 | +0.00% |
+| levenshtein-matrix | 2048 1 | 9 | 74.089 | 64.232 | 19.641 | -9.60% | -41.21% / +32.38% | 73,112,793 | 73,112,523 | -0.00% |
+| levenshtein-rows | 8 4000 | 87 | 4.478 | 4.669 | 2.345 | -21.40% | -33.40% / +28.92% | 10,468,244 | 10,467,568 | -0.01% |
+| levenshtein-rows | 32 300 | 99 | 3.652 | 3.904 | 0.986 | +6.23% | -41.30% / +43.19% | 7,237,499 | 7,239,343 | +0.03% |
+| levenshtein-rows | 128 20 | 165 | 4.618 | 4.194 | 2.063 | -2.94% | -11.21% / +16.32% | 6,880,432 | 6,880,422 | -0.00% |
+| levenshtein-rows | 512 1 | 183 | 2.899 | 2.614 | 1.631 | -7.45% | -22.16% / +3.59% | 5,893,365 | 5,891,984 | -0.02% |
+| levenshtein-rows | 2048 1 | 9 | 45.644 | 30.739 | 14.804 | -14.00% | -36.00% / -0.15% | 71,899,810 | 71,900,875 | +0.00% |
+| levenshtein-batch | one run | 108 | 3.923 | 4.471 | 2.815 | +4.25% | -13.13% / +55.68% | 12,779,747 | 12,781,346 | +0.01% |
+| nbody | 200000 | 9 | 41.048 | 38.852 | 38.696 | -6.90% | -15.64% / +2.97% | 129,948,112 | 129,948,551 | +0.00% |
+| nbody | 1000000 | 3 | 181.196 | 201.006 | 147.356 | +7.39% | -3.81% / +14.99% | 645,949,195 | 645,949,766 | +0.00% |
+| bintree | 14 2 | 72 | 6.050 | 6.021 | 9.063 | +3.43% | -12.56% / +15.36% | 21,725,594 | 21,724,624 | -0.00% |
+| bintree | 16 4 | 9 | 38.280 | 40.069 | 85.946 | +6.89% | -5.06% / +13.85% | 167,152,699 | 167,151,400 | -0.00% |
+| collection | 20000 | 441 | 0.548 | 0.595 | 0.367 | +3.16% | -6.73% / +17.93% | 5,801,846 | 5,801,768 | -0.00% |
+| collection | 50000 | 195 | 2.379 | 2.648 | 1.302 | +9.49% | +3.50% / +34.06% | 13,177,785 | 13,180,837 | +0.02% |
+| collection | 100000 | 84 | 9.887 | 10.158 | 6.651 | +2.67% | -24.83% / +48.79% | 25,303,268 | 25,303,627 | +0.00% |
+| collection | 200000 | 48 | 11.415 | 9.084 | 12.758 | -4.38% | -38.37% / +11.01% | 49,779,442 | 49,779,359 | -0.00% |
+| collection | 1000000 | 9 | 77.302 | 72.836 | 29.375 | +2.75% | -31.98% / +31.23% | 244,446,036 | 244,446,730 | +0.00% |
+| string-parts | one run | 576 | 0.881 | 0.255 | 0.061 | -66.70% | -78.82% / -43.00% | 38,742,095 | 37,542,129 | -3.10% |
+| map-set | one run | 1 | 1597.614 | 1837.628 | 839.487 | +4.94% | -10.70% / +24.36% | 1,968,827,358 | 1,968,826,771 | -0.00% |
+
+The target row: **`string-parts` -66.70%** paired median (IQR -78.82% to
+-43.00%), 0.881 ms -> 0.255 ms against C 0.061 ms, retired instructions
+38,741,400 -> 37,542,000 (-3.10%). It is much closer to C than before but
+still fails the 1.00x line; it remains an exception in the verdict above.

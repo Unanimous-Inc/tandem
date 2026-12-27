@@ -1,0 +1,33 @@
+//! stdout: ^builder literal unicode ok$
+//
+// A non-ASCII literal in the fill path must clear the ASCII flag and keep the
+// value equal to the same appends written one at a time. "éé" is four bytes
+// and two code points, so the fill writes four bytes per piece but counts two
+// code points.
+let bad = 0;
+
+const u = new Builder();
+for (let i = 0; i < 3; i++) {
+  u.append("éé");
+}
+const us = u.toString();
+if (us !== "éééééé") bad++;
+if (us.length !== 6) bad++;
+
+const v = new Builder();
+v.append("a");
+for (let i = 0; i < 2; i++) {
+  v.append("é");
+}
+if (v.toString() !== "aéé") bad++;
+if (v.toString().length !== 3) bad++;
+
+// The same loop one piece at a time gives the same bytes and length.
+const one = new Builder();
+for (let i = 0; i < 4; i++) {
+  one.append("abcé");
+}
+if (one.toString() !== "abcéabcéabcéabcé") bad++;
+if (one.len() !== 16) bad++;
+
+println(bad === 0 ? "builder literal unicode ok" : "builder literal unicode bad " + bad);

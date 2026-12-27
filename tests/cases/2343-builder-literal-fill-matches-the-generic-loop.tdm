@@ -1,0 +1,30 @@
+//! stdout: ^builder literal parity ok$
+//
+// The fill helper answers one shape of loop; every other shape falls back to
+// the ordinary append path. Both have to produce the same text, whether the
+// pieces come from a literal, from a variable, or from a body with another
+// statement in it.
+let bad = 0;
+
+const fast = new Builder();
+for (let i = 0; i < 7; i++) {
+  fast.append("abcd");
+}
+
+const generic = new Builder();
+for (let i = 0; i < 7; i++) {
+  generic.append("abcd");
+  generic.len();
+}
+
+const piece = "abcd";
+const named = new Builder();
+for (let i = 0; i < 7; i++) {
+  named.append(piece);
+}
+
+if (fast.toString() !== generic.toString()) bad++;
+if (fast.toString() !== named.toString()) bad++;
+if (fast.toString().length !== 28) bad++;
+
+println(bad === 0 ? "builder literal parity ok" : "builder literal parity bad " + bad);
