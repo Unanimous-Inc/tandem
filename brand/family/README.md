@@ -56,3 +56,4 @@ Tandem also carries the centered favicon at `site/public/favicon.svg` and `brand
 | 04 | crush | CRUSH | [mark](marks/crush-mark.svg) | [mono](marks/crush-mark-mono.svg) | Unanimous-Inc/crush | Two solid triangles squeezing an oxide square: compression. |
 | 05 | spoke | SPOKE | [mark](marks/spoke-mark.svg) | [mono](marks/spoke-mark-mono.svg) | Unanimous-Inc/spoke | A wheel with an oxide hub: one hub, many spokes; one binary, many names. |
 | 06 | bell | BELL | [mark](marks/bell-mark.svg) | [mono](marks/bell-mark-mono.svg) | Unanimous-Inc/bell | A blocky bell with an oxide clapper: the terminal UI library. |
+| 07 | packages | PACKAGES | [mark](marks/packages-mark.svg) | [mono](marks/packages-mark-mono.svg) | Unanimous-Inc/packages | A tabbed catalog card with two entries, one marked oxide: the catalog of packages. |
