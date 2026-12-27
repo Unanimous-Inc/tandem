@@ -50,3 +50,4 @@ Tandem also carries the centered favicon at `site/public/favicon.svg` and `brand
 
 | # | Project | Wordmark | Mark | Mono | Repos | Glyph |
 |---|---|---|---|---|---|---|
+| 01 | tandem | TANDEM | [mark](marks/tandem-mark.svg) | [mono](marks/tandem-mark-mono.svg) | Unanimous-Inc/tandem | Three staggered bars: two lines running in step. |
