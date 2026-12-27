@@ -593,6 +593,22 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-bun-
 
+      - name: Playwright version
+        id: playwright
+        working-directory: site
+        run: |
+          set -euo pipefail
+          version=$(bun -e 'const p = require("./package.json"); process.stdout.write(p.devDependencies.playwright)')
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ steps.playwright.outputs.version }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+
       - name: Install site dependencies
         working-directory: site
         run: bun install --frozen-lockfile
