@@ -4,7 +4,8 @@
 drivers — [`bsqlite`](sqlite.md) for the system SQLite, [`pg`](pg.md) for
 PostgreSQL, `redis` for its own protocol, and whatever is written next —
 implement it, and a function that takes a `Connection` does not know which one
-it holds.
+it holds. The [`db`](db-api.md) layer builds a Tandem-native table handle on
+top of this interface, emitting the SQL text for you.
 
 ```tandem
 import * as sql from "../lib/sql/sql.tdm";

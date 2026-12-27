@@ -1,0 +1,107 @@
+//! stdout: ^db refusals ok$
+// Every refusal in docs/db-api.md, before a statement reaches an engine:
+// unknown operators and drivers, bad identifiers, non-values, empty lists and
+// objects, a missing where, and createMany rows that disagree.
+
+import * as db from "../../lib/db/db.tdm";
+
+fn refusal(body: () => void): string {
+  try {
+    body();
+  } catch (err) {
+    if (err is Error) return err.message;
+    return "not an Error";
+  }
+  return "accepted";
+}
+
+fn has(text: string, part: string): boolean {
+  return text.includes(part);
+}
+
+// ---- unknown filter operator, naming the allowed table ------------------
+
+const badOp = refusal(() => db.compileFind("bsqlite", "users", { where: { age: { between: [1, 2] } } }));
+assert(has(badOp, "unknown filter operator 'between'"), badOp);
+assert(has(badOp, "eq, ne, lt, lte, gt, gte, atLeast, atMost, in, like, not"), badOp);
+
+// ---- identifiers --------------------------------------------------------
+
+const badTable = refusal(() => db.compileFind("bsqlite", "users; DROP TABLE users", {}));
+assert(has(badTable, "table name 'users; DROP TABLE users' is not a bare identifier"), badTable);
+assert(has(refusal(() => db.compileFind("bsqlite", "public.users", {})), "table name 'public.users'"), "schema");
+assert(has(refusal(() => db.compileFind("bsqlite", "1users", {})), "table name '1users'"), "leading digit");
+
+const badCol = refusal(() => db.compileFind("bsqlite", "users", { where: { "na me": 1 } }));
+assert(has(badCol, "column name 'na me' is not a bare identifier"), badCol);
+const badProj = refusal(() => db.compileFind("bsqlite", "users", { columns: ["id", "a.b"] }));
+assert(has(badProj, "column name 'a.b' is not a bare identifier"), badProj);
+const badOrder = refusal(() => db.compileFind("bsqlite", "users", { order: [{ by: "id DESC" }] }));
+assert(has(badOrder, "column name 'id DESC' is not a bare identifier"), badOrder);
+const badCreateKey = refusal(() => db.compileCreate("bsqlite", "users", { "a\"b": 1 }));
+assert(has(badCreateKey, "column name 'a\"b' is not a bare identifier"), badCreateKey);
+
+// ---- values are checked by sql.bindValue --------------------------------
+
+const badValue = refusal(() => db.compileCreate("bsqlite", "users", { name: { nested: 1 } }));
+assert(has(badValue, "parameter 1 is a object"), badValue);
+const badInValue = refusal(() => db.compileFind("bsqlite", "users", { where: { id: { in: [1, { x: 1 }] } } }));
+assert(has(badInValue, "parameter 2 is a object"), badInValue);
+const badNumeric = refusal(() => db.compileFind("bsqlite", "users", { limit: 0 / 0 }));
+assert(has(badNumeric, "limit must be a whole number of zero or more"), badNumeric);
+
+// ---- empty objects, lists and columns -----------------------------------
+
+assert(has(refusal(() => db.compileCreate("bsqlite", "users", {})), "values is empty"), "empty values");
+assert(has(refusal(() => db.compileCreateMany("bsqlite", "users", [])), "at least one row"), "empty rows");
+assert(has(refusal(() => db.compileUpdate("bsqlite", "users", {}, { where: { id: 1 } })), "patch is empty"), "empty patch");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { columns: [] })), "columns is empty"), "empty columns");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { order: [] })), "order is empty"), "empty order");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { where: {} })), "where is empty"), "empty where");
+
+const emptyIn = refusal(() => db.compileFind("bsqlite", "users", { where: { id: { in: [] } } }));
+assert(has(emptyIn, "empty list"), emptyIn);
+const emptyArray = refusal(() => db.compileFind("bsqlite", "users", { where: { id: [] } }));
+assert(has(emptyArray, "empty IN list"), emptyArray);
+const emptyOr = refusal(() => db.compileFind("bsqlite", "users", { where: { or: [] } }));
+assert(has(emptyOr, "'or' takes a non-empty list"), emptyOr);
+
+// ---- update and remove require a where ----------------------------------
+
+assert(has(refusal(() => db.compileUpdate("bsqlite", "users", { age: 1 }, {})), "update needs a where filter"), "update empty options");
+assert(has(refusal(() => db.compileUpdate("bsqlite", "users", { age: 1 }, { where: {} })), "no all-rows spelling"), "update empty where");
+assert(has(refusal(() => db.compileRemove("bsqlite", "users", {})), "remove needs a where filter"), "remove empty options");
+assert(has(refusal(() => db.compileRemove("bsqlite", "users", { where: {} })), "no all-rows spelling"), "remove empty where");
+
+// ---- unknown driver -----------------------------------------------------
+
+const badDriver = refusal(() => db.compileFind("mysql", "users", {}));
+assert(has(badDriver, "unknown connection driver 'mysql'"), badDriver);
+assert(has(badDriver, "bsqlite and pg"), badDriver);
+assert(has(refusal(() => db.compileCreate("mysql", "users", { a: 1 })), "unknown connection driver 'mysql'"), "create driver");
+
+// ---- malformed shapes ---------------------------------------------------
+
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { where: { or: { id: 1 } } })), "'or' takes"), "or not array");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { where: { not: "x" } })), "'not' takes one filter object"), "not not object");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { order: [{ by: "id", desc: "yes" }] })), "desc must be true or false"), "order desc type");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { where: { age: {} } })), "empty object"), "empty operator object");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { where: { age: { lt: null } } })), "needs a value, not null"), "lt null");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { where: { age: { like: null } } })), "needs a pattern, not null"), "like null");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { where: { age: { in: 4 } } })), "non-empty array"), "in not array");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { limit: -1 })), "whole number of zero or more"), "negative limit");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { offset: 1.5 })), "whole number of zero or more"), "fractional offset");
+
+// ---- createMany rows must agree on the columns --------------------------
+
+const mixed = refusal(() => db.compileCreateMany("bsqlite", "users", [{ name: "Ada", age: 1 }, { name: "Grace" }]));
+assert(has(mixed, "createMany row 1 does not have the columns (name, age)"), mixed);
+const missing = refusal(() => db.compileCreateMany("bsqlite", "users", [{ name: "Ada", age: 1 }, { age: 2, nom: "x" }]));
+assert(has(missing, "createMany row 1 is missing column 'name'"), missing);
+
+// Same columns in a different key order still insert in the first row's order.
+const reordered = db.compileCreateMany("bsqlite", "users", [{ name: "Ada", age: 1 }, { age: 2, name: "Grace" }]);
+assert(reordered.sql === 'INSERT INTO "users" ("name", "age") VALUES (?, ?), (?, ?)', reordered.sql);
+assert(reordered.params[0] === "Ada" && reordered.params[1] === 1 && reordered.params[2] === "Grace" && reordered.params[3] === 2);
+
+println("db refusals ok");

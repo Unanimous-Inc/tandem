@@ -1,0 +1,102 @@
+//! stdout: ^db compile ok$
+// The db layer's pure compilers: every verb and every filter shape emits
+// upper-case SQL with quoted identifiers and bound placeholders, in both
+// dialects, with parameters in placeholder order. Nothing here needs a
+// database.
+
+import * as db from "../../lib/db/db.tdm";
+import * as sql from "../../lib/sql/sql.tdm";
+
+fn paramsText(c: db.Compiled): string {
+  let out = "";
+  for (let i = 0; i < c.params.length; i++) {
+    if (i > 0) out += "|";
+    const v = c.params[i];
+    if (v === null) out += "null";
+    else out += String(v);
+  }
+  return out;
+}
+
+fn both(c: db.Compiled, text: string, params: string): void {
+  assert(c.sql === text, "sql: " + c.sql);
+  assert(paramsText(c) === params, "params: " + paramsText(c));
+  assert(sql.keywordCaseError(c.sql) === "", "keyword case: " + sql.keywordCaseError(c.sql));
+}
+
+// ---- create -------------------------------------------------------------
+
+both(db.compileCreate("bsqlite", "users", { name: "Ada", age: 36 }),
+     'INSERT INTO "users" ("name", "age") VALUES (?, ?)', "Ada|36");
+both(db.compileCreate("pg", "users", { name: "Ada", age: 36 }),
+     'INSERT INTO "users" ("name", "age") VALUES ($1, $2)', "Ada|36");
+
+// ---- createMany ---------------------------------------------------------
+
+both(db.compileCreateMany("bsqlite", "users", [{ name: "Ada", age: 36 }, { name: "Grace", age: 29 }]),
+     'INSERT INTO "users" ("name", "age") VALUES (?, ?), (?, ?)', "Ada|36|Grace|29");
+both(db.compileCreateMany("pg", "users", [{ name: "Ada", age: 36 }, { name: "Grace", age: 29 }]),
+     'INSERT INTO "users" ("name", "age") VALUES ($1, $2), ($3, $4)', "Ada|36|Grace|29");
+
+// ---- find ---------------------------------------------------------------
+
+both(db.compileFind("bsqlite", "users"), 'SELECT * FROM "users"', "");
+both(db.compileFind("pg", "users"), 'SELECT * FROM "users"', "");
+
+both(db.compileFind("bsqlite", "users", {
+  where: { age: { atLeast: 18 }, name: { like: "A%" } },
+  columns: ["id", "name"],
+  limit: 10,
+}), 'SELECT "id", "name" FROM "users" WHERE "age" >= ? AND "name" LIKE ? LIMIT ?', "18|A%|10");
+both(db.compileFind("pg", "users", {
+  where: { age: { atLeast: 18 }, name: { like: "A%" } },
+  columns: ["id", "name"],
+  limit: 10,
+}), 'SELECT "id", "name" FROM "users" WHERE "age" >= $1 AND "name" LIKE $2 LIMIT $3', "18|A%|10");
+
+both(db.compileFind("bsqlite", "users", {
+  where: { name: "Ada", deletedAt: null, id: [1, 2, 3] },
+}), 'SELECT * FROM "users" WHERE "name" = ? AND "deletedAt" IS NULL AND "id" IN (?, ?, ?)', "Ada|1|2|3");
+
+both(db.compileFind("bsqlite", "users", {
+  where: {
+    a: { eq: 1, ne: 2, lt: 3, lte: 4, gt: 5, gte: 6, atLeast: 7, atMost: 8, in: [9, 10], like: "x%", not: 11 },
+  },
+}), 'SELECT * FROM "users" WHERE "a" = ? AND "a" <> ? AND "a" < ? AND "a" <= ? AND "a" > ? AND "a" >= ? AND "a" >= ? AND "a" <= ? AND "a" IN (?, ?) AND "a" LIKE ? AND "a" <> ?',
+     "1|2|3|4|5|6|7|8|9|10|x%|11");
+
+both(db.compileFind("bsqlite", "users", {
+  where: { a: { not: null, eq: null, ne: null } },
+}), 'SELECT * FROM "users" WHERE "a" IS NOT NULL AND "a" IS NULL AND "a" IS NOT NULL', "");
+
+both(db.compileFind("bsqlite", "users", {
+  where: { or: [{ age: 18 }, { age: { gte: 65 } }], name: "Ada" },
+}), 'SELECT * FROM "users" WHERE (("age" = ?) OR ("age" >= ?)) AND "name" = ?', "18|65|Ada");
+
+both(db.compileFind("bsqlite", "users", {
+  where: { not: { or: [{ age: { lt: 18 } }, { age: { gt: 65 } }] } },
+}), 'SELECT * FROM "users" WHERE NOT ((("age" < ?) OR ("age" > ?)))', "18|65");
+
+both(db.compileFind("bsqlite", "users", {
+  order: [{ by: "name" }, { by: "id", desc: true }],
+  limit: 10,
+  offset: 20,
+}), 'SELECT * FROM "users" ORDER BY "name" ASC, "id" DESC LIMIT ? OFFSET ?', "10|20");
+
+both(db.compileFind("pg", "users", {
+  order: [{ by: "name" }],
+  offset: 5,
+}), 'SELECT * FROM "users" ORDER BY "name" ASC OFFSET $1', "5");
+
+// ---- update and remove --------------------------------------------------
+
+both(db.compileUpdate("bsqlite", "users", { age: 37, name: "Ada" }, { where: { name: "Ada" } }),
+     'UPDATE "users" SET "age" = ?, "name" = ? WHERE "name" = ?', "37|Ada|Ada");
+both(db.compileUpdate("pg", "users", { age: 37 }, { where: { id: 1 } }),
+     'UPDATE "users" SET "age" = $1 WHERE "id" = $2', "37|1");
+both(db.compileRemove("bsqlite", "users", { where: { name: "Ada" } }),
+     'DELETE FROM "users" WHERE "name" = ?', "Ada");
+both(db.compileRemove("pg", "users", { where: { id: [1, 2] } }),
+     'DELETE FROM "users" WHERE "id" IN ($1, $2)', "1|2");
+
+println("db compile ok");

@@ -1,0 +1,489 @@
+// A table handle over `lib/sql`, with the statement written in Tandem.
+//
+// The SQL text is this layer's output, never the caller's input. A caller
+// names a table, column names, a closed filter shape and values; the layer
+// validates every identifier, picks every operator from a fixed table, quotes
+// every identifier, binds every value through `sql.bindValue` and emits upper
+// case keywords. Anything outside that shape is refused before a statement
+// reaches the engine.
+//
+// The compilation is a pure function from options to `{ sql, params }`
+// (`compileCreate`, `compileCreateMany`, `compileFind`, `compileUpdate`,
+// `compileRemove`), so it is testable without a database. `table(conn, name)`
+// binds those functions to one `sql.Connection`; the connection stays the
+// caller's and the handle never opens, closes or transacts.
+
+import * as sql from "../sql/sql.tdm";
+
+// One row, keyed by the selected column names.
+export type DynRow = Record<string, sql.SqlValue>;
+
+// The compiled statement: upper-case SQL text and its bound parameters in
+// placeholder order.
+export interface Compiled {
+  sql: string;
+  params: sql.SqlValue[];
+}
+
+export interface OrderBy {
+  by: string;
+  desc?: boolean;
+}
+
+export interface FindOptions {
+  where?: any;
+  columns?: any;
+  order?: any;
+  limit?: f64;
+  offset?: f64;
+}
+
+export interface UpdateOptions {
+  where?: any;
+}
+
+export interface RemoveOptions {
+  where?: any;
+}
+
+// Every refusal before the engine is a DbError with the sentence to fix.
+export class DbError extends Error {
+  code: string;
+  constructor(self: DbError, message: string, code: string = "DB_REFUSED") {
+    super(message);
+    self.code = code;
+  }
+}
+
+fn refused(message: string): DbError {
+  return new DbError(message, "DB_REFUSED");
+}
+
+const OPERATOR_NAMES = "eq, ne, lt, lte, gt, gte, atLeast, atMost, in, like, not";
+
+// ---- identifiers and the dialect ---------------------------------------
+
+fn wordStart(c: f64): boolean {
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95;
+}
+
+fn wordPart(c: f64): boolean {
+  return wordStart(c) || (c >= 48 && c <= 57);
+}
+
+// A bare identifier checked against [A-Za-z_][A-Za-z0-9_]* and double quoted.
+// Anything else, including a schema-qualified name or a quoted identifier with
+// a space, is refused naming the identifier as written.
+fn quotedIdentifier(what: string, name: any): string {
+  if (kind name !== "string") {
+    throw refused("db: " + what + " name must be a string, not " + kind name);
+  }
+  const n = name.length;
+  if (n === 0 || !wordStart(name.charCodeAt(0))) {
+    throw refused("db: " + what + " name '" + name + "' is not a bare identifier");
+  }
+  for (let i = 1; i < n; i++) {
+    if (!wordPart(name.charCodeAt(i))) {
+      throw refused("db: " + what + " name '" + name + "' is not a bare identifier");
+    }
+  }
+  return "\"" + name + "\"";
+}
+
+fn dialectOf(driver: any): string {
+  if (kind driver !== "string") {
+    throw refused("db: connection driver must answer a string name");
+  }
+  if (driver === "bsqlite" || driver === "pg") return driver;
+  throw refused("db: unknown connection driver '" + String(driver) +
+    "'; the drivers are bsqlite and pg");
+}
+
+// Collects parameters and answers the dialect's placeholder spelling for each.
+class Builder {
+  dialect: string;
+  params: sql.SqlValue[] = [];
+
+  constructor(self: Builder, driver: string) {
+    self.dialect = dialectOf(driver);
+  }
+
+  bind(self: Builder, value: any): string {
+    const position = self.params.length + 1;
+    const checked = sql.bindValue(value as sql.SqlValue, position);
+    self.params.push(checked);
+    if (self.dialect === "pg") return "$" + String(position);
+    return "?";
+  }
+}
+
+// ---- filters ------------------------------------------------------------
+
+fn compileOperators(b: Builder, columnSql: string, column: string, ops: any): string {
+  const keys = Object.keys(ops);
+  if (keys.length === 0) {
+    throw refused("db: the filter on column '" + column + "' is an empty object; name an operator");
+  }
+  const parts: string[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    const op = keys[i];
+    const value = ops[op];
+    if (op === "eq") {
+      if (value === null) parts.push(columnSql + " IS NULL");
+      else parts.push(columnSql + " = " + b.bind(value));
+    } else if (op === "ne") {
+      if (value === null) parts.push(columnSql + " IS NOT NULL");
+      else parts.push(columnSql + " <> " + b.bind(value));
+    } else if (op === "lt") {
+      if (value === null) throw refused("db: operator 'lt' on column '" + column + "' needs a value, not null");
+      parts.push(columnSql + " < " + b.bind(value));
+    } else if (op === "lte") {
+      if (value === null) throw refused("db: operator 'lte' on column '" + column + "' needs a value, not null");
+      parts.push(columnSql + " <= " + b.bind(value));
+    } else if (op === "gt") {
+      if (value === null) throw refused("db: operator 'gt' on column '" + column + "' needs a value, not null");
+      parts.push(columnSql + " > " + b.bind(value));
+    } else if (op === "gte" || op === "atLeast") {
+      if (value === null) throw refused("db: operator '" + op + "' on column '" + column + "' needs a value, not null");
+      parts.push(columnSql + " >= " + b.bind(value));
+    } else if (op === "atMost") {
+      if (value === null) throw refused("db: operator 'atMost' on column '" + column + "' needs a value, not null");
+      parts.push(columnSql + " <= " + b.bind(value));
+    } else if (op === "in") {
+      if (!Array.isArray(value)) {
+        throw refused("db: operator 'in' on column '" + column + "' takes a non-empty array");
+      }
+      const items = value as any[];
+      if (items.length === 0) {
+        throw refused("db: operator 'in' on column '" + column + "' has an empty list; name at least one value");
+      }
+      let list = "";
+      for (let j = 0; j < items.length; j++) {
+        if (j > 0) list += ", ";
+        list += b.bind(items[j]);
+      }
+      parts.push(columnSql + " IN (" + list + ")");
+    } else if (op === "like") {
+      if (value === null) throw refused("db: operator 'like' on column '" + column + "' needs a pattern, not null");
+      parts.push(columnSql + " LIKE " + b.bind(value));
+    } else if (op === "not") {
+      if (value === null) parts.push(columnSql + " IS NOT NULL");
+      else parts.push(columnSql + " <> " + b.bind(value));
+    } else {
+      throw refused("db: unknown filter operator '" + op + "' on column '" + column +
+        "'; the operators are " + OPERATOR_NAMES);
+    }
+  }
+  return parts.join(" AND ");
+}
+
+fn compilePredicate(b: Builder, column: any, value: any): string {
+  const columnSql = quotedIdentifier("column", column);
+  const label = String(column);
+  if (value === null) return columnSql + " IS NULL";
+  if (Array.isArray(value)) {
+    const items = value as any[];
+    if (items.length === 0) {
+      throw refused("db: column '" + label + "' has an empty IN list; name at least one value");
+    }
+    let list = "";
+    for (let i = 0; i < items.length; i++) {
+      if (i > 0) list += ", ";
+      list += b.bind(items[i]);
+    }
+    return columnSql + " IN (" + list + ")";
+  }
+  if (kind value === "object") {
+    return compileOperators(b, columnSql, label, value);
+  }
+  return columnSql + " = " + b.bind(value);
+}
+
+fn compileFilter(b: Builder, filter: any): string {
+  if (filter === null || kind filter !== "object" || Array.isArray(filter)) {
+    throw refused("db: where must be an object of column names to conditions");
+  }
+  const keys = Object.keys(filter);
+  if (keys.length === 0) {
+    throw refused("db: where is empty; narrow it to at least one column");
+  }
+  const parts: string[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const value = filter[key];
+    if (key === "or") {
+      if (!Array.isArray(value)) throw refused("db: 'or' takes a non-empty list of filter objects");
+      const items = value as any[];
+      if (items.length === 0) throw refused("db: 'or' takes a non-empty list of filter objects");
+      let inside = "";
+      for (let j = 0; j < items.length; j++) {
+        if (j > 0) inside += " OR ";
+        inside += "(" + compileFilter(b, items[j]) + ")";
+      }
+      parts.push("(" + inside + ")");
+    } else if (key === "not") {
+      if (value === null || kind value !== "object" || Array.isArray(value)) {
+        throw refused("db: 'not' takes one filter object");
+      }
+      parts.push("NOT (" + compileFilter(b, value) + ")");
+    } else {
+      parts.push(compilePredicate(b, key, value));
+    }
+  }
+  return parts.join(" AND ");
+}
+
+// ---- shared clause builders --------------------------------------------
+
+fn objectKeys(value: any, what: string, emptyMessage: string): string[] {
+  if (value === null || kind value !== "object" || Array.isArray(value)) {
+    throw refused("db: " + what + " must be an object of column names to values");
+  }
+  const keys = Object.keys(value);
+  if (keys.length === 0) throw refused(emptyMessage);
+  for (let i = 0; i < keys.length; i++) quotedIdentifier("column", keys[i]);
+  return keys;
+}
+
+fn orderClause(b: Builder, order: any): string {
+  if (!Array.isArray(order)) throw refused("db: order takes a list of { by, desc }");
+  const items = order as any[];
+  if (items.length === 0) {
+    throw refused("db: order is empty; name at least one column or omit it");
+  }
+  let out = "ORDER BY ";
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item === null || kind item !== "object" || Array.isArray(item)) {
+      throw refused("db: order item " + String(i) + " must be an object { by, desc }");
+    }
+    if (kind item.by !== "string") {
+      throw refused("db: order item " + String(i) + " needs a 'by' column name");
+    }
+    if (item.desc !== undefined && kind item.desc !== "boolean") {
+      throw refused("db: order item " + String(i) + " desc must be true or false");
+    }
+    if (i > 0) out += ", ";
+    out += quotedIdentifier("column", item.by);
+    if (item.desc === true) out += " DESC";
+    else out += " ASC";
+  }
+  return out;
+}
+
+fn boundCount(b: Builder, what: string, value: any): string {
+  if (kind value !== "number" || !Number.isInteger(value) || value < 0) {
+    throw refused("db: " + what + " must be a whole number of zero or more");
+  }
+  return b.bind(value);
+}
+
+fn requiredWhere(options: any, verb: string): any {
+  if (options === null || options === undefined || kind options !== "object" || Array.isArray(options)) {
+    throw refused("db: " + verb + " needs an options object with a where filter");
+  }
+  const where = options.where;
+  if (where === undefined || where === null) {
+    throw refused("db: " + verb + " needs a where filter; there is no all-rows spelling, narrow it");
+  }
+  if (kind where !== "object" || Array.isArray(where)) {
+    throw refused("db: where must be an object of column names to conditions");
+  }
+  if (Object.keys(where).length === 0) {
+    throw refused("db: " + verb + " needs a non-empty where filter; there is no all-rows spelling, narrow it");
+  }
+  return where;
+}
+
+// ---- the pure compilers ------------------------------------------------
+
+export fn compileCreate(driver: string, table: string, values: Record<string, any>): Compiled {
+  const b = new Builder(driver);
+  const tableSql = quotedIdentifier("table", table);
+  const keys = objectKeys(values, "values",
+    "db: values is empty; there is no column list with nothing to insert");
+  let columns = "";
+  let places = "";
+  for (let i = 0; i < keys.length; i++) {
+    if (i > 0) {
+      columns += ", ";
+      places += ", ";
+    }
+    columns += quotedIdentifier("column", keys[i]);
+    places += b.bind(values[keys[i]]);
+  }
+  return { sql: "INSERT INTO " + tableSql + " (" + columns + ") VALUES (" + places + ")", params: b.params };
+}
+
+export fn compileCreateMany(driver: string, table: string, rows: Record<string, any>[]): Compiled {
+  const b = new Builder(driver);
+  const tableSql = quotedIdentifier("table", table);
+  if (!Array.isArray(rows)) throw refused("db: createMany takes a list of row objects");
+  const list = rows as any[];
+  if (list.length === 0) {
+    throw refused("db: createMany takes at least one row; there is nothing to insert");
+  }
+  const first = list[0];
+  const columns = objectKeys(first, "values",
+    "db: values is empty; there is no column list with nothing to insert");
+  let columnList = "";
+  for (let i = 0; i < columns.length; i++) {
+    if (i > 0) columnList += ", ";
+    columnList += quotedIdentifier("column", columns[i]);
+  }
+  let groups = "";
+  for (let r = 0; r < list.length; r++) {
+    const row = list[r];
+    if (row === null || kind row !== "object" || Array.isArray(row)) {
+      throw refused("db: createMany row " + String(r) + " must be an object of column names to values");
+    }
+    const keys = Object.keys(row);
+    if (keys.length !== columns.length) {
+      throw refused("db: createMany row " + String(r) + " does not have the columns (" + columns.join(", ") + ")");
+    }
+    for (let i = 0; i < columns.length; i++) {
+      let found = false;
+      for (let k = 0; k < keys.length; k++) {
+        if (keys[k] === columns[i]) found = true;
+      }
+      if (!found) {
+        throw refused("db: createMany row " + String(r) + " is missing column '" + columns[i] + "'");
+      }
+    }
+    if (r > 0) groups += ", ";
+    let places = "";
+    for (let i = 0; i < columns.length; i++) {
+      if (i > 0) places += ", ";
+      places += b.bind(row[columns[i]]);
+    }
+    groups += "(" + places + ")";
+  }
+  return { sql: "INSERT INTO " + tableSql + " (" + columnList + ") VALUES " + groups, params: b.params };
+}
+
+export fn compileFind(driver: string, table: string, options: FindOptions = {}): Compiled {
+  const b = new Builder(driver);
+  const tableSql = quotedIdentifier("table", table);
+  const opts: any = options === undefined || options === null ? {} : options;
+  let projection = "*";
+  if (opts.columns !== undefined) {
+    if (!Array.isArray(opts.columns)) throw refused("db: columns must be a list of column names");
+    const cols = opts.columns as any[];
+    if (cols.length === 0) {
+      throw refused("db: columns is empty; name at least one column or omit it");
+    }
+    let list = "";
+    for (let i = 0; i < cols.length; i++) {
+      if (i > 0) list += ", ";
+      list += quotedIdentifier("column", cols[i]);
+    }
+    projection = list;
+  }
+  let text = "SELECT " + projection + " FROM " + tableSql;
+  if (opts.where !== undefined) text += " WHERE " + compileFilter(b, opts.where);
+  if (opts.order !== undefined) text += " " + orderClause(b, opts.order);
+  if (opts.limit !== undefined) text += " LIMIT " + boundCount(b, "limit", opts.limit);
+  if (opts.offset !== undefined) text += " OFFSET " + boundCount(b, "offset", opts.offset);
+  return { sql: text, params: b.params };
+}
+
+export fn compileUpdate(driver: string, table: string, patch: Record<string, any>,
+                        options: UpdateOptions): Compiled {
+  const b = new Builder(driver);
+  const tableSql = quotedIdentifier("table", table);
+  const keys = objectKeys(patch, "patch",
+    "db: patch is empty; there is no SET clause with nothing in it");
+  const where = requiredWhere(options, "update");
+  let sets = "";
+  for (let i = 0; i < keys.length; i++) {
+    if (i > 0) sets += ", ";
+    sets += quotedIdentifier("column", keys[i]) + " = " + b.bind(patch[keys[i]]);
+  }
+  const clause = compileFilter(b, where);
+  return { sql: "UPDATE " + tableSql + " SET " + sets + " WHERE " + clause, params: b.params };
+}
+
+export fn compileRemove(driver: string, table: string, options: RemoveOptions): Compiled {
+  const b = new Builder(driver);
+  const tableSql = quotedIdentifier("table", table);
+  const where = requiredWhere(options, "remove");
+  const clause = compileFilter(b, where);
+  return { sql: "DELETE FROM " + tableSql + " WHERE " + clause, params: b.params };
+}
+
+// ---- the table handle ---------------------------------------------------
+
+export class Table {
+  private conn: sql.Connection;
+  private name: string;
+  private driver: string;
+
+  constructor(self: Table, conn: sql.Connection, name: string) {
+    self.conn = conn;
+    self.name = name;
+    self.driver = dialectOf(conn.driver());
+    quotedIdentifier("table", name);
+  }
+
+  // One row, keys in the object's insertion order.
+  create(self: Table, values: Record<string, any>): f64 {
+    const c = compileCreate(self.driver, self.name, values);
+    return self.conn.exec(c.sql, c.params);
+  }
+
+  // One INSERT with one row group per record.
+  createMany(self: Table, rows: Record<string, any>[]): f64 {
+    const c = compileCreateMany(self.driver, self.name, rows);
+    return self.conn.exec(c.sql, c.params);
+  }
+
+  // Every matching row, keyed by the selected column names.
+  find(self: Table, options: FindOptions = {}): DynRow[] {
+    const c = compileFind(self.driver, self.name, options);
+    const stmt = self.conn.prepare(c.sql);
+    try {
+      stmt.bind(c.params);
+      const out: DynRow[] = [];
+      while (stmt.step()) out.push(stmt.rowObject());
+      return out;
+    } finally {
+      stmt.finalize();
+    }
+  }
+
+  // The first matching row, or null. Stops at one row rather than building the
+  // rest.
+  findOne(self: Table, options: FindOptions = {}): DynRow | null {
+    const opts: FindOptions = {};
+    if (options !== null && options !== undefined) {
+      if (options.where !== undefined) opts.where = options.where;
+      if (options.columns !== undefined) opts.columns = options.columns;
+      if (options.order !== undefined) opts.order = options.order;
+      if (options.offset !== undefined) opts.offset = options.offset;
+    }
+    opts.limit = 1;
+    const c = compileFind(self.driver, self.name, opts);
+    const stmt = self.conn.prepare(c.sql);
+    try {
+      stmt.bind(c.params);
+      if (!stmt.step()) return null;
+      return stmt.rowObject();
+    } finally {
+      stmt.finalize();
+    }
+  }
+
+  update(self: Table, patch: Record<string, any>, options: UpdateOptions): f64 {
+    const c = compileUpdate(self.driver, self.name, patch, options);
+    return self.conn.exec(c.sql, c.params);
+  }
+
+  remove(self: Table, options: RemoveOptions): f64 {
+    const c = compileRemove(self.driver, self.name, options);
+    return self.conn.exec(c.sql, c.params);
+  }
+}
+
+export fn table(conn: sql.Connection, name: string): Table {
+  return new Table(conn, name);
+}
