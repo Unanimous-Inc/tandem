@@ -1,0 +1,14 @@
+#![no_std]
+
+fn gcd(a: i64, b: i64): i64 {
+  while (b != 0) {
+    const t: i64 = a % b;
+    a = b;
+    b = t;
+  }
+  return a;
+}
+
+fn main(): i64 {
+  return gcd(1071, 462);
+}

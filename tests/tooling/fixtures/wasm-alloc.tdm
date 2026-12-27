@@ -1,0 +1,9 @@
+#![tier = "alloc"]
+
+const s: string = "wasm alloc";
+const xs: i64[] = [1, 2, 3];
+let n: i64 = s.length;
+for (let i: i64 = 0; i < xs.length; i++) {
+  n = n + xs[i];
+}
+assert(n == 16);

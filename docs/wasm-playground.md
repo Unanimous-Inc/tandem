@@ -50,6 +50,17 @@ available in the wasm build. Nothing silently returns a fake value.
 | coroutine stacks | JSPI (WebAssembly JavaScript Promise Integration): each coroutine is a separate promising wasm flow switched through two suspending host imports |
 | timers / event loop | the page host sleeps on its own `setTimeout` and wakes the scheduler |
 
+## Tiers on wasm
+
+The wasm target honours the no-std tiers. A core module (`#![no_std]` or
+`--tier core`) is the program's own core IR retargeted to wasm32, linked
+without runtime objects, the arena, `-lm` or `-lwasi-emulated-mman`; the
+sysroot only supplies the WASI `_start` shim, so the module imports no
+`tandem` host functions. An alloc module links the alloc wasm runtime subset
+with `TANDEM_ALLOC_TIER` and `--gc-sections`, while a std module links the full
+ported runtime. The runtime object cache is keyed by tier so an alloc build
+never reuses a std object.
+
 ## Target: wasm32-wasip1
 
 The target is **WASI preview 1** (`wasm32-wasip1`), not bare
