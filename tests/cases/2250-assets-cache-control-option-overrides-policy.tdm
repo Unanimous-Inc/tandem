@@ -1,0 +1,44 @@
+//! exit: 0
+// The static server's cache policy follows the file name by default; an
+// explicit cacheControl option replaces that header on every successful file
+// answer, including a 304, without changing the default hash-aware policy.
+import * as web from "../../std/net/http.tdm";
+import * as assets from "../../std/web/assets.tdm";
+
+const root = "/tmp/tandem-case-2250";
+fs.rm(root, { recursive: true, force: true });
+fs.mkdir(root, { recursive: true });
+fs.writeFile(root + "/plain.css", "body { color: red; }");
+fs.writeFile(root + "/app.9f2c1ab4.js", "console.log('cached');");
+
+const fixed = new assets.Assets({ root: root, cacheControl: "private, no-store" });
+const fixedServer = web.create((req) => fixed.handle(req), { port: 0 });
+const fixedBase = "http://127.0.0.1:" + String(fixedServer.port);
+const fixedRun = fixedServer.start();
+
+const plain = http.get(fixedBase + "/plain.css");
+assert(plain.status === 200);
+assert(plain.headers["cache-control"] === "private, no-store");
+assert(plain.headers["etag"] !== undefined);
+
+const hashed = http.get(fixedBase + "/app.9f2c1ab4.js");
+assert(hashed.status === 200);
+assert(hashed.headers["cache-control"] === "private, no-store");
+
+const revalidated = http.get(fixedBase + "/plain.css", { "if-none-match": plain.headers["etag"] });
+assert(revalidated.status === 304);
+assert(revalidated.headers["cache-control"] === "private, no-store");
+fixedServer.stop();
+
+// Empty means automatic: the hash still gets the immutable year and a plain
+// name still gets the short max-age.
+const automatic = new assets.Assets({ root: root, cacheControl: "" });
+const autoServer = web.create((req) => automatic.handle(req), { port: 0 });
+const autoBase = "http://127.0.0.1:" + String(autoServer.port);
+const autoRun = autoServer.start();
+
+assert(http.get(autoBase + "/plain.css").headers["cache-control"] === "public, max-age=3600");
+assert(http.get(autoBase + "/app.9f2c1ab4.js").headers["cache-control"] === "public, max-age=31536000, immutable");
+autoServer.stop();
+
+println("cache control option ok");
