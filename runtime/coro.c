@@ -136,6 +136,11 @@ Value tandem_argv_value = 0;
 // the host and returns when the host resumes this flow.
 static void coro_switch_raw(Coro *from, Coro *to) {
 #if defined(__wasm__)
+    // Record where this flow stopped so a collection can scan the frames of
+    // a suspended flow: all of them lie between here and the flow's top.
+    char here;
+    if (from) from->wasm_sp = &here;
+    else tandem_scheduler_sp = &here;
     tandem_wasm_switch(from, to);
 #else
     tandem_coro_switch(from ? &from->sp : &tandem_scheduler_sp,
@@ -1143,6 +1148,9 @@ static void coro_entry(void) {
 __attribute__((export_name("tandem_wasm_coro_start")))
 void tandem_wasm_coro_start(void *ptr) {
     Coro *c = (Coro *)ptr;
+    char top;
+    c->wasm_top = &top;
+    c->wasm_sp = &top;
     Coro *prev = tandem_current_coro;
     Frame *prev_frames = tandem_frame_top;
     if (prev) prev->frame_top = prev_frames;
