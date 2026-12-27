@@ -3455,7 +3455,10 @@ static int ws_read_frame(WsConn *w, int *opcode, bool *fin, Buf *payload) {
     if (b0 < 0) return -1;
     int b1 = reader_byte(&w->reader);
     if (b1 < 0) return -1;
-    if (b0 & 0x70) tandem_panic("ws: reserved frame bits are set", 0, 0);
+    if (b0 & 0x70) {
+        tandem_throw(tandem_error_new("ws: reserved frame bits are set"));
+        return -1;
+    }
     *fin = (b0 & 0x80) != 0;
     *opcode = b0 & 0x0F;
     bool masked = (b1 & 0x80) != 0;
@@ -3472,14 +3475,23 @@ static int ws_read_frame(WsConn *w, int *opcode, bool *fin, Buf *payload) {
             len = (len << 8) | (uint64_t)b;
         }
     }
-    if (w->client && masked)
-        tandem_panic("ws: the server sent a masked frame", 0, 0);
-    if (!w->client && !masked)
-        tandem_panic("ws: the client sent an unmasked frame", 0, 0);
+    if (w->client && masked) {
+        tandem_throw(tandem_error_new("ws: the server sent a masked frame"));
+        return -1;
+    }
+    if (!w->client && !masked) {
+        tandem_throw(tandem_error_new("ws: the client sent an unmasked frame"));
+        return -1;
+    }
     bool control = (*opcode & 0x8) != 0;
-    if (control && (!*fin || len > 125))
-        tandem_panic("ws: malformed control frame", 0, 0);
-    if (len > WS_MAX_MESSAGE) tandem_panic("ws: frame is too large", 0, 0);
+    if (control && (!*fin || len > 125)) {
+        tandem_throw(tandem_error_new("ws: malformed control frame"));
+        return -1;
+    }
+    if (len > WS_MAX_MESSAGE) {
+        tandem_throw(tandem_error_new("ws: frame is too large"));
+        return -1;
+    }
     unsigned char key[4] = {0, 0, 0, 0};
     if (masked) {
         for (int i = 0; i < 4; i++) {
@@ -3645,7 +3657,10 @@ static Value ws_send(Value fdv, Value data, int opcode) {
 
 static Value ws_recv(Value fdv, Value maxv) {
     WsConn *w = ws_find((int)num_arg(fdv, -1));
-    if (!w) tandem_panic("ws.recv: not a WebSocket connection", 0, 0);
+    if (!w) {
+        tandem_throw(tandem_error_new("ws.recv: not a WebSocket connection"));
+        return V_UNDEF;
+    }
     size_t limit = (size_t)num_arg(maxv, (double)WS_MAX_MESSAGE);
     if (limit == 0 || limit > WS_MAX_MESSAGE) limit = WS_MAX_MESSAGE;
     for (;;) {
@@ -3657,6 +3672,7 @@ static Value ws_recv(Value fdv, Value maxv) {
         if (ws_read_frame(w, &opcode, &fin, &frame) < 0) {
             w->closed = true;
             buf_free(&frame);
+            if (tandem_exception_flag) return V_UNDEF;
             return tandem_str_new("", 0);
         }
         if (opcode == WS_PING) {
@@ -3694,22 +3710,30 @@ static Value ws_recv(Value fdv, Value maxv) {
         if (opcode == WS_TEXT || opcode == WS_BINARY) {
             if (w->message_type != 0) {
                 buf_free(&frame);
-                tandem_panic("ws: a message started inside a fragmented one", 0, 0);
+                tandem_throw(tandem_error_new("ws: a message started inside a fragmented one"));
+                return V_UNDEF;
             }
             w->message_type = opcode;
             w->message.len = 0;
         } else if (opcode == WS_CONT) {
             if (w->message_type == 0) {
                 buf_free(&frame);
-                tandem_panic("ws: unexpected continuation frame", 0, 0);
+                tandem_throw(tandem_error_new("ws: unexpected continuation frame"));
+                return V_UNDEF;
             }
         } else {
             buf_free(&frame);
-            tandem_panic("ws: unknown frame opcode", 0, 0);
+            tandem_throw(tandem_error_new("ws: unknown frame opcode"));
+            return V_UNDEF;
         }
         buf_add(&w->message, frame.data, frame.len);
         buf_free(&frame);
-        if (w->message.len > limit) tandem_panic("ws: message is too large", 0, 0);
+        if (w->message.len > limit) {
+            w->message.len = 0;
+            w->message_type = 0;
+            tandem_throw(tandem_error_new("ws: message is too large"));
+            return V_UNDEF;
+        }
         if (!fin) continue;
         if (w->message_type == WS_TEXT &&
             !utf8_valid((const unsigned char *)w->message.data, w->message.len)) {
