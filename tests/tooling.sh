@@ -1183,6 +1183,18 @@ if wanted wasm; then
             fi
         fi
         if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-args.tdm" -o "$wasm_dir/args.wasm" \
+                >"$wasm_dir/args.build" 2>&1; then
+            bad wasm-args-build "$(tr '\n' '|' <"$wasm_dir/args.build")"
+        else
+            args_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/args.wasm" 12 two 2>&1 || true)
+            if [ "$args_out" = "args ok 12,two" ]; then
+                ok wasm-args
+            else
+                bad wasm-args "the wasm args program printed: $(printf '%s' "$args_out" | tr '\n' '|')"
+            fi
+        fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
                 "$here/tooling/fixtures/wasm-fetch.tdm" -o "$wasm_dir/fetch.wasm" \
                 >"$wasm_dir/fetch.build" 2>&1; then
             bad wasm-fetch-build "$(tr '\n' '|' <"$wasm_dir/fetch.build")"
