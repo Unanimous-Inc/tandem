@@ -259,9 +259,11 @@ export class Assets {
     const res = new http.Response(200);
     res.set("etag", etag);
     res.set("last-modified", lastModified.toUTCString());
-    res.set("cache-control", immutable
-      ? "public, max-age=" + String(self.options.immutableMaxAge) + ", immutable"
-      : "public, max-age=" + String(self.options.maxAge));
+    res.set("cache-control", self.options.cacheControl.length > 0
+      ? self.options.cacheControl
+      : immutable
+        ? "public, max-age=" + String(self.options.immutableMaxAge) + ", immutable"
+        : "public, max-age=" + String(self.options.maxAge));
     res.set("accept-ranges", "bytes");
     res.set("x-content-type-options", "nosniff");
 
