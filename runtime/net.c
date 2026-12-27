@@ -3300,6 +3300,8 @@ typedef struct WsConn {
     Reader reader;
     Buf message;      // a fragmented message being assembled
     int message_type; // 0 none, 1 text, 2 binary
+    bool permessage_deflate; // RFC 7692 negotiated
+    bool message_compressed; // current fragmented message has RSV1 set
     struct WsConn *next;
 } WsConn;
 
@@ -3398,11 +3400,34 @@ static bool ws_close_code_valid(int code) {
 
 
 
-static size_t ws_write_frame(WsConn *w, int opcode, const char *data, size_t len) {
+// RFC 7692: raw DEFLATE with the four-byte sync-flush tail omitted on the
+// wire. A receiver that gets a stream without the tail appends it once.
+static bool ws_deflate_message(const unsigned char *in, size_t len,
+                               unsigned char **out, size_t *out_len) {
+    return tandem_deflate_raw(in, len, 6, out, out_len);
+}
+
+static bool ws_inflate_message(const unsigned char *in, size_t len,
+                               unsigned char **out, size_t *out_len) {
+    if (tandem_inflate_raw(in, len, out, out_len)) return true;
+    if (len > WS_MAX_MESSAGE) return false;
+    unsigned char *with_tail = (unsigned char *)malloc(len + 4);
+    if (!with_tail) tandem_panic("out of memory", 0, 0);
+    if (len) memcpy(with_tail, in, len);
+    with_tail[len] = 0x00;
+    with_tail[len + 1] = 0x00;
+    with_tail[len + 2] = 0xFF;
+    with_tail[len + 3] = 0xFF;
+    bool ok = tandem_inflate_raw(with_tail, len + 4, out, out_len);
+    free(with_tail);
+    return ok;
+}
+
+static size_t ws_write_frame_rsv(WsConn *w, int opcode, const char *data, size_t len, bool rsv1) {
     if (w->closed) tandem_panic("ws: the connection is closed", 0, 0);
     unsigned char head[14];
     size_t n = 0;
-    head[n++] = (unsigned char)(0x80 | (opcode & 0x0F)); // FIN
+    head[n++] = (unsigned char)(0x80 | (rsv1 ? 0x40 : 0) | (opcode & 0x0F)); // FIN (+ RSV1)
     bool mask = w->client;
     unsigned char flag = mask ? 0x80 : 0;
     if (len < 126) {
@@ -3436,6 +3461,10 @@ static size_t ws_write_frame(WsConn *w, int opcode, const char *data, size_t len
         }
     }
     return len;
+}
+
+static size_t ws_write_frame(WsConn *w, int opcode, const char *data, size_t len) {
+    return ws_write_frame_rsv(w, opcode, data, len, false);
 }
 
 // Sends a close frame if the connection still looks open; a peer that is
