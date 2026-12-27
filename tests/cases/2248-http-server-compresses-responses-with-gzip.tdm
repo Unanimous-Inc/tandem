@@ -1,0 +1,70 @@
+//! exit: 0
+// The gzip option compresses a buffered response body when the client takes
+// gzip, says so in Content-Encoding and Vary, keeps the length honest, and
+// leaves a body alone when the client refuses gzip, the encoding is already
+// set, or the bytes are not text.
+import * as web from "../../std/net/http.tdm";
+
+const plain = "the quick brown fox jumps over the lazy dog. ".repeat(20);
+
+const server = web.create((req) => {
+  if (req.path === "/text") return new web.Response(200, plain);
+  if (req.path === "/binary") {
+    const raw: f64[] = [];
+    for (let i = 0; i < 64; i++) raw.push(i < 32 ? 0x41 : 0xff);
+    return web.Response.bytes(raw, "application/octet-stream");
+  }
+  return new web.Response(404, "no route");
+}, { port: 0, gzip: true });
+const port = server.port;
+const running = server.start();
+
+// Reads the head one byte at a time, then the declared body as raw bytes, so
+// the gzip stream never goes through a text round trip.
+fn readRaw(path: string, accept: string): any {
+  const fd = net.connect("127.0.0.1", port);
+  net.send(fd, "GET " + path + " HTTP/1.1\r\nHost: x\r\nAccept-Encoding: " +
+    accept + "\r\nConnection: close\r\n\r\n");
+  let head = "";
+  while (head.indexOf("\r\n\r\n") < 0) {
+    const one = net.recv(fd, 1);
+    if (one.length === 0) break;
+    head += one;
+  }
+  let length = 0;
+  for (const line of head.split("\r\n")) {
+    if (line.toLowerCase().startsWith("content-length:")) {
+      length = Number(line.slice(15).trim());
+    }
+  }
+  let body = "";
+  while (body.byteLength() < length) {
+    const more = net.recv(fd, 4096);
+    if (more.length === 0) break;
+    body += more;
+  }
+  net.close(fd);
+  return { head: head, body: body };
+}
+
+const compressed = readRaw("/text", "gzip");
+assert(compressed.head.indexOf("Content-Encoding: gzip\r\n") >= 0);
+assert(compressed.head.toLowerCase().indexOf("vary: accept-encoding\r\n") >= 0);
+const declared = Number(compressed.head.split("Content-Length: ")[1].split("\r\n")[0]);
+assert(declared === compressed.body.byteLength());
+assert(gzip.decompress(compressed.body) === plain);
+assert(compressed.body.byteLength() < plain.length);
+
+const identity = readRaw("/text", "identity");
+assert(identity.head.indexOf("Content-Encoding") < 0);
+assert(identity.body === plain);
+
+const refused = readRaw("/text", "gzip;q=0");
+assert(refused.head.indexOf("Content-Encoding") < 0);
+assert(refused.body === plain);
+
+const binary = readRaw("/binary", "gzip");
+assert(binary.head.indexOf("Content-Encoding") < 0);
+assert(binary.body.byteLength() === 64);
+
+server.stop();

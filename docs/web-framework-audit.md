@@ -21,7 +21,7 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
 | static files | **present** | `std/web/assets`: `Assets.handle` (ETag, ranges, conditional, compression, traversal and symlink refusal, content-hash cache policy) (`assets.tdm:192`); `Uploads.put` sniffs the type from bytes (`assets.tdm:491,585`); cases 2230-2234. |
 | templating | **present** | `std/web/template`: HTML escaping by default with `{{{ … }}}` as the explicit raw escape, `{{ path }}` interpolation over a Map/object context, loops and conditionals, compile-time includes and `extends`/`block` layouts, and a parsed `Template` that renders many times (`docs/web-template.md`; cases 2260-2264). |
 | WebSocket | **present** | runtime `ws.connect accept acceptRequest send sendBinary recv ping close isOpen` (`SPEC.md:532`, `runtime/net.c:3575`), cases 149, 150, 153, 192. `std/net/http` has the upgrade hook: a route answers `upgradeWebSocket(req, session, options?)`, the router sees an ordinary GET, the server validates the handshake and hands the parsed key, selected subprotocol and buffered frame bytes to `ws.acceptRequest`; cases 2241-2243, `docs/net-http.md`. |
-| streaming | **partial** | responses stream: `Response.streamWith` (`http.tdm:290`), `Writer` with chunked framing (`http.tdm:550`), assets stream in 64 KiB windows (`docs/web-assets.md:30`). Requests do not: `readBody` buffers the whole body under a 1 MiB limit (`http.tdm:499,837`, `docs/net-http.md:81`), so a large upload or a slow request holds the value in memory. No SSE helper. |
+| streaming | **present** | responses stream: `Response.streamWith`, `Writer` with chunked framing, assets stream in 64 KiB windows (`docs/web-assets.md:30`). Requests stream with `streaming: true`: `req.bodyStream` (`BodyStream.read/readAll/text/discard`) de-frames fixed-length and chunked bodies under the `limits.body` cap in `uploadChunk` pieces (`docs/net-http.md`, cases 2245-2248), and the std server can gzip buffered responses. No SSE helper. |
 | body parsing | **present** | urlencoded `Request.form()` (`http.tdm:152`), `Request.json()` (`http.tdm:169`), query `Request.queryParam` with percent-decoding (`http.tdm:173`), byte/string conversion in `std/net/bytes`. Multipart is the gap. |
 | error answers | **present** | `Server.handle` catches handler errors: `HttpError` keeps its status, anything else is a 500 (`http.tdm:783-785,841`). |
 | TLS and HTTP/2 | **partial** | the runtime has both on `http.listen`/`serveOnce` (`SPEC.md:531` `alpn`, `h2` `connect request read close` at `SPEC.md:533`, cases 158, 160, 153); the `std/net/http` server is HTTP/1.1 over a plain socket (`docs/net-http.md:112`). |
@@ -49,8 +49,10 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
    `upgradeWebSocket` with the runtime's `ws.acceptRequest`, subprotocol
    selection, handshake refusals, buffered-frame handoff and router dispatch
    (cases 2241-2243, `docs/net-http.md`).
-6. **Request streaming** — for uploads past the 1 MiB request limit and for
-   large bodies that should go to disk, `readBody` needs a streaming mode.
+6. **Request streaming** — landed: `std/net/http` hands the body to the
+   handler as a bounded `BodyStream` (`streaming: true`) with fixed-length and
+   chunked framing, plus optional response gzip (cases 2245-2248,
+   `docs/net-http.md`).
 
 ## Estimates for the rest
 
@@ -59,7 +61,7 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
 | multipart parser | new `std/web/multipart.tdm` over `f64[]` bytes: boundary scan, part headers, name/filename, per-part and total limits, nested/traversed filenames refused; one wiring function for `uploads.put` to store file parts; two cases (text fields + file part; refusal shapes) and a doc page | one focused PR, ~300 lines + 2 cases |
 | template story | landed: spec in `docs/web-template.md`, the engine in `std/web/template`, and cases 2260-2264 (smoke, escaping, loops, partials/layouts, malformed-tag errors) | shipped |
 | WebSocket upgrade in `std/net/http` | landed: `ws.acceptRequest` completes a handshake from an already-read request, the std loop's upgrade branch and three cases over a socket (2241-2243) | done |
-| request body streaming | `Limits.body` streaming path in `readBody` + a handler-readable reader, with upload-to-disk using it; tests for chunked and fixed-length | one PR |
+| request body streaming | landed: `BodyStream` in `std/net/http` for fixed-length and chunked bodies under the existing body cap, unread-body close, and a `gzip` response option; cases 2245-2248 | done |
 | TLS/HTTP/2 on the std server | runtime listener with certificate and h2, `Server` options and an ALPN branch; tests with the existing test certificate | one PR, C + std |
 | gzip handler output | optional in std server; assets already compress what they serve | small |
 

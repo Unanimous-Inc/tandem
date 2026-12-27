@@ -1,0 +1,61 @@
+//! exit: 0
+// The streaming path keeps the body limit: a declared length over the cap is
+// refused before the handler runs, and a chunked body is cut off as soon as
+// the running total crosses it.
+import * as web from "../../std/net/http.tdm";
+
+let calls = 0;
+
+const server = web.create((req) => {
+  calls++;
+  const stream = req.bodyStream as web.BodyStream;
+  while (true) {
+    const piece = stream.read();
+    if (piece.length === 0) break;
+  }
+  return new web.Response(200, "ok");
+}, {
+  port: 0,
+  streaming: true,
+  limits: { body: 1024, uploadChunk: 256 },
+});
+const port = server.port;
+const running = server.start();
+
+fn statusOf(request: string): f64 {
+  const fd = net.connect("127.0.0.1", port);
+  net.send(fd, request);
+  let head = "";
+  while (head.indexOf("\r\n\r\n") < 0) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    head += chunk;
+  }
+  net.close(fd);
+  return Number(head.split(" ")[1]);
+}
+
+// A fixed-length declaration over the cap never reaches the handler.
+const bigFixed = statusOf("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 2048\r\n\r\n");
+assert(bigFixed === 413);
+assert(calls === 0);
+
+// A chunked body is read until its next size line crosses the cap; the
+// handler has started by then, and the thrown 413 is the answer.
+const fd = net.connect("127.0.0.1", port);
+net.send(fd,
+  "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n" +
+  "300\r\n" + "a".repeat(0x300) + "\r\n" +
+  "300\r\n" + "b".repeat(0x300) + "\r\n" +
+  "0\r\n\r\n");
+let head = "";
+while (head.indexOf("\r\n\r\n") < 0) {
+  const chunk = net.recv(fd, 4096);
+  if (chunk.length === 0) break;
+  head += chunk;
+}
+assert(Number(head.split(" ")[1]) === 413);
+assert(calls === 1);
+net.close(fd);
+
+server.stop();

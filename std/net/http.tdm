@@ -113,6 +113,10 @@ export class Request {
   keepAlive: boolean = true;
   // The number of bytes the client claimed, before the body was read.
   declaredLength: f64 = -1;
+  // When the server was created with `streaming: true`, the body is not read
+  // into `body` before the handler runs: this is the bounded reader over the
+  // connection, and the handler pulls chunks from it instead.
+  bodyStream: BodyStream | null = null;
 
   header(self: Request, name: string): string | null {
     const got = self.headers.get(name.toLowerCase());
@@ -676,6 +680,119 @@ fn readChunked(reader: Reader, limits: Limits): f64[] {
   return out;
 }
 
+// A request body handed to a handler instead of being buffered first. `read`
+// answers the next chunk (at most `limits.uploadChunk` bytes) or an empty array
+// at the end; fixed-length and chunked framing both arrive through it. The
+// total is still bounded by `limits.body` (a fixed declaration over the cap is
+// refused before the handler runs, and a chunked stream is cut off as soon as
+// the running total crosses the cap), so a slow upload needs memory for one
+// chunk, not the whole body.
+export class BodyStream {
+  reader: Reader;
+  limits: Limits;
+  chunked: boolean;
+  remaining: f64 = 0;
+  total: f64 = 0;
+  done: boolean = false;
+
+  constructor(self: BodyStream, reader: Reader, frame: Framing, limits: Limits) {
+    self.reader = reader;
+    self.limits = limits;
+    self.chunked = frame.chunked;
+    if (frame.chunked) {
+      self.remaining = 0;
+    } else {
+      if (frame.length > limits.body) {
+        throw new HttpError(413, "request body is larger than " + String(limits.body) + " bytes");
+      }
+      self.remaining = frame.length;
+      if (frame.length === 0) self.done = true;
+    }
+  }
+
+  // The next piece of the body, empty at the end. Empty also means the chunk
+  // boundary was finally reached; call again for the next chunk.
+  read(self: BodyStream): f64[] {
+    if (self.done) return [];
+    const cap = self.limits.uploadChunk;
+    if (!self.chunked) {
+      if (self.remaining === 0) {
+        self.done = true;
+        return [];
+      }
+      const want = self.remaining < cap ? self.remaining : cap;
+      const data = self.reader.exactly(want);
+      if (data.length !== want) throw new HttpError(400, "truncated request body");
+      self.remaining -= want;
+      self.total += want;
+      if (self.remaining === 0) self.done = true;
+      return data;
+    }
+    for (;;) {
+      if (self.remaining === 0) {
+        const line = self.reader.until(bytes.CRLF, MAX_LINE);
+        if (line === null) throw new HttpError(400, "chunked body ended mid-size");
+        let text = bytes.asciiText(line);
+        const semi = text.indexOf(";");
+        if (semi >= 0) text = text.slice(0, semi);
+        text = text.trim();
+        if (text.length === 0 || !/^[0-9a-fA-F]+$/.test(text)) {
+          throw new HttpError(400, "invalid chunk size");
+        }
+        const size = parseInt(text, 16);
+        if (size === 0) {
+          for (;;) {
+            const trailer = self.reader.until(bytes.CRLF, MAX_LINE);
+            if (trailer === null) throw new HttpError(400, "chunked body ended mid-trailer");
+            if (trailer.length === 0) break;
+          }
+          self.done = true;
+          return [];
+        }
+        if (self.total + size > self.limits.body) {
+          throw new HttpError(413, "request body is larger than " + String(self.limits.body) + " bytes");
+        }
+        self.remaining = size;
+      }
+      const want = self.remaining < cap ? self.remaining : cap;
+      const data = self.reader.exactly(want);
+      if (data.length !== want) throw new HttpError(400, "truncated chunked body");
+      self.remaining -= want;
+      self.total += want;
+      if (self.remaining === 0) {
+        const tail = self.reader.exactly(2);
+        if (tail.length !== 2 || tail[0] !== bytes.CR || tail[1] !== bytes.LF) {
+          throw new HttpError(400, "chunk is not followed by CRLF");
+        }
+      }
+      return data;
+    }
+    return [];
+  }
+
+  // Every remaining chunk concatenated, under the same cap. A handler that
+  // wants the whole body for a small upload can call this; a large upload
+  // should loop over `read` so only one chunk is held at a time.
+  readAll(self: BodyStream): f64[] {
+    const out: f64[] = [];
+    for (;;) {
+      const piece = self.read();
+      if (piece.length === 0) break;
+      for (const b of piece) out.push(b);
+    }
+    return out;
+  }
+
+  text(self: BodyStream): string {
+    return bytes.text(self.readAll());
+  }
+
+  // Stop at the end, or read and drop what is left within the limit.
+  discard(self: BodyStream): void {
+    while (!self.done) self.read();
+  }
+}
+
 // ---- writing a connection ----------------------------------------------
 
 export class Writer {
@@ -767,10 +884,31 @@ export fn toResponse(answer: any): Response {
   throw new Error("http: a handler answered " + String(kind answer) + ", not a response");
 }
 
+// Whether the request accepts gzip, honoring `;q=0` on the gzip token.
+export fn acceptsGzip(req: Request): boolean {
+  const raw = req.header("accept-encoding");
+  if (raw === null) return false;
+  for (const part of raw.split(",")) {
+    const pieces = part.split(";");
+    const coding = pieces[0].trim().toLowerCase();
+    if (coding !== "gzip" && coding !== "x-gzip") continue;
+    let q = 1;
+    for (let i = 1; i < pieces.length; i++) {
+      const param = pieces[i].trim();
+      if (param.startsWith("q=")) {
+        const value = parseFloat(param.slice(2));
+        if (value === value) q = value;
+      }
+    }
+    if (q > 0) return true;
+  }
+  return false;
+}
+
 // Writes one response and answers whether the connection stays open. A
 // streaming handler's producer is awaited before the last chunk, so no byte of
 // a response can arrive after its terminator.
-export async fn writeResponse(fd: f64, req: Request, res: Response, limits: Limits): any {
+export async fn writeResponse(fd: f64, req: Request, res: Response, limits: Limits, useGzip: boolean = false): any {
   const headOnly = req.method === "HEAD";
   const bodyless = res.status === 204 || res.status === 304 || (res.status >= 100 && res.status < 200);
   const streaming = res.stream !== null && !headOnly && !bodyless;
@@ -781,6 +919,29 @@ export async fn writeResponse(fd: f64, req: Request, res: Response, limits: Limi
   res.remove("content-length");
   res.remove("transfer-encoding");
   res.remove("connection");
+
+  // A server created with `gzip: true` compresses a whole buffered body when
+  // the client accepts gzip, unless the handler already encoded it or the
+  // response is a range. Only valid UTF-8 bodies can round-trip through the
+  // runtime's string-based gzip.compress; a binary body is left as it is.
+  let packed: string | null = null;
+  if (useGzip && !streaming && !headOnly && !bodyless && res.status !== 206 &&
+      res.body.length > 0 && res.get("content-encoding") === null && acceptsGzip(req)) {
+    try {
+      const candidate = gzip.compress(bytes.text(res.body));
+      if (candidate.byteLength() < res.body.length) {
+        packed = candidate;
+        res.set("content-encoding", "gzip");
+        const vary = res.get("vary");
+        if (vary === null) res.set("vary", "accept-encoding");
+        else if (vary.toLowerCase().indexOf("accept-encoding") < 0) {
+          res.set("vary", vary + ", accept-encoding");
+        }
+      }
+    } catch (e) {
+      // A body that is not UTF-8 stays uncompressed rather than being mangled.
+    }
+  }
 
   let keep = req.keepAlive;
   if (keep && !req.version.startsWith("HTTP/1.1")) {
@@ -798,7 +959,8 @@ export async fn writeResponse(fd: f64, req: Request, res: Response, limits: Limi
   if (streaming && !sized) {
     head += "Transfer-Encoding: chunked\r\n";
   } else if (!bodyless) {
-    head += "Content-Length: " + String(sized ? res.declaredLength : res.body.length) + "\r\n";
+    const length = sized ? res.declaredLength : (packed !== null ? packed.byteLength() : res.body.length);
+    head += "Content-Length: " + String(length) + "\r\n";
   }
   head += keep ? "Connection: keep-alive\r\n" : "Connection: close\r\n";
   head += "\r\n";
@@ -809,6 +971,8 @@ export async fn writeResponse(fd: f64, req: Request, res: Response, limits: Limi
       const producer = res.stream as fn;
       await Promise.resolve(producer(out));
       out.end();
+    } else if (packed !== null) {
+      out.sendText(packed);
     } else {
       out.send(res.body);
     }
@@ -836,6 +1000,8 @@ export class Server {
   host: string;
   handler: fn;
   limits: Limits;
+  streaming: boolean = false;
+  gzip: boolean = false;
   running: boolean = true;
   live: f64 = 0;
   served: f64 = 0;
@@ -927,7 +1093,12 @@ export class Server {
           ws.close(sock);
           break;
         }
-        const keep = await Promise.resolve(writeResponse(fd, req, res, self.limits));
+        if (req.bodyStream !== null && !(req.bodyStream as BodyStream).done) {
+          // An unread body is not drained into memory or guessed at: the
+          // connection closes after this response instead of being reused.
+          req.keepAlive = false;
+        }
+        const keep = await Promise.resolve(writeResponse(fd, req, res, self.limits, self.gzip));
         if (!keep) break;
         count++;
       }
@@ -985,7 +1156,11 @@ export class Server {
     if (expect.indexOf("100-continue") >= 0 && (frame.chunked || frame.length > 0)) {
       net.send(fd, "HTTP/1.1 100 Continue\r\n\r\n");
     }
-    req.body = readBody(reader, frame, self.limits);
+    if (self.streaming) {
+      req.bodyStream = new BodyStream(reader, frame, self.limits);
+    } else {
+      req.body = readBody(reader, frame, self.limits);
+    }
     return req;
   }
 
@@ -1033,7 +1208,10 @@ export fn create(handler: fn, options: any = {}): Server {
   }
   const host: string = kind options.host === "string" ? options.host as string : "127.0.0.1";
   const port: f64 = kind options.port === "number" ? options.port as f64 : 0;
-  return new Server(handler, limits, host, port);
+  const server = new Server(handler, limits, host, port);
+  if (kind options.streaming === "boolean") server.streaming = options.streaming as boolean;
+  if (kind options.gzip === "boolean") server.gzip = options.gzip as boolean;
+  return server;
 }
 
 // Listen and start serving in one call. The promise settles when the server

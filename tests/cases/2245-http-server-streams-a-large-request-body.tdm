@@ -1,0 +1,86 @@
+//! exit: 0
+// A request body larger than the default 1 MiB is handed to the handler as a
+// readable stream: the handler pulls bounded chunks through BodyStream.read
+// instead of the server buffering the whole body first.
+import * as web from "../../std/net/http.tdm";
+
+const payload = "x".repeat(1500000);
+let seenTotal = -1;
+let seenPieces = -1;
+let seenBiggest = -1;
+let seenDone = false;
+
+const server = web.create((req) => {
+  if (req.path !== "/upload") return new web.Response(404, "no route");
+  assert(req.body.length === 0);
+  assert(req.bodyStream !== null);
+  const stream = req.bodyStream as web.BodyStream;
+  let total = 0;
+  let pieces = 0;
+  let biggest = 0;
+  while (true) {
+    const chunk = stream.read();
+    if (chunk.length === 0) break;
+    total += chunk.length;
+    pieces++;
+    if (chunk.length > biggest) biggest = chunk.length;
+  }
+  seenTotal = total;
+  seenPieces = pieces;
+  seenBiggest = biggest;
+  seenDone = stream.done;
+  return web.Response.json({ total: total, pieces: pieces, biggest: biggest });
+}, {
+  port: 0,
+  streaming: true,
+  limits: { body: 4 * 1024 * 1024, uploadChunk: 65536 },
+});
+const port = server.port;
+const running = server.start();
+
+fn readReply(fd: f64): any {
+  let text = "";
+  while (text.indexOf("\r\n\r\n") < 0) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    text += chunk;
+  }
+  const end = text.indexOf("\r\n\r\n");
+  const head = text.slice(0, end);
+  let body = text.slice(end + 4);
+  let length = 0;
+  for (const line of head.split("\r\n")) {
+    if (line.toLowerCase().startsWith("content-length:")) {
+      length = Number(line.slice(15).trim());
+    }
+  }
+  while (body.length < length) {
+    const more = net.recv(fd, 4096);
+    if (more.length === 0) break;
+    body += more;
+  }
+  return { status: Number(head.split(" ")[1]), head: head, body: body };
+}
+
+const fd = net.connect("127.0.0.1", port);
+net.send(fd, "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Length: " +
+  String(payload.length) + "\r\n\r\n");
+const step = 100000;
+let at = 0;
+while (at < payload.length) {
+  const stop = at + step < payload.length ? at + step : payload.length;
+  net.send(fd, payload.slice(at, stop));
+  at = stop;
+}
+const reply = readReply(fd);
+assert(reply.status === 200);
+const answer = JSON.parse(reply.body);
+assert(answer.total === payload.length);
+assert(seenTotal === payload.length);
+assert(seenPieces > 1);
+assert(seenBiggest <= 65536);
+assert(seenDone);
+assert(reply.head.indexOf("Connection: keep-alive") >= 0);
+net.close(fd);
+
+server.stop();
