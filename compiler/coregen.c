@@ -242,6 +242,10 @@ static int builtin_tier(int id) {
         case B_CSTR:
         case B_CSTR_FREE:
         case B_CSTR_TEXT:
+        case B_ENCODEURI:
+        case B_ENCODEURICOMPONENT:
+        case B_DECODEURI:
+        case B_DECODEURICOMPONENT:
             return TIER_STD;
         default:
             return TIER_ALLOC;
@@ -1036,4 +1040,150 @@ void generate_core_ir(Analyzed *a, Buf *out, int tier) {
     free(g.globals);
     free(g.break_lbl);
     free(g.cont_lbl);
+}
+
+// ---- alloc tier validation ------------------------------------------------
+//
+// The alloc tier is the ordinary IR generator linked against the alloc
+// runtime subset. Validation walks the program for anything that needs a std
+// host surface (files, network, crypto, timers, host globals) and refuses it
+// with the same message the core generator uses.
+
+static bool alloc_host_allowed(const char *h) {
+    return strcmp(h, "Math") == 0 || strcmp(h, "JSON") == 0 ||
+           strcmp(h, "Object") == 0 || strcmp(h, "Array") == 0 ||
+           strcmp(h, "Map") == 0 || strcmp(h, "Set") == 0;
+}
+
+static bool alloc_std_host(const char *h) { return h && !alloc_host_allowed(h); }
+
+static void alloc_check_node(Node *n);
+static void alloc_check_fn(FnNode *fn) {
+    if (fn && fn->body) alloc_check_node(fn->body);
+}
+static void alloc_check_class(ClassDecl *c) {
+    if (!c) return;
+    for (int i = 0; i < c->fields.len; i++)
+        if (c->fields.data[i]->init) alloc_check_node(c->fields.data[i]->init);
+    for (int i = 0; i < c->statics.len; i++)
+        if (c->statics.data[i]->init) alloc_check_node(c->statics.data[i]->init);
+    for (int i = 0; i < c->methods.len; i++) alloc_check_fn(c->methods.data[i]);
+    alloc_check_fn(c->ctor);
+}
+
+static void alloc_check_name(Node *n) {
+    Sym *sym = n->as.name.sym;
+    if (!sym) return;
+    if (sym->kind == SYM_HOST) {
+        const char *h = sym->hostName ? sym->hostName : sym->name;
+        if (alloc_std_host(h)) {
+            CG g;
+            memset(&g, 0, sizeof g);
+            g.tier = TIER_ALLOC;
+            tier_error(&g, n, TIER_STD, h);
+        }
+    } else if (sym->kind == SYM_BUILTIN && builtin_tier(sym->builtinId) > TIER_ALLOC) {
+        CG g;
+        memset(&g, 0, sizeof g);
+        g.tier = TIER_ALLOC;
+        const BuiltinInfo *b = builtin_by_id(sym->builtinId);
+        tier_error(&g, n, builtin_tier(sym->builtinId), b ? b->name : "this builtin");
+    }
+}
+
+static void alloc_check_builtin(Node *n, int id) {
+    if (!id) return;
+    int t = builtin_tier(id);
+    if (t <= TIER_ALLOC) return;
+    CG g;
+    memset(&g, 0, sizeof g);
+    g.tier = TIER_ALLOC;
+    const BuiltinInfo *b = builtin_by_id(id);
+    tier_error(&g, n, t, b ? b->name : "this builtin");
+}
+
+static void alloc_check_node(Node *n) {
+    if (!n) return;
+    switch (n->kind) {
+        case N_BLOCK: for (int i = 0; i < n->as.block.items.len; i++) alloc_check_node(n->as.block.items.data[i]); break;
+        case N_EXPR_STMT: alloc_check_node(n->as.exprStmt.expr); break;
+        case N_DECL: alloc_check_node(n->as.decl.init); break;
+        case N_FN_DECL: alloc_check_fn(n->as.fnDecl.fn); break;
+        case N_CLASS_DECL: alloc_check_class(n->as.classDecl.cls); break;
+        case N_IFACE_DECL: case N_TYPE_ALIAS: case N_EMPTY:
+        case N_BREAK: case N_CONTINUE: case N_THIS:
+        case N_NUM: case N_STR: case N_BOOL: case N_NULL: case N_UNDEF: break;
+        case N_EXTERN_DECL: {
+            CG g; memset(&g, 0, sizeof g); g.tier = TIER_ALLOC;
+            tier_error(&g, n, TIER_STD, "extern");
+            break;
+        }
+        case N_IF: alloc_check_node(n->as.ifs.cond); alloc_check_node(n->as.ifs.then); alloc_check_node(n->as.ifs.els); break;
+        case N_WHILE: alloc_check_node(n->as.whileLoop.cond); alloc_check_node(n->as.whileLoop.body); break;
+        case N_DO_WHILE: alloc_check_node(n->as.doWhile.body); alloc_check_node(n->as.doWhile.cond); break;
+        case N_FOR: alloc_check_node(n->as.forLoop.init); alloc_check_node(n->as.forLoop.cond); alloc_check_node(n->as.forLoop.update); alloc_check_node(n->as.forLoop.body); break;
+        case N_FOR_OF: alloc_check_node(n->as.forOf.iter); alloc_check_node(n->as.forOf.body); break;
+        case N_SWITCH: alloc_check_node(n->as.switchStmt.disc); for (int i = 0; i < n->as.switchStmt.cases.len; i++) alloc_check_node(n->as.switchStmt.cases.data[i]); break;
+        case N_CASE: alloc_check_node(n->as.caseClause.test); for (int i = 0; i < n->as.caseClause.body.len; i++) alloc_check_node(n->as.caseClause.body.data[i]); break;
+        case N_DESTRUCTURE: for (int i = 0; i < n->as.destructure.items.len; i++) alloc_check_node(n->as.destructure.items.data[i]); break;
+        case N_RETURN: alloc_check_node(n->as.ret.arg); break;
+        case N_THROW: alloc_check_node(n->as.throwStmt.arg); break;
+        case N_TRY: alloc_check_node(n->as.tryStmt.body); alloc_check_node(n->as.tryStmt.handler); alloc_check_node(n->as.tryStmt.finalizer); break;
+        case N_DEFER: alloc_check_node(n->as.deferStmt.body); break;
+        case N_NAME: alloc_check_name(n); break;
+        case N_TEMPLATE: for (int i = 0; i < n->as.templateLit.parts.len; i++) alloc_check_node(n->as.templateLit.parts.data[i]); break;
+        case N_ARRAY: for (int i = 0; i < n->as.block.items.len; i++) alloc_check_node(n->as.block.items.data[i]); break;
+        case N_OBJECT: for (int i = 0; i < n->as.objectLit.values.len; i++) alloc_check_node(n->as.objectLit.values.data[i]); break;
+        case N_SPREAD: alloc_check_node(n->as.spread.arg); break;
+        case N_REST: alloc_check_node(n->as.rest.source); break;
+        case N_PAT_ITER: alloc_check_node(n->as.patIter.source); break;
+        case N_PAT_SLOT: alloc_check_node(n->as.patSlot.iter); alloc_check_node(n->as.patSlot.source); alloc_check_node(n->as.patSlot.index); break;
+        case N_NAMED_ARG: alloc_check_node(n->as.namedArg.value); break;
+        case N_CALL:
+            alloc_check_builtin(n, n->as.call.builtinId);
+            alloc_check_node(n->as.call.callee);
+            for (int i = 0; i < n->as.call.args.len; i++) alloc_check_node(n->as.call.args.data[i]);
+            break;
+        case N_MEMBER: alloc_check_node(n->as.member.object); break;
+        case N_INDEX: alloc_check_node(n->as.index.object); alloc_check_node(n->as.index.index); break;
+        case N_UNARY: alloc_check_node(n->as.unary.arg); break;
+        case N_POSTFIX: alloc_check_node(n->as.postfix.arg); break;
+        case N_BINARY: alloc_check_node(n->as.binary.left); alloc_check_node(n->as.binary.right); break;
+        case N_LOGICAL: alloc_check_node(n->as.logical.left); alloc_check_node(n->as.logical.right); break;
+        case N_TERNARY: alloc_check_node(n->as.ternary.cond); alloc_check_node(n->as.ternary.then); alloc_check_node(n->as.ternary.els); break;
+        case N_ASSIGN: alloc_check_node(n->as.assign.target); alloc_check_node(n->as.assign.value); break;
+        case N_AWAIT: alloc_check_node(n->as.awaitExpr.arg); break;
+        case N_YIELD: alloc_check_node(n->as.yieldExpr.arg); break;
+        case N_CHECK: alloc_check_node(n->as.check.expr); break;
+        case N_FN: alloc_check_fn(n->as.fnExpr.fn); break;
+        case N_NEW:
+            alloc_check_builtin(n, n->as.newExpr.builtinId);
+            alloc_check_node(n->as.newExpr.callee);
+            for (int i = 0; i < n->as.newExpr.args.len; i++) alloc_check_node(n->as.newExpr.args.data[i]);
+            break;
+        case N_SUPER_CALL: for (int i = 0; i < n->as.superCall.args.len; i++) alloc_check_node(n->as.superCall.args.data[i]); break;
+        case N_INSTANCEOF: alloc_check_node(n->as.instanceOf.value); alloc_check_node(n->as.instanceOf.clsExpr); break;
+        case N_OPT_CHAIN: alloc_check_node(n->as.optChain.expr); break;
+        case N_LABEL: alloc_check_node(n->as.label.stmt); break;
+        case N_AS: alloc_check_node(n->as.asExpr.expr); break;
+        case N_BORROW: alloc_check_node(n->as.borrow.expr); break;
+        case N_REGEX: {
+            CG g; memset(&g, 0, sizeof g); g.tier = TIER_ALLOC;
+            tier_error(&g, n, TIER_STD, "RegExp");
+            break;
+        }
+        case N_IMPORT_EXPR: {
+            CG g; memset(&g, 0, sizeof g); g.tier = TIER_ALLOC;
+            tier_error(&g, n, TIER_STD, "dynamic import");
+            break;
+        }
+    }
+}
+
+void validate_alloc_tier(Analyzed *a) {
+    Program *prog = a->prog;
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        for (int j = 0; j < m->body.len; j++) alloc_check_node(m->body.data[j]);
+    }
 }
