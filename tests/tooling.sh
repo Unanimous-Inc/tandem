@@ -1120,6 +1120,40 @@ STUB
     fi
 fi
 
+# ----------------------------------------------------------------- wasm audit
+#
+# The wasm build compiles a fixed source subset (WASM_RUNTIME_SOURCES in
+# compiler/build.c) and stubs the rest in runtime/wasm.c. builtins.c dispatches
+# every host object by a `tandem_<name>_method` symbol, so a host added to the
+# native runtime without a decision for wasm only fails when someone tries a
+# wasm build, at the link step. This check makes that decision visible here:
+# every dispatch symbol builtins.c names must be defined by a file in the wasm
+# source list or in runtime/wasm.c.
+
+if wanted wasm-audit; then
+    audit_dir="$work/wasm-audit"
+    mkdir -p "$audit_dir"
+    awk '
+        /WASM_RUNTIME_SOURCES\[\] = \{/ { inside = 1 }
+        inside { print }
+        inside && /};/ { exit }
+    ' "$root/compiler/build.c" | grep -oE '"[A-Za-z0-9_]+\.c"' | tr -d '"' >"$audit_dir/sources"
+    grep -oE 'tandem_[a-z0-9_]+_method\b' "$root/runtime/builtins.c" | sort -u >"$audit_dir/referenced"
+    : >"$audit_dir/defined"
+    while IFS= read -r src; do
+        [ -f "$root/runtime/$src" ] || continue
+        grep -oE '^[A-Za-z_][A-Za-z0-9_ *]*tandem_[a-z0-9_]+_method\(' "$root/runtime/$src" |
+            grep -oE 'tandem_[a-z0-9_]+_method\b' >>"$audit_dir/defined"
+    done <"$audit_dir/sources"
+    sort -u -o "$audit_dir/defined" "$audit_dir/defined"
+    missing=$(comm -23 "$audit_dir/referenced" "$audit_dir/defined" | tr '\n' ' ')
+    if [ -z "$missing" ]; then
+        ok wasm-host-methods
+    else
+        bad wasm-host-methods "not in WASM_RUNTIME_SOURCES or runtime/wasm.c: $missing"
+    fi
+fi
+
 # ------------------------------------------------------------------- version
 #
 # `VERSION` is the one version string in the tree, and the two places a person
