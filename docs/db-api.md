@@ -128,6 +128,70 @@ refused with a sentence saying to narrow it; there is no "all rows" spelling in
 the first cut, so a statement that touches every row must be written as raw SQL
 through `conn.exec` and read as such.
 
+## Grouping and aggregates
+
+`find` takes `groupBy`, a non-empty list of column names, and `aggregates`, a
+non-empty list of `{ fn, column?, as }`. The functions are closed: `count`,
+`sum`, `min` and `max`, emitted as `COUNT`, `SUM`, `MIN` and `MAX`. `count`
+takes no column or `"*"` for `COUNT(*)`; the other three need a column and
+refuse `"*"`. Every aggregate has an `as` result name, which must be a bare
+identifier and must not repeat another result name.
+
+```tandem
+const totals = sales.find({
+  groupBy: ["dept"],
+  aggregates: [
+    { fn: "count", as: "rows" },
+    { fn: "sum", column: "amount", as: "total" },
+    { fn: "min", column: "amount", as: "least" },
+    { fn: "max", column: "amount", as: "most" },
+  ],
+  order: [{ by: "total", desc: true }],
+});
+```
+
+That compiles to
+
+```sql
+SELECT "dept", COUNT(*) AS "rows", SUM("amount") AS "total", MIN("amount") AS "least", MAX("amount") AS "most" FROM "sales" GROUP BY "dept" ORDER BY "total" DESC
+```
+
+When `columns` is omitted, the projection is the grouped columns followed by
+the aggregates; an aggregate list with no `groupBy` aggregates the whole table
+and answers one row. `where` runs before the group and `order`, `limit` and
+`offset` after it. `groupBy` on its own answers the distinct groups. There is
+no `HAVING` in this cut; filter the rows before grouping instead.
+
+A `columns` entry may also be `{ column, as }` to rename its result key, with
+`as` checked as a bare identifier.
+
+## Inner join
+
+One `join` option compiles to `INNER JOIN ... ON`:
+
+```tandem
+const rows = users.find({
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
+  where: { "orders.total": { atLeast: 10 } },
+  order: [{ by: "orders.total", desc: true }],
+});
+```
+
+```sql
+SELECT "users"."name" AS "user", "orders"."total" AS "total" FROM "users" INNER JOIN "orders" ON "users"."id" = "orders"."user_id" WHERE "orders"."total" >= ? ORDER BY "orders"."total" DESC
+```
+
+`on.left` names a column of the base table and `on.right` a column of the
+joined table. Inside a joined query a column name may be `table.column`, with
+both segments bare and the table one of the two in the query; a filter key,
+`groupBy` entry, aggregate column, order entry and projection may use that
+form. Only the matching side comes back, so a base row with no match is
+absent. A join with no `columns` (and no `groupBy` or aggregate) is refused:
+`*` would repeat column names. Joined queries group and aggregate exactly like
+single-table ones. There is one join per query, inner only, and no table
+aliases.
+
 ## How it compiles
 
 The compilation is a pure function from the options to `{ sql, params }`,
@@ -151,7 +215,8 @@ Four rules keep that output small and predictable:
 1. **Keywords are upper case.** The compiled text is Tandem SQL, so it follows
    the same rule the engines' doors enforce: `SELECT`, `FROM`, `WHERE`, `AND`,
    `ORDER BY`, `LIMIT`, `OFFSET`, `INSERT INTO`, `VALUES`, `UPDATE`, `SET`,
-   `DELETE`, `ASC`, `DESC`, `NULL`, `NOT`, `IN`, `LIKE`. No user text ever
+   `DELETE`, `GROUP BY`, `INNER JOIN`, `ON`, `AS`, `COUNT`, `SUM`, `MIN`,
+   `MAX`, `ASC`, `DESC`, `NULL`, `NOT`, `IN`, `LIKE`. No user text ever
    becomes a keyword, and every compiled text passes `sql.keywordCaseError`.
 2. **Identifiers are quoted by the builder.** A table name or column name is
    checked against `[A-Za-z_][A-Za-z0-9_]*` and wrapped in double quotes;
@@ -187,6 +252,14 @@ naming the thing to fix, before any statement reaches the engine:
 - an unknown filter operator, with the allowed names;
 - a filter column, table, order or projection name that is not a bare
   identifier, with the name as written;
+- an unknown aggregate function, naming `count, sum, min, max`; an aggregate
+  missing its `fn` or `as`; `sum`, `min` or `max` with no column or with `*`;
+  an empty `aggregates` or `groupBy` list;
+- a result named twice, or an alias that is not a bare identifier;
+- a malformed join (not an object, a bad table name, a self-join, a missing
+  `on`, a missing or bad `on.left`/`on.right`), a join with no named columns;
+- a qualified name whose table is not one of the query's two tables, or a name
+  with more than one dot, or any dotted name in a query with no join;
 - a value that is not a `sql.SqlValue`, naming the parameter position;
 - an empty `patch`, an empty `values` object, an empty `columns` list, an empty
   `order` list or an empty `createMany` list;
@@ -204,11 +277,15 @@ naming the thing to fix, before any statement reaches the engine:
 
 ## Out of scope in the first cut
 
-The first implementation is deliberately one table and one statement:
+The implementation is deliberately one statement over one table or one inner
+join:
 
-- **no joins, subqueries, CTEs, set operations, aggregates, `GROUP BY`,
-  `HAVING`, window functions or `DISTINCT`**. A query that needs one of those
-  is written as SQL through `sql.Connection` and read by a person.
+- **one inner join per query, on one column pair**: no self-join, no `LEFT`,
+  `RIGHT`, `FULL` or `CROSS` join, no multiple joins and no table aliases.
+- **no subqueries, CTEs, set operations, `HAVING`, window functions or
+  `DISTINCT`**, and no aggregate function beyond `count`, `sum`, `min` and
+  `max`. A query that needs one of those is written as SQL through
+  `sql.Connection` and read by a person.
 - **no schema language and no migrations**: tables are created by `CREATE
   TABLE` through `conn.exec`; the handle only addresses a table that exists.
 - **no relations, no lazy loading, no identity map**: `find` answers plain
