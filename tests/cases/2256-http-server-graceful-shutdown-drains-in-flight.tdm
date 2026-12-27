@@ -1,0 +1,42 @@
+//! exit: 0
+// Graceful shutdown stops accepting at once but lets an in-flight handler
+// finish writing its response before the connection closes and shutdown returns.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create(async (req) => {
+  await delay(120);
+  return "drained";
+}, { port: 0, limits: { shutdownGrace: 1000, idleTimeout: 500 } });
+const port = server.port;
+const running = server.start();
+
+const fd = net.connect("127.0.0.1", port);
+net.send(fd, "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n");
+await delay(30);
+
+const stopping = server.shutdown();
+let all = "";
+while (true) {
+  const chunk = net.recv(fd, 4096);
+  if (chunk.length === 0) break;
+  all += chunk;
+}
+await stopping;
+await running;
+net.close(fd);
+
+const end = all.indexOf("\r\n\r\n");
+assert(end >= 0);
+const head = all.slice(0, end);
+assert(Number(head.split(" ")[1]) === 200);
+assert(all.slice(end + 4) === "drained");
+
+let refused = false;
+try {
+  const probe = net.connect("127.0.0.1", port);
+  net.close(probe);
+} catch (e) {
+  refused = true;
+}
+assert(refused);
+println("graceful shutdown ok");
