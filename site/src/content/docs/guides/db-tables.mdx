@@ -134,3 +134,51 @@ reaches the engine. Refusals are `DbError` (`code = "DB_REFUSED"`), with
   `desc` that is not a boolean;
 - `createMany` rows that do not carry the first row's columns.
 
+## A complete example against SQLite
+
+This program opens an in-memory SQLite database, creates a table, and walks
+through create, createMany, find, update and remove. It was run with the
+compiler built from `main` on a build linked against SQLite; the output below
+is that run.
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+import * as bsqlite from "../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "name" TEXT, "age" INTEGER)', []);
+const users = db.table(conn, "users");
+
+users.create({ name: "Ada", age: 36 });
+users.createMany([{ name: "Grace", age: 29 }, { name: "Lin", age: 18 }]);
+
+const adults = users.find({
+  where: { age: { atLeast: 18 } },
+  columns: ["id", "name", "age"],
+  order: [{ by: "age" }],
+  limit: 2,
+});
+for (let i = 0; i < adults.length; i++) {
+  println(adults[i]["name"], adults[i]["age"]);
+}
+
+users.update({ age: 37 }, { where: { name: "Ada" } });
+println((users.findOne({ where: { name: "Ada" }, columns: ["age"] }) as any)["age"]);
+
+users.remove({ where: { age: { lt: 30 } } });
+println(users.find().length);
+conn.close();
+```
+
+Output:
+
+```text
+Lin 18
+Grace 29
+37
+1
+```
+
+`sqlite.available()` answers whether a build links SQLite; without it the call
+fails and says the build has no database.
+
