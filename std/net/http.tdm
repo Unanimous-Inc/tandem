@@ -1265,6 +1265,59 @@ export fn parseMultipart(contentType: string, body: f64[], limits: any = null, s
   }
 }
 
+// A sink that writes each file part to its own temp file under `dir` and sets
+// the path on the part. The file is opened on the part's first byte and closed
+// at its end; a field part is ignored. `abort` closes and removes every file
+// this sink created, which is what a failed parse calls when the body ends
+// early or a limit is passed.
+export class FileSink {
+  dir: string;
+  fd: f64 = -1;
+  current: string = "";
+  created: string[] = [];
+
+  constructor(self: FileSink, dir: string = "") {
+    self.dir = dir;
+    if (dir.length > 0) fs.mkdir(dir, { recursive: true });
+  }
+
+  begin(self: FileSink, part: MultipartPart): void {
+    if (part.filename === null) return;
+    let name = "";
+    for (const b of crypto.randomBytes(16)) name += (b as f64).toString(16).padStart(2, "0");
+    const target = (self.dir.length > 0 ? self.dir + "/" : "") + name + ".part";
+    self.current = target;
+    self.created.push(target);
+    part.tempPath = target;
+    self.fd = fs.open(target, fs.O_WRONLY + fs.O_CREAT + fs.O_TRUNC, 0o600);
+  }
+
+  write(self: FileSink, part: MultipartPart, chunk: f64[]): void {
+    if (part.filename === null || self.fd < 0) return;
+    fs.write(self.fd, chunk);
+  }
+
+  end(self: FileSink, part: MultipartPart): void {
+    if (self.fd >= 0) {
+      fs.close(self.fd);
+      self.fd = -1;
+    }
+    self.current = "";
+  }
+
+  abort(self: FileSink): void {
+    if (self.fd >= 0) {
+      try { fs.close(self.fd); } catch (e) {}
+      self.fd = -1;
+    }
+    for (const target of self.created) {
+      try { fs.rm(target, { force: true }); } catch (e) {}
+    }
+    self.created = [];
+    self.current = "";
+  }
+}
+
 // ---- writing a connection ----------------------------------------------
 
 export class Writer {
