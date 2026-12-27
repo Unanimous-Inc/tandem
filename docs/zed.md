@@ -2,9 +2,11 @@
 
 Zed gets Tandem support from two pieces: the
 [zed-tandem](https://github.com/Unanimous-Inc/zed-tandem) extension for the
-language itself (highlighting, outline, snippets, diagnostics and formatting
-through `tdm-lsp`), and this repository's `.zed/tasks.json` for the commands
-that build, run and test Tandem.
+language itself (highlighting, brackets, folds, indentation, outline, snippets,
+diagnostics, quick fixes, hover, go-to-definition, references, document
+symbols, signature help, inlay hints, rename, document highlights, completion,
+document links and formatting through `tdm-lsp`), and this repository's
+`.zed/tasks.json` for the commands that build, run and test Tandem.
 
 ## The extension
 
@@ -24,6 +26,25 @@ it is published to the Zed extension registry, install it as a dev extension:
 Zed builds the extension with `cargo` for `wasm32-wasip2` and the tree-sitter
 grammar from the commit `extension.toml` pins. Rust installed through `rustup`
 is the one requirement.
+
+| Feature | What Zed does |
+| --- | --- |
+| Highlighting | keywords, types, functions, properties, literals, operators, builtins, `extern`/`unsafe`, `kind`/`is`, qualified types and accessors |
+| Brackets and indentation | bracket matching, rainbow brackets and bracket-driven indentation, with `case`/`default` labels one level in from `switch` |
+| Folds | every bracketed body and list, a multi-line template string and a block comment that spans lines |
+| Outline | the outline panel and symbol search, including `extern` declarations |
+| Snippets | 29 snippets: `fn`, `afn`, `fnc`, `main`, `class`, `interface`, `enum`, `type`, `const`, `let`, `if`, `ifelse`, `for`, `forof`, `forin`, `while`, `switch`, `try`, `import`, `export`, `extern`, `externload`, `unsafe`, `defer`, `println`, `assert`, `kind`, `is`, `arrow` |
+| Diagnostics | `tandem check` errors and `tandem lint` warnings through `tdm-lsp` |
+| Quick fixes | rename an unused binding to `_name`, insert a missing `;` at the end of the previous line |
+| Hover and definition | the declaration of the name under the cursor, in the same file or in the file an import names |
+| References and highlights | every use of the name under the cursor, in the current file and across imports; the declaration is a write and each use a read |
+| Document symbols | top-level functions, classes, interfaces, enums, types, externs, `let`/`const` bindings and function parameters |
+| Signature help and inlay hints | the callee's signature with the active parameter, and parameter names at call sites |
+| Rename | a local binding or parameter in the current file, a named import in both files, an alias or default import only in the current file |
+| Completion | declarations in scope, imported bindings and Tandem keywords, filtered by the prefix before the cursor |
+| Document links | each import source string links to the imported file, resolving `.tdm` and directory-index imports |
+| Run button | a gutter run button next to `fn main` that runs the task tagged `tandem-run` |
+| Formatting | `tdm-lsp` formats through `tandem fmt`, on save when `format_on_save` is on |
 
 Diagnostics and formatting come from `tdm-lsp`, the language server in
 [tandem.nvim](https://github.com/Unanimous-Inc/tandem.nvim)'s `bin/`. Install it
