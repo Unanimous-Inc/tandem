@@ -1,3 +1,4 @@
+#![tier = "std"]
 // The router: path patterns, method dispatch and middleware, on the runtime's
 // own HTTP server. A framework's first piece is a way to say which handler
 // answers which request, and what runs around every handler before it does.

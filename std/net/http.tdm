@@ -1,3 +1,4 @@
+#![tier = "std"]
 // An HTTP/1.1 server: a listening socket, one task per connection, a request
 // parsed under stated limits, and a response written back with keep-alive,
 // chunked framing and HEAD handled honestly.

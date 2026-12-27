@@ -1,3 +1,4 @@
+#![tier = "std"]
 // HTML templates for server-rendered pages: escaping on by default, paths
 // into a Map or object context, loops and conditionals over Tandem values,
 // partials and layouts resolved once, and a parsed tree that renders many
