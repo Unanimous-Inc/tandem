@@ -45,6 +45,73 @@ To format on save, add this to Zed's `settings.json` (`zed: open settings`):
 }
 ```
 
+## Project tasks
+
+`.zed/tasks.json` in this repository defines the tasks Zed offers when the
+checkout is open. Run the **`task: spawn`** action (`alt-shift-t` on Linux by
+default) and pick a task; **`task: rerun`** (`alt-t`) repeats the last one.
+
+| Task | Runs | What it does |
+| --- | --- | --- |
+| `tandem: build compiler` | `make` | builds `bin/tandem` from this checkout |
+| `tandem: run current file` | `bin/tandem run "$ZED_FILE"` | compiles and runs the open `.tdm` file |
+| `tandem: build current file` | `bin/tandem build "$ZED_FILE"` | compiles the open file to a native binary beside it |
+| `tandem: check current file` | `bin/tandem check "$ZED_FILE"` | typechecks the open file and reports diagnostics |
+| `tandem: format current file` | `bin/tandem fmt "$ZED_FILE"` | rewrites the open file in the canonical layout |
+| `tandem: lint current file` | `bin/tandem lint "$ZED_FILE"` | reports unused or unreachable code in the open file |
+| `tandem: test cases` | `bin/tandem test` | runs the case suite (`tests/run.sh`) |
+| `tandem: test tooling` | `make test-tools` | runs the tooling checks (`tests/tooling.sh`) |
+| `tandem: test docs` | `make test-docs` | checks the documented facts and Tandem blocks (`tests/docs.sh`) |
+| `tandem: test suite` | `make test` | runs the full suite |
+| `tandem: run examples` | `make examples` | runs the examples and builds the demos |
+| `tandem: bench` | `make bench` | runs the C-control benchmark table |
+
+The current-file tasks save the buffer first (`"save": "current"`), so the
+compiler reads what is on screen. The tasks call `bin/tandem`, the compiler
+built from this checkout; run `tandem: build compiler` first.
+
+### Using the tasks in your own project
+
+A project outside this checkout has no `bin/tandem`; copy the file tasks into
+your project's `.zed/tasks.json` and use `tandem` from `PATH` (or an absolute
+path to the compiler):
+
+```json
+[
+  {
+    "label": "tandem: run current file",
+    "command": "tandem",
+    "args": ["run", "\"$ZED_FILE\""],
+    "save": "current",
+    "allow_concurrent_runs": true
+  },
+  {
+    "label": "tandem: build current file",
+    "command": "tandem",
+    "args": ["build", "\"$ZED_FILE\""],
+    "save": "current"
+  },
+  {
+    "label": "tandem: check current file",
+    "command": "tandem",
+    "args": ["check", "\"$ZED_FILE\""],
+    "save": "current"
+  },
+  {
+    "label": "tandem: format current file",
+    "command": "tandem",
+    "args": ["fmt", "\"$ZED_FILE\""],
+    "save": "current"
+  },
+  {
+    "label": "tandem: lint current file",
+    "command": "tandem",
+    "args": ["lint", "\"$ZED_FILE\""],
+    "save": "current"
+  }
+]
+```
+
 ## Snippets
 
 The extension ships Tandem snippets (`fn`, `class`, `interface`, `enum`,
