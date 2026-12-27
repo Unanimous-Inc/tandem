@@ -1,0 +1,19 @@
+//! stdout: ^builder fill after text ok$
+//
+// The fill reserves on top of text already in the builder and must grow the
+// inline block without losing that text.
+let bad = 0;
+const b = new Builder();
+b.append("head:");
+for (let i = 0; i < 10; i++) b.append("abcd");
+if (b.toString() !== "head:abcdabcdabcdabcdabcdabcdabcdabcdabcdabcd") bad++;
+if (b.toString().length !== 45) bad++;
+if (b.len() !== 45) bad++;
+
+const c = new Builder();
+c.append("é");
+for (let i = 0; i < 8; i++) c.append("abcd");
+if (c.toString() !== "éabcdabcdabcdabcdabcdabcdabcdabcd") bad++;
+if (c.toString().length !== 33) bad++;
+
+println(bad === 0 ? "builder fill after text ok" : "builder fill after text bad " + bad);

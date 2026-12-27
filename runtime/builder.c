@@ -267,33 +267,40 @@ Value tandem_builder_take(Value bv) {
 
 // ---- counted literal appends -----------------------------------------------
 //
-// The emitter reserves room for a whole counted loop of `b.append("lit")`
-// before it starts, asks for the write cursor, stores the literal bytes
-// itself and ends the run. Nothing allocates or can raise between begin and
-// end, so the raw cursor stays inside the reserved block.
-// Write `total` bytes built from repeating the `lit_bytes`-byte little-endian
-// pattern in `bits`. The running loop this replaces did one 4-byte store per
-// piece; a qword at a time with a tail is the same bytes without the loop.
+// The emitter hands a counted literal loop to `tandem_builder_lit_fill` in
+// one call. Fill `total` bytes built from repeating the `lit_bytes`-byte
+// little-endian pattern in `bits`; the 32-byte block and the shorter tails
+// write the same bytes the per-piece loop did without running that loop.
 static void builder_fill_pattern(char *dst, size_t total, uint64_t bits,
                                  int lit_bytes) {
-    uint64_t pat = 0;
-    for (int i = 0; i < 8; i += lit_bytes) pat |= bits << (8 * i);
+    char pat32[32];
+    for (int i = 0; i < 32; i += lit_bytes) {
+        for (int j = 0; j < lit_bytes; j++) {
+            pat32[i + j] = (char)((bits >> (8 * j)) & 0xffu);
+        }
+    }
     size_t i = 0;
-    while (i + 8 <= total) {
-        memcpy(dst + i, &pat, 8);
+    while (i + 32 <= total) {
+        memcpy(dst + i, pat32, 32);
+        i += 32;
+    }
+    if (i + 16 <= total) {
+        memcpy(dst + i, pat32, 16);
+        i += 16;
+    }
+    if (i + 8 <= total) {
+        memcpy(dst + i, pat32, 8);
         i += 8;
     }
     if (i + 4 <= total) {
-        uint32_t p = (uint32_t)pat;
-        memcpy(dst + i, &p, 4);
+        memcpy(dst + i, pat32, 4);
         i += 4;
     }
     if (i + 2 <= total) {
-        uint16_t p = (uint16_t)pat;
-        memcpy(dst + i, &p, 2);
+        memcpy(dst + i, pat32, 2);
         i += 2;
     }
-    if (i < total) dst[i] = (char)(pat & 0xffu);
+    if (i < total) dst[i] = pat32[0];
 }
 
 // The whole counted literal loop in one call: work out how many times the
@@ -327,46 +334,6 @@ size_t tandem_builder_lit_fill(Value bv, Value from_v, Value to_v,
     b_set_len(b, (uint32_t)need);
     dst[total] = 0;
     return 1;
-}
-
-size_t tandem_builder_lit_begin(Value bv, Value from_v, Value to_v,
-                                int inclusive, int lit_bytes, int ascii) {
-    Builder *b = inst_builder(bv);
-    double from = to_double(from_v), to = to_double(to_v);
-    double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
-    if (!(count > 0)) return 0;
-    if (count > 16777216.0 || lit_bytes < 0) return 0;
-    size_t total = (size_t)count * (size_t)lit_bytes;
-    size_t len = b_len(b);
-    size_t need = len + total;
-    if (need < len) return 0;
-    // The loop writes through a raw cursor into the backing Str, so the
-    // builder has to be backed by one: an inline-only builder is grown even
-    // for a tiny run.
-    size_t want = need > BUILD_INLINE_MAX ? need : (size_t)BUILD_INLINE + 1;
-    if (!b->buf || b->shared || need > b_cap(b)) builder_grow(b, want);
-    if (!b->buf || need > b_cap(b)) return 0;
-    if (!ascii) {
-        b_set_ascii(b, false);
-        b_set_cplen(b, STR_CPLEN_UNKNOWN);
-    }
-    return total;
-}
-
-size_t tandem_builder_lit_cursor(Value bv) {
-    Builder *b = inst_builder(bv);
-    return (size_t)(uintptr_t)(b_data(b) + b_len(b));
-}
-
-void tandem_builder_lit_end(Value bv, size_t total, int ascii) {
-    Builder *b = inst_builder(bv);
-    size_t len = b_len(b) + total;
-    if (ascii) {
-        uint32_t cp = b_cplen(b);
-        if (cp != STR_CPLEN_UNKNOWN) b_set_cplen(b, cp + (uint32_t)total);
-    }
-    b_set_len(b, (uint32_t)len);
-    b_data(b)[len] = 0;
 }
 
 // ---- the class -------------------------------------------------------------

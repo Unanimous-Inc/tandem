@@ -1,0 +1,16 @@
+//! stdout: ^builder fill tails ok$
+//
+// The fill writes 32 bytes at a time with 16/8/4/2/1 tails. These counts put
+// every tail on a four-byte literal.
+let bad = 0;
+const counts = [1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65];
+for (let k = 0; k < counts.length; k++) {
+  const n = counts[k];
+  const b = new Builder();
+  for (let i = 0; i < n; i++) b.append("abcd");
+  const s = b.toString();
+  if (s.length !== n * 4) bad++;
+  if (s.slice(0, 4) !== "abcd") bad++;
+  if (s.slice(s.length - 4) !== "abcd") bad++;
+}
+println(bad === 0 ? "builder fill tails ok" : "builder fill tails bad " + bad);

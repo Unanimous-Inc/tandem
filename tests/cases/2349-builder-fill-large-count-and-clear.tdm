@@ -1,0 +1,18 @@
+//! stdout: ^builder fill large count ok$
+//
+// A larger fill crosses several 32-byte blocks, and clear must leave it
+// reusable with a clean zero-terminated result.
+let bad = 0;
+const b = new Builder();
+for (let i = 0; i < 1000; i++) b.append("abcd");
+const s = b.toString();
+if (s.length !== 4000) bad++;
+if (s.slice(0, 8) !== "abcdabcd") bad++;
+if (s.slice(3992) !== "abcdabcd") bad++;
+b.clear();
+if (b.toString() !== "") bad++;
+if (b.len() !== 0) bad++;
+for (let i = 0; i < 5; i++) b.append("wxyz");
+if (b.toString() !== "wxyzwxyzwxyzwxyzwxyz") bad++;
+if (b.len() !== 20) bad++;
+println(bad === 0 ? "builder fill large count ok" : "builder fill large count bad " + bad);

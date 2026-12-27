@@ -1,0 +1,21 @@
+//! stdout: ^builder fill short and long tails ok$
+//
+// One-, two- and eight-byte literals use the same 32-byte block fill; each
+// total lands in a different tail bucket.
+let bad = 0;
+const one = new Builder();
+for (let i = 0; i < 33; i++) one.append("x");
+if (one.toString() !== "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx") bad++;
+
+const two = new Builder();
+for (let i = 0; i < 17; i++) two.append("yz");
+if (two.toString().length !== 34) bad++;
+if (two.toString().slice(0, 4) !== "yzyz") bad++;
+if (two.toString().slice(30) !== "yzyz") bad++;
+
+const eight = new Builder();
+for (let i = 0; i < 9; i++) eight.append("12345678");
+if (eight.toString() !== "123456781234567812345678123456781234567812345678123456781234567812345678") bad++;
+if (eight.toString().length !== 72) bad++;
+
+println(bad === 0 ? "builder fill short and long tails ok" : "builder fill short and long tails bad " + bad);

@@ -505,6 +505,19 @@ first appears in; the release note follows the tag.
   flat and within the load scatter. The row still fails against C; the full
   22-row table is in `docs/benchmark-results.md`.
 
+- **Builder literal fill in 32-byte blocks** — 27 December 2026 (open PR).
+  After the previous unit, a breakdown at new main `aa2117b` put the remaining
+  `string-parts` time entirely in the fill loop: new Builder + fill + take
+  0.112 ms, reuse + fill 0.111 ms, allocation and `take` 0.000 ms. The fill
+  pattern now expands to a 32-byte block and writes it with 32-byte moves plus
+  16/8/4/2/1-byte tails. Against the previous fill at `aa2117b` (61 alternating
+  rounds on `taskset -c 0`, reach row via `BENCH_REPEAT=576`, load 7.2-11.1):
+  `string-parts` 0.1435 ms -> 0.1371 ms, **paired median -7.62%** (IQR -15.46%
+  to +4.69%), retired instructions 37,544,412 -> 37,172,845 (-0.99%). The row
+  still fails against C (~0.03 ms at the same repeat). The superseded
+  `tandem_builder_lit_begin/cursor/end` helpers are removed. Cases 2346-2349
+  cover every tail boundary and a fill after existing text.
+
 ## Measured and not shipped
 
 Work that was built, measured, and left out because the number did not earn its

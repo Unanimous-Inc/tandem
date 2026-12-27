@@ -2532,13 +2532,12 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
 }
 
 
-// A counted loop whose body is one `b.append("literal")` on a Builder: the
-// room for every iteration is reserved before the loop (tandem_builder_lit_begin),
-// and each iteration stores the literal's bytes at the cursor and advances it.
-// The body cannot call or panic, so its span store and exception test are
-// dropped like the reserved push loop's. Anything else -- a non-literal
-// argument, a literal wider than a machine word, a non-ASCII literal, a
-// receiver that is not a plain name -- takes the ordinary call.
+// A counted loop whose body is one `b.append("literal")` on a Builder is
+// answered by one runtime fill (`tandem_builder_lit_fill`) that reserves the
+// room and writes the repeated pattern; only a refused count or growth falls
+// back to the ordinary loop. Anything else -- a non-literal argument, a literal
+// wider than a machine word, a receiver that is not a plain name -- takes the
+// ordinary call.
 static bool try_builder_loop(IRGen *g, FnEmitter *f, Node *st) {
     Node *init = st->as.forLoop.init, *cond = st->as.forLoop.cond;
     Node *upd = st->as.forLoop.update, *body = st->as.forLoop.body;

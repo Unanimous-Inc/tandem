@@ -1448,3 +1448,29 @@ The target row: **`string-parts` -66.70%** paired median (IQR -78.82% to
 -43.00%), 0.881 ms -> 0.255 ms against C 0.061 ms, retired instructions
 38,741,400 -> 37,542,000 (-3.10%). It is much closer to C than before but
 still fails the 1.00x line; it remains an exception in the verdict above.
+
+## Paired measurement: Builder fill in 32-byte blocks (27 December 2026)
+
+The `string-parts` fill from the previous commit left the row still above C.
+A breakdown of its time at new main (`aa2117b`) on beasted, each measurement a
+timed loop over 576 repetitions of the 200,000-piece builder:
+
+| shape | ms per repetition |
+| --- | ---: |
+| new Builder, append loop, take | 0.112 |
+| one Builder, clear, append loop | 0.111 |
+| new Builder and take, no append | 0.000 |
+| clear only | 0.000 |
+
+So the remaining gap was the fill loop itself, not the Builder allocation or
+`take` (~0.001 ms a repetition). `builder_fill_pattern` now builds a 32-byte
+pattern block once and writes it with 32-byte moves, with 16/8/4/2/1-byte
+tails; the old path wrote a qword at a time. The paired measurement at
+`aa2117b` against the previous fill (61 alternating rounds on `taskset -c 0`,
+`BENCH_REPEAT=576`, beasted, load 7.2-11.1) is:
+**string-parts 0.1435 ms -> 0.1371 ms, paired median -7.62%** (IQR -15.46% to
++4.69%), retired instructions 37,544,412 -> 37,172,845 (-0.99%). The row still
+fails against the C twin (about 0.03 ms median at the same repeat). The old
+`tandem_builder_lit_begin/cursor/end` cursor helpers are now unused and were
+removed; the emitter calls `tandem_builder_lit_fill` only.
+
