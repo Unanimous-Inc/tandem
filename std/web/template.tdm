@@ -628,6 +628,34 @@ fn parseNodes(c: Cursor, topLevel: boolean): Chunk {
         nodes.push(parseFor(c, header, line, column));
         continue;
       }
+      if (keyword === "raw") {
+        if (words.length !== 1) {
+          throw fail(c.template, line, column,
+            "raw takes no arguments (got '" + inner + "'); write {% raw %} or {% endraw %}");
+        }
+        const contentStart = c.pos;
+        let openAt = c.pos;
+        let endOpen = -1;
+        let endClose = -1;
+        while (true) {
+          const open = c.src.indexOf("{%", openAt);
+          if (open < 0) break;
+          const close = c.src.indexOf("%}", open + 2);
+          if (close < 0) break;
+          const endWords = splitWords(c.src.slice(open + 2, close).trim());
+          if (endWords.length === 1 && endWords[0] === "endraw") {
+            endOpen = open;
+            endClose = close;
+            break;
+          }
+          openAt = close + 2;
+        }
+        if (endOpen < 0) throw unclosedError(c.template, line, column, "raw", "endraw");
+        const content = c.src.slice(contentStart, endOpen);
+        if (content.length > 0) nodes.push(textNode(content, c.template, c.line, c.column));
+        c.consume(endClose + 2 - c.pos);
+        continue;
+      }
       if (keyword === "include") {
         const node = new Node();
         node.kind = "include";
@@ -747,10 +775,11 @@ fn parseTemplate(source: string, name: string): Parsed {
     kept.push(node);
   }
   if (ext !== null) {
+    const extNode = ext as Node;
     parsed.hasExtends = true;
-    parsed.extendsName = ext.name;
-    parsed.extendsLine = ext.line;
-    parsed.extendsColumn = ext.column;
+    parsed.extendsName = extNode.name;
+    parsed.extendsLine = extNode.line;
+    parsed.extendsColumn = extNode.column;
   }
   for (const node of kept) {
     if (node.kind === "block") {
