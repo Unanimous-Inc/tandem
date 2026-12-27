@@ -994,7 +994,10 @@ int build_wasm(const char *path, const char *out_path, const char *opt, bool kee
         argv[n++] = (char *)"--target=wasm32-wasip1";
         argv[n++] = str_fmt("--sysroot=%s", sysroot);
         if (res) argv[n++] = str_fmt("-resource-dir=%s", res);
-        argv[n++] = (char *)"-O1";
+        // -O0 keeps every live Value in a stack slot in linear memory, where
+        // the conservative collector's stack scan can see it. At -O1 the
+        // value lives in a wasm local that is not in memory at all.
+        argv[n++] = (char *)"-O0";
         argv[n++] = (char *)"-c";
         argv[n++] = (char *)"-fno-strict-aliasing";
         argv[n++] = (char *)"-D_WASI_EMULATED_MMAN";
@@ -1036,7 +1039,7 @@ int build_wasm(const char *path, const char *out_path, const char *opt, bool kee
         argv[n++] = (char *)"--target=wasm32-wasip1";
         argv[n++] = str_fmt("--sysroot=%s", sysroot);
         if (res) argv[n++] = str_fmt("-resource-dir=%s", res);
-        argv[n++] = (char *)"-O2";
+        argv[n++] = (char *)"-O0"; // see the runtime -O0 note above
         argv[n++] = (char *)"-c";
         argv[n++] = ir_path;
         argv[n++] = (char *)"-o";
@@ -1051,7 +1054,7 @@ int build_wasm(const char *path, const char *out_path, const char *opt, bool kee
         argv[n++] = (char *)"--target=wasm32-wasip1";
         argv[n++] = str_fmt("--sysroot=%s", sysroot);
         if (res) argv[n++] = str_fmt("-resource-dir=%s", res);
-        argv[n++] = (char *)"-O2";
+        argv[n++] = (char *)"-O0";
         argv[n++] = prog_obj;
         for (int i = 0; i < nobjs && n < 56; i++) argv[n++] = objs[i];
         argv[n++] = (char *)"-o";
