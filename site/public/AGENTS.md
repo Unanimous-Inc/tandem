@@ -746,7 +746,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 
 One call form per host object: `cbor.encode(v)`, `crush.compress(s, name?)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `crush.compress(s, name?)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
 
-Notes on SQL, Postgres, Mongo, KV and the SQLite driver live in `docs/` (`sql.md`, `sqlite.md`, `pg.md`, `mongo.md`, `kv.md`); `sqlite` is the built-in object listed above.
+Notes on SQL, Postgres, Mongo, KV and the SQLite driver live in `docs/` (`sql.md`, `sqlite.md`, `pg.md`, `mongo.md`, `kv.md`); `sqlite` is the built-in object listed above. SQL keywords are upper case in every statement Tandem sends through `lib/sql` or `sqlite.*`: `select name from users` is refused before the engine parses it (`SqlError: KEYWORD_CASE SQL keywords are upper case: write 'select' as 'SELECT'`); string literals, quoted identifiers and comments are free text (`docs/sql.md`).
 
 Tandem-source libraries live in the repo and are imported by relative path:
 
