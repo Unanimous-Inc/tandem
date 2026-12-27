@@ -39,7 +39,7 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 One command for every machine a release builds for:
 
 ```sh
-curl -fsSL https://tandem.artificialx.dev/install.sh | sh
+curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh
 ```
 
 | Platform | Build |
@@ -52,8 +52,7 @@ curl -fsSL https://tandem.artificialx.dev/install.sh | sh
 from the latest release, checks it against the release's `SHA256SUMS`, refuses
 to install on a mismatch, and puts the compiler in `lib/tandem/tandem` beside
 its runtime sources in `lib/tandem/runtime`, with a launcher in `bin/tandem`.
-The site's `/install.sh` serves the same script the repository carries and
-every release attaches.
+The release attaches the same script the repository carries.
 
 The Linux archive carries its own `clang`, `ld.lld` and the LLVM libraries they
 load, and every link `tandem` makes goes through that `ld.lld`. The macOS
