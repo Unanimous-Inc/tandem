@@ -561,6 +561,59 @@ fn filterArgValue(scope: Scope, f: Filter): any {
   return undefined;
 }
 
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"];
+
+fn pad2(value: f64): string {
+  return value < 10 ? "0" + String(value) : String(value);
+}
+
+fn pad4(value: f64): string {
+  let text = String(value);
+  while (text.length < 4) text = "0" + text;
+  return text;
+}
+
+fn dateObject(value: any): any {
+  if (value === null || value === undefined) return null;
+  if (value is Date) {
+    const given = value as Date;
+    if (Number.isNaN(given.getTime())) return null;
+    return given;
+  }
+  if (kind value === "number") {
+    const given = new Date(value as f64);
+    if (Number.isNaN(given.getTime())) return null;
+    return given;
+  }
+  if (kind value === "string") {
+    const ms = Date.parse(value as string);
+    if (Number.isNaN(ms)) return null;
+    return new Date(ms);
+  }
+  return null;
+}
+
+fn dateText(value: any, format: string, expr: Expr): string {
+  if (!isDateFormatName(format)) {
+    throw fail(expr.template, expr.line, expr.column,
+      "date filter has unknown format '" + format + "'; use \"iso\", \"date\", \"time\", \"long\" or \"datetime\"", "TPL_RENDER");
+  }
+  const parsed = dateObject(value);
+  if (parsed === null) return "";
+  const d = parsed as Date;
+  const year = pad4(d.getUTCFullYear());
+  const monthIndex = d.getUTCMonth();
+  const dayNumber = d.getUTCDate();
+  const datePart = year + "-" + pad2(monthIndex + 1) + "-" + pad2(dayNumber);
+  const timePart = pad2(d.getUTCHours()) + ":" + pad2(d.getUTCMinutes());
+  if (format === "iso") return d.toISOString();
+  if (format === "date") return datePart;
+  if (format === "time") return timePart;
+  if (format === "datetime") return datePart + " " + timePart;
+  return String(dayNumber) + " " + (MONTH_NAMES[monthIndex] as string) + " " + year;
+}
+
 fn lengthOf(value: any): f64 {
   if (value === null || value === undefined) return 0;
   if (kind value === "string") return (value as string).length;
@@ -584,6 +637,10 @@ fn evalExpr(scope: Scope, expr: Expr): any {
           (kind value === "string" && (value as string).length === 0)) {
         value = filterArgValue(scope, f);
       }
+    } else if (f.name === "date") {
+      let format = "iso";
+      if (f.hasArg) format = asText(filterArgValue(scope, f));
+      value = dateText(value, format, expr);
     }
   }
   return value;
