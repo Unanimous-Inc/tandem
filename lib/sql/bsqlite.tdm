@@ -184,6 +184,14 @@ fn pragmaText(db: f64, text: string): string {
   }
 }
 
+fn synchronousName(value: string): string {
+  if (value === "0") return "off";
+  if (value === "1") return "normal";
+  if (value === "2") return "full";
+  if (value === "3") return "extra";
+  return value;
+}
+
 // The validated options are applied once, right after the handle opens. The
 // journal mode's answer is checked: asking for WAL on a filesystem that cannot
 // provide it must fail at the open rather than leave a caller believing it has
@@ -583,6 +591,21 @@ export class BsqliteConnection implements sql.Connection {
   lastInsertRowid(self: BsqliteConnection): f64 { return sqlite.lastInsertRowid(self.db); }
   cached(self: BsqliteConnection): f64 { return self.cache().size(); }
   path(self: BsqliteConnection): string { return self.source; }
+
+  // The journal mode the connected database actually uses, lower case:
+  // `wal` after a durable open.
+  journalMode(self: BsqliteConnection): string {
+    self.refuseWhenClosed("journalMode");
+    return pragmaText(self.db, "PRAGMA journal_mode").toLowerCase();
+  }
+
+  // The synchronous level as the option spells it: `off`, `normal`, `full` or
+  // `extra`.
+  synchronous(self: BsqliteConnection): string {
+    self.refuseWhenClosed("synchronous");
+    const n = pragmaText(self.db, "PRAGMA synchronous");
+    return synchronousName(n);
+  }
 
   private refuseWhenClosed(self: BsqliteConnection, what: string): void {
     if (self.shut) {
