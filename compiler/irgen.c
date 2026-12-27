@@ -7507,6 +7507,113 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     return eq;
 }
 
+// The static range of a numeric expression built from loop counters the guard
+// proved whole and integer literals. A false return is not "not an integer";
+// it is "not proved safe to carry in an i64".
+static bool int_expr_range(FnEmitter *f, Node *e, long long *lo, long long *hi) {
+    if (!e) return false;
+    if (e->kind == N_NUM) {
+        double v = e->as.num.value;
+        if (v != (double)(long long)v) return false;
+        long long n = (long long)v;
+        if (n < -INT_LOOP_SAFE || n > INT_LOOP_SAFE) return false;
+        *lo = *hi = n;
+        return true;
+    }
+    if (e->kind == N_NAME) {
+        if (int_var_find(f, e->as.name.sym) < 0) return false;
+        *lo = -INT_LOOP_SAFE;
+        *hi = INT_LOOP_SAFE;
+        return true;
+    }
+    if (e->kind == N_UNARY && e->as.unary.op == OP_NEG) {
+        long long al, ah;
+        if (!int_expr_range(f, e->as.unary.arg, &al, &ah)) return false;
+        if (al == -INT_LOOP_SAFE * 4 || ah == INT_LOOP_SAFE * 4) return false;
+        *lo = -ah;
+        *hi = -al;
+        return true;
+    }
+    if (e->kind == N_BINARY &&
+        (e->as.binary.op == OP_ADD || e->as.binary.op == OP_SUB ||
+         e->as.binary.op == OP_MUL)) {
+        long long al, ah, bl, bh;
+        if (!int_expr_range(f, e->as.binary.left, &al, &ah)) return false;
+        if (!int_expr_range(f, e->as.binary.right, &bl, &bh)) return false;
+        long long rl, rh;
+        if (e->as.binary.op == OP_ADD) {
+            rl = al + bl;
+            rh = ah + bh;
+        } else if (e->as.binary.op == OP_SUB) {
+            rl = al - bh;
+            rh = ah - bl;
+        } else {
+            long long p[4] = {al * bl, al * bh, ah * bl, ah * bh};
+            rl = p[0];
+            rh = p[0];
+            for (int i = 1; i < 4; i++) {
+                if (p[i] < rl) rl = p[i];
+                if (p[i] > rh) rh = p[i];
+            }
+        }
+        if (rl < -INT_LOOP_SAFE * 4 || rh > INT_LOOP_SAFE * 4) return false;
+        *lo = rl;
+        *hi = rh;
+        return true;
+    }
+    return false;
+}
+
+// Emit a proven-range integer expression as an i64 and return its register.
+static char *emit_int_expr(IRGen *g, FnEmitter *f, Node *e) {
+    if (e->kind == N_NUM)
+        return str_fmt("%lld", (long long)e->as.num.value);
+    if (e->kind == N_NAME) {
+        int iv = int_var_find(f, e->as.name.sym);
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", v, f->intvars[iv].slot);
+        return v;
+    }
+    if (e->kind == N_UNARY && e->as.unary.op == OP_NEG) {
+        char *a = emit_int_expr(g, f, e->as.unary.arg);
+        char *o = tmp(f);
+        emit(f, "%s = sub i64 0, %s", o, a);
+        return o;
+    }
+    if (e->kind == N_BINARY) {
+        char *a = emit_int_expr(g, f, e->as.binary.left);
+        char *b = emit_int_expr(g, f, e->as.binary.right);
+        const char *inst = e->as.binary.op == OP_ADD   ? "add"
+                           : e->as.binary.op == OP_SUB ? "sub"
+                                                       : "mul";
+        char *o = tmp(f);
+        emit(f, "%s = %s i64 %s, %s", o, inst, a, b);
+        return o;
+    }
+    // A caller only reaches this after int_expr_range accepted the shape.
+    Val v = emit_expr(g, f, e);
+    char *d = unbox(g, f, v, e->t, e->line, e->col);
+    char *o = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", o, d);
+    return o;
+}
+
+// The predicate an ordered comparison keeps, for the integer arm.
+static const char *int_cmp_pred(BinOp op, bool *ordered) {
+    *ordered = true;
+    switch (op) {
+        case OP_LT: return "slt";
+        case OP_LE: return "sle";
+        case OP_GT: return "sgt";
+        case OP_GE: return "sge";
+        case OP_EQ:
+        case OP_SEQ: return "eq";
+        case OP_NE:
+        case OP_SNE: return "ne";
+        default: *ordered = false; return NULL;
+    }
+}
+
 static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right,
                        int line, int col) {
     // `a[i] === b[j]` on strings compares two code points. Emitting that
@@ -7538,10 +7645,49 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         return v;
     }
 
-    Val lv = emit_expr(g, f, left);
-    Val rv = emit_expr(g, f, right);
     Ty *lt = left->t ? left->t : T_unknown;
     Ty *rt = right->t ? right->t : T_unknown;
+    bool arithmetic = op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV ||
+                      op == OP_MOD;
+    bool comparison = op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE;
+    // Arithmetic on proven-range integers stays in i64: the guard's bound on
+    // the loop counter is what makes the result provably in range, and the
+    // conversions to and from the language's double happen only where a value
+    // leaves the loop's integer world.
+    if ((arithmetic || comparison) && lt->k == TY_NUMBER && rt->k == TY_NUMBER) {
+        long long llo, lhi, rlo, rhi;
+        bool lint = int_expr_range(f, left, &llo, &lhi);
+        bool rint = int_expr_range(f, right, &rlo, &rhi);
+        if (lint && rint && (op == OP_ADD || op == OP_SUB || op == OP_MUL)) {
+            char *a = emit_int_expr(g, f, left);
+            char *b = emit_int_expr(g, f, right);
+            const char *inst = op == OP_ADD   ? "add"
+                               : op == OP_SUB ? "sub"
+                                              : "mul";
+            char *out = tmp(f);
+            emit(f, "%s = %s i64 %s, %s", out, inst, a, b);
+            Val v = {out, REP_INT};
+            return v;
+        }
+        if (lint && rint && comparison) {
+            char *a = emit_int_expr(g, f, left);
+            char *b = emit_int_expr(g, f, right);
+            const char *pred = op == OP_LT   ? "slt"
+                               : op == OP_GT ? "sgt"
+                               : op == OP_LE ? "sle"
+                                             : "sge";
+            char *cmp = tmp(f);
+            emit(f, "%s = icmp %s i64 %s, %s", cmp, pred, a, b);
+            char *boxed = tmp(f);
+            emit(f, "%s = select i1 %s, i64 %s, i64 %s", boxed, cmp,
+                 u64s(V_TRUE), u64s(V_FALSE));
+            Val v = {boxed, REP_I64};
+            return v;
+        }
+    }
+
+    Val lv = emit_expr(g, f, left);
+    Val rv = emit_expr(g, f, right);
 
     if (op == OP_ADD && (lt->k == TY_STRING || rt->k == TY_STRING)) {
         char *out = tmp(f);
@@ -7602,10 +7748,6 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         Val v = {out, REP_I64};
         return v;
     }
-
-    bool arithmetic = op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV ||
-                      op == OP_MOD;
-    bool comparison = op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE;
 
     if ((arithmetic || comparison) && lt->k == TY_NUMBER && rt->k == TY_NUMBER) {
         char *a = unbox(g, f, lv, lt, line, col);
