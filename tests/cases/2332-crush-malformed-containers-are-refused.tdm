@@ -1,0 +1,84 @@
+// The .cr reader refuses truncated archives, forged lengths, zero-length
+// block records and block offsets whose sum would wrap.
+//! stdout: ^crush malformed ok$
+fn u32le(v: f64): string {
+  let n = v;
+  let out = "";
+  for (let i = 0; i < 4; i++) {
+    out = out + String.fromCharCode(n % 256);
+    n = Math.floor(n / 256);
+  }
+  return out;
+}
+
+fn u64le(v: f64): string {
+  let n = v;
+  let out = "";
+  for (let i = 0; i < 8; i++) {
+    out = out + String.fromCharCode(n % 256);
+    n = Math.floor(n / 256);
+  }
+  return out;
+}
+
+fn readU32(s: string, at: f64): f64 {
+  let v = 0;
+  let mul = 1;
+  for (let i = 0; i < 4; i++) {
+    v = v + s.charCodeAt(at + i) * mul;
+    mul = mul * 256;
+  }
+  return v;
+}
+
+fn vint(v: f64): string {
+  let n = v;
+  let out = "";
+  while (n >= 128) {
+    out = out + String.fromCharCode((n % 128) + 128);
+    n = Math.floor(n / 128);
+  }
+  return out + String.fromCharCode(n);
+}
+
+fn badIndex(offVarint: string, recLen: f64): string {
+  return "\x01" + vint(1) + vint(1) + "x" + vint(420) + vint(0) + vint(0) +
+    vint(0) + vint(1) + vint(0) + vint(1) + offVarint + vint(recLen) +
+    vint(0) + "\x01" + vint(0) + vint(0);
+}
+
+fn withIndex(archive: string, idx: string): string {
+  const trailerAt = archive.length - 32;
+  const indexLen = readU32(archive, trailerAt + 12);
+  const indexOff = trailerAt - indexLen;
+  const tail = archive.slice(archive.length - 12);
+  const trailer = "CRZE" + u64le(indexOff) + u32le(idx.length) +
+    u32le(zlib.crc32c(idx)) + tail;
+  return archive.slice(0, indexOff) + idx + trailer;
+}
+
+fn refusal(blob: string): string {
+  try {
+    crush.decompress(blob);
+  } catch (e) {
+    return String(e);
+  }
+  return "";
+}
+
+const payload = "crush adversarial case payload ".repeat(10);
+const base = crush.compress(payload, "case.txt");
+assert(crush.decompress(base) === payload, "the valid archive did not round trip");
+
+assert(refusal(base.slice(0, 20)).includes("not a crush archive"), "truncated header");
+const oversize = base.slice(0, base.length - 20) + "\xFF\xFF\xFF\xFF" +
+  base.slice(base.length - 16);
+assert(refusal(oversize).includes("index is outside the archive"), "oversized index length");
+
+const zeroBlock = withIndex(base, badIndex(vint(12), 0));
+assert(refusal(zeroBlock).includes("block record is outside the archive"), "zero-length block");
+
+const wrapped = withIndex(base,
+  badIndex("\xfd\xff\xff\xff\xff\xff\xff\xff\xff\x01", 7));
+assert(refusal(wrapped).includes("block record is outside the archive"), "wrapped block offset");
+println("crush malformed ok");
