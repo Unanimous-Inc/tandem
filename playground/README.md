@@ -31,8 +31,11 @@ Files:
 The same build is checked by `tests/tooling.sh wasm` (compiles
 `tests/tooling/fixtures/wasm-toon.tdm`, runs it through `run-wasm.mjs` and
 expects `toon ok`; `wasm-async.tdm` runs a generator and an awaited promise
-through the JSPI flow scheduler and expects `async ok`), and
-`tests/tooling.sh wasm-audit` checks that every host dispatch symbol has a
-wasm source or stub. Coroutines need a JS engine with WebAssembly JSPI
+through the JSPI flow scheduler and expects `async ok`; `wasm-core.tdm` builds
+a `#![no_std]` module with no runtime or arena and checks that it imports no
+`tandem` host module; `wasm-alloc.tdm` proves the alloc tier wasm subset),
+and `tests/tooling.sh wasm-audit` checks that every host dispatch symbol has a
+wasm source or stub. The playground compiler also honours
+`--tier core|alloc|std` on `tandem wasm`. Coroutines need a JS engine with WebAssembly JSPI
 (Node 26 here; a browser with JSPI enabled) — the shim refuses with a plain
 message when it is absent.
