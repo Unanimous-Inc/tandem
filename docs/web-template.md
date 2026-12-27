@@ -194,7 +194,7 @@ wrong naming the construct, then `; ` and how to fix it:
 
 ```
 page.tdm:4:9: unterminated '{{' tag: expected '}}' before the end of the template; close the tag with '}}'
-page.tdm:2:1: unknown tag 'iff'; use if, for, include, extends, block, raw or one of the end tags
+page.tdm:2:1: unknown tag 'iff'; use if, else if, else, for, include, extends, block, raw or one of the end tags
 page.tdm:3:1: unexpected '{% endif %}' with no open 'if'; remove it or add the matching '{% if ... %}'
 page.tdm:1:14: include needs a quoted template name (got card); write {% include "card" %}
 page.tdm:1:1: template 'layout' is not registered; add it with templates.add("layout", source) before compiling this template
