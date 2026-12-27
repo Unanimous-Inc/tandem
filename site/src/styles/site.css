@@ -506,9 +506,9 @@ main { display: block; }
     border-right: 1px solid var(--cy-line-strong);
     transform: translateX(-102%);
     visibility: hidden;
-    transition: transform var(--cy-duration-base) var(--cy-ease-snap), visibility var(--cy-duration-base);
+    transition: transform var(--cy-duration-base) var(--cy-ease-snap), visibility 0s linear var(--cy-duration-base);
   }
-  .site-docs-sidebar.is-open { transform: none; visibility: visible; }
+  .site-docs-sidebar.is-open { transform: none; visibility: visible; transition-delay: 0s; }
   .site-docs-rail-close { display: inline-flex; align-items: center; }
   .site-docs-backdrop {
     display: block;

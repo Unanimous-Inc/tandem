@@ -116,10 +116,10 @@ const rows = [
         const dy = (mid - centers[i]) * travel;
         const lift = 1 - travel * 0.1;
         row.style.transform = `translate3d(${travel * 6}%, ${dy}px, 0) scale(${lift})`;
-        row.style.opacity = String(1 - ease(clamp((p - 0.44) / 0.12)));
+        row.style.opacity = String(1 - ease(clamp((p - 0.3) / 0.16)));
         const line = row.querySelector<HTMLElement>('.merge-row__line');
         if (line) {
-          line.style.opacity = String(1 - ease(clamp((p - 0.38) / 0.14)));
+          line.style.opacity = String(1 - ease(clamp((p - 0.24) / 0.16)));
           line.style.transform = `scaleX(${1 - travel * 0.22})`;
         }
       });
