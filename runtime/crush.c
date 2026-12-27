@@ -678,3 +678,225 @@ static const char *lz_decompress(const unsigned char *src, size_t slen, size_t r
 }
 
 
+// ------------------------------------------------------------- block coding
+
+static const char *crush_compress_block(const unsigned char *raw, size_t n,
+                                        uint8_t *kind_out, CBuf *payload) {
+    if (n < 64) {
+        *kind_out = CRUSH_KIND_STORED;
+        if (!cbuf_put(payload, raw, n)) return "out of memory compressing";
+        return NULL;
+    }
+    CBuf coded;
+    memset(&coded, 0, sizeof coded);
+    coded.ok = true;
+    if (!lz_compress(raw, n, &coded)) {
+        free(coded.data);
+        return "out of memory compressing";
+    }
+    if (coded.len < n) {
+        *kind_out = CRUSH_KIND_LZ;
+        *payload = coded;
+        return NULL;
+    }
+    free(coded.data);
+    *kind_out = CRUSH_KIND_STORED;
+    if (!cbuf_put(payload, raw, n)) return "out of memory compressing";
+    return NULL;
+}
+
+// ---------------------------------------------------------------- container
+
+typedef struct {
+    uint8_t kind;
+    uint64_t off;
+    uint64_t rec_len;
+    uint64_t raw_len;
+    uint64_t target;
+} BlockRec;
+
+static int64_t zigzag_decode(uint64_t v) {
+    return (int64_t)(v >> 1) ^ -(int64_t)(v & 1u);
+}
+
+static uint64_t zigzag_encode(int64_t v) {
+    return ((uint64_t)v << 1) ^ (uint64_t)(v >> 63);
+}
+
+static const char *crush_build(const unsigned char *in, size_t n,
+                               const unsigned char *name, size_t name_len,
+                               CBuf *out) {
+    crush_crc_init();
+    static const unsigned char magic[6] = {'C', 'R', 'U', 'S', 'H', 1};
+    unsigned char hdr[12];
+    memcpy(hdr, magic, 6);
+    hdr[6] = 1;  // flags: blocks may reference an earlier identical block
+    hdr[7] = CRUSH_BLOCK_LOG2;
+    uint32_t hc = crush_crc32c(hdr, 8);
+    hdr[8] = (unsigned char)hc;
+    hdr[9] = (unsigned char)(hc >> 8);
+    hdr[10] = (unsigned char)(hc >> 16);
+    hdr[11] = (unsigned char)(hc >> 24);
+    out->ok = true;
+    if (!cbuf_put(out, hdr, sizeof hdr)) return "out of memory compressing";
+
+    size_t nblocks = (n + CRUSH_BLOCK_SIZE - 1) / CRUSH_BLOCK_SIZE;
+    BlockRec *blocks = NULL;
+    if (nblocks) {
+        blocks = (BlockRec *)calloc(nblocks, sizeof(BlockRec));
+        if (!blocks) return "out of memory compressing";
+    }
+    uint32_t *seen_crc = NULL;
+    uint64_t *seen_len = NULL;
+    uint32_t *seen_id = NULL;
+    size_t seen_n = 0, seen_cap = 0;
+    uint32_t content = 0xFFFFFFFFu;
+    size_t id = 0;
+    const char *err = NULL;
+
+    for (size_t start = 0; start < n; start += CRUSH_BLOCK_SIZE, id++) {
+        size_t end = start + CRUSH_BLOCK_SIZE < n ? start + CRUSH_BLOCK_SIZE : n;
+        size_t raw_len = end - start;
+        const unsigned char *raw = in + start;
+        uint32_t bcrc = crush_crc32c(raw, raw_len);
+        content = crush_crc_update(content, raw, raw_len);
+
+        int64_t dup = -1;
+        for (size_t i = 0; i < seen_n; i++)
+            if (seen_crc[i] == bcrc && seen_len[i] == raw_len) {
+                dup = (int64_t)seen_id[i];
+                break;
+            }
+
+        CBuf payload;
+        memset(&payload, 0, sizeof payload);
+        payload.ok = true;
+        uint8_t kind;
+        uint64_t target = 0;
+        if (dup >= 0) {
+            kind = CRUSH_KIND_REF;
+            target = (uint64_t)dup;
+        } else {
+            err = crush_compress_block(raw, raw_len, &kind, &payload);
+            if (err) {
+                free(payload.data);
+                break;
+            }
+        }
+
+        CBuf rec;
+        memset(&rec, 0, sizeof rec);
+        rec.ok = true;
+        cbuf_byte(&rec, kind);
+        cbuf_varint(&rec, raw_len);
+        cbuf_varint(&rec, payload.len);
+        cbuf_u32(&rec, bcrc);
+        if (kind == CRUSH_KIND_REF) cbuf_varint(&rec, target);
+        if (rec.ok && payload.len) cbuf_put(&rec, payload.data, payload.len);
+        free(payload.data);
+        if (!rec.ok) {
+            free(rec.data);
+            err = "out of memory compressing";
+            break;
+        }
+        uint64_t off = out->len;
+        if (!cbuf_put(out, rec.data, rec.len)) {
+            free(rec.data);
+            err = "out of memory compressing";
+            break;
+        }
+        blocks[id].kind = kind;
+        blocks[id].off = off;
+        blocks[id].rec_len = rec.len;
+        blocks[id].raw_len = raw_len;
+        blocks[id].target = target;
+        free(rec.data);
+        if (dup < 0) {
+            if (seen_n == seen_cap) {
+                size_t cap = seen_cap ? seen_cap * 2 : 16;
+                uint32_t *nc = (uint32_t *)realloc(seen_crc, cap * sizeof(uint32_t));
+                if (!nc) {
+                    err = "out of memory compressing";
+                    break;
+                }
+                seen_crc = nc;
+                uint64_t *nl = (uint64_t *)realloc(seen_len, cap * sizeof(uint64_t));
+                if (!nl) {
+                    err = "out of memory compressing";
+                    break;
+                }
+                seen_len = nl;
+                uint32_t *ni = (uint32_t *)realloc(seen_id, cap * sizeof(uint32_t));
+                if (!ni) {
+                    err = "out of memory compressing";
+                    break;
+                }
+                seen_id = ni;
+                seen_cap = cap;
+            }
+            seen_crc[seen_n] = bcrc;
+            seen_len[seen_n] = raw_len;
+            seen_id[seen_n] = (uint32_t)id;
+            seen_n++;
+        }
+    }
+    free(seen_crc);
+    free(seen_len);
+    free(seen_id);
+    if (err) {
+        free(blocks);
+        return err;
+    }
+
+    CBuf idx;
+    memset(&idx, 0, sizeof idx);
+    idx.ok = true;
+    cbuf_byte(&idx, 1);
+    cbuf_varint(&idx, 1);
+    cbuf_varint(&idx, name_len);
+    cbuf_put(&idx, name, name_len);
+    cbuf_varint(&idx, 0644);  // mode
+    cbuf_varint(&idx, 0);     // mtime seconds (zigzag)
+    cbuf_varint(&idx, 0);  // mtime nanoseconds
+    cbuf_varint(&idx, n);
+    cbuf_varint(&idx, nblocks);
+    int64_t prev_id = 0;
+    for (size_t i = 0; i < nblocks; i++) {
+        cbuf_varint(&idx, zigzag_encode((int64_t)i - prev_id));
+        prev_id = (int64_t)i;
+    }
+    cbuf_varint(&idx, nblocks);
+    uint64_t prev_off = 0;
+    for (size_t i = 0; i < nblocks; i++) {
+        cbuf_varint(&idx, blocks[i].off - prev_off);
+        cbuf_varint(&idx, blocks[i].rec_len);
+        cbuf_varint(&idx, blocks[i].raw_len);
+        cbuf_byte(&idx, blocks[i].kind);
+        if (blocks[i].kind == CRUSH_KIND_REF) cbuf_varint(&idx, blocks[i].target);
+        prev_off = blocks[i].off;
+    }
+    cbuf_varint(&idx, 0);  // directories
+    cbuf_varint(&idx, 0);  // symlinks
+    free(blocks);
+    if (!idx.ok) {
+        free(idx.data);
+        return "out of memory compressing";
+    }
+
+    uint64_t index_off = out->len;
+    if (!cbuf_put(out, idx.data, idx.len)) {
+        free(idx.data);
+        return "out of memory compressing";
+    }
+    static const unsigned char tmagic[4] = {'C', 'R', 'Z', 'E'};
+    cbuf_put(out, tmagic, 4);
+    cbuf_u64(out, index_off);
+    cbuf_u32(out, (uint32_t)idx.len);
+    cbuf_u32(out, crush_crc32c(idx.data, idx.len));
+    free(idx.data);
+    cbuf_u64(out, n);
+    cbuf_u32(out, content ^ 0xFFFFFFFFu);
+    if (!out->ok) return "out of memory compressing";
+    return NULL;
+}
+
