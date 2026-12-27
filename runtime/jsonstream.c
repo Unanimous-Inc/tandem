@@ -287,7 +287,7 @@ static int js_string(JStream *j, size_t start, char **out, size_t *olen, size_t 
                     cp = cp * 16 + (unsigned)js_hex(b[k + 1 + (size_t)h]);
                 k += 4;
                 if (cp >= 0xD800 && cp <= 0xDBFF) {
-                    if (k + 7 < close && b[k + 1] == '\\' && b[k + 2] == 'u') {
+                    if (k + 6 < close && b[k + 1] == '\\' && b[k + 2] == 'u') {
                         unsigned lo = 0;
                         bool ok = true;
                         for (int h = 0; h < 4; h++) {
@@ -479,7 +479,9 @@ static int js_value(JStream *j, Value *out) {
     char c = j->buf[j->pos];
     if (c == '{' || c == '[') {
         if (j->depth >= j->maxdepth) {
-            js_error(j, "nesting exceeds the reader depth limit");
+            char msg[96];
+            snprintf(msg, sizeof msg, "nesting exceeds the reader depth limit of %d", j->maxdepth);
+            js_error(j, msg);
             return -1;
         }
         js_advance(j, j->pos + 1);
