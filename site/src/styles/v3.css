@@ -148,6 +148,7 @@ html.has-cursor .tour-code { cursor: text; }
   pointer-events: none;
   z-index: 2;
 }
+@keyframes site-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .site-nav-link { overflow: hidden; }
 .site-nav-link[aria-current="page"]::after { display: none; }
 .site-nav-link > span { position: relative; display: inline-block; }
@@ -1319,6 +1320,15 @@ html.tour-pending .tour,
   .cy-btn--icon.cy-btn--sm { width: 40px; min-height: 40px; }
   .cy-copy { min-height: 40px; min-width: 40px; }
   .tour__btn { min-height: 40px; padding-inline: 10px; }
+}
+
+/* Scroll-driven header progress: a compositor animation on the root scroll
+   timeline where supported, JS fallback in motion.ts otherwise. */
+@supports (animation-timeline: scroll()) {
+  .site-header__progress {
+    animation: site-progress linear both;
+    animation-timeline: scroll(root block);
+  }
 }
 
 /* ==========================================================================
