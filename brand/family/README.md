@@ -1,0 +1,52 @@
+# Tandem family marks
+
+The Tandem family uses one Cyanotype 01 construction rule across eleven marks and thirteen repositories. Each mark is a 48×48 tile with a 6-unit stroke, a 4-unit gap and a 0 corner radius: one cobalt tile, one chalk glyph, one oxide accent. Wordmarks are Anton uppercase; labels are IBM Plex Mono.
+
+![Tandem family contact sheet](contact-sheet.png)
+
+Vector source: [`contact-sheet.svg`](contact-sheet.svg).
+
+## The system
+
+- **Four inks:** Field Cobalt `#1D46E6`, Structure Ink `#070A0F`, Signal Chalk `#E9EEF0`, Exception Oxide `#9C1B2F`.
+- **Type:** Anton for wordmarks (uppercase), IBM Plex Mono for labels and descriptions.
+- **Construction:** 48×48 tile, 6-unit stroke, 4-unit gap, 0 corner radius. Lockup 320×64, mark 64×64.
+- **One rule per mark:** cobalt tile, chalk glyph, one oxide accent. On Field Cobalt the tile switches to Structure Ink and the wordmark to Ink. Monochrome variants are one color in `currentColor`, with the glyph knocked out of the tile.
+- **No gradients, no filters, no soft shadows, no external references.**
+
+## Using the marks
+
+Each repo carries the seven-file set under `assets/`:
+
+| File | Use |
+|---|---|
+| `assets/logo.svg` | 320×64 lockup for dark grounds: cobalt tile, chalk wordmark. |
+| `assets/logo-light.svg` | 320×64 lockup for light grounds: cobalt tile, ink wordmark. |
+| `assets/logo-on-field.svg` | 320×64 lockup for Field Cobalt grounds: ink tile, ink wordmark. |
+| `assets/logo-mono.svg` | 320×64 monochrome lockup in `currentColor`. |
+| `assets/mark.svg` | 64×64 mark: cobalt tile, chalk glyph, oxide accent. |
+| `assets/mark-mono.svg` | 64×64 monochrome mark in `currentColor`. |
+| `assets/wordmark.svg` | Standalone Anton wordmark in `currentColor`, tight viewBox. |
+
+Tandem also carries the centered favicon at `site/public/favicon.svg` and `brand/design-system/favicon.svg`. Discord-TDM's set is landing with its next unit; its `assets/icon.svg` becomes the DT mark.
+
+## Repos
+
+| # | Project | Wordmark | Repos |
+|---|---|---|---|
+| 01 | tandem | TANDEM | Unanimous-Inc/tandem |
+| 02 | loki | LOKI | Unanimous-Inc/loki |
+| 03 | hel | HEL | Unanimous-Inc/hel |
+| 04 | crush | CRUSH | Unanimous-Inc/crush |
+| 05 | spoke | SPOKE | Unanimous-Inc/spoke |
+| 06 | bell | BELL | Unanimous-Inc/bell |
+| 07 | packages | PACKAGES | Unanimous-Inc/packages |
+| 08 | redis-tandem | REDIS-TANDEM | Unanimous-Inc/redis-tandem |
+| 09 | discord-tdm | DISCORD-TDM | Unanimous-Inc/discord-tdm |
+| 10 | editors | EDITORS | Unanimous-Inc/tandem.nvim, Unanimous-Inc/zed-tandem, Unanimous-Inc/tandem-treesitter |
+| 11 | tap | TAP | Unanimous-Inc/homebrew-tandem |
+
+## Marks
+
+| # | Project | Wordmark | Mark | Mono | Repos | Glyph |
+|---|---|---|---|---|---|---|
