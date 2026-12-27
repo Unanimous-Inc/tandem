@@ -1,0 +1,60 @@
+// crush: streaming extract to a directory.
+//
+// crush.extractTo(blob, dir) walks the block table and writes each file block
+// by block, verifying every block CRC-32C and the file's size before a temp
+// file is renamed into place. A multi-block file streams through one block of
+// memory; a damaged archive throws and leaves no half-written file behind.
+
+const base = "tests/cases/lib/crush/";
+const dir = base + "multi/";
+const root = fs.mkdtempSync(os.tmpdir() + "/tandem-crush-extract-");
+
+// ---- the CLI's multi-file archive writes the tree out
+{
+  const blob = fs.readFileSync(dir + "tree.cr");
+  const n = crush.extractTo(blob, root + "/plain");
+  assert(n === 4, "files written: " + n);
+  for (const name of ["a.txt", "copy.txt", "sub/b.md", "sub/empty.dat"]) {
+    assert(
+      fs.readFileSync(root + "/plain/tree/" + name) === fs.readFileSync(dir + "tree/" + name),
+      "extracted bytes differ for " + name
+    );
+  }
+  assert(fs.readlinkSync(root + "/plain/tree/link.txt") === "a.txt", "the symlink target");
+}
+
+// ---- a file larger than one 256 KiB block streams through
+{
+  const line = "crush streaming fixture: the same line over and over, which crush should make short\n";
+  const big = line.repeat(5000);
+  const src = root + "/in";
+  fs.mkdirSync(src + "/big", { recursive: true });
+  fs.writeFileSync(src + "/big/long.txt", big);
+  fs.writeFileSync(src + "/small.txt", "small\n");
+  const blob = crush.compressDir(src);
+  const out = root + "/out";
+  const n = crush.extractTo(blob, out);
+  assert(n === 2, "files written: " + n);
+  assert(
+    fs.statSync(out + "/in/big/long.txt").size === fs.statSync(src + "/big/long.txt").size,
+    "the long file's size"
+  );
+  assert(fs.readFileSync(out + "/in/big/long.txt") === big, "the long file's bytes");
+  assert(fs.readFileSync(out + "/in/small.txt") === "small\n", "the small file's bytes");
+}
+
+// ---- a damaged archive throws and leaves no half-written file
+{
+  let caught = "";
+  try {
+    crush.extractTo(fs.readFileSync(base + "bad.cr"), root + "/bad");
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("checksum"), caught);
+  assert(!fs.existsSync(root + "/bad/fixture.txt"), "a half-written file was left");
+  assert(fs.readdirSync(root + "/bad").length === 0, "the refused extract left a temp file");
+}
+
+fs.rmSync(root, { recursive: true, force: true });
+println("crush streaming extract");
