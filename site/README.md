@@ -44,3 +44,22 @@ returns `404.html` for missing paths. It needs `playwright-core` (local or the
 global bun install) and a Chromium binary; set `PLAYWRIGHT_CORE` and
 `CHROME_PATH` to override the defaults. `QA_AUDIT_VERBOSE=1` prints each route
 as it is checked. The exit code is non-zero when any check fails.
+
+## Merge scroll benchmark
+
+`scripts/merge-scroll-bench.mjs` measures how smoothly the home page scrolls
+through the merge section (FIG. 03). It scrolls a fixed 20 px per frame
+through the section in headless Chromium at 1440x900 and prints frame rate,
+average, median and p95 frame time plus the count of frames over 20 ms,
+each line beside the machine's 1-minute load average.
+
+    bun scripts/merge-scroll-bench.mjs --before http://127.0.0.1:4631 \
+      --after http://127.0.0.1:4632 --rounds 4 --json merge-bench.json
+    bun scripts/merge-scroll-bench.mjs --base http://127.0.0.1:4630
+
+It does not start a server: serve the build (`bun run build`, then a static
+server on `dist/`) and pass its URL, or two URLs to compare a branch against
+its base. Runs alternate between the targets, and the median of the rounds
+is printed at the end. It needs `playwright-core` and a Chromium binary, as
+`scripts/qa-audit.mjs` does. Read the numbers with
+the load column: on a busy laptop both builds fall below 60 fps together.
