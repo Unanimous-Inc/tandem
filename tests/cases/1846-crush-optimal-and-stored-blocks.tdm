@@ -16,7 +16,7 @@ const big = line.repeat(12);
   const blob = fs.readFileSync(dir + "stored.cr");
   assert(blob.charCodeAt(12) === 1, "the fixture block kind is not stored");
   assert(crush.decompress(blob) === raw, "the stored CLI block decoded differently");
-  assert(raw.length === 300, "raw length: " + raw.length);
+  assert(fs.statSync(dir + "stored.bin").size === 300, "the fixture is 300 bytes");
 }
 
 // ---- the chooser: incompressible stores, compressible takes LZ ----
