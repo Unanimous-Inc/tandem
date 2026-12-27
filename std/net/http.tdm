@@ -918,6 +918,118 @@ export fn multipartBoundary(contentType: string): string {
   }
   return boundary;
 
+// One part of a multipart form. `name` is the form field it carries, `filename`
+// is set when the part is a file upload, and `contentType` is the part's own
+// Content-Type when the client sent one. `body` holds the bytes for a field and
+// for any part parsed without a sink; a file streamed to a sink leaves `body`
+// empty and names its temp file in `tempPath`.
+export class MultipartPart {
+  name: string = "";
+  filename: string | null = null;
+  contentType: string | null = null;
+  headers: any = new Map();
+  body: f64[] = [];
+  size: f64 = 0;
+  tempPath: string | null = null;
+
+  get isFile(self: MultipartPart): boolean {
+    return self.filename !== null;
+  }
+
+  header(self: MultipartPart, name: string): string | null {
+    const got = self.headers.get(name.toLowerCase());
+    return got === undefined ? null : got as string;
+  }
+}
+
+class Disposition {
+  name: string = "";
+  filename: string | null = null;
+}
+
+// `form-data; name="field"; filename="photo.png"`. The field name is required;
+// the filename is optional, may be empty (a file input with nothing chosen),
+// and is refused when it carries a path separator, a `.`/`..` name or a control
+// character, because the parser never hands a caller a name that could walk
+// out of the directory it stores uploads under.
+fn parseDisposition(value: string): Disposition {
+  const semi = value.indexOf(";");
+  const type = (semi < 0 ? value : value.slice(0, semi)).trim().toLowerCase();
+  if (type !== "form-data") {
+    throw new HttpError(400, "multipart part Content-Disposition is \"" + type + "\", not form-data");
+  }
+  const params = parseParameters(semi < 0 ? "" : value.slice(semi + 1));
+  const name = params.get("name");
+  if (name === undefined || name.length === 0) {
+    throw new HttpError(400, "multipart part has no form field name");
+  }
+  const out = new Disposition();
+  out.name = name as string;
+  const filename = params.get("filename");
+  if (filename !== undefined) {
+    const given: string = filename;
+    if (given.indexOf("/") >= 0 || given.indexOf("\\") >= 0) {
+      throw new HttpError(400, "multipart filename must not contain a path");
+    }
+    if (given === "." || given === "..") {
+      throw new HttpError(400, "multipart filename must name a file, not a directory");
+    }
+    for (const ch of given) {
+      const c = ch.codePointAt(0);
+      if (c < 0x20 || c === 0x7f) {
+        throw new HttpError(400, "multipart filename contains a control character");
+      }
+    }
+    out.filename = given;
+  }
+  return out;
+}
+
+// A part's header block, without its terminating blank line. Names are
+// lowercased, repeated fields joined with `, `, obs-fold refused and the block
+// size and value characters checked with the request parser's own rules. RFC
+// 7578 requires Content-Disposition: form-data with a field name, so a part
+// without one is refused rather than given a generated name.
+export fn parsePartHeaders(raw: f64[], limits: MultipartLimits): MultipartPart {
+  if (raw.length > limits.header) {
+    throw new HttpError(431, "multipart part headers are larger than " + String(limits.header) + " bytes");
+  }
+  if (!bytes.isAscii(raw)) throw new HttpError(400, "multipart part headers are not ASCII");
+  const text = bytes.asciiText(raw);
+  const part = new MultipartPart();
+  let disposition: Disposition | null = null;
+  for (const line of text.split("\r\n")) {
+    if (line.length === 0) continue;
+    if (line[0] === " " || line[0] === "\t") {
+      throw new HttpError(400, "multipart part header continuation lines are refused");
+    }
+    const colon = line.indexOf(":");
+    if (colon <= 0) throw new HttpError(400, "malformed multipart part header");
+    const name = line.slice(0, colon).toLowerCase();
+    if (!isValidHeaderName(name)) throw new HttpError(400, "invalid multipart part header name");
+    let value = line.slice(colon + 1);
+    while (value.length > 0 && (value[0] === " " || value[0] === "\t")) value = value.slice(1);
+    while (value.length > 0 && (value[value.length - 1] === " " || value[value.length - 1] === "\t")) {
+      value = value.slice(0, value.length - 1);
+    }
+    if (!isValidHeaderValue(value)) throw new HttpError(400, "invalid multipart part header value");
+    if (name === "content-disposition") {
+      if (disposition !== null) {
+        throw new HttpError(400, "multipart part has two Content-Disposition headers");
+      }
+      disposition = parseDisposition(value);
+    } else if (name === "content-type") {
+      part.contentType = value;
+    }
+    const existing = part.headers.get(name);
+    part.headers.set(name, existing === undefined ? value : existing + ", " + value);
+  }
+  if (disposition === null) throw new HttpError(400, "multipart part has no Content-Disposition");
+  part.name = disposition.name;
+  part.filename = disposition.filename;
+  return part;
+}
+
 // ---- writing a connection ----------------------------------------------
 
 export class Writer {
