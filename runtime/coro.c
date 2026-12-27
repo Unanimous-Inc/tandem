@@ -140,7 +140,6 @@ static void coro_switch_raw(Coro *from, Coro *to) {
     // a suspended flow: all of them lie between here and the flow's top.
     char here;
     if (from) from->wasm_sp = &here;
-    else tandem_scheduler_sp = &here;
     tandem_wasm_switch(from, to);
 #else
     tandem_coro_switch(from ? &from->sp : &tandem_scheduler_sp,
@@ -1421,6 +1420,12 @@ static void resume_from_scheduler(Coro *c) {
     tandem_frame_top = c->frame_top;
     tandem_current_coro = c;
     if (c->state == 0) c->state = 1;
+#if defined(__wasm__)
+    // Where the scheduler's flow stops, for a collection inside a coroutine
+    // that also has to scan the scheduler's frames above this point.
+    char sched_here;
+    tandem_scheduler_sp = &sched_here;
+#endif
     coro_switch_raw(NULL, c);
     tandem_current_coro = NULL;
     c->frame_top = tandem_frame_top;
