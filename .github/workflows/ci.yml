@@ -558,3 +558,37 @@ jobs:
         env:
           TANDEM_BENCH_ARGS: auto
         run: make bench
+
+  # The website is a second build with its own toolchain: Astro + MDX under
+  # `site/` on bun, not the compiler. Building it catches a broken page at
+  # compile time, and `scripts/qa-audit.mjs` then walks the built output in
+  # headless Chromium at four viewports. The audit fails the job on a console
+  # error, horizontal overflow, missing h1, broken internal link or anchor,
+  # text under WCAG AA on cobalt, a touch target under 40px at 390, a failed
+  # keyboard step of the onboarding tour, or an SEO defect (title, description,
+  # canonical URL, Open Graph/Twitter card, og:image dimensions, sitemap,
+  # robots.txt, 404 noindex, JSON-LD). It does not screenshot or compare
+  # visuals that need a GPU: reduced-motion rendering, the film playback and
+  # scroll animation are left to a person.
+  site:
+    name: site
+    runs-on: ubuntu-latest
+    # The audit takes minutes: 21 routes x 4 viewports plus the keyboard tour
+    # at desktop and mobile sizes. Install and build are under a minute with
+    # warm caches; 20 is for a cold browser download or a hung page.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+
+      - name: Install site dependencies
+        working-directory: site
+        run: bun install --frozen-lockfile
+
+      - name: Build the site
+        working-directory: site
+        run: bun run build
