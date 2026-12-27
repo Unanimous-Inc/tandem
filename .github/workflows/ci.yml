@@ -624,3 +624,7 @@ jobs:
       - name: Build the site
         working-directory: site
         run: bun run build
+
+      - name: Browser audit
+        working-directory: site
+        run: bun run audit
