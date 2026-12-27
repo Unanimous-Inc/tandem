@@ -1,3 +1,4 @@
+#![tier = "std"]
 // A spinner: one frame of a cycle, plus a label.
 //
 // Time is the caller's: `tick()` advances the cycle and a program that owns a

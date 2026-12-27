@@ -1,3 +1,4 @@
+#![tier = "std"]
 // Sessions: who a request belongs to, kept either in a signed cookie or on the
 // server behind an id, with fixation defence, both timeouts and the CSRF token
 // every form needs.

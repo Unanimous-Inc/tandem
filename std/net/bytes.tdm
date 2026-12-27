@@ -1,3 +1,4 @@
+#![tier = "alloc"]
 // Bytes: the one place the net layer turns between the shape a socket hands
 // back and the shape a program reads.
 //

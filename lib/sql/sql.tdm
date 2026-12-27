@@ -1,3 +1,4 @@
+#![tier = "alloc"]
 // One interface, several drivers.
 //
 // A program that talks to SQLite today and PostgreSQL tomorrow should not

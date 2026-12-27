@@ -1,3 +1,4 @@
+#![tier = "std"]
 // A single-line text input: the first widget with state of its own.
 //
 // It is a `TextRenderable`'s sibling in the tree — a renderable with a layout

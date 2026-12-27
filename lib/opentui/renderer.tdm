@@ -1,3 +1,4 @@
+#![tier = "std"]
 // Renderables: a tree of boxes and text that lays itself out and draws into the
 // runtime's cell grid.
 //

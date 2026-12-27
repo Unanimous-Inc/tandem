@@ -1,3 +1,4 @@
+#![tier = "std"]
 // BSON, the binary document format MongoDB speaks, written in tandem.
 //
 // A document is a little-endian int32 length, a sequence of typed elements,

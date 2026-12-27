@@ -1,3 +1,4 @@
+#![tier = "std"]
 // A progress bar: a value between zero and its maximum, drawn as cells.
 //
 // The bar is the only widget whose drawing is pure arithmetic on a number, so

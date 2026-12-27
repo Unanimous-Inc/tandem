@@ -1,3 +1,4 @@
+#![tier = "std"]
 // Static files and uploads: what a hosted page is actually made of.
 //
 // Serving a file is four decisions, and each of them is a way to get it wrong:

@@ -1,3 +1,4 @@
+#![tier = "std"]
 // The X11 client: the protocol itself, over the socket the display names.
 //
 // Nothing here links a C library. A window is a CreateWindow request of

@@ -1,3 +1,4 @@
+#![tier = "std"]
 // Markdown as styled lines.
 //
 // A cell grid has no second font size, so a document is rendered as what the

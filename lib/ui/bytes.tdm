@@ -1,3 +1,4 @@
+#![tier = "alloc"]
 // A little-endian byte writer and the matching readers.
 //
 // X11 is a binary protocol carried over a stream: a request is a header of
