@@ -5,12 +5,12 @@
 const srv = net.listen(0);
 const port = net.localPort(srv);
 
-fn readN(fd: f64, n: f64): string {
-  let out = "";
+fn readN(fd: f64, n: f64): f64[] {
+  const out: f64[] = [];
   while (out.length < n) {
-    const chunk = net.recv(fd, n - out.length);
+    const chunk = net.recvBytes(fd, n - out.length);
     if (chunk.length === 0) break;
-    out += chunk;
+    for (const b of chunk) out.push(b);
   }
   return out;
 }
@@ -24,27 +24,23 @@ fn headerOf(head: string, name: string): string {
 }
 
 fn readFrame(fd: f64): any {
-  const b0 = readN(fd, 1);
-  const b1 = readN(fd, 1);
-  if (b0.length === 0 || b1.length === 0) return { opcode: -1, payload: "", masked: false };
-  const c0 = b0.charCodeAt(0);
-  const c1 = b1.charCodeAt(0);
-  let len = c1 & 0x7f;
-  const masked = (c1 & 0x80) !== 0;
+  const first = readN(fd, 2);
+  if (first.length < 2) return { opcode: -1, payload: [] as f64[], masked: false };
+  const b0 = first[0];
+  const b1 = first[1];
+  let len = b1 & 0x7f;
+  const masked = (b1 & 0x80) !== 0;
   if (len === 126) {
     const two = readN(fd, 2);
-    len = (two.charCodeAt(0) << 8) | two.charCodeAt(1);
+    len = (two[0] << 8) | two[1];
   }
-  const key = masked ? readN(fd, 4) : "";
-  let payload = len > 0 ? readN(fd, len) : "";
-  if (masked) {
-    let out = "";
-    for (let i = 0; i < payload.length; i++) {
-      out += String.fromCharCode(payload.charCodeAt(i) ^ key.charCodeAt(i % 4));
-    }
-    payload = out;
+  const key = masked ? readN(fd, 4) : [] as f64[];
+  const raw = len > 0 ? readN(fd, len) : [] as f64[];
+  const payload: f64[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    payload.push(masked ? raw[i] ^ key[i % 4] : raw[i]);
   }
-  return { opcode: c0 & 0x0f, payload: payload, masked: masked };
+  return { opcode: b0 & 0x0f, payload: payload, masked: masked };
 }
 
 async fn serve(): void {
@@ -65,7 +61,7 @@ async fn serve(): void {
   // Ping: the client answers with a pong carrying the same payload.
   net.send(fd, "\x89\x01p");
   const pong = readFrame(fd);
-  assert(pong.opcode === 10 && pong.payload === "p");
+  assert(pong.opcode === 10 && pong.payload.length === 1 && pong.payload[0] === 112);
 
   net.send(fd, "\x81\x04done");
 
@@ -74,7 +70,7 @@ async fn serve(): void {
   const closeEcho = readFrame(fd);
   assert(closeEcho.opcode === 8);
   assert(closeEcho.payload.length === 2);
-  assert((closeEcho.payload.charCodeAt(0) << 8) | closeEcho.payload.charCodeAt(1) === 1001);
+  assert((closeEcho.payload[0] << 8) | closeEcho.payload[1] === 1001);
   net.close(fd);
   net.close(srv);
 }
