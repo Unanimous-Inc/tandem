@@ -79,3 +79,46 @@ Bob 2
 A uniform array of objects becomes one header line and one row per object, and
 parsing that text gives the original values back.
 
+## Example: parse
+
+```tandem
+const text = [
+  "service: billing",
+  "retries: 3",
+  "hosts[2]: alpha,beta",
+  "limits:",
+  "  soft: 100",
+  "  hard: 250",
+].join("\n");
+const doc = TOON.parse(text);
+println(doc.service, doc.retries);
+println(doc.hosts[1], doc.limits.hard);
+```
+
+Output:
+
+```text
+billing 3
+beta 250
+```
+
+Nested objects indented one level and an inline primitive array decode into
+plain values and arrays. `delimiter: "|"` or `delimiter: "\t"` writes arrays
+split on another character when values contain commas:
+
+```tandem
+const rows = [
+  { sku: "A1", qty: 2 },
+  { sku: "B2", qty: 1 },
+];
+println(TOON.stringify(rows, { delimiter: "|" }));
+```
+
+Output:
+
+```text
+[2|]{sku|qty}:
+  A1|2
+  B2|1
+```
+
