@@ -1157,6 +1157,19 @@ if wanted wasm; then
                 bad wasm-toon "the wasm TOON program printed: $(printf '%s' "$out" | tr '\n' '|')"
             fi
         fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-no-fs.tdm" -o "$wasm_dir/no-fs.wasm" \
+                >"$wasm_dir/no-fs.build" 2>&1; then
+            bad wasm-no-fs-build "$(tr '\n' '|' <"$wasm_dir/no-fs.build")"
+        else
+            nofs_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/no-fs.wasm" 2>&1 || true)
+            case "$nofs_out" in
+                *"filesystem is not available in the wasm build"*)
+                    ok wasm-no-fs ;;
+                *)
+                    bad wasm-no-fs "stub message missing: $(printf '%s' "$nofs_out" | tr '\n' '|')" ;;
+            esac
+        fi
     fi
 fi
 
