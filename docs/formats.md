@@ -76,4 +76,6 @@ Compression and archives sit beside them: `gzip`, `zlib`, `tar`, `zip`, `lz4`,
 `snappy`, `zstd`, `xz` and `crush`. `crush.compress(data, name?)` writes a `.cr`
 container v1 holding one file (the name defaults to `data`) and
 `crush.decompress(blob)` reads it back, checking the header, index, block and
-content CRC-32C; a block coded with the BWT engine is refused by name.
+content CRC-32C; a block coded with the BWT engine is refused by name. Each
+block is parsed with a price-driven optimal LZ parse over the shared token
+grammar and stored (kind 1) when the coded form would not be smaller.

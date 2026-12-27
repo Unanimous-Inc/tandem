@@ -1,0 +1,42 @@
+// crush: the stored/LZ chooser and the optimal LZ parse.
+//
+// `stored.cr` was written by the Rust crush CLI with `--engine lz`: the 300
+// bytes of stored.bin do not shrink, so the container keeps them as a stored
+// block (kind 1). That pins the reader's stored arm against a real CLI
+// archive. The runtime makes the same choice: incompressible bytes are stored,
+// compressible text is LZ (kind 2), and both come back through decompress.
+
+const dir = "tests/cases/lib/crush/";
+const raw = fs.readFileSync(dir + "stored.bin");
+const line = "crush fixture: the same line over and over, which crush should make short\n";
+const big = line.repeat(12);
+
+// ---- what the CLI wrote is a stored block, and it reads back ----
+{
+  const blob = fs.readFileSync(dir + "stored.cr");
+  assert(blob.charCodeAt(12) === 1, "the fixture block kind is not stored");
+  assert(crush.decompress(blob) === raw, "the stored CLI block decoded differently");
+  assert(fs.statSync(dir + "stored.bin").size === 300, "the fixture is 300 bytes");
+}
+
+// ---- the chooser: incompressible stores, compressible takes LZ ----
+{
+  const stored = crush.compress(raw, "stored.bin");
+  assert(stored.charCodeAt(12) === 1, "incompressible input was not stored");
+  assert(crush.decompress(stored) === raw, "the stored round trip differs");
+  assert(stored.length > raw.length, "a stored block should carry its overhead");
+
+  const coded = crush.compress(big, "fixture.txt");
+  assert(coded.charCodeAt(12) === 2, "compressible input was not LZ");
+  assert(crush.decompress(coded) === big, "the LZ round trip differs");
+  assert(coded.length < 200, "LZ archive length: " + coded.length);
+}
+
+// ---- a multi-block archive with identical blocks deduplicates ----
+{
+  const unit = "0123456789abcdef".repeat(4096);
+  const twice = (unit + unit + unit + unit).repeat(2);
+  const blob = crush.compress(twice, "twice.txt");
+  assert(crush.decompress(blob) === twice, "the two-block archive differs");
+  assert(blob.length < 2000, "deduplicated archive length: " + blob.length);
+}
