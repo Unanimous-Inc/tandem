@@ -2031,6 +2031,7 @@ void tandem_maps_init(void) {
     tandem_class_add_method(tandem_Set_class, "size", native_fn((void *)set_size, 0, 0),
                             METHOD_GETTER);
 
+#ifndef TANDEM_ALLOC_TIER
     static const char *params_fields[] = {"__data"};
     tandem_Params_class =
         tandem_class_new("URLSearchParams", V_UNDEF, 1, params_fields, 0, NULL);
@@ -2060,6 +2061,7 @@ void tandem_maps_init(void) {
                             native_fn((void *)params_foreach, 1, 1), METHOD_INSTANCE);
     tandem_class_add_method(tandem_Params_class, "size",
                             native_fn((void *)params_size, 0, 0), METHOD_GETTER);
+#endif
 }
 
 // The method-resolution cache holds Values but is only a cache: a collection
