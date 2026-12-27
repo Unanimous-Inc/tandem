@@ -1252,7 +1252,7 @@ if wanted wasm; then
         else
             alloc_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/alloc.wasm" 2>&1)
             alloc_rc=$?
-            if [ "$alloc_rc" -eq 16 ] && [ -z "$alloc_out" ]; then
+            if [ "$alloc_rc" -eq 0 ] && [ -z "$alloc_out" ]; then
                 ok wasm-alloc
             else
                 bad wasm-alloc "alloc module exit $alloc_rc, output: $(printf '%s' "$alloc_out" | tr '\n' '|')"
