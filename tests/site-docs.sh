@@ -43,7 +43,7 @@ skip_group() {
 }
 
 filter=${1:-}
-known_groups="frontmatter"
+known_groups="frontmatter blocks"
 
 wanted() {
     case "$1" in
@@ -220,6 +220,70 @@ check_frontmatter() {
         bad "$name: section \"$section\" order $order is used more than once" \
             "$where -- (section, order) must be unique so every page has one place in the sidebar"
     done < "$work/dup-orders.txt"
+}
+
+# ---- Tandem fences --------------------------------------------------------
+
+# Every ```tandem fence in a file: "<first line>\t<last line>\t<kind>".
+# A fence that never closes is reported with kind "unclosed".
+blocks_in() {
+    awk '
+        /^```tandem-refused([ \t]|$)/ { inb = 1; kind = "refused"; start = NR + 1; next }
+        /^```tandem([ \t]|$)/ { inb = 1; kind = "compile"; start = NR + 1; next }
+        inb && /^```[ \t]*$/ {
+            printf "%d\t%d\t%s\n", start, NR - 1, kind
+            inb = 0
+            next
+        }
+        END { if (inb) printf "%d\t%d\tunclosed\n", start, NR }
+    ' "$1"
+}
+
+block_lines() {
+    awk -v s="$2" -v e="$3" 'NR >= s && NR <= e' "$1"
+}
+
+check_blocks() {
+    name=blocks
+    wanted "$name" || return
+
+    total=0; compiled=0; schematic=0; refused=0
+    while IFS= read -r f; do
+        [ -n "$f" ] || continue
+        rel=${f#"$docsdir"/}
+        blocks_in "$f" > "$work/blocks.txt"
+        while IFS=$'\t' read -r start end kind; do
+            [ -n "$start" ] || continue
+            total=$((total + 1))
+            if [ "$kind" = unclosed ]; then
+                bad "$name: $rel:$start fence is never closed" \
+                    "a \`\`\`tandem fence opened here has no closing \`\`\`"
+                continue
+            fi
+            if [ "$kind" = refused ]; then
+                refused=$((refused + 1))
+                continue
+            fi
+            block_lines "$f" "$start" "$end" > "$work/block.tdm"
+            out=$("$tandem" check "$work/block.tdm" 2>&1)
+            if [ -z "$out" ]; then
+                compiled=$((compiled + 1))
+                continue
+            fi
+            # A sample that imports a module the reader is expected to have
+            # (lib/sql/sql.tdm beside a project) cannot resolve from a temp
+            # file; tests/docs.sh draws the same line for the repository docs.
+            other=$(printf '%s\n' "$out" | grep -v 'Cannot find module' || true)
+            if [ -z "$other" ]; then
+                schematic=$((schematic + 1))
+                continue
+            fi
+            first=$(printf '%s\n' "$other" | head -1 | sed "s#$work/block.tdm#$rel:$start#")
+            bad "$name: $rel:$start tandem block does not compile" "$first"
+        done < "$work/blocks.txt"
+    done < "$work/files.txt"
+
+    ok "$name: $total fences in the site docs -- $compiled compile, $schematic import a reader-supplied module, $refused refused"
 }
 
 for g in $known_groups; do
