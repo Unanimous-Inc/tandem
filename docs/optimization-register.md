@@ -64,6 +64,61 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
+- **Packed small arrays: the header and its payload live in one block** — after
+  4.13.0. An array with capacity at most 16 now allocates `sizeof(Arr) + cap *
+  sizeof(Value)` bytes in one block; `Arr.flags` marks the payload as following
+  the header. It is one allocation and one collector block instead of two. GC
+  stays correct: a numeric packed block is `BLOCK_KIND_NUMBERS` and is skipped; a
+  non-numeric packed block is zeroed once and scanned; when a packed array grows
+  past its capacity, the payload moves to its own block, the header's block is
+  marked `BLOCK_KIND_BYTES` so its `data` pointer is traced, and the old payload
+  words are cleared for string/mixed arrays so the collector does not retain
+  them. `array_block()` is the one place that chooses header block vs payload
+  block for the kind reads and writes. Case 2333.
+  **Measured** on `levenshtein-matrix 8 x40000` against clean main at
+  `63ebe8c2`: instructions 208.673M -> 181.078M (**-13.2%**), branch misses
+  295,051 -> 96,588 (**-67.3%**), cycles 157.0M -> 140.8M (**-10.3%**). A
+  direct 15-round paired check of `collection 1000000` gave base mean 170.1 ms
+  vs branch mean 150.6 ms (-11.5%). The 25-round 22-row gate against clean main
+  at `63ebe8c2` (load 9.5-12.4) gave **-19.3%** on `levenshtein-matrix 8 x4000`
+  and **-15.7% / -12.4%** on the two passing rows (`bintree 14 2` /
+  `bintree 16 4`). Rows that do not build small arrays still scatter with load;
+  the two `levenshtein-rows` rows that the Captain named were checked directly
+  in 15 paired rounds: 128 x20 base mean 157.9 ms vs branch 141.2 ms (faster),
+  2048 base mean 155.1 ms vs branch 158.8 ms (+2.4%, instructions identical
+  263.165M vs 263.164M, branch misses 2.70M vs 2.54M). The full 22-row table is
+  in the PR body.
+- **Pricing the two representation fixes for the same row: a flattened matrix
+  and cheap small-array allocation** (27 December 2026). Both were priced from
+  the 8 x40000 profile, which records 208.7M Tandem instructions against C's
+  51.8M; the DP function itself is 90.7M (43.5%) and the other 118.0M (57%) is
+  array construction, allocation and collection. The wall bound below assumes
+  removed instructions scale proportionally into time, which the row's 6.36x
+  time ratio makes a ceiling, not a promise.
+  - **Flattened 2-D numeric matrix.** One allocation and one contiguous buffer
+    per matrix instead of ten array objects and ten payloads per round. It can
+    remove the 31.6% of instructions in `tandem_alloc` + `gc_collect` and the
+    2.4% in `tandem_array_push`, but still has to zero the flat buffer (the
+    12.0% `tandem_array_fill_loop` stays unless the representation also stops
+    initialising interior cells). The ceiling is therefore about 34% of
+    instructions (about 71M), leaving ~138M against C's 51.8M (2.66x) and a
+    timed ratio near 4.2x from 6.36x. Even removing the fill too leaves the
+    90.7M DP floor (1.77x instructions, roughly 2.7x time). It reaches only the
+    matrix rows -- five of the twenty-two -- and changes the type's layout and
+    every index path; not worth opening alone for a row that still cannot pass.
+  - **Cheap small-array allocation (packed header and payload).** An `Arr` and
+    its small payload share one block, so a small array is one allocation and
+    one GC block instead of two; the representation is otherwise the same. It
+    reaches every row that builds small arrays (matrix, rows, collection), not
+    just the matrix rows. The ceiling is the allocation and collection share,
+    31.6% of the row (65.9M): halving the block count saves about half of that,
+    ~33M instructions (15.8%), taking 208.7M -> ~176M (3.4x C) and the time
+    ratio from 6.36x toward ~5.4x. Cost on a passing row: the bintree rows do
+    not build arrays in their timed loop and retire the same instructions; the
+    array rows need an embedded-buffer flag in the header, and rows that grow
+    past the packed capacity still fall back to a separate buffer. **This
+    is the larger reach per unit of risk and the next representation unit if
+    the row is re-opened.**
 - **An empty `number[]` starts with room for sixteen elements** — after
   4.13.0. `let prev: number[] = []` asked `tandem_array_new_numbers` for four
   slots, and the Levenshtein row fill immediately needed `n + 1`: for n = 8
@@ -432,6 +487,13 @@ first appears in; the release note follows the tag.
 Work that was built, measured, and left out because the number did not earn its
 place. Each entry keeps the numbers so the next attempt does not have to
 rediscover them.
+
+- **Where `levenshtein-matrix 8 x4000`'s gap goes: per-round matrix construction, and no narrow fix reaches parity** (27 December 2026). At `838b800d` the row reads 6.36x C in the timed table. Profiling the same binary at 8 x40000 rounds (`perf stat -e instructions:u,branch-misses:u`, then `perf record` on the same shapes, `perf report --sort symbol`; beasted, load ~50) gives **208.7M instructions against C's 51.8M (4.03x)** and **574,087 branch misses against 87,715 (6.55x)**. Per function:
+  - Tandem: `t_fn_2` (distance) 43.5% of instructions; `tandem_alloc` 18.8%; `gc_collect` 12.8%; `tandem_array_fill_loop` 12.0%; `tandem_array_push` 2.4%; `floorf32x` 2.1%; `array_check_strings` 1.8%; `tandem_str_cp_length_at` 1.1%.
+  - C: `distance` 98.8%; `malloc` 0.9%.
+  - Branch misses: Tandem 25.5% in `libm floorf32x`, 23.4% in `t_fn_2`, 20.2% in `libc` (malloc/free), 4.7% in `tandem_array_fill_loop`, 4.2% in `tandem_array_push`; C 87,715 total.
+
+  The DP function is only 43.5% of Tandem's retired instructions and is itself **90.7M against C's 51.2M (1.77x)**; the other **57%** is outside it: constructing ten arrays per round (nine rows plus the outer array), filling each with zeros and collecting them. C allocates one block per round (0.9% malloc) and does not initialise the interior cells. Removing all of that cell work still leaves 1.77x, so no emitter change reaches parity on this row; a first fix would have to make a 2-D numeric matrix contiguous or make the per-row array objects and their GC cheap, which are representation changes. `levenshtein-matrix 2048`, where construction is amortised, reads 2.33x here. **Decision:** no timed tax landed; leave the row excepted and re-open only with a flattened-array or small-array-allocation proposal.
 
 - **Contiguous numeric array storage with a run-time kind, and why it did not
   ship** (25 December 2026). The arrays were given a kind in the header

@@ -487,6 +487,7 @@ typedef struct {
     uint32_t len;  // 8
     uint32_t cap;  // 12
     Value *data;   // 16, separately allocated so the array can grow in place
+    uint32_t flags; // ARR_PACKED when the payload follows the header
 } Arr;
 
 typedef struct {

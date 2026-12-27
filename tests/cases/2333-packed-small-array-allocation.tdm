@@ -1,0 +1,57 @@
+// A small array packs its header and payload into one block: the header sits
+// at the block start and the values follow it. Reads, writes, growth past the
+// packed capacity, string joins, and a collection after many short arrays are
+// dropped must all agree with the separately allocated layout.
+
+fn smallNumbers(n: f64): f64 {
+  const a: f64[] = [];
+  for (let i = 0; i < n; i++) a.push(i * 3);
+  return a.length * 1000 + a[n - 1];
+}
+
+assert(smallNumbers(5) === 5012, "a packed numeric array fills and reads");
+assert(smallNumbers(3) === 3006, "a packed numeric array of three");
+assert(smallNumbers(40) === 40117, "growth past the packed capacity");
+assert(smallNumbers(1) === 1000, "one value");
+
+const lit: f64[] = [1.5, 2.5, 3.5];
+assert(lit.length === 3, "literal length");
+lit.push(4.5);
+assert(lit[3] === 4.5, "literal grows");
+lit[1] = 9.5;
+assert(lit[1] === 9.5, "literal index write");
+
+const mixed: string[] = ["a", "b", "c"];
+assert(mixed.join(",") === "a,b,c", "a packed string literal joins");
+mixed.push("d");
+assert(mixed.join(",") === "a,b,c,d", "a packed string array grows");
+mixed[2] = "z";
+assert(mixed.join(",") === "a,b,z,d", "a packed string index write");
+
+fn build(n: f64): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) out.push("s" + i);
+  return out;
+}
+
+const held = build(30);
+assert(held[29] === "s29", "a grown string array keeps its tail");
+for (let r = 0; r < 400; r++) {
+  const tmp = build(7);
+  assert(tmp[6] === "s6", "a short string array in a loop");
+}
+assert(held[0] === "s0", "the held array survives collections");
+assert(held.join(",") === "s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23,s24,s25,s26,s27,s28,s29", "the held join");
+
+// The payload moved out of its packed block when these strings crossed the
+// capacity; a forced collection must trace the new payload through the header
+// and must not retain the old packed words.
+fn grown(n: f64): string {
+  const a: string[] = [];
+  for (let i = 0; i < n; i++) a.push("g" + i);
+  return a.join("-");
+}
+const g40 = grown(40);
+for (let k = 0; k < 4; k++) memory.collect();
+assert(g40 === "g0-g1-g2-g3-g4-g5-g6-g7-g8-g9-g10-g11-g12-g13-g14-g15-g16-g17-g18-g19-g20-g21-g22-g23-g24-g25-g26-g27-g28-g29-g30-g31-g32-g33-g34-g35-g36-g37-g38-g39", "a grown string payload survives collections");
+print("ok");

@@ -2342,8 +2342,22 @@ static Block *block_before(void *payload) {
 // the count of elements written, because this runs before the store and before
 // the length moves), and any other value clears it for good -- the later writes
 // have no way to know what came before.
+#define ARR_PACKED 1u
+#define ARR_PACK_MAX 16
+
+static inline bool array_packed(const Arr *a) {
+    return (a->flags & ARR_PACKED) != 0;
+}
+
+// The block whose kind says what the array holds. A packed array puts its
+// payload directly after the header, so the header's own block is the one that
+// carries the kind; every other array has a separate payload block.
+static inline Block *array_block(Arr *a) {
+    return array_packed(a) ? block_before(a) : block_before(a->data);
+}
+
 static void array_payload_write(Arr *a, Value v) {
-    Block *b = block_before(a->data);
+    Block *b = array_block(a);
     if (is_str(v)) {
         // A string is a pointer, so a buffer the compiler proved numeric is not
         // one any more. A buffer that is all strings stays all strings, and an
@@ -2357,30 +2371,50 @@ static void array_payload_write(Arr *a, Value v) {
     if (b->kind == BLOCK_KIND_STRINGS) b->kind = BLOCK_KIND_BYTES;
 }
 
-Value tandem_array_new(size_t cap) {
+static Value array_new_typed(size_t cap, bool numbers) {
     tandem_census_add(SITE_ARRAY_NEW, cap * sizeof(Value));
     if (cap < 4) cap = 4;
+    if (cap <= ARR_PACK_MAX) {
+        // Header and payload share one block, so a small array costs one
+        // allocation and one block for the collector instead of two. The
+        // non-numeric case zeroes the tail so the collector may scan the whole
+        // block safely; a numeric block is skipped, and any write that could put
+        // a pointer in changes the kind before the collector next sees it.
+        Arr *a = (Arr *)tandem_alloc(sizeof(Arr) + cap * sizeof(Value));
+        a->h.tag = T_ARR;
+        a->h.size = sizeof(Arr);
+        a->len = 0;
+        a->cap = (uint32_t)cap;
+        a->flags = ARR_PACKED;
+        a->data = (Value *)((char *)a + sizeof(Arr));
+        Block *b = block_before(a);
+        if (numbers) {
+            b->kind = BLOCK_KIND_NUMBERS;
+        } else {
+            memset(a->data, 0, cap * sizeof(Value));
+            b->kind = BLOCK_KIND_STRINGS;
+        }
+        return ptr_value(a);
+    }
     Arr *a = (Arr *)tandem_alloc(sizeof(Arr));
     a->h.tag = T_ARR;
     a->h.size = sizeof(Arr);
     a->len = 0;
     a->cap = (uint32_t)cap;
+    a->flags = 0;
     a->data = (Value *)tandem_alloc(cap * sizeof(Value));
-    // An empty buffer holds no value that is not a string, so it starts saying
-    // every element is one -- which is what makes a builder's loop free: a push
-    // of a string has nothing to say, and a push of anything else clears the flag
-    // at the site that knows it is not a string. See BLOCK_KIND_STRINGS.
-    block_before(a->data)->kind = BLOCK_KIND_STRINGS;
+    array_block(a)->kind = numbers ? BLOCK_KIND_NUMBERS : BLOCK_KIND_STRINGS;
     return ptr_value(a);
+}
+
+Value tandem_array_new(size_t cap) {
+    return array_new_typed(cap, false);
 }
 
 // The same array for an array the compiler proved holds numbers: its payload is
 // flagged so the collector can skip it.
 Value tandem_array_new_numbers(size_t cap) {
-    Value v = tandem_array_new(cap);
-    Arr *a = as_arr(v);
-    block_before(a->data)->kind = BLOCK_KIND_NUMBERS;
-    return v;
+    return array_new_typed(cap, true);
 }
 
 // A write from another translation unit: the array may be one the compiler
@@ -2409,7 +2443,7 @@ static bool check_strings_on(void) {
 static void array_check_strings(Arr *a, const char *site) {
     if (check_strings_mode == 0) return;
     if (!check_strings_on()) return;
-    if (block_before(a->data)->kind != BLOCK_KIND_STRINGS) return;
+    if (array_block(a)->kind != BLOCK_KIND_STRINGS) return;
     for (uint32_t i = 0; i < a->len; i++) {
         if (!is_str(a->data[i])) {
             fprintf(stderr,
@@ -2432,7 +2466,7 @@ bool tandem_array_all_strings(Value arr) {
     // place that had to say what it wrote, and now does. TANDEM_CHECK_STRINGS=1
     // recounts the payload at every write and at this read; a stale true is a
     // wrong answer, not a slow join, so it is checked rather than assumed.
-    return block_before(as_arr(arr)->data)->kind == BLOCK_KIND_STRINGS;
+    return array_block(as_arr(arr))->kind == BLOCK_KIND_STRINGS;
 }
 
 // What a reserved-append loop is about to write, said before it starts: 1 when
@@ -2446,7 +2480,7 @@ bool tandem_array_all_strings(Value arr) {
 // A write the compiler knows is not a string. It clears the flag rather than
 // asking again, because the store it is about to make bypasses the helper.
 void tandem_array_forget_strings(Value arr) {
-    Block *b = block_before(as_arr(arr)->data);
+    Block *b = array_block(as_arr(arr));
     if (b->kind != BLOCK_KIND_STRINGS) return;
     b->kind = BLOCK_KIND_BYTES;
     array_check_strings(as_arr(arr), "forget-strings");
@@ -2463,7 +2497,7 @@ void tandem_array_note_loop_strings(Value arr, int strings) {
 }
 
 void tandem_array_set_all_strings(Value arr, bool all) {
-    Block *b = block_before(as_arr(arr)->data);
+    Block *b = array_block(as_arr(arr));
     if (all) {
         b->kind = BLOCK_KIND_STRINGS;
     } else if (b->kind == BLOCK_KIND_STRINGS) {
@@ -2476,7 +2510,7 @@ void tandem_array_set_all_strings(Value arr, bool all) {
 // is then scanned like any other.
 void tandem_array_forget_numbers(Value arr) {
     Arr *a = as_arr(arr);
-    block_before(a->data)->kind = BLOCK_KIND_BYTES;
+    array_block(a)->kind = BLOCK_KIND_BYTES;
 }
 
 static void array_reserve(Arr *a, size_t want) {
@@ -2484,20 +2518,31 @@ static void array_reserve(Arr *a, size_t want) {
     tandem_census_add(SITE_ARRAY_GROW, want * sizeof(Value));
     size_t cap = a->cap ? a->cap : 4;
     while (cap < want) cap *= 2;
-    // A loop that fills one array allocates nothing else, so its buffer is the
-    // most recent block and can be extended where it lies: the doubling copy
-    // disappears for the array a program is building.
-    Value *grown = (Value *)tandem_alloc_extend_tail(
-        a->data, (size_t)a->cap * sizeof(Value), cap * sizeof(Value));
-    if (grown) {
-        a->data = grown;
-        a->cap = (uint32_t)cap;
-        return;
+    uint32_t kind = array_block(a)->kind;
+    bool packed = array_packed(a);
+    if (!packed) {
+        // A loop that fills one array allocates nothing else, so its buffer is
+        // the most recent block and can be extended where it lies: the doubling
+        // copy disappears for the array a program is building.
+        Value *grown = (Value *)tandem_alloc_extend_tail(
+            a->data, (size_t)a->cap * sizeof(Value), cap * sizeof(Value));
+        if (grown) {
+            a->data = grown;
+            a->cap = (uint32_t)cap;
+            return;
+        }
     }
-    uint32_t kind = block_before(a->data)->kind;
     Value *data = (Value *)tandem_alloc(cap * sizeof(Value));
     memcpy(data, a->data, (size_t)a->len * sizeof(Value));
     block_before(data)->kind = kind;
+    if (packed) {
+        // The packed payload is no longer used; clear its pointer words so the
+        // collector does not keep old strings alive through this header.
+        if (kind != BLOCK_KIND_NUMBERS)
+            memset(a->data, 0, (size_t)a->cap * sizeof(Value));
+        a->flags &= ~ARR_PACKED;
+        block_before(a)->kind = BLOCK_KIND_BYTES;
+    }
     a->data = data;
     a->cap = (uint32_t)cap;
 }
@@ -3325,8 +3370,8 @@ Value tandem_delete_index(Value obj, Value index, int line, int col) {
         double d = to_double(index);
         if (d >= 0 && d < (double)a->len) {
             // A hole is not a string, so the buffer stops being one.
-            if (block_before(a->data)->kind == BLOCK_KIND_STRINGS)
-                block_before(a->data)->kind = BLOCK_KIND_BYTES;
+            if (array_block(a)->kind == BLOCK_KIND_STRINGS)
+                array_block(a)->kind = BLOCK_KIND_BYTES;
             a->data[(size_t)d] = V_UNDEF;
         }
         return V_TRUE;
@@ -4902,7 +4947,7 @@ Value tandem_array_from_range(Value *argv, int from, int argc) {
     Arr *a = as_arr(arr);
     // Written straight into the buffer, so the all-strings flag is not
     // maintained here and the buffer says it does not know.
-    if (n > 0) block_before(a->data)->kind = BLOCK_KIND_BYTES;
+    if (n > 0) array_block(a)->kind = BLOCK_KIND_BYTES;
     for (int i = 0; i < n; i++) a->data[a->len++] = argv[from + i];
     return arr;
 }
