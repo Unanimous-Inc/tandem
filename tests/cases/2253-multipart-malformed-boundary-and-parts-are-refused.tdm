@@ -55,7 +55,7 @@ assert(refused(type, "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\
                "without its closing boundary"));
 assert(refused(type, "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv\r\n--" + b,
                "without its closing boundary"));
-assert(refused(type, "", "without its closing boundary"));
+assert(refused(type, "", "no opening boundary"));
 
 // A part's headers.
 assert(refused(type, "--" + b + "\r\n\r\nv\r\n--" + b + "--\r\n", "no Content-Disposition"));
