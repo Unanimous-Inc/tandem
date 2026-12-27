@@ -609,6 +609,15 @@ Value tandem_mem_stats(void) {
     // invisible until something counts.
     tandem_objmap_set(o, "roots", from_double((double)nroot_ranges));
     tandem_objmap_set(o, "rootScans", from_double((double)nroot_fns));
+#if defined(__wasm__)
+    // What the page is paying for: linear memory as the engine sees it, and
+    // how many arena chunks have ever been mapped (spare chunks are reused,
+    // so this stops growing once the live set fits).
+    tandem_objmap_set(o, "wasmBytes",
+                      from_double((double)__builtin_wasm_memory_size(0) * 65536.0));
+    tandem_objmap_set(o, "wasmChunks", from_double((double)wasm_chunks_mapped));
+    tandem_objmap_set(o, "wasmReleased", from_double((double)wasm_chunks_released));
+#endif
     return o;
 }
 
