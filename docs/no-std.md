@@ -94,6 +94,7 @@ The table is generated from those declarations by `tools/module-tiers.sh`, and
 <!-- module-tiers:start -->
 | module | tier |
 | --- | --- |
+| lib/collections/collections.tdm | alloc |
 | lib/db/db.tdm | std |
 | lib/kv/file.tdm | std |
 | lib/kv/kv.tdm | alloc |
@@ -246,6 +247,26 @@ strings, arrays, objects, classes, closures, regex and coroutines) with
 `std` wasm module keeps the full ported runtime. The runtime cache key
 includes the tier, so a core build never populates it and an alloc build
 cannot reuse a std object.
+
+## Measured cost
+
+Measured on beasted with `TANDEM_CC=/usr/bin/clang-23` on 27 Dec 2026 using
+`tools/measure-collections.sh`; each workload builds with `--tier alloc` and
+runs with `TANDEM_HEAP_STATS=1`, which reports the runtime's own allocation
+counters. The baseline is an empty alloc program that imports the module.
+
+| workload | binary bytes | allocs | allocated bytes |
+| --- | ---: | ---: | ---: |
+| baseline | 942,384 | 228 | 15,952 |
+| `StringBuffer` — 200 appends | 944,912 | 232 | 18,152 |
+| `ArrayList` — 500 strings | 944,808 | 727 | 46,968 |
+| `HashMap` — 500 string keys | 945,464 | 655 | 64,688 |
+| all three — 100 entries each | 947,256 | 364 | 32,200 |
+
+The counters are cumulative for the process; a collection that runs no sweep
+reports `live=0`. The extra binary cost is the module's class definitions over
+the 942 KB alloc runtime baseline, and the allocation columns are the runtime's
+payload bytes for that workload.
 
 ## Measured cost
 
