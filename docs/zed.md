@@ -184,10 +184,40 @@ path to the compiler):
 
 ## Snippets
 
-The extension ships Tandem snippets (`fn`, `class`, `interface`, `enum`,
-`type`, `if`, `for`, `switch`, `try`, `extern`, `unsafe`, `println` and more).
-Type a prefix in a `.tdm` buffer and pick the snippet from the completion menu;
-Tab moves through the placeholders.
+The extension ships 29 Tandem snippets. Type a prefix in a `.tdm` buffer and
+pick the snippet from the completion menu; Tab moves through the placeholders.
+
+| Prefix | Snippet |
+| --- | --- |
+| `fn` | a named function |
+| `afn` | an async function returning a Promise |
+| `fnc` | a coroutine function (`fn*`) |
+| `main` | the program entry point |
+| `class` | a class with a field and a method |
+| `interface` | an interface declaration |
+| `enum` | an enum declaration |
+| `type` | a type alias |
+| `const` | a const binding |
+| `let` | a let binding |
+| `if` | an if statement |
+| `ifelse` | an if/else statement |
+| `for` | a counted for loop |
+| `forof` | a for-of loop over an iterable |
+| `forin` | a for-in loop over an object's keys |
+| `while` | a while loop |
+| `switch` | a switch statement |
+| `try` | a try/catch statement |
+| `import` | a named import |
+| `export` | an export list |
+| `extern` | a C function declaration |
+| `externload` | a C function bound through dlopen on first call |
+| `unsafe` | an unsafe block for calling C functions |
+| `defer` | a defer statement |
+| `println` | print a value followed by a newline |
+| `assert` | assert a condition with a message |
+| `kind` | bind the runtime kind of a value |
+| `is` | bind an is check against a class |
+| `arrow` | an arrow function bound to a const |
 
 ## A sample program
 
