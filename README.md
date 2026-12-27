@@ -106,4 +106,6 @@ compile to a freestanding binary with no runtime, no collector and no `tandem_`
 symbols. The `alloc` tier (`#![tier = "alloc"]` or `--tier alloc`) links the
 heap, strings, arrays, classes, closures and the collector, but no files,
 sockets, crypto or other std host surface. Calls above the selected tier are
-refused with the tier they need named. See [docs/no-std.md](docs/no-std.md).
+refused with the tier they need named. The measured hello-world sizes, the
+alloc arena budget and its exhaustion path are in
+[docs/no-std.md](docs/no-std.md).
