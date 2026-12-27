@@ -1,0 +1,49 @@
+//! exit: 0
+// A live loopback SSE stream delivers its events in order, with the id,
+// event and retry fields and multiline data intact.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => {
+  if (req.path !== "/events") return new web.Response(404, "no");
+  const res = new web.Response(200)
+    .set("content-type", "text/event-stream")
+    .set("cache-control", "no-cache");
+  res.streamWith((out: web.Writer) => {
+    const sse = new web.SseWriter(out, { retry: 10 });
+    sse.start();
+    sse.event("first\nsecond", { id: "1", event: "update" });
+    sse.comment("between");
+    sse.event("third", { id: "2" });
+    sse.event("fourth", { id: "3", event: "done" });
+  });
+  return res;
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const client = new web.Client({ timeout: 2000 });
+const sse = new web.SseClient(client, base + "/events", { maxRetries: 1 });
+const one = await sse.next();
+assert(one.id === "1");
+assert(one.event === "update");
+assert(one.data === "first\nsecond");
+assert(one.retry === 10);
+assert(one.lastEventId === "1");
+
+const two = await sse.next();
+assert(two.id === "2");
+assert(two.event === "message");
+assert(two.data === "third");
+assert(two.lastEventId === "2");
+
+const three = await sse.next();
+assert(three.id === "3");
+assert(three.event === "done");
+assert(three.data === "fourth");
+assert(three.lastEventId === "3");
+assert(sse.lastEventId() === "3");
+
+sse.close();
+client.close();
+server.stop();
+println("sse ordering ok");
