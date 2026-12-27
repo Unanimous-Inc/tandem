@@ -153,8 +153,9 @@ In a core program:
   arithmetic trap is the program's own problem; a future core `panic()` is a bare
   trap instruction with no text. Today a core program reports failure through
   its exit status;
-- no `throw`/`try`, no `for ... of`, no destructuring, no classes, no imports
-  (those are `alloc` or `std`).
+- no `throw`/`try`, no `for ... of`, no destructuring, no classes; imports are
+  limited to modules declared `core`, and anything above that is refused with
+  the tier it needs.
 
 ## Refusals
 
