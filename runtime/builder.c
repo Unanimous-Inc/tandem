@@ -276,24 +276,34 @@ Value tandem_builder_take(Value bv) {
 // piece; a qword at a time with a tail is the same bytes without the loop.
 static void builder_fill_pattern(char *dst, size_t total, uint64_t bits,
                                  int lit_bytes) {
-    uint64_t pat = 0;
-    for (int i = 0; i < 8; i += lit_bytes) pat |= bits << (8 * i);
+    char pat32[32];
+    for (int i = 0; i < 32; i += lit_bytes) {
+        for (int j = 0; j < lit_bytes; j++) {
+            pat32[i + j] = (char)((bits >> (8 * j)) & 0xffu);
+        }
+    }
     size_t i = 0;
-    while (i + 8 <= total) {
-        memcpy(dst + i, &pat, 8);
+    while (i + 32 <= total) {
+        memcpy(dst + i, pat32, 32);
+        i += 32;
+    }
+    if (i + 16 <= total) {
+        memcpy(dst + i, pat32, 16);
+        i += 16;
+    }
+    if (i + 8 <= total) {
+        memcpy(dst + i, pat32, 8);
         i += 8;
     }
     if (i + 4 <= total) {
-        uint32_t p = (uint32_t)pat;
-        memcpy(dst + i, &p, 4);
+        memcpy(dst + i, pat32, 4);
         i += 4;
     }
     if (i + 2 <= total) {
-        uint16_t p = (uint16_t)pat;
-        memcpy(dst + i, &p, 2);
+        memcpy(dst + i, pat32, 2);
         i += 2;
     }
-    if (i < total) dst[i] = (char)(pat & 0xffu);
+    if (i < total) dst[i] = pat32[0];
 }
 
 // The whole counted literal loop in one call: work out how many times the
