@@ -391,6 +391,15 @@ fn aggregateList(aggregates: any): string {
   return out;
 }
 
+fn noteName(names: string[], name: string, what: string): void {
+  for (let i = 0; i < names.length; i++) {
+    if (names[i] === name) {
+      throw refused("db: " + what + " '" + name + "' is named twice in the result; give one an alias");
+    }
+  }
+  names.push(name);
+}
+
 fn groupList(groupBy: any): string {
   if (!Array.isArray(groupBy)) throw refused("db: groupBy must be a list of column names");
   const items = groupBy as any[];
@@ -479,6 +488,7 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
   if (opts.groupBy !== undefined) groupSql = groupList(opts.groupBy);
   let aggSql = "";
   if (opts.aggregates !== undefined) aggSql = aggregateList(opts.aggregates);
+  const names: string[] = [];
   let selectList = "";
   if (opts.columns !== undefined) {
     if (!Array.isArray(opts.columns)) throw refused("db: columns must be a list of column names");
@@ -490,6 +500,7 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
       const entry = cols[i];
       if (i > 0) selectList += ", ";
       if (kind entry === "string") {
+        noteName(names, entry, "output column");
         selectList += quotedIdentifier("column", entry);
       } else if (entry !== null && kind entry === "object" && !Array.isArray(entry)) {
         if (kind entry.column !== "string") {
@@ -498,15 +509,22 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
         if (kind entry.as !== "string") {
           throw refused("db: column item " + String(i) + " needs an 'as' name");
         }
+        noteName(names, entry.as, "output column");
         selectList += quotedIdentifier("column", entry.column) + " AS " + quotedIdentifier("column", entry.as);
       } else {
         throw refused("db: column item " + String(i) + " must be a column name or { column, as }");
       }
     }
   } else if (groupSql !== "") {
+    const groupItems = opts.groupBy as any[];
+    for (let i = 0; i < groupItems.length; i++) noteName(names, groupItems[i], "output column");
     selectList = groupSql;
   }
   if (aggSql !== "") {
+    const aggItems = opts.aggregates as any[];
+    for (let i = 0; i < aggItems.length; i++) {
+      noteName(names, aggItems[i].as, "aggregate result");
+    }
     if (selectList !== "") selectList += ", ";
     selectList += aggSql;
   }
