@@ -337,8 +337,7 @@ html.site-nav-open { overflow: hidden; }
   font-size: 10px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--cy-ink);
-  opacity: 0.72;
+  color: var(--cy-chalk);
 }
 
 /* ==========================================================================
@@ -1243,9 +1242,13 @@ html.tour-pending .tour,
    ========================================================================== */
 @media (max-width: 760px) {
   .cy-navbar__brand,
-  .cy-footer__replay,
+  .site-footer__replay,
   .cy-footer__link,
-  .cy-breadcrumb a { display: inline-flex; align-items: center; min-height: 40px; }
+  .cy-breadcrumb a,
+  .site-asset-list a { display: inline-flex; align-items: center; min-height: 40px; }
+  .cy-navbar__brand,
+  .cy-footer__link,
+  .cy-breadcrumb a { min-width: 40px; }
   .cy-btn--sm { min-height: 40px; }
   .cy-btn--icon.cy-btn--sm { width: 40px; min-height: 40px; }
   .cy-copy { min-height: 40px; min-width: 40px; }
