@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/Base.astro';
 import CodeSample from '../components/CodeSample.astro';
+import { OG_IMAGES } from '../lib/seo';
 
 const other = [
   { href: '/', label: 'Overview', body: 'What Tandem is, in one sheet.' },
@@ -15,7 +16,14 @@ const compilerSays = `$ tandem run not-found.tdm
 not-found.tdm: Cannot find module 'not-found.tdm'; check the path and that the file exists`;
 ---
 
-<BaseLayout title="404" description="That page is not on the drafting table. The compiler has notes." bodyClass="site-404-page">
+<BaseLayout
+  title="404"
+  description="That page is not on the drafting table. The compiler has notes."
+  bodyClass="site-404-page"
+  image={OG_IMAGES.home}
+  canonical="/404"
+  noindex
+>
   <section class="site-404">
     <div class="site-404__grid" aria-hidden="true"></div>
     <div class="cy-container site-404__wrap">
