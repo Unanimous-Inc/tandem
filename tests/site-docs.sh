@@ -197,6 +197,14 @@ check_frontmatter() {
         fi
 
         if [ "$file_bad" -eq 0 ]; then
+            if ! printf '%s' "$order_val" | grep -Eq '^-?[0-9]+$'; then
+                bad "$name: $rel:$order_line order is not an integer" \
+                    "order: $order_val -- write a whole number, the page's place inside its section"
+                file_bad=1
+            fi
+        fi
+
+        if [ "$file_bad" -eq 0 ]; then
             ok "$name: $rel"
         fi
     done < "$work/files.txt"
