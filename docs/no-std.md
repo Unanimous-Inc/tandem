@@ -142,8 +142,34 @@ collector, string table, host object or runtime string in the symbol list. The
 binary is a few kilobytes instead of the hundreds of kilobytes a full runtime
 build carries.
 
-The `alloc` tier is specified here and its tier door is enforced: a call that
-needs `alloc` or `std` is refused with that tier's name. The alloc runtime
-subset itself is the next unit; in this tree the compiler reports clearly that
-the alloc tier is not yet shipped rather than silently building a full-runtime
-binary for it. `std` remains the default and is unchanged.
+An `alloc` build is the ordinary IR generator linked against only the alloc
+runtime subset. That subset contains the collector and heap, strings, arrays,
+objects, classes, closures, exceptions, `Math`, `JSON`, the `Object`/`Array`
+statics and `Map`/`Set`. It is compiled with `TANDEM_ALLOC_TIER` so the std host
+dispatch is not referenced, the runtime objects carry function and data
+sections, and the link uses `--gc-sections` (`-dead_strip` on Darwin). The
+binary therefore has the `tandem_` symbols for the alloc runtime and none for
+`fs`, `net`, `http`, `ws`, `h2`, `os`, `process`, `url`, `path`, `dns`,
+`crypto`, `sqlite`, `tui`, `stream`, the archive and format codecs, `image`,
+`canvas`, `dyn`, `ffi`, `env` or `dotenv`.
+
+A std call above that subset is refused with the std tier named:
+
+```tandem-refused
+#![tier = "alloc"]
+
+fn main(): i64 {
+  let data = fs.readFile("x");
+  return 0;
+}
+```
+
+The diagnostic reads:
+
+```
+x.tdm:4:14: fs needs the std tier, and this program links only the alloc tier (no-std); add #![tier = "std"] or build without --no-std
+```
+
+`print`, `println`, timers, promises, `env`, `argv`, `URLSearchParams`,
+`RegExp` and the std host namespaces are all refused the same way. `std`
+remains the default and is unchanged.
