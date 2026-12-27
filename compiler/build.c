@@ -1117,6 +1117,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         if (!portable || !*portable || *portable == '0') {
             argv[n++] = (char *)"-march=native";
             argv[n++] = (char *)"-ffp-contract=off";
+            argv[n++] = (char *)"-funroll-loops";
         }
         if (debug) argv[n++] = (char *)"-g";
         argv[n++] = (char *)"-c";
