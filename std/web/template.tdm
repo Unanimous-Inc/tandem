@@ -432,6 +432,26 @@ fn parseForHeader(inner: string, template: string, line: f64, column: f64): ForH
   return header;
 }
 
+fn parseQuotedName(inner: string, keyword: string, template: string, line: f64, column: f64): string {
+  const rest = inner.slice(keyword.length).trim();
+  const n = rest.length;
+  if (n < 2) {
+    throw fail(template, line, column,
+      keyword + " needs a quoted template name (got " + rest + "); write {% " + keyword + " \"name\" %}");
+  }
+  const quote = rest[0];
+  if ((quote !== "\"" && quote !== "'") || rest[n - 1] !== quote) {
+    throw fail(template, line, column,
+      keyword + " needs a quoted template name (got " + rest + "); write {% " + keyword + " \"name\" %}");
+  }
+  const name = rest.slice(1, n - 1);
+  if (name.length === 0 || name.indexOf(quote) >= 0 || name.trim() !== name) {
+    throw fail(template, line, column,
+      keyword + " needs a template name inside quotes (got " + rest + "); write {% " + keyword + " \"name\" %}");
+  }
+  return name;
+}
+
 fn parseIf(c: Cursor, firstCond: Path, line: f64, column: f64): Node {
   const node = new Node();
   node.kind = "if";
@@ -584,6 +604,16 @@ fn parseNodes(c: Cursor, topLevel: boolean): Chunk {
         nodes.push(parseFor(c, header, line, column));
         continue;
       }
+      if (keyword === "include") {
+        const node = new Node();
+        node.kind = "include";
+        node.template = c.template;
+        node.line = line;
+        node.column = column;
+        node.name = parseQuotedName(inner, "include", c.template, line, column);
+        nodes.push(node);
+        continue;
+      }
       throw fail(c.template, line, column,
         "unknown tag '" + keyword + "'; use if, else if, else, for, include, extends, block, raw or one of the end tags");
     }
@@ -723,7 +753,104 @@ fn renderNodes(nodes: Node[], scope: Scope, out: Builder): void {
   }
 }
 
+export class Templates {
+  sources: Map<string, string> = new Map();
+  compiled: Map<string, Template> = new Map();
+
+  add(self: Templates, name: string, source: string): Templates {
+    self.sources.set(name, source);
+    self.compiled.delete(name);
+    return self;
+  }
+
+  has(self: Templates, name: string): boolean {
+    return self.sources.has(name);
+  }
+
+  compile(self: Templates, name: string): Template {
+    if (self.compiled.has(name)) return self.compiled.get(name) as Template;
+    if (!self.sources.has(name)) {
+      throw new TemplateError("<templates>:0:0: template '" + name + "' is not registered; add it with templates.add(\"" + name + "\", source) before compiling it",
+        "TPL_REFUSED", "<templates>", 0, 0);
+    }
+    const stack: string[] = [];
+    return compileNamed(self, name, stack);
+  }
+
+  render(self: Templates, name: string, context: any): string {
+    return self.compile(name).render(context);
+  }
+}
+
+fn compileNamed(reg: Templates, name: string, stack: string[]): Template {
+  if (reg.compiled.has(name)) return reg.compiled.get(name) as Template;
+  const source = reg.sources.get(name) as string;
+  const parsed = parseTemplate(source, name);
+  stack.push(name);
+  const nodes = resolveNodes(parsed.nodes, reg, stack, new Map<string, Node[]>());
+  stack.pop();
+  const template = new Template(name, nodes);
+  reg.compiled.set(name, template);
+  return template;
+}
+
+fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides: Map<string, Node[]>): Node[] {
+  const out: Node[] = [];
+  for (const node of nodes) {
+    if (node.kind === "include") {
+      if (reg === null) {
+        throw fail(node.template, node.line, node.column,
+          "include '" + node.name + "' needs a template registry; compile through Templates with templates.add(\"" + node.name + "\", source) before compiling this template",
+          "TPL_REFUSED");
+      }
+      if (!reg.sources.has(node.name)) {
+        throw fail(node.template, node.line, node.column,
+          "template '" + node.name + "' is not registered; add it with templates.add(\"" + node.name + "\", source) before compiling this template",
+          "TPL_REFUSED");
+      }
+      if (stack.indexOf(node.name) >= 0) {
+        throw fail(node.template, node.line, node.column,
+          "include '" + node.name + "' closes an include cycle (" + stack.join(" -> ") + " -> " + node.name + "); remove one of the includes",
+          "TPL_REFUSED");
+      }
+      const target = compileNamed(reg, node.name, stack);
+      for (const child of target.nodes) out.push(child);
+      continue;
+    }
+    if (node.kind === "if") {
+      const copy = new Node();
+      copy.kind = "if";
+      copy.template = node.template;
+      copy.line = node.line;
+      copy.column = node.column;
+      for (const branch of node.branches) {
+        copy.branches.push(new Branch(branch.cond, resolveNodes(branch.body, reg, stack, overrides)));
+      }
+      copy.otherwise = resolveNodes(node.otherwise, reg, stack, overrides);
+      out.push(copy);
+      continue;
+    }
+    if (node.kind === "for") {
+      const copy = new Node();
+      copy.kind = "for";
+      copy.template = node.template;
+      copy.line = node.line;
+      copy.column = node.column;
+      copy.varName = node.varName;
+      copy.indexName = node.indexName;
+      copy.source = node.source;
+      copy.body = resolveNodes(node.body, reg, stack, overrides);
+      out.push(copy);
+      continue;
+    }
+    out.push(node);
+  }
+  return out;
+}
+
 export fn compile(source: string, name: string = "<template>"): Template {
   const parsed = parseTemplate(source, name);
-  return new Template(name, parsed.nodes);
+  const stack: string[] = [];
+  const nodes = resolveNodes(parsed.nodes, null, stack, new Map<string, Node[]>());
+  return new Template(name, nodes);
 }
