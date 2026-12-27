@@ -614,6 +614,23 @@ double tandem_gc_live_bytes(void) { return (double)gc_live; }
 // which describe the heap as of the last collection; `peak` is the high-water
 // mark seen by a sweep, not a per-allocation maximum, because sampling every
 // allocation would cost more than the number is worth.
+// Print the allocation counters when TANDEM_HEAP_STATS is set in the
+// environment. The no-std measurement tool uses this to report the number of
+// allocations and bytes a collections workload makes; ordinary runs print
+// nothing.
+void tandem_heap_report(void) {
+#if !defined(__wasm__)
+    const char *env = getenv("TANDEM_HEAP_STATS");
+    if (!env || !*env || strcmp(env, "0") == 0) return;
+    if (gc_live > stat_live_peak) stat_live_peak = gc_live;
+    fprintf(stderr,
+            "Tandem heap: allocs=%zu bytes=%zu live=%zu peak=%zu collections=%zu\n",
+            stat_alloc_calls, stat_alloc_bytes, (size_t)gc_live,
+            stat_live_peak, stat_gc_runs);
+    fflush(stderr);
+#endif
+}
+
 Value tandem_mem_stats(void) {
     if (gc_live > stat_live_peak) stat_live_peak = gc_live;
     Value o = tandem_objmap_new();
