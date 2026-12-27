@@ -457,11 +457,17 @@ static int lit_ctx(const unsigned char *data, size_t p) {
 
 #define CRUSH_HASH_BITS 17
 #define CRUSH_HASH_SIZE (1u << CRUSH_HASH_BITS)
+#define CRUSH_HASH3_BITS 16
+#define CRUSH_HASH3_SIZE (1u << CRUSH_HASH3_BITS)
+#define CRUSH_LZ_INF 0x7FFFFFFFu
+#define CRUSH_OPT_DEPTH 64
+#define CRUSH_OPT_NICE 64
 
 typedef struct {
     const unsigned char *data;
     size_t n;
     int32_t *head;
+    int32_t *head3;
     int32_t *prev;
     size_t ins;
 } Finder;
@@ -474,11 +480,22 @@ static uint32_t finder_hash(const unsigned char *d, size_t n, size_t i) {
     return (h >> 9) & (CRUSH_HASH_SIZE - 1);
 }
 
+static uint32_t finder_hash3(const unsigned char *d, size_t n, size_t i) {
+    if (i + 3 > n) return 0;
+    uint32_t h = (uint32_t)d[i] | ((uint32_t)d[i + 1] << 8) | ((uint32_t)d[i + 2] << 16);
+    h *= 2654435761u;
+    return h >> (32 - CRUSH_HASH3_BITS);
+}
+
 static void finder_insert_upto(Finder *f, size_t target) {
-    while (f->ins < target && f->ins + 4 <= f->n) {
-        uint32_t h = finder_hash(f->data, f->n, f->ins);
-        f->prev[f->ins] = f->head[h];
-        f->head[h] = (int32_t)f->ins;
+    while (f->ins < target) {
+        size_t p = f->ins;
+        if (p + 4 <= f->n) {
+            uint32_t h = finder_hash(f->data, f->n, p);
+            f->prev[p] = f->head[h];
+            f->head[h] = (int32_t)p;
+        }
+        if (p + 3 <= f->n) f->head3[finder_hash3(f->data, f->n, p)] = (int32_t)p;
         f->ins++;
     }
 }
@@ -491,15 +508,18 @@ static size_t finder_match_len(const unsigned char *d, size_t a, size_t b, size_
 
 static int lz_compress(const unsigned char *data, size_t n, CBuf *out) {
     int32_t *head = (int32_t *)malloc(CRUSH_HASH_SIZE * sizeof(int32_t));
+    int32_t *head3 = (int32_t *)malloc(CRUSH_HASH3_SIZE * sizeof(int32_t));
     int32_t *prev = (int32_t *)malloc((n + 1) * sizeof(int32_t));
-    if (!head || !prev) {
+    if (!head || !head3 || !prev) {
         free(head);
+        free(head3);
         free(prev);
         return 0;
     }
     for (size_t i = 0; i < CRUSH_HASH_SIZE; i++) head[i] = -1;
+    for (size_t i = 0; i < CRUSH_HASH3_SIZE; i++) head3[i] = -1;
     for (size_t i = 0; i <= n; i++) prev[i] = -1;
-    Finder f = {data, n, head, prev, 0};
+    Finder f = {data, n, head, head3, prev, 0};
     RangeEnc e;
     memset(&e, 0, sizeof e);
     e.range = 0xFFFFFFFFu;
@@ -508,6 +528,7 @@ static int lz_compress(const unsigned char *data, size_t n, CBuf *out) {
     LzModels *m = (LzModels *)malloc(sizeof(LzModels));
     if (!m) {
         free(head);
+        free(head3);
         free(prev);
         return 0;
     }
@@ -597,6 +618,7 @@ static int lz_compress(const unsigned char *data, size_t n, CBuf *out) {
     for (int i = 0; i < 5; i++) rc_shift_low(&e);
     free(m);
     free(head);
+    free(head3);
     free(prev);
     if (!e.out.ok) {
         free(e.out.data);
