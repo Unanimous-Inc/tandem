@@ -60,6 +60,14 @@ interface DurabilityPlan {
   busyTimeout: f64;
 }
 
+// What a WAL checkpoint answers: whether it was blocked, how many frames were
+// in the log and how many reached the database file.
+export interface CheckpointResult {
+  busy: f64;
+  log: f64;
+  checkpointed: f64;
+}
+
 const JOURNAL_MODES: string[] = ["delete", "truncate", "persist", "memory", "wal", "off"];
 const SYNCHRONOUS_MODES: string[] = ["off", "normal", "full", "extra"];
 const CHECKPOINT_MODES: string[] = ["passive", "full", "restart", "truncate"];
@@ -605,6 +613,36 @@ export class BsqliteConnection implements sql.Connection {
     self.refuseWhenClosed("synchronous");
     const n = pragmaText(self.db, "PRAGMA synchronous");
     return synchronousName(n);
+  }
+
+  // Move the write-ahead log into the database file. `mode` is `passive`
+  // (the default), `full`, `restart` or `truncate`; the last one resets the
+  // log to empty once everything is copied. The three counts are SQLite's own
+  // answers.
+  checkpoint(self: BsqliteConnection, mode: string = "passive"): CheckpointResult {
+    self.refuseWhenClosed("checkpoint");
+    const chosen = chosenMode(mode, "checkpoint mode", CHECKPOINT_MODES).toUpperCase();
+    const text = "PRAGMA wal_checkpoint(" + chosen + ")";
+    let handle: f64 = 0;
+    try {
+      handle = sqlite.prepare(self.db, text);
+    } catch (err) {
+      throw failure(self.db, err, text);
+    }
+    try {
+      if (!sqlite.step(handle)) {
+        throw refused("bsqlite: " + text + " answered no row", "SQLITE_ERROR", text);
+      }
+      const busy = sqlite.column(handle, 0) as f64;
+      const log = sqlite.column(handle, 1) as f64;
+      const checkpointed = sqlite.column(handle, 2) as f64;
+      return { busy: busy, log: log, checkpointed: checkpointed };
+    } catch (err) {
+      if (err is sql.SqlError) throw err;
+      throw failure(self.db, err, text);
+    } finally {
+      sqlite.finalize(handle);
+    }
   }
 
   private refuseWhenClosed(self: BsqliteConnection, what: string): void {
