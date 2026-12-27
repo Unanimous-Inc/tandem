@@ -3584,6 +3584,15 @@ static Value ws_connect(Value urlv, Value headers, Value options) {
     buf_str(&req, "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n");
     buf_printf(&req, "Sec-WebSocket-Key: %s\r\n", key64);
     buf_str(&req, "Sec-WebSocket-Version: 13\r\n");
+    bool offer_deflate = true;
+    if (options != V_UNDEF && options != V_NULL) {
+        Value pmd = tandem_objmap_get(options, "permessageDeflate", 0, 0);
+        if (pmd == V_FALSE) offer_deflate = false;
+    }
+    if (offer_deflate) {
+        buf_str(&req, "Sec-WebSocket-Extensions: permessage-deflate; "
+                      "client_no_context_takeover; server_no_context_takeover\r\n");
+    }
     write_headers(&req, headers, true);
     buf_str(&req, "\r\n");
     conn_write_all(&conn, req.data ? req.data : "", req.len);
@@ -3615,6 +3624,9 @@ static Value ws_connect(Value urlv, Value headers, Value options) {
     const char *want = str_view(ws_accept_for(key))->data;
     if (!got || strcmp(got, want) != 0)
         tandem_panic("ws.connect: invalid Sec-WebSocket-Accept", 0, 0);
+    const char *ext = objmap_string(resp_headers, "sec-websocket-extensions");
+    if (ext && strcasestr(ext, "permessage-deflate"))
+        w->permessage_deflate = true;
 
     ws_register(w);
     return from_double((double)w->conn.fd);
