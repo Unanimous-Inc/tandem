@@ -1,15 +1,16 @@
 import { animate, createTimeline, stagger } from 'animejs';
 import Lenis from 'lenis';
+import { initHeroInstrument } from './hero';
 
 const reduceQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+const fineQuery = window.matchMedia('(hover: hover) and (pointer: fine)');
 const reduced = () => reduceQuery.matches;
 const HEADER_OFFSET = 84;
-
-/* --------------------------------------------------------------------------
-   Smooth scrolling (Lenis) — only when motion is allowed.
-   -------------------------------------------------------------------------- */
 let lenis: Lenis | null = null;
 
+/* --------------------------------------------------------------------------
+   Smooth scrolling (Lenis) on every route, only when motion is allowed.
+   -------------------------------------------------------------------------- */
 const initSmoothScroll = () => {
   if (reduced() || !('requestAnimationFrame' in window)) return;
   try {
@@ -20,13 +21,19 @@ const initSmoothScroll = () => {
       anchors: false,
       prevent: (node) =>
         !!node.closest?.(
-          '[data-lenis-prevent], .site-docs-sidebar, .docs-search__results, .site-docs-rail-close',
+          '[data-lenis-prevent], .site-docs-sidebar, .docs-search__results, .site-docs-rail-close, .tour, [data-tour-code]',
         ),
     });
   } catch {
     lenis = null;
   }
 };
+
+window.addEventListener('tandem:tour', (event) => {
+  const open = (event as CustomEvent<{ open: boolean }>).detail?.open;
+  if (open) lenis?.stop();
+  else lenis?.start();
+});
 
 const scrollToTarget = (target: HTMLElement, hash?: string) => {
   const isMain = target.id === 'main';
@@ -38,10 +45,8 @@ const scrollToTarget = (target: HTMLElement, hash?: string) => {
     const top = target.getBoundingClientRect().top + window.scrollY + offset;
     window.scrollTo({ top, behavior: 'auto' });
   }
-  if (!isMain) {
-    target.setAttribute('tabindex', '-1');
-    target.focus({ preventScroll: true });
-  }
+  target.setAttribute('tabindex', '-1');
+  target.focus({ preventScroll: true });
 };
 
 const initInPageAnchors = () => {
@@ -110,10 +115,114 @@ const showToast = (message: string) => {
 };
 
 /* --------------------------------------------------------------------------
-   Scroll reveals (IntersectionObserver + CSS; content is visible without JS)
+   Custom cursor: a CAD crosshair with a coordinate readout.
    -------------------------------------------------------------------------- */
+const initCursor = () => {
+  if (!document.documentElement.classList.contains('has-cursor') || reduced()) return;
+  const root = document.querySelector<HTMLElement>('[data-cursor]');
+  if (!root) return;
+  const ring = root.querySelector<HTMLElement>('.site-cursor__ring');
+  const labelEl = root.querySelector<HTMLElement>('[data-cursor-label]');
+  const HOVER_SELECTOR = 'a, button, [role="button"], [data-cursor], summary, .cy-card--interactive, .tour-choice';
+  let tx = -100;
+  let ty = -100;
+  let rx = -100;
+  let ry = -100;
+  let raf = 0;
+  let visible = false;
+
+  const write = () => {
+    root.style.transform = `translate3d(${tx}px, ${ty}px, 0)`;
+    if (ring) ring.style.transform = `translate3d(${rx - tx}px, ${ry - ty}px, 0)`;
+  };
+
+  const loop = () => {
+    raf = requestAnimationFrame(loop);
+    if (document.hidden) return;
+    rx += (tx - rx) * 0.2;
+    ry += (ty - ry) * 0.2;
+    if (ring) ring.style.transform = `translate3d(${rx - tx}px, ${ry - ty}px, 0)`;
+  };
+
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (event.pointerType !== 'mouse') return;
+      tx = event.clientX;
+      ty = event.clientY;
+      write();
+      if (!visible) {
+        visible = true;
+        root.classList.add('is-visible');
+        rx = tx;
+        ry = ty;
+      }
+    },
+    { passive: true },
+  );
+  document.addEventListener('pointerleave', () => {
+    visible = false;
+    root.classList.remove('is-visible');
+  });
+  window.addEventListener('pointerdown', () => root.classList.add('is-down'));
+  window.addEventListener('pointerup', () => root.classList.remove('is-down'));
+
+  document.addEventListener('pointerover', (event) => {
+    const target = event.target as Element | null;
+    const hit = target?.closest<HTMLElement>(HOVER_SELECTOR);
+    if (hit) {
+      root.classList.add('is-hover');
+      root.classList.toggle('is-text', /^(INPUT|TEXTAREA|SELECT)$/.test(hit.tagName));
+      const custom = hit.dataset.cursor;
+      if (labelEl) labelEl.textContent = custom ?? (hit.tagName === 'BUTTON' ? 'CLICK' : hit.dataset.cursor === undefined && hit.tagName === 'A' ? 'OPEN' : '');
+    } else {
+      root.classList.remove('is-hover', 'is-text');
+      if (labelEl) labelEl.textContent = '';
+    }
+  });
+
+  raf = requestAnimationFrame(loop);
+  reduceQuery.addEventListener?.('change', () => {
+    if (reduced()) {
+      cancelAnimationFrame(raf);
+      root.classList.remove('is-visible');
+    }
+  });
+};
+
+/* --------------------------------------------------------------------------
+   Scroll progress ruler in the header + section reveal choreography
+   -------------------------------------------------------------------------- */
+const initScrollProgress = () => {
+  const bar = document.querySelector<HTMLElement>('[data-scroll-progress]');
+  if (!bar) return;
+  let queued = false;
+  const paint = () => {
+    queued = false;
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    const p = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+    bar.style.transform = `scaleX(${p})`;
+  };
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (queued) return;
+      queued = true;
+      requestAnimationFrame(paint);
+    },
+    { passive: true },
+  );
+  window.addEventListener('resize', paint);
+  paint();
+};
+
 const initReveals = () => {
   const revealEls = [...document.querySelectorAll<HTMLElement>('[data-reveal]')];
+  revealEls.forEach((el) => {
+    const siblings = el.parentElement ? [...el.parentElement.children].filter((c) => c.hasAttribute('data-reveal')) : [el];
+    const index = siblings.indexOf(el);
+    if (index > 0) el.style.setProperty('--reveal-delay', `${Math.min(index, 6) * 70}ms`);
+  });
   if (!('IntersectionObserver' in window) || reduced()) {
     revealEls.forEach((el) => el.classList.add('is-in'));
     return;
@@ -140,23 +249,117 @@ const initReveals = () => {
     },
     { rootMargin: '0px 0px -4% 0px', threshold: 0.1 },
   );
-  document.querySelectorAll<HTMLElement>('.cy-code, .site-pipeline, .site-three').forEach((el) => codeObserver.observe(el));
+  document.querySelectorAll<HTMLElement>('.cy-code, .site-pipeline, .site-three, .site-film').forEach((el) => codeObserver.observe(el));
 };
 
 /* --------------------------------------------------------------------------
-   Hero entrance (anime.js)
+   Hero entrance: kinetic title words + copy, after the tour if it is open
    -------------------------------------------------------------------------- */
+const runHero = () => {
+  const hero = document.querySelector<HTMLElement>('.site-hero');
+  if (!hero) return;
+  if (reduced()) {
+    hero.classList.add('is-in');
+    return;
+  }
+  const title = hero.querySelector<HTMLElement>('.site-hero__title');
+  const words = [...hero.querySelectorAll<HTMLElement>('[data-hero-word]')];
+  words.forEach((word, index) => word.style.setProperty('--word-delay', `${120 + index * 110}ms`));
+  const items = [...hero.querySelectorAll<HTMLElement>('[data-hero-item]')];
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      title?.classList.add('is-in');
+      if (!items.length) return;
+      const timeline = createTimeline({ defaults: { ease: 'outExpo', duration: 760 } });
+      timeline.add(items, { opacity: [0, 1], translateY: [22, 0], delay: stagger(70) }, 180);
+    });
+  });
+};
+
 const initHero = () => {
   const hero = document.querySelector<HTMLElement>('.site-hero');
   if (!hero || reduced()) return;
-  const items = hero.querySelectorAll<HTMLElement>('[data-hero-item]');
-  if (!items.length) return;
-  const timeline = createTimeline({ defaults: { ease: 'outExpo', duration: 760 } });
-  timeline.add(items, { opacity: [0, 1], translateY: [22, 0], delay: stagger(70) }, 0);
-  const reg = hero.querySelector<HTMLElement>('.site-hero__reg span');
-  if (reg) {
-    timeline.add(reg, { scale: [0.6, 1], opacity: [0, 1], duration: 900, ease: 'outBack' }, 120);
+  const pending = document.documentElement.classList.contains('tour-pending');
+  if (pending) {
+    window.addEventListener('tandem:tour', (event) => {
+      if (!(event as CustomEvent<{ open: boolean }>).detail?.open) runHero();
+    }, { once: true });
+  } else {
+    runHero();
   }
+};
+
+/* --------------------------------------------------------------------------
+   Magnetic buttons
+   -------------------------------------------------------------------------- */
+const initMagnetic = () => {
+  if (reduced() || !fineQuery.matches) return;
+  document.querySelectorAll<HTMLElement>('[data-magnetic]').forEach((el) => {
+    const strength = 6;
+    el.addEventListener('pointermove', (event) => {
+      const rect = el.getBoundingClientRect();
+      const x = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
+      const y = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
+      el.style.setProperty('--mag-x', `${(x * strength).toFixed(2)}px`);
+      el.style.setProperty('--mag-y', `${(y * strength).toFixed(2)}px`);
+    });
+    el.addEventListener('pointerleave', () => {
+      el.style.setProperty('--mag-x', '0px');
+      el.style.setProperty('--mag-y', '0px');
+    });
+  });
+};
+
+/* --------------------------------------------------------------------------
+   Floating language cards: scroll + cursor parallax, zero idle work
+   -------------------------------------------------------------------------- */
+const initFloatCards = () => {
+  const layer = document.querySelector<HTMLElement>('[data-float-layer]');
+  if (!layer || reduced() || !fineQuery.matches) return;
+  const cards = [...layer.querySelectorAll<HTMLElement>('[data-float]')];
+  if (!cards.length) return;
+  let scrollY = window.scrollY;
+  let mx = 0;
+  let my = 0;
+  let queued = false;
+  const paint = () => {
+    queued = false;
+    const vh = window.innerHeight || 800;
+    const span = Math.max(1, document.documentElement.scrollHeight - vh);
+    const progress = Math.min(1, Math.max(0, scrollY / span));
+    cards.forEach((card, i) => {
+      const depth = Number(card.dataset.floatDepth || 1);
+      const dir = i % 2 === 0 ? -1 : 1;
+      const y = dir * (progress * 190 * depth) + my * 16 * depth + Math.sin(progress * Math.PI * 4 + i) * 6;
+      const x = mx * 12 * depth;
+      const r = dir * (mx * 3 + (progress - 0.5) * 8 * depth);
+      card.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) rotate(${r.toFixed(2)}deg)`;
+    });
+  };
+  const queue = () => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(paint);
+  };
+  window.addEventListener(
+    'scroll',
+    () => {
+      scrollY = window.scrollY;
+      queue();
+    },
+    { passive: true },
+  );
+  window.addEventListener(
+    'pointermove',
+    (event) => {
+      if (event.pointerType !== 'mouse') return;
+      mx = (event.clientX / window.innerWidth - 0.5) * 2;
+      my = (event.clientY / window.innerHeight - 0.5) * 2;
+      queue();
+    },
+    { passive: true },
+  );
+  paint();
 };
 
 /* --------------------------------------------------------------------------
@@ -241,179 +444,195 @@ const initPipeline = () => {
 };
 
 /* --------------------------------------------------------------------------
-   Three.js scene — dynamic import, view-gated, DPR capped at 1.5
+   Three.js plate: imported only when the plate nears the viewport
    -------------------------------------------------------------------------- */
-const initThree = async () => {
+const initThree = () => {
   const host = document.querySelector<HTMLElement>('[data-three-scene]');
   const canvas = host?.querySelector<HTMLCanvasElement>('[data-three-canvas]');
   if (!host || !canvas || reduced()) return;
   if (!('WebGLRenderingContext' in window)) return;
 
-  let THREE: typeof import('three');
-  try {
-    THREE = await import('three');
-  } catch {
-    return;
-  }
+  let started = false;
+  const boot = async () => {
+    if (started) return;
+    started = true;
+    let THREE: typeof import('three');
+    try {
+      THREE = await import('three');
+    } catch {
+      return;
+    }
 
-  let renderer: import('three').WebGLRenderer;
-  try {
-    renderer = new THREE.WebGLRenderer({
-      canvas,
-      alpha: true,
-      antialias: false,
-      powerPreference: 'low-power',
-    });
-  } catch {
-    return;
-  }
+    let renderer: import('three').WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        canvas,
+        alpha: true,
+        antialias: false,
+        powerPreference: 'low-power',
+      });
+    } catch {
+      return;
+    }
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
-  renderer.setClearColor(0x000000, 0);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setClearColor(0x000000, 0);
 
-  const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(36, 4 / 3, 0.1, 60);
-  camera.position.set(0, 0, 6.6);
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(36, 4 / 3, 0.1, 60);
+    camera.position.set(0, 0, 6.6);
 
-  const group = new THREE.Group();
-  scene.add(group);
+    const group = new THREE.Group();
+    scene.add(group);
 
-  const wireMaterial = new THREE.LineBasicMaterial({ color: 0x7089ff, transparent: true, opacity: 0.62 });
-  const steelMaterial = new THREE.LineBasicMaterial({ color: 0x8c9aaa, transparent: true, opacity: 0.4 });
+    const wireMaterial = new THREE.LineBasicMaterial({ color: 0x7089ff, transparent: true, opacity: 0.62 });
+    const steelMaterial = new THREE.LineBasicMaterial({ color: 0x8c9aaa, transparent: true, opacity: 0.4 });
 
-  const makeRing = (radius: number, tube: number, material: import('three').Material) => {
-    const geometry = new THREE.TorusGeometry(radius, tube, 4, 34);
-    const wire = new THREE.WireframeGeometry(geometry);
-    geometry.dispose();
-    return new THREE.LineSegments(wire, material);
-  };
+    const makeRing = (radius: number, tube: number, material: import('three').Material) => {
+      const geometry = new THREE.TorusGeometry(radius, tube, 4, 34);
+      const wire = new THREE.WireframeGeometry(geometry);
+      geometry.dispose();
+      return new THREE.LineSegments(wire, material);
+    };
 
-  const ringA = makeRing(1.22, 0.34, wireMaterial);
-  ringA.rotation.set(Math.PI / 2.6, 0.2, 0);
-  ringA.position.x = -0.52;
-  const ringB = makeRing(1.22, 0.34, wireMaterial);
-  ringB.rotation.set(Math.PI / 2.6, Math.PI - 0.2, 0);
-  ringB.position.x = 0.52;
-  group.add(ringA, ringB);
+    const ringA = makeRing(1.22, 0.34, wireMaterial);
+    ringA.rotation.set(Math.PI / 2.6, 0.2, 0);
+    ringA.position.x = -0.52;
+    const ringB = makeRing(1.22, 0.34, wireMaterial);
+    ringB.rotation.set(Math.PI / 2.6, Math.PI - 0.2, 0);
+    ringB.position.x = 0.52;
+    group.add(ringA, ringB);
 
-  const orbit = new THREE.LineLoop(
-    new THREE.BufferGeometry().setFromPoints(
-      new THREE.EllipseCurve(0, 0, 2.45, 2.45, 0, Math.PI * 2, false, 0).getPoints(64).map((p) => new THREE.Vector3(p.x, p.y, 0)),
-    ),
-    steelMaterial,
-  );
-  orbit.rotation.x = 1.22;
-  group.add(orbit);
-
-  const pointPositions: number[] = [];
-  for (let i = 0; i < 84; i++) {
-    const theta = (i / 84) * Math.PI * 2;
-    const phi = Math.acos(1 - (2 * (i + 0.5)) / 84);
-    const r = 2.9 + (i % 5) * 0.07;
-    pointPositions.push(
-      r * Math.sin(phi) * Math.cos(theta),
-      r * Math.cos(phi) * 0.72,
-      r * Math.sin(phi) * Math.sin(theta),
+    const orbit = new THREE.LineLoop(
+      new THREE.BufferGeometry().setFromPoints(
+        new THREE.EllipseCurve(0, 0, 2.45, 2.45, 0, Math.PI * 2, false, 0).getPoints(64).map((p) => new THREE.Vector3(p.x, p.y, 0)),
+      ),
+      steelMaterial,
     );
-  }
-  const pointGeometry = new THREE.BufferGeometry();
-  pointGeometry.setAttribute('position', new THREE.Float32BufferAttribute(pointPositions, 3));
-  const points = new THREE.Points(
-    pointGeometry,
-    new THREE.PointsMaterial({ color: 0xe9eef0, size: 0.032, transparent: true, opacity: 0.5, sizeAttenuation: true }),
-  );
-  group.add(points);
+    orbit.rotation.x = 1.22;
+    group.add(orbit);
 
-  const pulseGeometry = new THREE.BufferGeometry();
-  pulseGeometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
-  const pulse = new THREE.Points(
-    pulseGeometry,
-    new THREE.PointsMaterial({ color: 0xff7f93, size: 0.085, transparent: true, opacity: 0.95, sizeAttenuation: true }),
-  );
-  pulse.position.set(1.34, 0.42, 0.3);
-  group.add(pulse);
+    const pointPositions: number[] = [];
+    for (let i = 0; i < 84; i++) {
+      const theta = (i / 84) * Math.PI * 2;
+      const phi = Math.acos(1 - (2 * (i + 0.5)) / 84);
+      const r = 2.9 + (i % 5) * 0.07;
+      pointPositions.push(
+        r * Math.sin(phi) * Math.cos(theta),
+        r * Math.cos(phi) * 0.72,
+        r * Math.sin(phi) * Math.sin(theta),
+      );
+    }
+    const pointGeometry = new THREE.BufferGeometry();
+    pointGeometry.setAttribute('position', new THREE.Float32BufferAttribute(pointPositions, 3));
+    const points = new THREE.Points(
+      pointGeometry,
+      new THREE.PointsMaterial({ color: 0xe9eef0, size: 0.032, transparent: true, opacity: 0.5, sizeAttenuation: true }),
+    );
+    group.add(points);
 
-  const resize = () => {
-    const width = host.clientWidth || 480;
-    const height = host.clientHeight || 300;
-    renderer.setSize(width, height, false);
-    camera.aspect = width / height;
-    camera.updateProjectionMatrix();
+    const pulseGeometry = new THREE.BufferGeometry();
+    pulseGeometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3));
+    const pulse = new THREE.Points(
+      pulseGeometry,
+      new THREE.PointsMaterial({ color: 0xff7f93, size: 0.085, transparent: true, opacity: 0.95, sizeAttenuation: true }),
+    );
+    pulse.position.set(1.34, 0.42, 0.3);
+    group.add(pulse);
+
+    const resize = () => {
+      const width = host.clientWidth || 480;
+      const height = host.clientHeight || 300;
+      renderer.setSize(width, height, false);
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+    };
+    resize();
+
+    let pointerX = 0;
+    let pointerY = 0;
+    host.addEventListener('pointermove', (event) => {
+      const rect = host.getBoundingClientRect();
+      pointerX = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
+      pointerY = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
+    });
+    host.addEventListener('pointerleave', () => {
+      pointerX = 0;
+      pointerY = 0;
+    });
+
+    let inView = false;
+    let raf = 0;
+    let last = 0;
+    let elapsed = 0;
+
+    const frame = (time: number) => {
+      raf = requestAnimationFrame(frame);
+      if (!inView || document.hidden) return;
+      const dt = last ? Math.min(0.05, (time - last) / 1000) : 0.016;
+      last = time;
+      elapsed += dt;
+      group.rotation.y = Math.sin(elapsed * 0.22) * 0.42 + pointerX * 0.28;
+      group.rotation.x = Math.sin(elapsed * 0.17) * 0.12 + pointerY * -0.14;
+      points.rotation.y = elapsed * 0.05;
+      pulse.position.x = Math.cos(elapsed * 0.9) * 1.34;
+      pulse.position.z = Math.sin(elapsed * 0.9) * 1.34 * 0.35;
+      pulse.position.y = 0.42 + Math.sin(elapsed * 1.4) * 0.18;
+      renderer.render(scene, camera);
+    };
+
+    const start = () => {
+      if (raf) return;
+      last = 0;
+      raf = requestAnimationFrame(frame);
+    };
+    const stop = () => {
+      if (!raf) return;
+      cancelAnimationFrame(raf);
+      raf = 0;
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        inView = entries.some((entry) => entry.isIntersecting);
+        if (inView) {
+          host.classList.add('is-live');
+          start();
+        } else {
+          stop();
+        }
+      },
+      { threshold: 0.06 },
+    );
+    observer.observe(host);
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) stop();
+      else if (inView) start();
+    });
+
+    if ('ResizeObserver' in window) {
+      const ro = new ResizeObserver(() => resize());
+      ro.observe(host);
+    } else {
+      window.addEventListener('resize', resize);
+    }
   };
-  resize();
 
-  let pointerX = 0;
-  let pointerY = 0;
-  host.addEventListener('pointermove', (event) => {
-    const rect = host.getBoundingClientRect();
-    pointerX = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
-    pointerY = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
-  });
-  host.addEventListener('pointerleave', () => {
-    pointerX = 0;
-    pointerY = 0;
-  });
-
-  let inView = false;
-  let raf = 0;
-  let last = 0;
-  let elapsed = 0;
-
-  const frame = (time: number) => {
-    raf = requestAnimationFrame(frame);
-    if (!inView || document.hidden) return;
-    const dt = last ? Math.min(0.05, (time - last) / 1000) : 0.016;
-    last = time;
-    elapsed += dt;
-    group.rotation.y = Math.sin(elapsed * 0.22) * 0.42 + pointerX * 0.28;
-    group.rotation.x = Math.sin(elapsed * 0.17) * 0.12 + pointerY * -0.14;
-    points.rotation.y = elapsed * 0.05;
-    pulse.position.x = Math.cos(elapsed * 0.9) * 1.34;
-    pulse.position.z = Math.sin(elapsed * 0.9) * 1.34 * 0.35;
-    pulse.position.y = 0.42 + Math.sin(elapsed * 1.4) * 0.18;
-    renderer.render(scene, camera);
-  };
-
-  const start = () => {
-    if (raf) return;
-    last = 0;
-    raf = requestAnimationFrame(frame);
-  };
-  const stop = () => {
-    if (!raf) return;
-    cancelAnimationFrame(raf);
-    raf = 0;
-  };
-
-  const observer = new IntersectionObserver(
+  const waiter = new IntersectionObserver(
     (entries) => {
-      inView = entries.some((entry) => entry.isIntersecting);
-      if (inView) {
-        host.classList.add('is-live');
-        start();
-      } else {
-        stop();
+      if (entries.some((entry) => entry.isIntersecting)) {
+        waiter.disconnect();
+        void boot();
       }
     },
-    { threshold: 0.06 },
+    { rootMargin: '240px 0px' },
   );
-  observer.observe(host);
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stop();
-    else if (inView) start();
-  });
-
-  if ('ResizeObserver' in window) {
-    const ro = new ResizeObserver(() => resize());
-    ro.observe(host);
-  } else {
-    window.addEventListener('resize', resize);
-  }
+  waiter.observe(host);
 };
 
 /* --------------------------------------------------------------------------
-   Docs shell — drawer, TOC scroll-spy
+   Docs shell: drawer, rail scroll memory, TOC scroll-spy
    -------------------------------------------------------------------------- */
 const initDocsDrawer = () => {
   const rail = document.querySelector<HTMLElement>('[data-docs-rail]');
@@ -443,6 +662,68 @@ const initDocsDrawer = () => {
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && rail.classList.contains('is-open')) setOpen(false);
   });
+};
+
+const initRailMemory = () => {
+  const rail = document.querySelector<HTMLElement>('[data-docs-rail]');
+  if (!rail) return;
+  const key = 'tandem:docs-rail-scroll';
+  let stored = 0;
+  try {
+    stored = Number(sessionStorage.getItem(key) ?? '0') || 0;
+  } catch {
+    stored = 0;
+  }
+  let restored = false;
+  const apply = () => {
+    if (!restored) {
+      restored = true;
+      if (stored > 0) {
+        rail.scrollTop = stored;
+        requestAnimationFrame(() => {
+          if (Math.abs(rail.scrollTop - stored) > 1) rail.scrollTop = stored;
+        });
+      } else {
+        const active = rail.querySelector<HTMLElement>('[aria-current="page"]');
+        if (active) {
+          const top = active.offsetTop - rail.clientHeight * 0.45;
+          if (top > 0) rail.scrollTop = Math.min(top, rail.scrollHeight);
+        }
+      }
+    }
+  };
+  const settle = () => {
+    requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(apply)));
+  };
+  settle();
+  document.fonts?.ready.then(settle);
+  window.addEventListener('load', settle, { once: true });
+  window.setTimeout(apply, 260);
+
+  let queued = false;
+  const save = () => {
+    try {
+      sessionStorage.setItem(key, String(Math.round(rail.scrollTop)));
+    } catch {
+      /* storage can be unavailable in private modes */
+    }
+  };
+  rail.addEventListener(
+    'scroll',
+    () => {
+      if (!restored || queued) return;
+      queued = true;
+      requestAnimationFrame(() => {
+        queued = false;
+        save();
+      });
+    },
+    { passive: true },
+  );
+  rail.addEventListener('click', (event) => {
+    if ((event.target as Element | null)?.closest('a')) save();
+  });
+  window.addEventListener('pagehide', save);
 };
 
 const initTocSpy = () => {
@@ -492,10 +773,16 @@ const initTocSpy = () => {
    -------------------------------------------------------------------------- */
 initSmoothScroll();
 initInPageAnchors();
+initCursor();
+initScrollProgress();
 initReveals();
 initHero();
+initMagnetic();
+initFloatCards();
+initHeroInstrument();
 initPipeline();
 initDocsDrawer();
+initRailMemory();
 initTocSpy();
 initThree();
 

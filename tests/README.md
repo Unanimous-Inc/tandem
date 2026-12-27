@@ -8,12 +8,46 @@ are slower or noisier.
 | --- | --- | --- |
 | 2311-2311 | `tests/cases`, a counted loop whose body pushes into more than one array: every receiver is reserved once and the fast arm stores without a capacity test, including an existing buffer, `<=`, a fractional bound, no iterations, three receivers, the same receiver twice and the all-strings join (claimed for case 2311, case 2311 used) |
 | cases | `tests/run.sh` | programs do what they say |
-| tooling | `tests/tooling.sh` | `tandem fmt`, `lint`, `check`, `repl`, `pkg` |
+| tooling | `tests/tooling.sh` | `tandem fmt`, `lint`, `check`, `repl`, `pkg`, and the Zed project tasks |
 | guard | `tests/guard-tests.sh` | the stack-overflow guard's C paths |
 | negative | `tests/negative.sh` | the compiler **refuses** bad programs, at compile time |
 | differential | `tests/differential.sh` | Tandem and a reference language agree, or differ on the record |
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
 | pool | `tests/pool-tests.sh` | the worker pool's C interface (`make test-pool`) |
+| site docs | `tests/site-docs.sh` | the website's MDX: the frontmatter contract and every Tandem sample (`make test-site-docs`) |
+
+## The website's MDX documents
+
+`site/src/content/docs/**/*.mdx` are the pages a reader sees on the site, and
+`tests/docs.sh` never reads them. `tests/site-docs.sh` does, with the compiler
+this tree built, and runs in the same `docs` CI job.
+
+- **frontmatter** — every page opens with a `---` block carrying `title`,
+  `description`, `section` and `order`; none of the first three may be empty;
+  `order` is a whole number; and `(section, order)` is unique across the tree,
+  so every page has one place in the sidebar. A duplicate names both files and
+  lines.
+- **blocks** — every ```` ```tandem ```` fence is compiled with
+  `bin/tandem check` on a temp `.tdm`. A sample that imports a module the
+  reader supplies (`lib/sql/sql.tdm` beside a project) is counted, the way
+  `tests/docs.sh` counts a schematic block. Every ```` ```tandem-refused ````
+  fence must be refused, and when the sample states the expected diagnostic in
+  a `//` comment the compiler's answer must contain that text. A fence that is
+  never closed is a failure.
+
+A failure names the page and line and prints what the compiler answered.
+`SITE_DOCS_DIR` points the checker at another tree (the self-test does) and
+`DOCS_QUIET=1` prints only failures and the tally; a missing
+`site/src/content/docs` skips cleanly.
+
+`tests/site-docs-selftest.sh` builds fixture trees: one good page tree that
+must pass, a missing directory that must skip, and pages that must fail for a
+missing key, non-integer order, empty title, absent frontmatter, duplicate
+`(section, order)`, a broken sample, a refused fence that compiles, a refused
+fence with the wrong stated message, and an unclosed fence.
+
+`make test-docs` runs `tests/docs.sh`, then `tests/site-docs.sh` and its
+self-test; `make test-site-docs` runs the site guard on its own.
 
 ## Numbering
 
@@ -48,6 +82,8 @@ Blocks in use:
 | 2111-2111 | `tests/cases`, SQL keywords are upper case in Tandem SQL: SELECT and every upper-case keyword run, a lower-case or mixed-case keyword is refused before the engine sees it with the spelling to write, and a string literal, a quoted identifier and a comment are free (claimed for case 2111, case 2111 used) |
 | 2161-2161 | `tests/cases`, `xs.map(x => ...)` with the arrow written at the call site: the emitter builds the loop and calls the arrow's function directly, 2161 holding that shape beside the ones that keep the boxed path -- a closure that captures, a function in a variable, an arrow that reads the index, a value that is not a function (claimed for case 2161, case 2161 used) |
 | 2307-2307 | `tests/cases`, `for (let i = 0; i < n; i++) parts.push("abcd")`: the counted loop reserves the room once and each iteration is a store, with the span store and the pending-exception test dropped on that arm -- the values, the length, the all-strings join and the loop shapes (an existing buffer, `<=`, a fractional bound, no iterations) in 2307, renumbered from 2306 after the filter case and this one took the same number from two lanes (claimed for case 2307, case 2307 used) |
+| 2323-2323 | `tests/cases`, inline short strings: a string of up to six bytes lives in the Value (tags 0x7FFB for up to five bytes beside a length and an ASCII flag, 0x7FFC for six), overflow/append promotes to a heap Str, length and charCodeAt read the payload, and equality compares content across inline and heap (claimed for case 2323, case 2323 used) |
+| 2324-2330 | `tests/cases`, the memory-safety audit: 2324 a `cstring` builtin (`cstr`/`cstrText`/`cstrFree`) is refused outside `unsafe { }`, 2325 malformed YAML keys and a bare `---` document are refused instead of overflowing, 2326 a huge `padStart`/`padEnd` target is a RangeError, 2327 deeply nested JSON/TOML/TOON/YAML input is refused at the depth bound, 2328 a deeply nested regular expression is refused, 2329 a cyclic `flat` is a range error, 2330 a line that starts with `#` but is not an ATX heading renders as paragraph text instead of hanging (claimed for case 2324, cases 2324-2330 used) |
 | 2313-2313 | `tests/cases`, canonical NaN and signed zero in the Value representation: every NaN becomes one quiet NaN, `Object.is` sees it, and `-0` keeps its sign through arithmetic and parsing while comparing equal to `0` under `===` (claimed for case 2313, case 2313 used) |
 | 2314-2314 | `tests/cases`, the immediate-integer boundary: exact arithmetic up to 2^47-1, promotion to a double at 2^47, and division answering a double whose whole results still compare equal to integers (claimed for case 2314, case 2314 used) |
 | 2324-2325 | `tests/cases`, the codegen work for branchless selects and integer loops: 2324 a numeric ternary and the min/max conditional assignment lowered to a bit-select of the two doubles, with NaN, signed zero, side-effecting arms, a fractional bound and the reversed comparison, and 2325 a guard-proved loop counter carried as i64 through the condition, the step and the subscripts, with the double fallback for a fractional limit, a fractional start, an assigned counter and a huge limit (claimed for cases 2324-2325, both used) |
@@ -63,7 +99,8 @@ Blocks in use:
 | 1810-1819 | `tests/cases`, the interface annotation at the door: a parameter of a method, an arrow or a constructor is checked at entry, where the checker had no call site to prove the argument with, and the door answered an interface by class membership alone — so a literal an annotated `fn` accepted was refused one frame in. 1810 the five positions answered in one program, 1811 what a shape may carry (a method member as a function field, an optional member absent and present, an undeclared member ignored, and a class that names the interface still passing nominally), 1812-1814 the refusals — a member missing, a member of the wrong type, and a method member that cannot be called — each through `any` so the sentence is the door's own (claimed for case 1810, cases 1810-1814 used); 1815-1819 are the pattern's slots: a pattern may name more slots than its source holds and a missing slot binds undefined -- every reference answer in one program in 1815, the same read in a parameter, nested, `any`-typed and string sources in 1816, the indexing read still bounds-checked in 1817, and the two refusals a rest element needs -- it must be last, and it cannot have a default -- in 1818-1819 |
 | 1930-1969 | `tests/cases`, the image and canvas surface: 1930 every PNG colour type, bit depth, tRNS form, scanline filter and Adam7 pass decoded to the fixture generator's SHA-256, the five JPEG shapes and the EXIF orientation, the three GIFs, and a PNG round trip; 1931 the canvas — solid fill, linear and radial gradients, a rounded rectangle, an arc, a clip, `toImage` and the PNG encode agreeing, save/restore, and text where the box has fonts; 1932 the WebP refusal naming itself (claimed for case 1930, cases 1930-1932 used) |
 | 1780-1789 | `tests/cases`, the `http` surface's validity predicates: `isValidHeaderName` and `isValidHeaderValue` answer where the `validate*` pair raises, and the case asserts the two spellings agree input by input (claimed for case 1780, case 1780 used) |
-| 2200-2249 | `tests/cases`, the web stack: the HTTP/1.1 server under `std/net/http` (2200-2203), the OAuth client under `std/net/oauth` (2210-2214), sessions under `std/web/session` (2220-2224), assets under `std/web/assets` (2230-2234), and the router and middleware under `std/web/router` (2240-2244) (claimed for case 2200, cases 2200-2203, 2210-2214, 2220-2224, 2230-2234 and 2240 used) |
+| 2200-2249 | `tests/cases`, the web stack: the HTTP/1.1 server under `std/net/http` (2200-2203), the OAuth client under `std/net/oauth` (2210-2214), sessions under `std/web/session` (2220-2224), assets under `std/web/assets` (2230-2234), the router and middleware under `std/web/router` (2240-2244), and the WebSocket upgrade hook under `std/net/http` (2241-2243) (claimed for case 2200, cases 2200-2203, 2210-2214, 2220-2224, 2230-2234, 2240 and 2241-2243 used) |
+| 2260-2269 | `tests/cases`, the HTML template engine `std/web/template`: 2260 smoke render and compile-once caching, 2261 escaping by default and the raw escape, 2262 loops and conditionals over a Map or plain-object context, 2263 includes, layouts and chained blocks, 2264 malformed tags and every refusal with its location and fix (claimed for case 2260, cases 2260-2264 used) |
 | 1800-1809 | `tests/cases`, the number-to-text writer's digit pairs and the two concatenation entries the emitter names: every power of ten on both sides of it in 1800, a built key round-tripping through a map in 1801, `String`, a template and an empty text half agreeing with `"k" + n` in 1802, and a character read at a boxed index on both of the arms the emitter chooses between in 1803, and every path of `Array#join` -- converted and nullish pieces, a separator, a non-ASCII separator, a result past the first capacity, pieces longer than a word and an empty array -- in 1804 (claimed for case 1800, cases 1800-1804 used) |
 | 1800-1809 | `tests/cases`, the number-to-text writer's digit pairs and the two concatenation entries the emitter names: every power of ten on both sides of it in 1800, a built key round-tripping through a map in 1801, `String`, a template and an empty text half agreeing with `"k" + n` in 1802, and a character read at a boxed index on both of the arms the emitter chooses between in 1803, and every path of `Array#join` -- converted and nullish pieces, a separator, a non-ASCII separator, a result past the first capacity, pieces longer than a word and an empty array -- in 1804, and the paths that stop an array being all strings -- a push through an alias, a splice, an index assignment, a delete, a map of numbers -- in 1805 (claimed for case 1800, cases 1800-1805 used) |
 | 1770-1779 | `tests/cases`, the `url` surface's file-URL pair: `pathToFileURL` escaping `%`, `?`, `#`, space, backslash and non-ASCII while the sub-delimiters stay literal, and `fileURLToPath` decoding them, taking `localhost` only, and refusing a foreign scheme, a foreign host and an encoded `/` (claimed for case 1770, cases 1770-1771 used) |
@@ -74,7 +111,7 @@ Blocks in use:
 | 1710-1719 | `tests/cases`, the same protocol's checker: a class the checker can name and that declares no `iterate` is refused before it builds, while a union arm and an unnameable value keep the run-time sentence, and a subclass that inherits `iterate` is not refused (claimed for case 1710, cases 1710-1713 used) |
 | 1500-1509 | `tests/cases`, the string replace family's function arm: `String#replace` in 1500 and `String#replaceAll` in 1501; then the lexer's token boundaries -- names and keywords in 1502, numbers in 1503, strings in 1504 and comments in 1505, with the rules written in `docs/lexer-boundaries.md`, plus the line the stray-close refusal must not cross in 1506, and one member of every routed family called through a runtime-typed `any` receiver in 1507 (claimed for case 1500, cases 1500-1507 used) |
 | 1450-1479 | `tests/cases`, the AES-256-GCM audit: NIST CAVP known answers in 1450, a CAVP failure vector in 1452 and a key of the wrong length in 1453; then the `tui` surface — a diffed frame in 1454 and 1455, key records in 1456, a refused attribute in 1457, and the width rules: a wide column at four widths in 1458, a wide glyph with one column left in 1459, a strip that elides in 1460 and a wide label clipped to whole glyphs in 1461 (claimed for case 1450, cases 1450-1461 used) |
-| 1830-1929 | `tests/cases`, the formats and compression surface: zip's stored and deflated members in 1832, gzip's members and its level in 1833, and tar's three formats and its writer in 1834, then lz4, snappy, zstd, xz, csv, toml, md, cbor, msgpack, yaml and proto as each lands, and the TOON codec's round trip and edge cases in 1844 (cases 1832-1844 used) |
+| 1830-1929 | `tests/cases`, the formats and compression surface: zip's stored and deflated members in 1832, gzip's members and its level in 1833, and tar's three formats and its writer in 1834, then lz4, snappy, zstd, xz, csv, toml, md, cbor, msgpack, yaml and proto as each lands, the TOON codec's round trip and edge cases in 1844, and the `crush` runtime codec's `.cr` archives in 1845 (cases 1832-1845 used) |
 | 1490-1499 | `tests/cases`, the OpenTUI rewrite: the flex layout engine's hand-computed rectangles, then the renderer and each widget (claimed for case 1490, cases 1490-1499 used) |
 | 1510-1599 | `tests/cases`, the OpenTUI rewrite, allocated by the Captain: the text area and every widget and interaction case that follows it (claimed for case 1510) |
 | 1830-1839 | `tests/cases`, the native `ui` library: the canvas, the bundled font and the X11 event decoder, all without a display (claimed for case 1830, case 1830 used) |
@@ -216,3 +253,22 @@ still fails the program, still prints a similar message, and still passes. The
 negative suite asserts what the functional suite cannot — that the program never
 compiles, that no binary is produced, that the message names the thing that is
 wrong, and that the corrected program is accepted.
+
+## The wasm groups
+
+Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
+
+- `wasm-audit` needs nothing but the tree. Every `tandem_<name>_method` the
+  host dispatch in `runtime/builtins.c` names must be defined by a file in
+  `WASM_RUNTIME_SOURCES` (`compiler/build.c`) or by a stub in
+  `runtime/wasm.c`. A host added to the native runtime without a wasm decision
+  otherwise only fails a wasm link; this catches it in `tooling` instead.
+- `wasm` compiles `tests/tooling/fixtures/wasm-toon.tdm` with `tandem wasm`,
+  runs it through `playground/run-wasm.mjs` (the same WASI shim the page uses)
+  and checks for `toon ok`; then compiles `wasm-no-fs.tdm` and checks the stub
+  message names the missing filesystem; then compiles and runs
+  `wasm-async.tdm` (a generator, `await delay(ms)` and `Promise.all`) through
+  the shim's JSPI flow scheduler and checks for `async ok`. It needs `node`
+  with JSPI and a wasi-sysroot (`TANDEM_WASI_SYSROOT`, or
+  `~/.local/opt/wasi/wasi-sysroot-35.0+m`) and skips cleanly when either is
+  absent.

@@ -1,0 +1,13 @@
+// Malformed and hostile YAML: a key longer than the parser's buffer and a bare
+// `---` document used to overflow the stack buffer or read past the lines.
+//! stdout: ^yaml malformed ok$
+let caught = 0;
+try { yaml.parse("k".repeat(400) + ": 1"); } catch (e) { caught++; }
+try { yaml.parse("- a: 1\n  " + "b".repeat(400) + ": 2"); } catch (e) { caught++; }
+let deep = "";
+for (let i = 0; i < 200; i++) deep = deep + " ".repeat(i * 2) + "k" + i + ":\n";
+try { yaml.parse(deep); } catch (e) { caught++; }
+const bare = yaml.parse("---");
+assert(caught === 3);
+assert(bare === null);
+println("yaml malformed ok");

@@ -15,6 +15,10 @@ inside the browser.
 - classes, fields, methods, `new`
 - functions, closures, recursion
 - errors (`throw`, `try`/`catch`, typed runtime errors)
+- `TOON.stringify` / `TOON.parse` (pure C over the value model, built into
+  the wasm runtime with no extra deps)
+- generators (`fn*`, `yield`, `yield*`, `for ... of`), `async fn`, `await`,
+  promises (`delay`, `Promise.all/allSettled/race/any`), and timers
 - `print` / `println` to the page's output pane
 
 **Not in v1**
@@ -25,9 +29,9 @@ inside the browser.
 - OS threads and the worker pool
 - signals and the stack-overflow guard
 - `dlopen` and FFI
-- coroutines, `async`/`await`, promises and timers (the native runtime switches
-  real machine stacks; the browser has no stack switching without JSPI)
 - sqlite, image, tui, crypto and compression formats
+- descriptor waits (`tandem_wait_fd_ms`) and the worker pool: the wasm event
+  loop has timers only, no sockets and no worker threads
 
 A program that reaches for one of those keeps running until the call arrives;
 the stub raises a Tandem error whose message says the subsystem is not
@@ -43,6 +47,8 @@ available in the wasm build. Nothing silently returns a fake value.
 | files | none in v1; a virtual in-memory filesystem is the planned replacement |
 | network | none in v1; a `fetch` bridge can be added as an import later |
 | threads | single-threaded only; no `wasm32-wasip1-threads` |
+| coroutine stacks | JSPI (WebAssembly JavaScript Promise Integration): each coroutine is a separate promising wasm flow switched through two suspending host imports |
+| timers / event loop | the page host sleeps on its own `setTimeout` and wakes the scheduler |
 
 ## Target: wasm32-wasip1
 
@@ -123,6 +129,27 @@ compiled module is the same artifact a future client-side compiler would
 produce, so architecture A can replace the endpoint without touching the page
 or the wasm ABI.
 
+## Coroutines and async on wasm
+
+Wasm32 cannot swap the engine's call stack from C, so `runtime/coro.c` has a
+second switch path for wasm. A coroutine is a separate promising wasm flow.
+The C switch point calls the suspending import `tandem_wasm_switch(from, to)`;
+the host (`playground/wasi-shim.js`) keeps one resolver per flow, resumes the
+target by resolving a flow suspended at an earlier switch, or starts a new
+coroutine through the exported `tandem_wasm_coro_start`. The scheduler flow is
+key 0, and timers are driven by the host event loop through a second suspending
+import `tandem_wasm_sleep(ms)`: when nothing is runnable the scheduler asks the
+page to wait out the next deadline, then fires due timers. This is the same
+libc-free event loop the native runtime uses, with the delay handed to JS.
+
+What still cannot work and why: descriptor waits and the worker pool have no
+host equivalent in v1 (no sockets, no threads); a browser without JSPI cannot
+run the module at all because every Tandem program starts inside a coroutine,
+and the shim refuses with a plain message naming JSPI. The GC is still off in
+v1 (wasm locals can live in registers outside linear memory). Node 26 and
+Chrome with JSPI enabled run the playground; Firefox and Safari have not
+shipped JSPI yet.
+
 ## How the pieces fit
 
 ```
@@ -136,8 +163,10 @@ runtime/core.c, tandem.h ...   wasm32 portability edits
 ```
 
 The runtime subset linked into every wasm module is `core.c`, `builtins.c`,
-`objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (no-op on wasm) and
-`wasm.c`.
+`objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (no-op on wasm),
+`toon.c`, `coro.c` and `wasm.c`. Every host object `builtins.c` dispatches to must either
+be in that list or have a stub in `wasm.c`; `tests/tooling.sh` checks the list
+against the dispatch table so a newly added host cannot break the wasm link.
 
 ## Building and running the playground
 

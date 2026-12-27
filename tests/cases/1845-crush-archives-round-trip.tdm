@@ -1,0 +1,49 @@
+// crush: the .cr container v1 with its LZ engine.
+//
+// The fixture was written by the Rust crush reference CLI
+// (`crush a --engine lz --level 1`): an 888-byte repetitive text in one file
+// named fixture.txt. The container's header, block record, index and trailer
+// all carry CRC-32C, so a reader that misreads a field or checksum fails
+// instead of decoding to the wrong bytes.
+
+const dir = "tests/cases/lib/crush/";
+const line = "crush fixture: the same line over and over, which crush should make short\n";
+const big = line.repeat(12);
+
+// ---- decoding what the real CLI wrote ----
+{
+  const blob = fs.readFileSync(dir + "lz.cr");
+  const got = crush.decompress(blob);
+  assert(got === big, "the crush archive decoded differently");
+  assert(got.length === 888, "length: " + got.length);
+}
+
+// ---- compressing, and reading our own archive back ----
+{
+  const blob = crush.compress(big, "fixture.txt");
+  assert(blob.length < 400, "archive length: " + blob.length);
+  assert(blob.slice(0, 6) === "CRUSH\x01", "the header magic is wrong");
+  assert(crush.decompress(blob) === big, "the round trip differs");
+  assert(crush.decompress(crush.compress("")) === "", "an empty file did not come back");
+  const short = "abcdefghijklmnopqrstuvwxyz";
+  assert(crush.decompress(crush.compress(short)) === short, "a short input differs");
+  const longRun = "x".repeat(5000);
+  assert(crush.decompress(crush.compress(longRun)) === longRun, "a long run differs");
+}
+
+// ---- failures ----
+let caught = "";
+try {
+  crush.decompress("garbage that is not an archive");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("not a crush archive"), caught);
+
+caught = "";
+try {
+  crush.decompress(fs.readFileSync(dir + "bad.cr"));
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("checksum"), caught);

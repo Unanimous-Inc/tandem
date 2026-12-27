@@ -1,5 +1,5 @@
-// A package that uses another one: the entry imports its dependency by path.
-import { inchesToMm, mmToInches, MM_PER_INCH } from "../units/main.tdm";
+// A package that uses another one: the entry imports its dependency by bare name.
+import { inchesToMm, mmToInches, MM_PER_INCH } from "units";
 
 fn describe(inches: f64): string {
   const mm = inchesToMm(inches);

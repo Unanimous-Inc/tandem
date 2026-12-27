@@ -2,7 +2,8 @@
 const year = new Date().getFullYear();
 ---
 
-<footer class="cy-footer">
+<footer class="cy-footer site-footer">
+  <div class="cy-footer__rule cy-ruler" aria-hidden="true"></div>
   <div class="cy-container">
     <div class="cy-footer__grid">
       <div class="cy-footer__brand">
@@ -19,8 +20,10 @@ const year = new Date().getFullYear();
           </span>
         </span>
         <p class="cy-footer__tagline">
-          A small, TypeScript-flavoured language that compiles to native code. The compiler and runtime are written in C. MIT licensed.
+          A small, TypeScript-flavoured language that compiles to native code: one binary, no VM. The compiler and
+          runtime are written in C. MIT licensed.
         </p>
+        <a class="site-footer__replay" href="/?tour=1">Replay the intro</a>
       </div>
       <div class="cy-footer__col">
         <span class="cy-footer__heading">Product</span>

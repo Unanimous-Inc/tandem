@@ -12,7 +12,7 @@
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
-    "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "csv.c", "toml.c", "cbor.c", "msgpack.c", "yaml.c", "proto.c", "md.c", "toon.c",
+    "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "crush.c", "csv.c", "toml.c", "cbor.c", "msgpack.c", "yaml.c", "proto.c", "md.c", "toon.c",
     "image.c", "png.c", "jpeg.c", "gif.c", "resize.c", "canvas.c", "font.c",
     "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", "builder.c", NULL,
 };
@@ -28,6 +28,17 @@ static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmetho
                                                "unicode_tables.h",
                                                "unicode_norm_tables.h",
                                                "hpack_tables.h", "img.h", "font.h", "canvas.h", NULL};
+
+// Runtime tier requested on the command line (-1: not given). The file's own
+// attribute can only make the tier stricter, never bring std back in.
+static int g_tier_override = -1;
+void build_set_tier(int tier) { g_tier_override = tier; }
+
+static int effective_tier(const Module *m) {
+    int t = m && m->tierAttr >= 0 ? m->tierAttr : TIER_STD;
+    if (g_tier_override >= 0 && g_tier_override < t) t = g_tier_override;
+    return t;
+}
 
 static char *g_runtime_dir = NULL;
 
@@ -594,6 +605,13 @@ int check_source(const char *path) {
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
+    int tier = effective_tier(main_module);
+    if (tier < TIER_STD) {
+        Buf check;
+        buf_init(&check);
+        generate_core_ir(&analyzed, &check, tier);
+        free(check.data);
+    }
     return 0;
 }
 
@@ -607,7 +625,9 @@ void compile_to_ir(const char *path, Buf *out) {
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
-    generate_ir(&analyzed, out);
+    int tier = effective_tier(main_module);
+    if (tier < TIER_STD) generate_core_ir(&analyzed, out, tier);
+    else generate_ir(&analyzed, out);
 }
 
 // Starts `argv` and returns its pid, or -1.
@@ -729,6 +749,30 @@ int build_library(const char *path, const char *out_path, const char *opt, bool 
 // program and what makes a first compile take seconds; `tandem build` keeps it.
 static bool fast_build = false;
 
+// A no-std core build: the program's IR is the whole binary. No runtime object
+// is compiled, merged or linked, and the link line carries no runtime library.
+static int build_core(const char *out_path, const char *opt, bool keep, bool debug,
+                      Analyzed *analyzed, int tier) {
+    Buf ir;
+    buf_init(&ir);
+    generate_core_ir(analyzed, &ir, tier);
+    char *ir_path = str_fmt("%s.ll", out_path);
+    write_file(ir_path, ir.data ? ir.data : "", ir.len);
+    free(ir.data);
+    char *argv[12];
+    int n = 0;
+    argv[n++] = (char *)cc_name();
+    argv[n++] = (char *)opt;
+    if (debug) argv[n++] = (char *)"-g";
+    argv[n++] = ir_path;
+    argv[n++] = (char *)"-o";
+    argv[n++] = (char *)out_path;
+    argv[n] = NULL;
+    int status = run(argv);
+    if (!keep) unlink(ir_path);
+    return status;
+}
+
 // Build `path` into the native binary `out_path`. Returns the clang status.
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     build_set_level(opt);
@@ -741,6 +785,8 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
+    int tier = effective_tier(main_module);
+    if (tier < TIER_STD) return build_core(out_path, opt, keep, debug, &analyzed, tier);
 
     int max_parts = backend_jobs();
     Buf *irs = (Buf *)calloc((size_t)max_parts, sizeof(Buf));
@@ -908,7 +954,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
 
 static const char *const WASM_RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "objects.c", "regex.c", "unicode.c",
-    "path.c", "guard.c", "wasm.c", NULL
+    "path.c", "guard.c", "toon.c", "coro.c", "wasm.c", NULL
 };
 
 static uint64_t wasm_fnv(uint64_t h, const void *data, size_t n) {
@@ -1145,8 +1191,11 @@ static bool run_cache_key(const char *path, const char *opt, bool debug, uint64_
     Program prog;
     memset(&prog, 0, sizeof prog);
     g_err_file = path;
-    module_load(&prog, path, NULL, 0, 0);
+    Module *mm = module_load(&prog, path, NULL, 0, 0);
     if (g_parse_errors > 0) return false;
+    int tier = effective_tier(mm);
+    hash_bytes(&h, "tier:", 5);
+    hash_bytes(&h, &tier, sizeof tier);
     for (int i = 0; i < prog.modules.len; i++) {
         Module *m = prog.modules.data[i];
         hash_bytes(&h, "src:", 4);

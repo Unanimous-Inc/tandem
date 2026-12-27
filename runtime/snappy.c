@@ -152,7 +152,7 @@ static Value snappy_compress(Value v) {
         tandem_throw(tandem_error_new("Type error: snappy.compress expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     SBuf out = {NULL, 0, 0, true};
     if (!snappy_block((const unsigned char *)s->data, s->len, &out)) {
         free(out.data);
@@ -169,7 +169,7 @@ static Value snappy_decompress(Value v) {
         tandem_throw(tandem_error_new("Type error: snappy.decompress expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     const unsigned char *in = (const unsigned char *)s->data;
     size_t n = s->len, at = 0, want = 0;
     if (!snappy_read_varint(in, n, &at, &want)) {

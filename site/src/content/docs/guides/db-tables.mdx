@@ -1,0 +1,249 @@
+---
+title: "Tables over SQLite with lib/db"
+description: "The Tandem-native table handle in lib/db: create, find, findOne, update and remove with a closed filter shape that compiles to upper-case SQL with bound parameters."
+section: "Library"
+order: 7
+---
+
+## What it is
+
+`lib/db/db.tdm` is a thin Tandem-native layer on top of
+[`sql`](/docs/guides/sql-and-databases). It turns a table handle and a closed
+filter shape into upper-case SQL with quoted identifiers and bound
+placeholders, so the statement text is the layer's output and never the
+caller's input.
+
+`bsqlite` (SQLite) and `pg` (PostgreSQL) are the two drivers behind `sql`. A
+table handle is bound to one `sql.Connection` and does not care which driver it
+holds beyond the placeholder spelling (`?` for SQLite, `$1, $2, ...` for
+PostgreSQL). It is not a driver and adds no protocol, socket or connection
+type.
+
+## Creating a table handle
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+import { open } from "../lib/sql/bsqlite.tdm";
+
+const conn = open("app.db");
+const users = db.table(conn, "users");
+```
+
+`db.table(conn, name)` answers a `Table` bound to one `sql.Connection`. The
+table must already exist: the layer has no schema language and no migrations,
+so create it with `CREATE TABLE` through `conn.exec`. The connection stays the
+caller's: the handle never opens, closes or transacts it. Wrap calls in
+`conn.transaction(...)` exactly as you would wrap raw statements.
+
+## Verbs
+
+| Door | Answers | Compiles to |
+| --- | --- | --- |
+| `table.create(values)` | rows inserted (1) | `INSERT INTO "t" ("a", "b") VALUES (?, ?)` |
+| `table.createMany(values[])` | rows inserted | one `INSERT` with one row group per record |
+| `table.find(options?)` | rows as `DynRow`s | `SELECT ... FROM "t" [WHERE ...] [ORDER BY ...] [LIMIT ?] [OFFSET ?]` |
+| `table.findOne(options?)` | the first row or `null` | `find` with `LIMIT 1`, no allocation of the rest |
+| `table.update(patch, options)` | rows changed | `UPDATE "t" SET "a" = ? [WHERE ...]` |
+| `table.remove(options)` | rows removed | `DELETE FROM "t" [WHERE ...]` |
+
+`find` with no options is every row and every column. `columns` names the
+projection. `order` is a list of `{ by, desc }`, applied in the order given,
+and an empty list is refused rather than silently ignored; `desc` must be
+`true` or `false`. `limit` and `offset` are bound parameters.
+
+`create` and `update` take the column names from the object's own keys and bind
+the values in insertion order. An empty `patch` and an empty `values` object are
+refused. `createMany` takes its column list from the first record; every later
+record must carry the same columns in any key order and is bound in the first
+record's column order, and an empty list is refused.
+
+`find` and `findOne` return `DynRow`, which is
+`Record<string, sql.SqlValue>` keyed by the selected column names read from the
+statement's own column list. A projection costs what it names.
+
+## Filters
+
+A filter is a plain Tandem object. Its keys are column names and its top-level
+entries are ANDed:
+
+- A bare value is equality: `{ name: "Ada" }` is `"name" = ?`.
+- `null` is `IS NULL`, and `{ not: null }` is `IS NOT NULL`.
+- An array is `IN (...)`: `{ id: [1, 2, 3] }` is `"id" IN (?, ?, ?)`.
+- An operator object uses one fixed name from this closed table, and an
+  unknown name is refused with the list of names that exist:
+
+| Name | SQL |
+| --- | --- |
+| `eq` / `ne` | `= ?` / `<> ?` (`IS NULL` / `IS NOT NULL` when null) |
+| `lt` / `lte` / `gt` / `gte` | `<`, `<=`, `>`, `>=` |
+| `atLeast` / `atMost` | `>=`, `<=` (the same two, spelled for readability) |
+| `in` | `IN (?, ...)` |
+| `like` | `LIKE ?` |
+| `not` | `<> ?` (or `IS NOT NULL` when its value is null) |
+
+Several operators in one column object are ANDed in insertion order.
+`{ or: [filter, filter] }` and `{ not: filter }` are the two combinators, so a
+compound predicate is nested objects rather than a string:
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+
+const c = db.compileFind("bsqlite", "users", {
+  where: {
+    or: [{ name: { like: "A%" } }, { age: { gte: 65 } }],
+    not: { deletedAt: { not: null } },
+  },
+});
+println(c.sql);
+```
+
+That compiles to
+`SELECT * FROM "users" WHERE (("name" LIKE ?) OR ("age" >= ?)) AND NOT ("deletedAt" IS NOT NULL)`.
+Empty `in` and empty `or` are refused.
+
+There is no door for a raw SQL fragment, and no filter key may be a string of
+SQL. Every column name is validated as a bare identifier and quoted, every
+operator is chosen from the table above, and every value is a `sql.SqlValue`
+(`number`, `string`, `boolean`, `null` or a byte array) checked by
+`sql.bindValue` so the placeholder count and the bound list cannot disagree.
+`update` and `remove` require a `where` filter; an empty object is refused with
+a sentence saying to narrow it, and a statement that touches every row must be
+written as raw SQL through `conn.exec`.
+
+## The closed shape and what it refuses
+
+Every refusal is a thrown error naming the thing to fix, before any statement
+reaches the engine. Refusals are `DbError` (`code = "DB_REFUSED"`), with
+`sql.SqlError` from the value check:
+
+- an unknown filter operator, with the allowed names;
+- a filter column, table, order or projection name that is not a bare
+  identifier, with the name as written;
+- a value that is not a `sql.SqlValue`, naming the parameter position;
+- an empty `patch`, an empty `values` object, an empty `columns` list, an empty
+  `order` list or an empty `createMany` list;
+- an empty `in` list, an empty array used as an equality list, an empty `or`
+  list or an empty `where`;
+- an `update` or `remove` with no `where`, or an empty `where`;
+- an unknown connection driver, naming the driver;
+- an operator object that is empty, `lt`/`lte`/`gt`/`gte`/`atLeast`/`atMost`/
+  `like` given null, `in` given something that is not an array, `or` given
+  something that is not a list, or `not` given something that is not an
+  object;
+- a `limit` or `offset` that is not a whole number of zero or more, or an order
+  `desc` that is not a boolean;
+- `createMany` rows that do not carry the first row's columns.
+
+## A complete example against SQLite
+
+This program opens an in-memory SQLite database, creates a table, and walks
+through create, createMany, find, update and remove. It was run with the
+compiler built from `main` on a build linked against SQLite; the output below
+is that run.
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+import * as bsqlite from "../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "name" TEXT, "age" INTEGER)', []);
+const users = db.table(conn, "users");
+
+users.create({ name: "Ada", age: 36 });
+users.createMany([{ name: "Grace", age: 29 }, { name: "Lin", age: 18 }]);
+
+const adults = users.find({
+  where: { age: { atLeast: 18 } },
+  columns: ["id", "name", "age"],
+  order: [{ by: "age" }],
+  limit: 2,
+});
+for (let i = 0; i < adults.length; i++) {
+  println(adults[i]["name"], adults[i]["age"]);
+}
+
+users.update({ age: 37 }, { where: { name: "Ada" } });
+println((users.findOne({ where: { name: "Ada" }, columns: ["age"] }) as any)["age"]);
+
+users.remove({ where: { age: { lt: 30 } } });
+println(users.find().length);
+conn.close();
+```
+
+Output:
+
+```text
+Lin 18
+Grace 29
+37
+1
+```
+
+`sqlite.available()` answers whether a build links SQLite; without it the call
+fails and says the build has no database.
+
+## Compile a statement without a database
+
+The compilation is a pure function from options to `{ sql, params }`, exported
+as `compileCreate(driver, table, values)`,
+`compileCreateMany(driver, table, rows)`,
+`compileFind(driver, table, options)`,
+`compileUpdate(driver, table, patch, options)` and
+`compileRemove(driver, table, options)`, each answering `{ sql, params }`.
+After the handle is bound, the same compiled output drives `conn.prepare` and
+`conn.exec`.
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+
+const c = db.compileFind("bsqlite", "users", {
+  where: { age: { atLeast: 18 }, name: { like: "A%" } },
+  columns: ["id", "name"],
+  limit: 10,
+});
+println(c.sql);
+println(c.params.join("|"));
+
+try {
+  db.compileFind("bsqlite", "users", { where: { age: { between: [1, 2] } } });
+} catch (err) {
+  if (err is Error) println(err.message);
+}
+```
+
+Output:
+
+```text
+SELECT "id", "name" FROM "users" WHERE "age" >= ? AND "name" LIKE ? LIMIT ?
+18|A%|10
+db: unknown filter operator 'between' on column 'age'; the operators are eq, ne, lt, lte, gt, gte, atLeast, atMost, in, like, not
+```
+
+The same call with driver `"pg"` emits `$1`, `$2`, `$3` in the same places, and
+an unknown driver is refused naming itself.
+
+## Errors and limits
+
+The first cut is deliberately one table and one statement:
+
+- no joins, subqueries, CTEs, set operations, aggregates, `GROUP BY`, `HAVING`,
+  window functions or `DISTINCT`; a query that needs one is written as SQL
+  through `sql.Connection`;
+- no schema language and no migrations: tables are created by `CREATE TABLE`
+  through `conn.exec`;
+- no relations, no lazy loading, no identity map: `find` answers plain rows;
+- no `RETURNING`, `ON CONFLICT` / upsert, `REPLACE` or `TRUNCATE`; `create`
+  answers the row count, and a generated key needs raw SQL or a follow-up
+  `find`;
+- no raw-fragment escape hatch, no `ORDER BY` expression, no `LIKE ESCAPE` and
+  no type casts or database functions; the operator table is the whole
+  language;
+- no automatic transaction wrapping: atomicity is the caller's
+  `conn.transaction`;
+- identifiers must match `[A-Za-z_][A-Za-z0-9_]*`; schema-qualified names and
+  quoted identifiers with spaces are out of scope.
+
+`docs/db-api.md` holds the full reference. See
+[SQL and databases](/docs/guides/sql-and-databases) for the `Connection`
+interface and the drivers, and [Standard library](/docs/language/standard-library)
+for the module index.

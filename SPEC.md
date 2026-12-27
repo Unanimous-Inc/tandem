@@ -479,6 +479,60 @@ println(memory.readString(buf, 0, 5), memory.size(buf));   // hello 64
 memory.free(buf);
 ```
 
+### Memory safety
+
+**Safe Tandem code cannot corrupt memory.** A program written without `unsafe`
+has no raw pointers and no address arithmetic; its manual-buffer path
+(`memory.alloc`/`memory.free`) is bounds- and lifetime-checked; it cannot read
+or write outside an array, string or manual buffer; and neither a
+use-after-free nor a double-free is reachable from it.
+
+How that holds:
+
+- **No pointers in the language surface.** Values are numbers, booleans,
+  strings, arrays, objects, classes and functions. The two machine-address
+  types, `ptr` and `cstring`, reach a program only through an `extern`
+  declaration or the C-string conversions, and both are refused outside an
+  `unsafe { }` block. Nothing in safe code can produce, store or dereference
+  one.
+- **Automatic allocation and collection.** Strings, arrays, objects and
+  closures live in a conservative, non-moving mark-and-sweep collector. The
+  collector marks every block a word points into — interior pointers resolve
+  to their block — scans saved coroutine stacks and the event loop's roots,
+  and invalidates a swept block before reusing it, so a stale pointer cannot
+  keep or resurrect it. A value that is still reachable is never freed.
+- **Bounds on every access.** Array indexing and string indexing are checked
+  against the length (`Range error: array index … is out of bounds`). Manual
+  buffers are checked for liveness and bounds on every read and write (`Use
+  after free`, `Double free`, `Range error: buffer access is out of bounds`),
+  their ownership is tracked by the compiler (`Use after move`, borrows), and
+  their size is capped.
+- **Checked length arithmetic.** Every buffer growth (string append, array
+  growth, joins, `Builder`, parsers) and every length taken from an input or
+  a program number is bounded or overflow-checked before it is used, and a
+  request that is too large is a range error rather than a wrapped allocation.
+- **Bounded recursion on untrusted input.** JSON, YAML, TOML, TOON, CBOR,
+  MessagePack, HTTP and regular-expression parsing cap nesting depth; a
+  malformed or deeply nested document is refused with a catchable error
+  instead of exhausting the stack. Invalid UTF-8 is treated as bytes (each
+  bad byte one code point) and never reads out of bounds.
+- **C runtime audit.** String and array growth, integer length math, GC
+  marking, coroutines/promises/event loop lifetimes, sockets, HTTP/1 and
+  HTTP/2 framing, HPACK, and crypto were audited for out-of-bounds access,
+  integer overflow, use-after-free and unbounded recursion; the fuzz and
+  collector-stress passes are `tests/fuzz.sh` and `make test-leaks-stress`.
+
+The guarantee stops at exactly one place: **the `unsafe { }` block.** Inside
+it, calling a C function or converting through `cstr`/`cstrText`/`cstrFree`
+hands addresses to C. A wrong pointer, a buffer that is too small, a lifetime
+that ends while C still holds the address, or a C library that misbehaves is a
+C bug with C consequences, and the compiler does not check it. The gate is
+lexical and static, so a reader can see where the guarantee ends:
+
+```tandem-refused
+const c = cstr("hello");
+```
+
 ## 11. Syntax and diagnostic traps (exact compiler messages)
 
 | Code | Compiler says |
@@ -525,7 +579,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `gzip`, `zlib` | `gzip.compress/decompress`; `zlib.deflate inflate deflateRaw inflateRaw deflateSync inflateSync deflateRawSync inflateRawSync gzipSync gunzipSync crc32 crc32c` |
 | `stream` | `reader writer read write flush close` |
 | `tar`, `zip` | `read write count entry data find close` |
-| `lz4`, `snappy`, `zstd`, `xz` | `compress decompress` |
+| `lz4`, `snappy`, `zstd`, `xz`, `crush` | `compress decompress` |
 | `csv`, `toml`, `cbor`, `msgpack`, `yaml`, `proto`, `md`, `toon` | `csv.parse/stringify`, `toml.parse`, `cbor.encode/decode`, `msgpack.encode/decode`, `yaml.parse`, `proto.encode/decode`, `md.toHtml`, `toon.parse/stringify` (TOON is the preferred default document format; see [docs/formats.md](docs/formats.md)) |
 | `fs` | sync calls with `*Sync` aliases and promise forms (`fs.promises.*` / `*Async`): `readFile readFileBytes writeFile appendFile exists stat lstat access mkdir mkdtemp mkstemp readdir rmdir rm unlink rename copyFile cp realpath readlink symlink link chmod chown lchown utimes lutimes truncate`; descriptors: `open close read readBytes write fstat fsync fdatasync ftruncate fchmod fchown futimes lseek`; plus `fchmodSync futimesSync lutimesSync statfs readv writev glob constants watch watchRead watchClose`; constants `fs.O_RDONLY O_WRONLY O_RDWR O_CREAT O_TRUNC O_NOFOLLOW S_IRWXU R_OK COPYFILE_EXCL` etc. Node-style errors (`ENOENT: …`) |
 | `path` | `join resolve basename dirname extname normalize relative isAbsolute sep delimiter` |
@@ -533,7 +587,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `URLSearchParams` | `new URLSearchParams(text?)`, `append get getAll set delete has keys values entries forEach toString size` |
 | `net` | `listen accept connect send recv sendBytes recvBytes close localPort setTimeout udpBind udpConnect udpSend udpRecv udpSendBytes udpRecvBytes resolve resolveMx resolveTxt resolveSrv shutdown peerAddress localAddress setBroadcast isIP isIPv4 isIPv6 available isConnected socketType listenUnix connectUnix noDelay setNoDelay keepAlive setKeepAlive ttl setTtl recvBuffer sendBuffer setRecvBuffer setSendBuffer` (sockets are f64 descriptors, non-blocking, 30 s default timeout) |
 | `http` | `request get post put patch delete head listen serve serveOnce urlEncode urlDecode statusText validateHeaderName validateHeaderValue isValidHeaderName isValidHeaderValue dateHeader parseDateHeader parseCookie header parseSetCookie formatSetCookie`; requests take `(url, headers?, body?, options?)` and return `{ status statusText headers body url alpn }`; `https`/`wss` use system OpenSSL |
-| `ws` | `connect accept send sendBinary recv ping close isOpen` |
+| `ws` | `connect accept acceptRequest send sendBinary recv ping close isOpen`; `acceptRequest(fd, key, options?)` completes a handshake a server has already read (`options`: `protocol`, `buffered`) |
 | `h2` | `connect request read close` |
 | `dns` | `lookup lookupAsync reverse reverseAsync getServers getDefaultResultOrder setDefaultResultOrder lookupService` |
 | `os` | POSIX/host surface: `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv environ homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid` (109 names; full list in docs/os.md) |
@@ -548,7 +602,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `dyn` | `open sym value libs` |
 | `env`, `argv` | built-in host values: `env` is an object of environment strings; `argv` is the program's arguments |
 
-One call form per host object: `cbor.encode(v)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
+One call form per host object: `cbor.encode(v)`, `crush.compress(s, name?)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `crush.compress(s, name?)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
 
 ## 13. CLI
 
@@ -582,6 +636,8 @@ tandem version                    print the version
 | `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
 | `--lib-path <d>` | add a library search directory, recorded in the rpath |
 | `--shared` | `build` writes a loadable library instead of an executable |
+| `--no-std` | build without the standard library (the core tier) |
+| `--tier <t>` | runtime tier: core, alloc or std (default: std) |
 | `-h`, `--help` | this message |
 
 Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `sql.md`, `sqlite.md`, `pg.md`, `db-api.md`, `reference-divergences.md`.

@@ -83,7 +83,7 @@ const sampleNav = [
         <div>
           <span class="cy-callout__title">Docs status</span>
           <p>
-            These docs describe <code>main</code> — the tree after the Tandem 4.13.0 release, not the 4.13.0 tag. The
+            These docs describe <code>main</code>, the tree after the Tandem 4.13.0 release, not the 4.13.0 tag. The
             numeric width names (<code>i8</code>..<code>u64</code>, <code>f64</code>), <code>char</code>,{' '}
             <code>cstring</code> and <code>ptr</code> are <strong>unreleased</strong>: the 4.13.0 binary accepts only{' '}
             <code>number</code>. A program using them needs a compiler built from this tree.
@@ -118,7 +118,7 @@ const sampleNav = [
         </div>
         <CodeSample code={numericWidths} title="numbers.tdm" />
         <p>
-          Overflow is checked where a value crosses a typed boundary — binding, argument, return, field, element — with
+          Overflow is checked where a value crosses a typed boundary (binding, argument, return, field, element) with
           an <code>out of range</code> error. Arithmetic itself neither checks nor wraps.
         </p>
         <CodeSample code={numericChecked} title="checked.tdm" />
@@ -136,7 +136,7 @@ const sampleNav = [
         </p>
         <CodeSample code={strings} title="strings.tdm" />
         <p>
-          <code>Builder</code> is the growable text buffer — use it to build text in a loop. <code>append(s)</code>
+          <code>Builder</code> is the growable text buffer, use it to build text in a loop. <code>append(s)</code>
           answers the builder; <code>take()</code> hands the text over and resets.
         </p>
         <CodeSample code={builder} title="builder.tdm" />
@@ -262,7 +262,7 @@ const sampleNav = [
             <code>"AB".charCodeAt("1")</code> answers the first character here and the second in the reference.
           </li>
           <li>
-            <strong>Array patterns read any iterable</strong> — array, string by code point, Set, Map, coroutine, or a
+            <strong>Array patterns read any iterable</strong>, array, string by code point, Set, Map, coroutine, or a
             class that declares <code>iterate()</code>.
           </li>
         </ul>

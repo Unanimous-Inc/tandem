@@ -73,4 +73,7 @@ boundary; inside Tandem, reach for TOON first.
 | `md` | `toHtml` | Markdown blocks and inline forms |
 
 Compression and archives sit beside them: `gzip`, `zlib`, `tar`, `zip`, `lz4`,
-`snappy`, `zstd` and `xz`.
+`snappy`, `zstd`, `xz` and `crush`. `crush.compress(data, name?)` writes a `.cr`
+container v1 holding one file (the name defaults to `data`) and
+`crush.decompress(blob)` reads it back, checking the header, index, block and
+content CRC-32C; a block coded with the BWT engine is refused by name.

@@ -1,0 +1,6 @@
+// A cstring is part of the C escape hatch, so producing or reading one is
+// refused outside an `unsafe { }` block even though the conversion itself is a
+// builtin rather than an extern call.
+//! expect: 'cstr' converts to or from a C string: a `cstring` is only allowed inside an `unsafe \{ \}` block
+const c = cstr("hello");
+println(cstrText(c));

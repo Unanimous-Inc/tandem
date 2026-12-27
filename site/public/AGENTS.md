@@ -707,7 +707,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `gzip`, `zlib` | `gzip.compress/decompress`; `zlib.deflate inflate deflateRaw inflateRaw deflateSync inflateSync deflateRawSync inflateRawSync gzipSync gunzipSync crc32 crc32c` |
 | `stream` | `reader writer read write flush close` |
 | `tar`, `zip` | `read write count entry data find close` |
-| `lz4`, `snappy`, `zstd`, `xz` | `compress decompress` |
+| `lz4`, `snappy`, `zstd`, `xz`, `crush` | `compress decompress` |
 | `csv`, `toml`, `cbor`, `msgpack`, `yaml`, `proto`, `md` | `csv.parse/stringify`, `toml.parse`, `cbor.encode/decode`, `msgpack.encode/decode`, `yaml.parse`, `proto.encode/decode`, `md.toHtml` |
 | `fs` | sync calls with `*Sync` aliases and promise forms (`fs.promises.*` / `*Async`): `readFile readFileBytes writeFile appendFile exists stat lstat access mkdir mkdtemp mkstemp readdir rmdir rm unlink rename copyFile cp realpath readlink symlink link chmod chown lchown utimes lutimes truncate`; descriptors: `open close read readBytes write fstat fsync fdatasync ftruncate fchmod fchown futimes lseek`; plus `fchmodSync futimesSync lutimesSync statfs readv writev glob constants watch watchRead watchClose`; constants `fs.O_RDONLY O_WRONLY O_RDWR O_CREAT O_TRUNC O_NOFOLLOW S_IRWXU R_OK COPYFILE_EXCL` etc. Node-style errors (`ENOENT: …`) |
 | `path` | `join resolve basename dirname extname normalize relative isAbsolute sep delimiter` |
@@ -730,7 +730,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `dyn` | `open sym value libs` |
 | `env`, `argv` | built-in host values: `env` is an object of environment strings; `argv` is the program's arguments |
 
-One call form per host object: `cbor.encode(v)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
+One call form per host object: `cbor.encode(v)`, `crush.compress(s, name?)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `crush.compress(s, name?)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
 
 Notes on SQL, Postgres, Mongo, KV and the SQLite driver live in `docs/` (`sql.md`, `sqlite.md`, `pg.md`, `mongo.md`, `kv.md`); `sqlite` is the built-in object listed above.
 
@@ -850,4 +850,4 @@ println(counts.get("the"), counts.get("cat"), counts.size);   // 2 1 4
 - [`SPEC.md`](https://github.com/Unanimous-Inc/tandem/blob/main/SPEC.md) — the language specification every table in §3 mirrors; `make test-docs` compiles each block.
 - [`README.md`](https://github.com/Unanimous-Inc/tandem/blob/main/README.md) — install and build.
 - [`docs/`](https://github.com/Unanimous-Inc/tandem/tree/main/docs) — reference and design notes: `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `reference-divergences.md` and more.
-- This guide: <https://tandem.artificialx.dev/Tandem.md>.
+- This guide: <https://tandem.artificialx.dev/AGENTS.md>.

@@ -36,7 +36,7 @@ static Value zstd_compress(Value v, Value a1) {
         tandem_throw(tandem_error_new("Type error: zstd.compress expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     int level = 3;
     if (is_num(a1)) {
         double d = tandem_to_number(a1, "zstd.compress level", 0, 0);
@@ -71,7 +71,7 @@ static Value zstd_decompress(Value v) {
         tandem_throw(tandem_error_new("Type error: zstd.decompress expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     const unsigned char *in = (const unsigned char *)s->data;
     size_t n = s->len;
     unsigned long long want = ZSTD_getFrameContentSize(in, n);

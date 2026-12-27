@@ -1,0 +1,61 @@
+//! stdout: ^template loops ok$
+// Loops over arrays, a Map's values and a string's code points, optional
+// zero-based index binding, loop scoping, and if / else if / else on Tandem
+// truthiness.
+
+import * as tpl from "../../std/web/template.tdm";
+
+// Arrays with and without an index.
+const list = tpl.compile("<ul>{% for item, i in items %}<li>{{ i }}={{ item.name }}</li>{% endfor %}</ul>");
+const out = list.render({ items: [{ name: "A" }, { name: "B" }] });
+assert(out === "<ul><li>0=A</li><li>1=B</li></ul>", out);
+assert(tpl.compile("{% for x in xs %}[{{ x }}]{% endfor %}").render({ xs: ["a", "b"] }) === "[a][b]");
+
+// A Map loops over its values in insertion order.
+const map = new Map<string, any>();
+map.set("x", 1);
+map.set("y", 2);
+assert(tpl.compile("{% for v in m %}{{ v }},{% endfor %}").render({ m: map }) === "1,2,");
+
+// A string loops over its code points, not its bytes.
+assert(tpl.compile("{% for ch in s %}({{ ch }}){% endfor %}").render({ s: "hé" }) === "(h)(é)");
+
+// A missing or null source is zero iterations.
+assert(tpl.compile("{% for x in nope %}{{ x }}{% endfor %}").render({}) === "");
+assert(tpl.compile("{% for x in n %}{{ x }}{% endfor %}").render({ n: null }) === "");
+
+// Nested loops, each with its own index.
+const nested = tpl.compile("{% for row in rows %}{% for cell, j in row %}{{ cell }}{% endfor %}|{% endfor %}");
+assert(nested.render({ rows: [[1, 2], [3]] }) === "12|3|");
+
+// An inner loop variable does not leak into or rename the outer one.
+const scoped = tpl.compile("{{ x }}{% for x in xs %}{{ x }}{% endfor %}{{ x }}");
+assert(scoped.render({ xs: ["a"], x: "outer" }) === "outeraouter");
+
+// if / else if / else, tested by Tandem truthiness.
+const branch = tpl.compile("{% if user.active %}active{% else if user.pending %}pending{% else %}inactive{% endif %}");
+assert(branch.render({ user: { active: true } }) === "active");
+assert(branch.render({ user: { pending: true } }) === "pending");
+assert(branch.render({ user: {} }) === "inactive");
+assert(branch.render({}) === "inactive");
+
+// Falsy values are false; truthful values are true. An empty array is truthy
+// in Tandem, so `.length` is the test for a non-empty list.
+const truthy = tpl.compile("{% if v %}T{% else %}F{% endif %}");
+assert(truthy.render({ v: 0 }) === "F");
+assert(truthy.render({ v: "" }) === "F");
+assert(truthy.render({ v: false }) === "F");
+assert(truthy.render({ v: null }) === "F");
+assert(truthy.render({ v: 1 }) === "T");
+assert(truthy.render({ v: "yes" }) === "T");
+assert(truthy.render({ v: [] }) === "T");
+const hasAny = tpl.compile("{% if items.length %}some{% else %}none{% endif %}");
+assert(hasAny.render({ items: [] }) === "none");
+assert(hasAny.render({ items: [1] }) === "some");
+
+// Conditions and loops nest: an if inside a loop, a loop inside an if.
+const mixed = tpl.compile(
+  "{% for n in nums %}{% if n.keep %}{{ n.name }}{% endif %}{% endfor %}");
+assert(mixed.render({ nums: [{ name: "a", keep: true }, { name: "b", keep: false }, { name: "c", keep: true }] }) === "ac");
+
+println("template loops ok");

@@ -1,0 +1,5 @@
+// A pad target far past any string asks for an allocation whose size would
+// overflow; it is a range error instead.
+//! expect: Range error: string pad is too large
+const s = "a".padStart(1000000000000.0, "x");
+println(s.length);

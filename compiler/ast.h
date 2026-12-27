@@ -1103,6 +1103,10 @@ struct ExportEntry {
 
 VEC_DECL(ExportEntryVec, ExportEntry);
 
+// Runtime tiers: core is the language itself with no runtime linked; alloc adds
+// the heap, strings, arrays and the collector; std is the full runtime.
+typedef enum { TIER_CORE = 0, TIER_ALLOC = 1, TIER_STD = 2 } TandemTier;
+
 struct Module {
     char *path; // canonical path
     char *source;
@@ -1117,6 +1121,9 @@ struct Module {
     int id;
     bool loading;
     bool visited;
+    // -1 when the module carries no tier attribute; otherwise TIER_CORE,
+    // TIER_ALLOC or TIER_STD from a leading `#![no_std]` / `#![tier = "..."]`.
+    int tierAttr;
     Module *next;
 };
 
@@ -1237,6 +1244,9 @@ int exports_command(const char *path);
 
 void analyze(Program *prog, Analyzed *out);
 void generate_ir(Analyzed *a, Buf *out);
+// The no-std core tier: a freestanding module with no runtime calls. Refuses
+// anything that needs a tier above `tier`, naming the tier it needs.
+void generate_core_ir(Analyzed *a, Buf *out, int tier);
 // The same code generation for `tandem build --shared`: every internal symbol
 // hidden, the export wrappers and the manifest visible.
 void generate_library_ir(Analyzed *a, DynSurface *d, Buf *out);

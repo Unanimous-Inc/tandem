@@ -57,7 +57,7 @@ rather than faked. `Object.isFrozen`, `Object.isSealed` and
 | --- | --- | --- |
 | `gzip`, `zlib` | Compression | `gzip.compress/decompress`; `zlib.deflate inflate deflateRaw inflateRaw deflateSync inflateSync deflateRawSync inflateRawSync gzipSync gunzipSync crc32 crc32c` |
 | `tar`, `zip` | Archives | `read write count entry data find close` |
-| `lz4`, `snappy`, `zstd`, `xz` | Fast and general compression codecs | `compress decompress` |
+| `lz4`, `snappy`, `zstd`, `xz`, `crush` | Fast and general compression codecs | `compress decompress` |
 | `csv` | CSV | `csv.parse/stringify` |
 | `toml` | TOML | `toml.parse` |
 | `cbor` | CBOR | `cbor.encode/decode` |
@@ -65,6 +65,7 @@ rather than faked. `Object.isFrozen`, `Object.isSealed` and
 | `yaml` | YAML | `yaml.parse` |
 | `proto` | Protobuf | `proto.encode/decode` (takes a schema) |
 | `md` | Markdown | `md.toHtml` |
+| `TOON` | Token-Oriented Object Notation, the preferred default document format | `TOON.parse/stringify` (see [TOON: compact structured data](/docs/guides/toon)) |
 | `stream` | Byte streams | `reader writer read write flush close` |
 | `image` | Image codecs and resampling | `decode decodeFile format info size width height create fromRGBA toRGBA getPixel setPixel fill resize crop encode save` |
 | `canvas` | 2D drawing surface | `new`, size and pixel calls, transforms, paths, text, `drawImage`, `loadFont`, `fontInfo`, `fonts`, `encode` |
@@ -73,9 +74,10 @@ rather than faked. `Object.isFrozen`, `Object.isSealed` and
 `zlib.deflate` writes an RFC 1950 stream with an Adler-32 trailer;
 `zlib.deflateRaw` writes the DEFLATE stream alone; `gzip.compress` writes gzip
 bytes. Both inflate forms verify the trailer and throw on a corrupt or
-truncated stream. One call form per module: `cbor.encode(v)`, `csv.parse(s)`,
+truncated stream. One call form per module: `cbor.encode(v)`, `crush.compress(s, name?)`, `csv.parse(s)`,
 `gzip.compress(s)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`,
-`snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`,
+`snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`,
+`TOON.parse(s)`/`TOON.stringify(v)`, `toml.parse(s)`,
 `unicode.normalize(s, "NFC")`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`,
 `zlib.deflate(s)`, `zstd.compress(s)`.
 
@@ -145,6 +147,7 @@ a%20b%26c
 | `std/net/oauth` | OAuth 2.0 | with `std/web/session` for state and sessions |
 | `std/web/session` | Cookie and server sessions | `SqliteStore`, `MemoryStore`, `FileStore`, `Sessions.fromEnv`, `open` |
 | `std/web/assets` | Static files, ranges, compression, uploads | `new Assets({ root })`, `handle` |
+| `std/web/router` | Route table, method dispatch and middleware over `std/net/http` | `new Router()`, `get post put patch delete head options add use notFound handler` (see [Router and middleware](/docs/guides/web-router)) |
 
 `http.request(method, url, headers?, body?, options?)` takes the method first;
 `http.get(url, headers?, options?)`, `http.delete(url, headers?, options?)` and
@@ -167,6 +170,7 @@ libraries are Tandem source imported by path from `std/`.
 | `lib/sql/sql.tdm` | One `Connection` interface several drivers implement | `Connection`, `Statement`, `exec`, prepared statements |
 | `lib/sql/bsqlite.tdm` | The SQLite driver behind `sql` | `open` |
 | `lib/sql/pg.tdm` | PostgreSQL over its own wire protocol | `pg.connect({ host, port, user, password, database })` |
+| `lib/db/db.tdm` | Tandem-native table handle over `sql`, with a closed filter shape | `table`, `Table`, `compileCreate/compileCreateMany/compileFind/compileUpdate/compileRemove`, `DbError` (see [Tables over SQLite with lib/db](/docs/guides/db-tables)) |
 | `lib/mongo/mongo.tdm` | MongoDB over its own wire protocol, with `bson` | `mongo.connect({ host, port, database })`, `ping`, commands |
 | `lib/kv/kv.tdm` | One `kv.Store` interface several stores implement | `put get`, … |
 | `lib/kv/file.tdm` | Log-backed file store behind `kv` | `open(path, { durable? })`, `put get sync close` |
@@ -188,6 +192,13 @@ The native UI library is written in Tandem and builds its X11 requests itself
 (`lib/ui/x11.tdm`); it wraps no toolkit. The terminal UI host object `tui` owns
 raw mode, the alternate screen, a cell framebuffer and key events.
 
+## Build targets
+
+| Target | What it is | How to build |
+| --- | --- | --- |
+| native | The default target: one binary, no VM | `tandem build app.tdm` |
+| `wasm32-wasip1` | WASI preview 1 WebAssembly module for the browser playground | `tandem wasm app.tdm -o app.wasm` (see [Compiling to wasm32 and the browser playground](/docs/guides/wasm32)) |
+
 ## Library guides
 
 - [Networking: sockets, HTTP, TLS, WebSockets, DNS and OAuth](/docs/guides/networking)
@@ -195,3 +206,7 @@ raw mode, the alternate screen, a cell framebuffer and key events.
 - [SQL and databases: sql, sqlite, pg, mongo, kv and the kv file](/docs/guides/sql-and-databases)
 - [User interfaces: lib/ui and the tui grid](/docs/guides/ui-and-tui)
 - [Images, BSON and data formats](/docs/guides/images-and-data-formats)
+- [TOON: compact structured data](/docs/guides/toon)
+- [Tables over SQLite with lib/db](/docs/guides/db-tables)
+- [Router and middleware: std/web/router](/docs/guides/web-router)
+- [Compiling to wasm32 and the browser playground](/docs/guides/wasm32)

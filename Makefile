@@ -64,9 +64,19 @@ test-tools: bin/tandem
 
 # The documents' machine-checkable claims against this compiler: SPEC.md's
 # keyword list, primitive type names and flag table, and every Tandem block in
-# SPEC.md, README.md and docs/*.md.
+# SPEC.md, README.md and docs/*.md. Then the website's MDX pages: their
+# frontmatter contract and every Tandem sample in site/src/content/docs, with
+# the guard's own self-test.
 test-docs: bin/tandem
 	./tests/docs.sh
+	./tests/site-docs.sh
+	./tests/site-docs-selftest.sh
+
+# The website's MDX pages on their own: every tandem fence compiles, every
+# tandem-refused fence is refused, and the frontmatter contract holds.
+test-site-docs: bin/tandem
+	./tests/site-docs.sh
+	./tests/site-docs-selftest.sh
 
 # Programs the type-checker must refuse, each paired with a twin it must accept.
 test-negative: bin/tandem
@@ -81,11 +91,19 @@ test-differential: bin/tandem
 test-leaks: bin/tandem
 	./tests/leaks.sh
 
+# No-std mode: a core-tier program builds with no runtime attached, and a std
+# or alloc call is refused naming the tier it needs.
+test-nostd: bin/tandem
+	./tests/no-std.sh
+
 # The same cases with the collector running after every allocation. Stronger,
 # slower, and the only mode in which a mistake in the collector itself shows up
 # as a leak rather than as a wrong answer.
 test-leaks-stress: bin/tandem
 	TANDEM_LEAK_STRESS=1 ./tests/leaks.sh
+
+test-fuzz: bin/tandem
+	./tests/fuzz.sh
 
 # Dynamic libraries: a host loading compiled plugins at run time. Builds its own
 # libraries with `--shared`, so it runs clang several times.
@@ -136,4 +154,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-docs test-negative test-differential test-leaks test-leaks-stress test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean
+.PHONY: all test test-tools test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean
