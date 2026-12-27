@@ -39,24 +39,24 @@ while (at < body.length) {
   at = end;
 }
 const form = parser.finish();
-assert(form.field("label") === "holiday");
+assert(form.field("label") === "holiday", "label field");
 const photo = form.file("photo") as any;
-assert(photo !== null);
-assert(photo.filename === "photo.png");
-assert(photo.contentType === "image/png");
-assert(photo.size === payload.length);
-assert(photo.body.length === 0);
-assert(photo.tempPath !== null);
-assert(fs.exists(photo.tempPath));
+assert(photo !== null, "photo part");
+assert(photo.filename === "photo.png", "photo filename");
+assert(photo.contentType === "image/png", "photo content type");
+assert(photo.size === payload.length, "photo size");
+assert(photo.body.length === 0, "photo body empty");
+assert(photo.tempPath !== null, "photo temp path");
+assert(fs.exists(photo.tempPath), "photo temp exists");
 const stored = fs.readFileBytes(photo.tempPath);
-assert(stored.length === payload.length);
-for (let i = 0; i < payload.length; i++) assert(stored[i] === payload[i]);
+assert(stored.length === payload.length, "stored length");
+for (let i = 0; i < payload.length; i++) assert(stored[i] === payload[i], "stored byte " + String(i));
 
 const second = form.file("second") as any;
-assert(second !== null && second.size === 3);
-assert(form.files("second").length === 1);
-assert(fs.exists(second.tempPath));
-assert(photo.tempPath !== second.tempPath);
+assert(second !== null && second.size === 3, "second part");
+assert(form.files("second").length === 1, "files(second)");
+assert(fs.exists(second.tempPath), "second temp exists");
+assert(photo.tempPath !== second.tempPath, "distinct temp paths");
 
 // A parse that fails after opening a temp file removes what it wrote.
 const badDir = dir + "/bad";
@@ -67,8 +67,8 @@ try {
 } catch (e) {
   failed = e is web.HttpError && (e as web.HttpError).status === 400;
 }
-assert(failed);
-assert(fs.readdir(badDir).length === 0);
+assert(failed, "bad parse refused");
+assert(fs.readdir(badDir).length === 0, "bad dir cleaned");
 
 // The live server streams a file larger than the ordinary body limit. The
 // handler sees an empty req.body and a temp file with the whole content.
@@ -96,12 +96,12 @@ const bigBody = "--" + boundary + "\r\n" +
   "Content-Type: application/octet-stream\r\n\r\n" +
   content + "\r\n--" + boundary + "--\r\n";
 const res = http.post(base + "/upload", bigBody, { "content-type": type });
-assert(res.status === 200);
+assert(res.status === 200, "server status " + String(res.status) + " body " + res.body);
 const answer = JSON.parse(res.body);
-assert(answer.emptyBody === 0);
-assert(answer.size === 1300000);
-assert(answer.onDisk === 1300000);
-assert(answer.field === "large");
+assert(answer.emptyBody === 0, "req.body empty");
+assert(answer.size === 1300000, "server part size");
+assert(answer.onDisk === 1300000, "server on-disk size");
+assert(answer.field === "large", "server field");
 
 server.stop();
 fs.rm(dir, { recursive: true, force: true });
