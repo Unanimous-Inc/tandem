@@ -2138,12 +2138,14 @@ class ExchangeResult {
 export class Client {
   limits: ClientLimits;
   keepAlive: boolean = true;
+  gzip: boolean = true;
   jar: CookieJar = new CookieJar();
   idle: PooledConnection[] = [];
 
   constructor(self: Client, options: any = {}) {
     self.limits = new ClientLimits().merge(options);
     if (kind options.keepAlive === "boolean") self.keepAlive = options.keepAlive as boolean;
+    if (kind options.gzip === "boolean") self.gzip = options.gzip as boolean;
   }
 
   request(self: Client, method: string, url: string, options: any = {}): Response {
@@ -2288,6 +2290,9 @@ export class Client {
       const cookieHeader = self.jar.header(u.host, u.path);
       if (cookieHeader.length > 0) outHeaders.set("cookie", cookieHeader);
     }
+    if (self.gzip && !outHeaders.has("accept-encoding")) {
+      outHeaders.set("accept-encoding", "gzip");
+    }
     if (hasBody) {
       outHeaders.set("content-length", String(bodyBytes.length));
     } else if (method === "POST" || method === "PUT" || method === "PATCH") {
@@ -2335,6 +2340,19 @@ export class Client {
     const res = new Response(respHead.status);
     res.fields = respHead.fields;
     res.body = body;
+    if (self.gzip) {
+      const encoding = res.get("content-encoding");
+      if (encoding !== null && encoding.toLowerCase().indexOf("gzip") >= 0) {
+        try {
+          const decoded = gzip.decompress(bytes.text(res.body));
+          res.body = bytes.fromText(decoded);
+        } catch (e) {
+          throw new HttpError(502, "response has an invalid gzip body");
+        }
+        res.set("content-encoding", "identity");
+        res.set("content-length", String(res.body.length));
+      }
+    }
     return new ExchangeResult(res, reusable);
   }
 }
