@@ -9,12 +9,15 @@
 // the document, the stylesheet, the script and every image on it. So this is a
 // real connection loop over the same sockets: a request comes in, the handler
 // answers, the connection stays open for the next one, and it closes on the
-// client's word, on a framing error, or when it has been idle for the runtime's
-// socket timeout.
+// client's word, on a framing error, after the configured idle keep-alive
+// timeout, or when a request head stalls past its deadline.
 //
 // Every limit is a number in `Limits`, checked before a byte is trusted:
 //
-//   * request line 8 KiB, head 32 KiB, 100 header fields, body 1 MiB;
+//   * request line 8 KiB, head 32 KiB, 100 header fields, body 1 MiB, both
+//     overflows answered as 431 and 413 respectively;
+//   * an idle keep-alive socket closes after `idleTimeout`, and a head that
+//     starts and then stalls is answered with 408 after `headerTimeout`;
 //   * a body with both `Content-Length` and `Transfer-Encoding` is refused
 //     (that is the request-smuggling shape, not a request);
 //   * two different `Content-Length` values are refused, `Transfer-Encoding`
