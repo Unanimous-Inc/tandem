@@ -139,6 +139,21 @@ const total = table.reduce((sum: f64, p: Point): f64 => sum + p.x, 0);
 println(total, table.map((p: Point): f64 => p.x + 1).join(","));   // 3 2,3
 ```
 
+### TOON for documents
+
+`TOON` is in the tree: `TOON.stringify` and `TOON.parse` carry the JSON data
+model in line-oriented TOON text (spec 4.4), and the project calls TOON the
+preferred default document format for prompts, configs, fixtures and anything a
+model reads or writes. It needs a compiler built from this tree, not the
+4.13.0 binary. See [TOON: compact structured data](/docs/guides/toon).
+
+```tandem
+const text = TOON.stringify({ users: [{ id: 1, name: "Ada" }, { id: 2, name: "Bob" }] });
+println(text);
+const back = TOON.parse(text);
+println(back.users[1].name);   // Bob
+```
+
 ## Practical tips and traps
 
 - **No `number`, no `f32`.** `let n: number = 1;` is `Unknown type 'number'`.
