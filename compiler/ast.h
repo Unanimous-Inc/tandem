@@ -1248,6 +1248,7 @@ void generate_ir(Analyzed *a, Buf *out);
 // anything that needs a tier above `tier`, naming the tier it needs.
 void generate_core_ir(Analyzed *a, Buf *out, int tier);
 void validate_alloc_tier(Analyzed *a);
+void validate_module_tiers(Program *prog, int program_tier);
 // The same code generation for `tandem build --shared`: every internal symbol
 // hidden, the export wrappers and the manifest visible.
 void generate_library_ir(Analyzed *a, DynSurface *d, Buf *out);

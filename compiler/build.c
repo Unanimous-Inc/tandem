@@ -685,6 +685,7 @@ int check_source(const char *path) {
     Module *main_module = module_load(&prog, path, NULL, 0, 0);
     prog.mainModule = main_module;
     if (g_parse_errors > 0) return 1;
+    validate_module_tiers(&prog, effective_tier(main_module));
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
@@ -707,6 +708,7 @@ void compile_to_ir(const char *path, Buf *out) {
     Module *main_module = module_load(&prog, path, NULL, 0, 0);
     prog.mainModule = main_module;
     if (g_parse_errors > 0) exit(1); // syntax errors were reported and recovered from
+    validate_module_tiers(&prog, effective_tier(main_module));
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
@@ -785,6 +787,7 @@ int build_library(const char *path, const char *out_path, const char *opt, bool 
     Module *main_module = module_load(&prog, path, NULL, 0, 0);
     prog.mainModule = main_module;
     if (g_parse_errors > 0) exit(1);
+    validate_module_tiers(&prog, effective_tier(main_module));
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
@@ -921,6 +924,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     Module *main_module = module_load(&prog, path, NULL, 0, 0);
     prog.mainModule = main_module;
     if (g_parse_errors > 0) exit(1); // syntax errors were reported and recovered from
+    validate_module_tiers(&prog, effective_tier(main_module));
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
