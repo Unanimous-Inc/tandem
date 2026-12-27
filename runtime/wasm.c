@@ -345,7 +345,7 @@ int main(int argc, char **argv) {
     tandem_entry(entry, 0, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
     if (tandem_exception_flag) {
         Value msg = tandem_str_from_value(tandem_exception_value);
-        fprintf(stderr, "Unhandled error: %s\n", as_str(msg)->data);
+        fprintf(stderr, "Unhandled error: %s\n", str_view(msg)->data);
         fflush(stdout);
         return 1;
     }

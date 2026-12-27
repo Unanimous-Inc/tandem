@@ -209,7 +209,7 @@ static void toon_prim_out(ToonOut *o, Value v, char delim, bool root) {
         else
             toon_put(o, "null", 4);
     } else if (is_str(v)) {
-        Str *s = as_str(v);
+        Str *s = str_view(v);
         if (toon_str_needs_quote(s->data, s->len, delim, root))
             toon_quoted(o, s->data, s->len);
         else
@@ -592,7 +592,7 @@ static Value toon_stringify(Value v, Value opts) {
                 toon_fail("delimiter must be \",\", \"\\t\" or \"|\"");
                 return V_UNDEF;
             }
-            Str *s = as_str(dv);
+            Str *s = str_view(dv);
             if (s->len == 1 && s->data[0] == ',')
                 delim = ',';
             else if (s->len == 1 && s->data[0] == '\t')
@@ -1839,7 +1839,7 @@ static Value toon_parse(Value v, Value opts) {
         tandem_throw(tandem_error_new("Type error: toon.parse expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(v);
+    Str *s = str_view(v);
     return toon_parse_text(s->data, s->len, opts);
 }
 

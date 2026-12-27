@@ -125,7 +125,7 @@ static bool pb_encode_scalar(PBuf *b, const char *type, int wire, Value v) {
             // declared type is not a scalar string.
             return false;
         }
-        Str *s = as_str(v);
+        Str *s = str_view(v);
         pb_varint(b, s->len);
         pbuf_put(b, s->data, s->len);
         return true;
@@ -168,7 +168,7 @@ static bool pb_encode(PBuf *b, Value v, Value schema) {
             continue;
         }
         if (!is_str(t)) continue;
-        Str *ts = as_str(t);
+        Str *ts = str_view(t);
         char type[64];
         size_t tl = ts->len < sizeof type - 1 ? ts->len : sizeof type - 1;
         memcpy(type, ts->data, tl);
@@ -333,7 +333,7 @@ static Value pb_decode(const unsigned char *in, size_t n, size_t *pos, size_t en
             continue;
         }
         char type[64];
-        Str *ts = as_str(t);
+        Str *ts = str_view(t);
         size_t tl = ts->len < sizeof type - 1 ? ts->len : sizeof type - 1;
         memcpy(type, ts->data, tl);
         type[tl] = 0;
@@ -386,7 +386,7 @@ Value tandem_proto_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
             tandem_throw(tandem_error_new("Type error: proto.decode expects bytes and a schema object"));
             return V_UNDEF;
         }
-        Str *s = as_str(a0);
+        Str *s = str_view(a0);
         size_t pos = 0;
         return pb_decode((const unsigned char *)s->data, s->len, &pos, s->len, a1, 0);
     }
