@@ -961,6 +961,9 @@ Value tandem_zstd_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 // xz: the system liblzma's .xz stream (runtime/xz.c).
 Value tandem_xz_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 
+// crush: the .cr container v1 and its LZ engine (runtime/crush.c).
+Value tandem_crush_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+
 // csv: records of fields, read into rows and written back out (runtime/csv.c).
 Value tandem_csv_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 
@@ -1335,6 +1338,7 @@ static inline bool method_is_host(int id) {
            (id >= M_PROTO_MIN && id <= M_PROTO_MAX) ||
            (id >= M_MD_MIN && id <= M_MD_MAX) ||
            (id >= M_TOON_MIN && id <= M_TOON_MAX) ||
+           (id >= M_CRUSH_MIN && id <= M_CRUSH_MAX) ||
            (id >= M_FS_TEMP_MIN && id <= M_FS_TEMP_MAX) ||
            (id >= M_OBJ2_MIN && id <= M_OBJ2_MAX) ||
            // The Object statics numbered one by one after the ranges were

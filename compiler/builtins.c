@@ -636,6 +636,13 @@ static const MethodInfo ZSTD_METHODS[] = {
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
+// crush: the .cr container v1 and its LZ engine.
+static const MethodInfo CRUSH_METHODS[] = {
+    {"compress", M_CRUSH_COMPRESS, FAM_HOST, ret_string, false},
+    {"decompress", M_CRUSH_DECOMPRESS, FAM_HOST, ret_string, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
 // xz: the system liblzma's .xz stream.
 static const MethodInfo XZ_METHODS[] = {
     {"compress", M_XZ_COMPRESS, FAM_HOST, ret_string, false},
@@ -1416,6 +1423,7 @@ static const HostInfo HOSTS[] = {
     {"snappy", HOST_SNAPPY, SNAPPY_METHODS, NULL, false},
     {"zstd", HOST_ZSTD, ZSTD_METHODS, NULL, false},
     {"xz", HOST_XZ, XZ_METHODS, NULL, false},
+    {"crush", HOST_CRUSH, CRUSH_METHODS, NULL, false},
     {"csv", HOST_CSV, CSV_METHODS, NULL, false},
     {"toml", HOST_TOML, TOML_METHODS, NULL, false},
     {"cbor", HOST_CBOR, CBOR_METHODS, NULL, false},
@@ -1460,6 +1468,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     SNAPPY_METHODS,
     ZSTD_METHODS,
     XZ_METHODS,
+    CRUSH_METHODS,
     CSV_METHODS,
     TOML_METHODS,
     CBOR_METHODS,

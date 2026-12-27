@@ -635,6 +635,11 @@
     X(M_TOON_PARSE, 3300) \
     X(M_TOON_STRINGIFY, 3301) \
     X(M_TOON_MAX, 3319) \
+    /* crush: the .cr container v1 and its LZ engine, compressed and read. */ \
+    /* 3320-3339 follows toon's range. */ \
+    X(M_CRUSH_COMPRESS, 3320) \
+    X(M_CRUSH_DECOMPRESS, 3321) \
+    X(M_CRUSH_MAX, 3339) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -1044,6 +1049,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_MD_MAX 3299
 #define M_TOON_MIN 3300
 #define M_TOON_MAX 3319
+#define M_CRUSH_MIN 3320
+#define M_CRUSH_MAX 3339
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160
