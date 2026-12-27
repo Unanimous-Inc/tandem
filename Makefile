@@ -64,9 +64,19 @@ test-tools: bin/tandem
 
 # The documents' machine-checkable claims against this compiler: SPEC.md's
 # keyword list, primitive type names and flag table, and every Tandem block in
-# SPEC.md, README.md and docs/*.md.
+# SPEC.md, README.md and docs/*.md. Then the website's MDX pages: their
+# frontmatter contract and every Tandem sample in site/src/content/docs, with
+# the guard's own self-test.
 test-docs: bin/tandem
 	./tests/docs.sh
+	./tests/site-docs.sh
+	./tests/site-docs-selftest.sh
+
+# The website's MDX pages on their own: every tandem fence compiles, every
+# tandem-refused fence is refused, and the frontmatter contract holds.
+test-site-docs: bin/tandem
+	./tests/site-docs.sh
+	./tests/site-docs-selftest.sh
 
 # Programs the type-checker must refuse, each paired with a twin it must accept.
 test-negative: bin/tandem
@@ -136,4 +146,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-docs test-negative test-differential test-leaks test-leaks-stress test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean
+.PHONY: all test test-tools test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean
