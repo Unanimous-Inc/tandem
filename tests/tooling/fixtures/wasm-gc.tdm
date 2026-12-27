@@ -1,0 +1,12 @@
+// Wasm tooling case: a loop that allocates keeps a bounded heap because the
+// collector runs on wasm32. Without a collection the 4000 strings would stay
+// live for the whole loop.
+let total = 0;
+for (let i = 0; i < 4000; i++) {
+  const s = "chunk-" + i + "-" + "x".repeat(64);
+  total = total + s.length;
+}
+const st = memory.stats() as any;
+assert(st.gcRuns > 0, "the collector never ran: " + String(st.gcRuns));
+assert(st.live < 2097152, "live heap is not bounded: " + String(st.live));
+println("gc ok runs=" + String(st.gcRuns) + " live=" + String(st.live) + " peak=" + String(st.peak) + " allocs=" + String(st.allocs));

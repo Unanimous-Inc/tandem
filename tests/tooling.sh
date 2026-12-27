@@ -1182,6 +1182,17 @@ if wanted wasm; then
                 bad wasm-async "the wasm async program printed: $(printf '%s' "$async_out" | tr '\n' '|')"
             fi
         fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-gc.tdm" -o "$wasm_dir/gc.wasm" \
+                >"$wasm_dir/gc.build" 2>&1; then
+            bad wasm-gc-build "$(tr '\n' '|' <"$wasm_dir/gc.build")"
+        else
+            gc_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/gc.wasm" 2>&1 || true)
+            case "$gc_out" in
+                gc\ ok\ runs=*) ok wasm-gc ;;
+                *) bad wasm-gc "the wasm GC program printed: $(printf '%s' "$gc_out" | tr '\n' '|')" ;;
+            esac
+        fi
     fi
 fi
 
