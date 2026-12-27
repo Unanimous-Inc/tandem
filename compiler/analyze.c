@@ -279,6 +279,12 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
     static const char *const DATE_CTOR[] = {"args"};
     static const char *const PARSE[] = {"text"};
     static const char *const MS[] = {"ms"};
+    static const char *const SEC_MS[] = {"seconds", "milliseconds"};
+    static const char *const MIN_SEC_MS[] = {"minutes", "seconds", "milliseconds"};
+    static const char *const HOUR_MIN_SEC_MS[] = {"hours", "minutes", "seconds",
+                                                  "milliseconds"};
+    static const char *const MONTH_DAY[] = {"month", "day"};
+    static const char *const YEAR_MONTH_DAY[] = {"year", "month", "day"};
     static const char *const PATTERN[] = {"pattern"};
     static const char *const UTC[] = {"year", "month", "day", "hour", "minute",
                                       "second", "millisecond"};
@@ -322,20 +328,20 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
         {"setTime", PRIM_F64, false, {MS, 1, 1, false}},
 
         {"setMilliseconds", PRIM_F64, false, {MS, 1, 1, false}},
-        {"setUTCSeconds", PRIM_F64, false, {MS, 2, 1, false}},
+        {"setUTCSeconds", PRIM_F64, false, {SEC_MS, 2, 1, false}},
         {"setUTCMilliseconds", PRIM_F64, false, {MS, 1, 1, false}},
-        {"setUTCMinutes", PRIM_F64, false, {MS, 3, 1, false}},
-        {"setUTCHours", PRIM_F64, false, {MS, 4, 1, false}},
+        {"setUTCMinutes", PRIM_F64, false, {MIN_SEC_MS, 3, 1, false}},
+        {"setUTCHours", PRIM_F64, false, {HOUR_MIN_SEC_MS, 4, 1, false}},
         {"setUTCDate", PRIM_F64, false, {MS, 1, 1, false}},
-        {"setUTCMonth", PRIM_F64, false, {MS, 2, 1, false}},
-        {"setUTCFullYear", PRIM_F64, false, {MS, 3, 1, false}},
-        {"setFullYear", PRIM_F64, false, {MS, 3, 1, false}},
+        {"setUTCMonth", PRIM_F64, false, {MONTH_DAY, 2, 1, false}},
+        {"setUTCFullYear", PRIM_F64, false, {YEAR_MONTH_DAY, 3, 1, false}},
+        {"setFullYear", PRIM_F64, false, {YEAR_MONTH_DAY, 3, 1, false}},
         {"setYear", PRIM_F64, false, {MS, 1, 1, false}},
-        {"setMonth", PRIM_F64, false, {MS, 2, 1, false}},
-        {"setHours", PRIM_F64, false, {MS, 4, 1, false}},
-        {"setSeconds", PRIM_F64, false, {MS, 2, 1, false}},
+        {"setMonth", PRIM_F64, false, {MONTH_DAY, 2, 1, false}},
+        {"setHours", PRIM_F64, false, {HOUR_MIN_SEC_MS, 4, 1, false}},
+        {"setSeconds", PRIM_F64, false, {SEC_MS, 2, 1, false}},
         {"setDate", PRIM_F64, false, {MS, 1, 1, false}},
-        {"setMinutes", PRIM_F64, false, {MS, 3, 1, false}},
+        {"setMinutes", PRIM_F64, false, {MIN_SEC_MS, 3, 1, false}},
         {"toDateString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"toTimeString", PRIM_STRING, false, {NULL, 0, 0, false}},
         {"format", PRIM_STRING, false, {PATTERN, 1, 1, false}},
@@ -6165,6 +6171,8 @@ static void own_check_class(ClassDecl *cls) {
     own_check_fn_once(cls->staticInitFn, &seen);
     for (int i = 0; i < cls->methods.len; i++)
         own_check_fn_once(cls->methods.data[i], &seen);
+    free(seen.keys);
+    free(seen.vals);
 }
 
 void analyze(Program *prog, Analyzed *out) {

@@ -521,6 +521,11 @@ How that holds:
   HTTP/2 framing, HPACK, and crypto were audited for out-of-bounds access,
   integer overflow, use-after-free and unbounded recursion; the fuzz and
   collector-stress passes are `tests/fuzz.sh` and `make test-leaks-stress`.
+- **Compiler front end.** The lexer, parser and checker are fuzzed under an
+  AddressSanitizer and UndefinedBehaviorSanitizer build with random bytes and
+  mutated valid programs (`tests/front-fuzz.sh`, `make test-front-fuzz`). Every
+  input must end in a normal diagnostic or a controlled error, never a crash,
+  leak or out-of-bounds read.
 
 The guarantee stops at exactly one place: **the `unsafe { }` block.** Inside
 it, calling a C function or converting through `cstr`/`cstrText`/`cstrFree`

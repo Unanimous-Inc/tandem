@@ -168,6 +168,7 @@ static void lex_escape(Lexer *lx, Buf *b) {
                 // escape: `"\xz"` fails at the `z`.
                 char seen[24];
                 if (hi >= 0) advance(lx, 1);
+                free(b->data);
                 compile_error(lx->line, lx->col,
                               "\\x needs two hex digits, but %s is not one",
                               seen_char(lx, seen, sizeof seen));
@@ -186,9 +187,11 @@ static void lex_escape(Lexer *lx, Buf *b) {
                     advance(lx, 1);
                     digits++;
                 }
-                if (digits == 0 || digits > 6 || peek(lx, 0) != '}')
+                if (digits == 0 || digits > 6 || peek(lx, 0) != '}') {
+                    free(b->data);
                     compile_error(lx->line, lx->col,
                                   "\\u{...} needs one to six hex digits and a closing '}'");
+                }
                 advance(lx, 1);
             } else {
                 int bad = -1;
@@ -200,6 +203,7 @@ static void lex_escape(Lexer *lx, Buf *b) {
                     // `g`, rather than both at the start of the digits.
                     char seen[24];
                     advance(lx, bad);
+                    free(b->data);
                     compile_error(lx->line, lx->col,
                                   "\\u needs four hex digits, but %s is not one",
                                   seen_char(lx, seen, sizeof seen));
@@ -216,12 +220,14 @@ static void lex_escape(Lexer *lx, Buf *b) {
                     }
                 }
             }
-            if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+            if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+                free(b->data);
                 compile_error(esc_line, esc_col,
                               cp > 0x10FFFF
                                   ? "Invalid code point U+%04X in a \\u escape"
                                   : "U+%04X is half a surrogate pair in a \\u escape",
                               (unsigned)cp);
+            }
             buf_utf8(b, cp);
             return;
         }
@@ -626,7 +632,8 @@ static void lex_template(Lexer *lx, TokenVec *out) {
         if (ch == '$' && peek(lx, 1) == '{') {
             char *text = arena_strndup(b.data ? b.data : "", b.len);
             push(out, TOK_STR, text, b.len, 0, chunk_line, chunk_col);
-            b.len = 0;
+            free(b.data);
+            buf_init(&b);
             int eline = lx->line, ecol = lx->col;
             advance(lx, 2);
             push(out, TOK_TPL_EXPR_START, (char *)"${", 2, 0, eline, ecol);
