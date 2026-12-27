@@ -1,0 +1,47 @@
+//! exit: 0
+// A request line or header block over the configured byte cap is a 431, the
+// connection closes cleanly, and the server stays available for the next one.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => "ok", {
+  port: 0,
+  limits: { requestLine: 64, head: 220, headers: 4 },
+});
+const port = server.port;
+const running = server.start();
+
+fn exchange(request: string): any {
+  const fd = net.connect("127.0.0.1", port);
+  net.send(fd, request);
+  let all = "";
+  while (true) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    all += chunk;
+  }
+  net.close(fd);
+  const end = all.indexOf("\r\n\r\n");
+  return { status: end < 0 ? 0 : Number(all.slice(0, end).split(" ")[1]),
+           head: all.slice(0, end), body: all.slice(end + 4), closed: true };
+}
+
+const longLine = "GET /" + "a".repeat(80) + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+const lineRefused = exchange(longLine);
+assert(lineRefused.status === 431);
+assert(lineRefused.head.indexOf("Connection: close") >= 0);
+
+const wideHead = "GET / HTTP/1.1\r\nHost: x\r\nX-Fill: " + "z".repeat(250) + "\r\nConnection: close\r\n\r\n";
+const headRefused = exchange(wideHead);
+assert(headRefused.status === 431);
+assert(headRefused.head.indexOf("Connection: close") >= 0);
+
+const manyHeaders = "GET / HTTP/1.1\r\nHost: x\r\nA: 1\r\nB: 2\r\nC: 3\r\nD: 4\r\nConnection: close\r\n\r\n";
+const fieldsRefused = exchange(manyHeaders);
+assert(fieldsRefused.status === 431);
+assert(fieldsRefused.head.indexOf("Connection: close") >= 0);
+
+const fine = exchange("GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+assert(fine.status === 200 && fine.body === "ok");
+
+server.stop();
+println("line and header caps ok");
