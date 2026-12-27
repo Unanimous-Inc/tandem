@@ -10,11 +10,11 @@
 //
 // Blocks are 256 KiB fixed here, like the tandem implementation in crush, and
 // identical blocks are stored once and referenced (kind 4). Each other block
-// is either stored (kind 1) or coded by the LZ engine (kind 2): a hash-chain
-// match finder, four repeat distances and an adaptive binary range coder over
-// the token grammar the Rust oracle and the tandem port share, so the bytes
-// this writes are the bytes the crush CLI reads and the bytes it writes are
-// decoded here.
+// is either stored (kind 1) or coded by the LZ engine (kind 2): a price-driven
+// optimal parse (hash-chain match finder with a 3-byte head, four repeat
+// distances, literals) and an adaptive binary range coder over the token
+// grammar the Rust oracle and the tandem port share, so the bytes this writes
+// are the bytes the crush CLI reads and the bytes it writes are decoded here.
 
 #include "tandem.h"
 
@@ -720,125 +720,12 @@ static int lz_parse_optimal(const unsigned char *data, size_t n, LzStep **steps_
 }
 
 static int lz_compress(const unsigned char *data, size_t n, CBuf *out) {
-    int32_t *head = (int32_t *)malloc(CRUSH_HASH_SIZE * sizeof(int32_t));
-    int32_t *head3 = (int32_t *)malloc(CRUSH_HASH3_SIZE * sizeof(int32_t));
-    int32_t *prev = (int32_t *)malloc((n + 1) * sizeof(int32_t));
-    if (!head || !head3 || !prev) {
-        free(head);
-        free(head3);
-        free(prev);
-        return 0;
-    }
-    for (size_t i = 0; i < CRUSH_HASH_SIZE; i++) head[i] = -1;
-    for (size_t i = 0; i < CRUSH_HASH3_SIZE; i++) head3[i] = -1;
-    for (size_t i = 0; i <= n; i++) prev[i] = -1;
-    Finder f = {data, n, head, head3, prev, 0};
-    RangeEnc e;
-    memset(&e, 0, sizeof e);
-    e.range = 0xFFFFFFFFu;
-    e.cache_size = 1;
-    e.out.ok = true;
-    LzModels *m = (LzModels *)malloc(sizeof(LzModels));
-    if (!m) {
-        free(head);
-        free(head3);
-        free(prev);
-        return 0;
-    }
-    models_init(m);
-
-    uint32_t reps[4] = {1, 1, 1, 1};
-    int state = 0;
-    size_t p = 0;
-    while (p < n) {
-        finder_insert_upto(&f, p);
-        size_t limit = n - p < CRUSH_MAX_MATCH ? n - p : CRUSH_MAX_MATCH;
-        size_t blen = 0;
-        uint32_t bdist = 0;
-        if (limit >= 2) {
-            for (int i = 0; i < 4; i++) {
-                uint32_t d = reps[i];
-                if (d > 0 && (size_t)d <= p) {
-                    size_t l = finder_match_len(data, p, p - d, limit);
-                    if (l >= 2 && l > blen) {
-                        blen = l;
-                        bdist = d;
-                    }
-                }
-            }
-        }
-        if (limit >= 3) {
-            int32_t q = head[finder_hash(data, n, p)];
-            int steps = 0;
-            while (q >= 0 && steps < 32) {
-                if ((size_t)q >= p) break;
-                size_t l = finder_match_len(data, p, (size_t)q, limit);
-                if (l > blen) {
-                    blen = l;
-                    bdist = (uint32_t)(p - (size_t)q);
-                }
-                steps++;
-                if (blen >= 96) break;
-                int32_t nx = prev[q];
-                if (nx < 0 || nx >= q) break;
-                q = nx;
-            }
-        }
-        int pos_state = (int)(p & 3u);
-        if (blen < 2) {
-            rc_enc_bit(&e, &m->is_match[state * CRUSH_POS_STATES + pos_state], 0);
-            int ctx = lit_ctx(data, p);
-            enc_tree(&e, m->lit + ctx * 256, data[p], 8);
-            state = state_lit(state);
-            p++;
-            continue;
-        }
-        rc_enc_bit(&e, &m->is_match[state * CRUSH_POS_STATES + pos_state], 1);
-        int rep_idx = -1;
-        for (int i = 0; i < 4; i++)
-            if (reps[i] == bdist) rep_idx = i;
-        if (rep_idx >= 0) {
-            rc_enc_bit(&e, &m->is_rep[state], 1);
-            if (rep_idx == 0) {
-                rc_enc_bit(&e, &m->is_rep0[state], 0);
-            } else {
-                rc_enc_bit(&e, &m->is_rep0[state], 1);
-                if (rep_idx == 1) {
-                    rc_enc_bit(&e, &m->is_rep1[state], 0);
-                } else {
-                    rc_enc_bit(&e, &m->is_rep1[state], 1);
-                    rc_enc_bit(&e, &m->is_rep2[state], rep_idx == 2 ? 0 : 1);
-                }
-            }
-            enc_len(&e, &m->rlen, 0, (uint32_t)blen);
-            uint32_t v = reps[rep_idx];
-            for (int j = rep_idx; j > 0; j--) reps[j] = reps[j - 1];
-            reps[0] = v;
-            state = state_rep(state);
-        } else {
-            rc_enc_bit(&e, &m->is_rep[state], 0);
-            enc_len(&e, &m->len, pos_state, (uint32_t)blen);
-            enc_dist(&e, m, bdist, (uint32_t)blen);
-            reps[3] = reps[2];
-            reps[2] = reps[1];
-            reps[1] = reps[0];
-            reps[0] = bdist;
-            state = state_match(state);
-        }
-        p += blen;
-        finder_insert_upto(&f, p);
-    }
-    for (int i = 0; i < 5; i++) rc_shift_low(&e);
-    free(m);
-    free(head);
-    free(head3);
-    free(prev);
-    if (!e.out.ok) {
-        free(e.out.data);
-        return 0;
-    }
-    *out = e.out;
-    return 1;
+    LzStep *steps = NULL;
+    size_t nsteps = 0;
+    if (!lz_parse_optimal(data, n, &steps, &nsteps)) return 0;
+    int ok = lz_encode_steps(data, steps, nsteps, out);
+    free(steps);
+    return ok;
 }
 
 static const char *lz_decompress(const unsigned char *src, size_t slen, size_t raw_len, CBuf *out) {
