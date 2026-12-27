@@ -10,8 +10,8 @@
 // CHROME_PATH and PLAYWRIGHT_CORE override the browser and playwright-core
 // locations.
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { extname, join, normalize, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, normalize, relative, resolve, sep } from 'node:path';
 
 const args = process.argv.slice(2);
 const arg = (name, fallback) => {
@@ -170,6 +170,251 @@ const fail = (message) => {
   report.failures.push(message);
   console.error(`FAIL ${message}`);
 };
+
+// SEO audit: every built HTML page carries a title, a description, an absolute
+// canonical URL, Open Graph and Twitter card tags, an og:image that is a real
+// 1200x630 PNG in dist, and appears in the sitemap. robots.txt points at the
+// sitemap, 404 is noindex, and the home and docs pages carry parseable JSON-LD.
+const auditSeo = () => {
+  const pages = [];
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const full = join(dir, name);
+      if (statSync(full).isDirectory()) {
+        if (name.startsWith('_')) continue;
+        walk(full);
+      } else if (name.endsWith('.html')) {
+        pages.push(full);
+      }
+    }
+  };
+  if (existsSync(dist)) walk(dist);
+
+  const routeOf = (file) => {
+    const rel = relative(dist, file).split(sep).join('/');
+    if (rel === 'index.html') return '/';
+    if (rel === '404.html') return '/404/';
+    return `/${rel.replace(/(^|\/)index\.html$/, '$1')}`;
+  };
+  const decode = (value) =>
+    value
+      .replace(/&amp;/g, '&')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&#x27;/g, "'")
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>');
+  const meta = (html, key) => {
+    for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
+      const tag = match[0];
+      if (!new RegExp(`(?:name|property)=["']${key}["']`, 'i').test(tag)) continue;
+      const content = tag.match(/content="([^"]*)"/i);
+      if (content) return decode(content[1]);
+    }
+    return '';
+  };
+  const canonicalOf = (html) => {
+    for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+      const tag = match[0];
+      if (!/rel=["']canonical["']/i.test(tag)) continue;
+      const href = tag.match(/href="([^"]*)"/i);
+      if (href) return decode(href[1]);
+    }
+    return '';
+  };
+  const pngSize = (buffer) => {
+    if (buffer.length < 24 || buffer.toString('ascii', 12, 16) !== 'IHDR') return null;
+    return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+  };
+  const jsonLd = (html) => {
+    const blocks = [];
+    for (const match of html.matchAll(/<script\b[^>]*type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/gi)) {
+      try {
+        blocks.push(JSON.parse(match[1].trim()));
+      } catch {
+        blocks.push(null);
+      }
+    }
+    return blocks;
+  };
+
+  const sitemapFile = join(dist, 'sitemap.xml');
+  const sitemapPaths = new Set();
+  if (!existsSync(sitemapFile)) {
+    fail('seo: dist/sitemap.xml is missing');
+  } else {
+    const xml = readFileSync(sitemapFile, 'utf8');
+    for (const match of xml.matchAll(/<loc>([^<]+)<\/loc>/g)) {
+      try {
+        sitemapPaths.add(new URL(decode(match[1])).pathname);
+      } catch {
+        fail(`seo: sitemap has an invalid <loc> ${match[1]}`);
+      }
+    }
+    if (!sitemapPaths.size) fail('seo: sitemap lists no URLs');
+  }
+
+  const robotsFile = join(dist, 'robots.txt');
+  let robotsSitemap = '';
+  if (!existsSync(robotsFile)) {
+    fail('seo: dist/robots.txt is missing');
+  } else {
+    const robots = readFileSync(robotsFile, 'utf8');
+    if (!/^Allow:\s*\/\s*$/m.test(robots)) fail('seo: robots.txt does not allow all crawlers');
+    const sitemapLine = robots.match(/^Sitemap:\s*(\S+)\s*$/m);
+    robotsSitemap = sitemapLine ? sitemapLine[1] : '';
+    if (!robotsSitemap) fail('seo: robots.txt does not point at a sitemap');
+  }
+
+  const imageCache = new Map();
+  const checkImage = (url) => {
+    if (!url) return 'missing';
+    let pathname;
+    try {
+      pathname = new URL(url).pathname;
+    } catch {
+      return `not absolute (${url})`;
+    }
+    if (imageCache.has(pathname)) return imageCache.get(pathname);
+    const file = resolveFile(pathname);
+    let verdict = '';
+    if (!file) {
+      verdict = `does not exist in dist (${pathname})`;
+    } else {
+      const size = pngSize(readFileSync(file));
+      if (!size) verdict = `is not a PNG (${pathname})`;
+      else if (size.width !== 1200 || size.height !== 630) verdict = `is ${size.width}x${size.height}, expected 1200x630 (${pathname})`;
+    }
+    imageCache.set(pathname, verdict);
+    return verdict;
+  };
+
+  let siteOrigin = '';
+  if (existsSync(sitemapFile)) {
+    const first = readFileSync(sitemapFile, 'utf8').match(/<loc>([^<]+)<\/loc>/);
+    if (first) {
+      try {
+        siteOrigin = new URL(decode(first[1])).origin;
+      } catch {
+        siteOrigin = '';
+      }
+    }
+  }
+  if (!siteOrigin) {
+    const home = join(dist, 'index.html');
+    const canonical = existsSync(home) ? canonicalOf(readFileSync(home, 'utf8')) : '';
+    try {
+      siteOrigin = canonical ? new URL(canonical).origin : '';
+    } catch {
+      siteOrigin = '';
+    }
+  }
+
+  const pageRoutes = new Set();
+  for (const file of pages.sort()) {
+    const route = routeOf(file);
+    pageRoutes.add(route);
+    const html = readFileSync(file, 'utf8');
+    const is404 = route === '/404/';
+    const isDoc = route.startsWith('/docs/') && route !== '/docs/';
+
+    const title = html.match(/<title>([\s\S]*?)<\/title>/i)?.[1].trim() ?? '';
+    if (!title) fail(`seo ${route}: missing <title>`);
+    const description = meta(html, 'description').trim();
+    if (!description) fail(`seo ${route}: missing meta description`);
+
+    const canonical = canonicalOf(html);
+    if (!canonical) {
+      fail(`seo ${route}: missing canonical link`);
+    } else {
+      try {
+        const url = new URL(canonical);
+        if (siteOrigin && url.origin !== siteOrigin) fail(`seo ${route}: canonical origin ${url.origin}, expected ${siteOrigin}`);
+        if (url.pathname !== route) fail(`seo ${route}: canonical path ${url.pathname}, expected ${route}`);
+      } catch {
+        fail(`seo ${route}: canonical is not an absolute URL (${canonical})`);
+      }
+    }
+
+    for (const key of ['og:title', 'og:description', 'og:url', 'og:type']) {
+      if (!meta(html, key)) fail(`seo ${route}: missing ${key}`);
+    }
+    if (meta(html, 'og:title') && meta(html, 'og:title') !== title) fail(`seo ${route}: og:title differs from <title>`);
+    if (meta(html, 'og:url') !== canonical) fail(`seo ${route}: og:url is ${meta(html, 'og:url') || 'missing'}, expected ${canonical}`);
+    const ogType = meta(html, 'og:type');
+    if (isDoc && ogType !== 'article') fail(`seo ${route}: og:type is ${ogType || 'missing'}, expected article`);
+
+    const image = meta(html, 'og:image');
+    const imageProblem = checkImage(image);
+    if (imageProblem) fail(`seo ${route}: og:image ${imageProblem}`);
+    if (meta(html, 'og:image:width') !== '1200' || meta(html, 'og:image:height') !== '630') {
+      fail(`seo ${route}: og:image:width/height must be 1200x630`);
+    }
+    if (!meta(html, 'og:image:alt')) fail(`seo ${route}: missing og:image:alt`);
+
+    if (meta(html, 'twitter:card') !== 'summary_large_image') fail(`seo ${route}: twitter:card is not summary_large_image`);
+    if (meta(html, 'twitter:image') !== image) fail(`seo ${route}: twitter:image differs from og:image`);
+
+    const robots = meta(html, 'robots');
+    if (is404) {
+      if (!/\bnoindex\b/.test(robots)) fail('seo /404/: missing robots noindex');
+    } else {
+      if (/\bnoindex\b/.test(robots)) fail(`seo ${route}: is noindex`);
+      if (sitemapPaths.size && !sitemapPaths.has(route)) fail(`seo ${route}: missing from sitemap.xml`);
+    }
+
+    const blocks = jsonLd(html);
+    if (blocks.some((block) => block === null)) fail(`seo ${route}: JSON-LD block does not parse`);
+    const types = blocks.filter(Boolean).map((block) => block['@type']);
+    if (route === '/') {
+      for (const type of ['WebSite', 'SoftwareApplication']) {
+        if (!types.includes(type)) fail(`seo ${route}: missing ${type} JSON-LD`);
+      }
+      const app = blocks.find((block) => block && block['@type'] === 'SoftwareApplication');
+      if (app) {
+        for (const key of ['name', 'description', 'url', 'license', 'operatingSystem']) {
+          if (!app[key]) fail(`seo ${route}: SoftwareApplication JSON-LD is missing ${key}`);
+        }
+      }
+    }
+    if (isDoc) {
+      for (const type of ['TechArticle', 'BreadcrumbList']) {
+        if (!types.includes(type)) fail(`seo ${route}: missing ${type} JSON-LD`);
+      }
+      const article = blocks.find((block) => block && block['@type'] === 'TechArticle');
+      if (article) {
+        if (article.url !== canonical) fail(`seo ${route}: TechArticle url differs from canonical`);
+        if (!article.headline || !article.description) fail(`seo ${route}: TechArticle JSON-LD is missing headline or description`);
+      }
+      const crumbs = blocks.find((block) => block && block['@type'] === 'BreadcrumbList');
+      if (crumbs && (!Array.isArray(crumbs.itemListElement) || crumbs.itemListElement.length < 2)) {
+        fail(`seo ${route}: BreadcrumbList has fewer than two items`);
+      }
+    }
+  }
+
+  for (const path of sitemapPaths) {
+    if (!pageRoutes.has(path)) fail(`seo sitemap: ${path} has no built page`);
+  }
+  if (robotsSitemap) {
+    let sitemapPath = '';
+    try {
+      sitemapPath = new URL(robotsSitemap).pathname;
+    } catch {
+      sitemapPath = '';
+    }
+    if (sitemapPath !== '/sitemap.xml') fail(`seo robots.txt: Sitemap points at ${robotsSitemap}, expected /sitemap.xml`);
+    if (siteOrigin && !robotsSitemap.startsWith(`${siteOrigin}/`)) fail(`seo robots.txt: Sitemap origin differs from ${siteOrigin}`);
+  }
+
+  report.seo = {
+    pages: pages.length,
+    sitemapUrls: sitemapPaths.size,
+    robotsSitemap,
+  };
+  return report.seo;
+};
+
+auditSeo();
 
 const pageAudit = async (page, route, viewport) => {
   const errors = [];
@@ -575,6 +820,6 @@ if (jsonPath) {
   writeFileSync(jsonPath, JSON.stringify(report, null, 2));
 }
 console.log(
-  `${report.ok ? 'PASS' : 'FAIL'}: ${ROUTES.length} routes x ${VIEWPORTS.length} viewports, ${Object.keys(report.links).length} internal links, tour keyboard smoke at 1440 and 390. ${report.failures.length} failure(s).`,
+  `${report.ok ? 'PASS' : 'FAIL'}: ${ROUTES.length} routes x ${VIEWPORTS.length} viewports, ${Object.keys(report.links).length} internal links, SEO on ${report.seo?.pages ?? 0} pages and ${report.seo?.sitemapUrls ?? 0} sitemap URLs, tour keyboard smoke at 1440 and 390. ${report.failures.length} failure(s).`,
 );
 process.exit(report.ok ? 0 : 1);

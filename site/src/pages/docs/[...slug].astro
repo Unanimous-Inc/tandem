@@ -10,8 +10,10 @@ import {
   flattenSections,
   headingsFromBody,
   docHref,
+  sectionId,
   type DocPage,
 } from '../../lib/docs';
+import { OG_IMAGES, SITE_URL, breadcrumbJsonLd, canonicalUrl, techArticleJsonLd } from '../../lib/seo';
 
 export async function getStaticPaths() {
   const pages = await loadDocs();
@@ -41,12 +43,32 @@ const tocHeadings = rawHeadings.map((heading) => ({
   ...heading,
   text: heading.text.replace(/\s*#\s*$/, '').trim(),
 }));
+const pageUrl = canonicalUrl(docHref(page));
+const docsIndexUrl = canonicalUrl('/docs/');
+const pageJsonLd = [
+  techArticleJsonLd({
+    headline: page.title,
+    description: page.description,
+    url: pageUrl,
+    section: page.section,
+    site: SITE_URL,
+  }),
+  breadcrumbJsonLd([
+    { name: 'Docs', url: docsIndexUrl },
+    { name: page.section, url: `${docsIndexUrl}#${sectionId(page.section)}` },
+    { name: page.title, url: pageUrl },
+  ]),
+];
 ---
 
 <BaseLayout
   title={`${page.title} — Docs`}
   description={page.description}
   bodyClass="docs-page"
+  image={OG_IMAGES.docs}
+  type="article"
+  canonical={docHref(page)}
+  jsonLd={pageJsonLd}
 >
   <div class="cy-container cy-container--wide site-docs-shell">
     <div class="site-docs-backdrop" data-docs-rail-backdrop data-docs-rail-close hidden></div>
