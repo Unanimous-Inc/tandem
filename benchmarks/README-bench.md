@@ -285,3 +285,13 @@ pass. Capture the status directly, or turn on `pipefail`:
 
 With one character of `string-parts.py`'s printed hash changed, that prints
 `exit=1` and `string-parts default: result lines differ`.
+
+## The wasm target
+
+`bench-wasm.sh` compiles four rows (`nbody 200000`, `bintree 14 2`,
+`collection 1000000`, `levenshtein-rows 2048`) with `tandem wasm` and runs
+them under node with `playground/wasi-shim.js`; each row prints the median of
+`BENCH_WASM_RUNS` (default 5) self-timed runs. The wasm build is `-O0` for the
+GC stack scan, so these numbers are not comparable to the native `-O3`/`-O2`
+rows; the recorded table and the caveats are in `docs/benchmark-results.md`
+("The wasm target: four rows, wall time and instructions").

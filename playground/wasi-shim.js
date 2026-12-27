@@ -32,7 +32,7 @@ async function load(wasmBytes) {
     throw new Error('this wasm module needs WebAssembly JSPI (stack switching): ' +
       'run it in Node 26 or a browser with JSPI enabled');
   }
-  const state = { instance: null, flows: new Map(), started: new Set(), flowError: null, origin: 'http://127.0.0.1' };
+  const state = { instance: null, flows: new Map(), started: new Set(), flowError: null, origin: 'http://127.0.0.1', args: ['tandem'] };
   state.fail = (e) => { if (!state.flowError) state.flowError = e; };
 
   // Coroutine flows. Every coroutine (and the scheduler, key 0) is a separate
@@ -154,14 +154,25 @@ async function load(wasmBytes) {
       },
       args_sizes_get(argcPtr, bufSizePtr) {
         const view = memory(state.instance);
-        view.setUint32(argcPtr, 1, true);
-        view.setUint32(bufSizePtr, 7, true);
+        const enc = new TextEncoder();
+        let bytes = 0;
+        for (const a of state.args) bytes += enc.encode(a).length + 1;
+        view.setUint32(argcPtr, state.args.length, true);
+        view.setUint32(bufSizePtr, bytes, true);
         return ERRNO_SUCCESS;
       },
       args_get(argvPtr, bufPtr) {
         const view = memory(state.instance);
-        view.setUint32(argvPtr, bufPtr, true);
-        writeBytes(state.instance, bufPtr, new TextEncoder().encode("tandem\0"));
+        const enc = new TextEncoder();
+        let at = bufPtr;
+        for (let i = 0; i < state.args.length; i++) {
+          const b = enc.encode(state.args[i]);
+          view.setUint32(argvPtr + i * 4, at, true);
+          writeBytes(state.instance, at, b);
+          at += b.length;
+          writeBytes(state.instance, at, new Uint8Array([0]));
+          at += 1;
+        }
         return ERRNO_SUCCESS;
       },
       environ_sizes_get(countPtr, bufSizePtr) {
@@ -211,9 +222,10 @@ async function load(wasmBytes) {
   return state;
 }
 
-export async function runWasm(wasmBytes, { onOutput = () => {}, origin } = {}) {
+export async function runWasm(wasmBytes, { onOutput = () => {}, origin, args } = {}) {
   const state = await load(wasmBytes);
   state.onOutput = onOutput;
+  if (args && args.length) state.args = ['tandem', ...args];
   if (origin) state.origin = origin;
   else if (typeof globalThis.location !== 'undefined' && globalThis.location.origin)
     state.origin = globalThis.location.origin;

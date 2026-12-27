@@ -1349,3 +1349,42 @@ mixed result, not a claim that the target row is faster.
 | string-parts | one run | 576 | 0.393 | 0.390 | 0.070 | +3.30% | -4.02% / +8.83% | 38,742,657 | 38,741,400 | -0.00% |
 | map-set | one run | 1 | 1281.453 | 1296.876 | 806.261 | +1.08% | -11.96% / +10.17% | 1,968,827,099 | 1,968,827,458 | +0.00% |
 
+
+## The wasm target: four rows, wall time and instructions (evidence, not a gate)
+
+This table is a separate measurement of the **wasm32 build** at the tree that
+added the GC chunk recycling (`c16831d` era; head `24f3836` plus the args and
+`os.hrtime`/`os.getenv` bridge), not part of the 22-row verdict above and not a
+pass/fail gate. It was taken on 27 December 2026 on the same **beasted** box
+(Intel Core i7-7600U, 15 GiB, 1-minute load 11.75-17.26 while other lanes
+shared it), with **node v26.15.0 (V8 14.6.202.34-node.58)** and
+`playground/wasi-shim.js` at this head. Each wasm row is the median of **5**
+runs of the timers inside the program (`os.hrtime` inside the timed region);
+the native column is `./bin/tandem run` measured the same session, median of 5,
+and its instruction count is `perf stat -e instructions:u`. The wasm
+instruction column is the whole `node` process (`instructions:u`), which
+includes V8 startup and module instantiation — a hello-world Tandem module
+costs about **316,500,000** instructions on this node — so the net figure is
+shown in parentheses. The wasm module is compiled with the same runtime as the
+playground: it is **not** an optimizing comparison; the runtime and generated
+program are built `-O0` because the conservative GC stack scan needs values in
+linear-memory stack slots (see `docs/wasm-playground.md`), and wasm runs on
+V8's JIT, not clang-23's native `-O3`/`-O2` pipeline.
+
+| workload | size | native ms | wasm ms | wasm/native | native instr | wasm instr (node process) | wasm instr minus node baseline |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| nbody | 200000 | 40.671 | 1862.000 | 45.8x | 137,543,185 | 1,301,257,834 | ~985M |
+| bintree | 14 x2 | 5.994 | 44.000 | 7.3x | 30,246,878 | 440,104,316 | ~124M |
+| collection | 1000000 | 27.799 | 332.000 | 11.9x | 252,014,241 | 1,440,387,890 | ~1,124M |
+| levenshtein-rows | 2048 | 28.504 | 219.000 | 7.7x | 75,401,810 | 1,080,303,944 | ~764M |
+
+**What the comparison does and does not mean.** It is evidence that the wasm
+target can run these rows and how far it is from native right now under the
+GC-safe `-O0` build. It is not a performance verdict on wasm as an engine:
+node startup and V8's tiering are outside the program timer, the box was
+loaded, the sample is 5 runs, and the instruction count is whole-process with
+an approximate node baseline subtracted (only the two right columns' relative
+picture is meaningful). It also does not compare against the native table's
+numbers from `838b800d`; those were measured under different load and a
+different compiler setting. `benchmarks/bench-wasm.sh` reproduces the table's
+median times.

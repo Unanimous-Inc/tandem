@@ -11,6 +11,7 @@
 #include "tandem.h"
 #include "crypto.h"
 #include <stdlib.h>
+#include <time.h>
 
 #if defined(__wasm__)
 
@@ -182,8 +183,29 @@ Value tandem_net_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
 }
 
 Value tandem_os_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Value a3, Value a4, Value a5) {
-    (void)id; (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    return wasm_unsupported("os");
+    (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    switch (id) {
+        case M_OS_HRTIME: {
+            struct timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            Value arr = tandem_array_new(2);
+            tandem_array_push(arr, from_double((double)ts.tv_sec));
+            tandem_array_push(arr, from_double((double)ts.tv_nsec));
+            return arr;
+        }
+        case M_OS_GETENV: {
+            if (!is_str(a0)) return V_UNDEF;
+            Str *name = str_view(a0);
+            char key[128];
+            if (name->len >= sizeof key) return V_UNDEF;
+            memcpy(key, name->data, name->len);
+            key[name->len] = 0;
+            const char *v = getenv(key);
+            return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
+        }
+        default:
+            return wasm_unsupported("os");
+    }
 }
 
 Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Value a3, Value a4, Value a5) {

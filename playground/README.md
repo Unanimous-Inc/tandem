@@ -28,6 +28,9 @@ Files:
   for the collected heap, and `06-fetch.tdm` for the host fetch bridge; no
   filesystem or real sockets)
 
+`run-wasm.mjs` accepts program arguments after the module path, which the
+benchmark script `benchmarks/bench-wasm.sh` uses.
+
 The same build is checked by `tests/tooling.sh wasm` (compiles
 `tests/tooling/fixtures/wasm-toon.tdm`, runs it through `run-wasm.mjs` and
 expects `toon ok`; `wasm-async.tdm` runs a generator and an awaited promise
