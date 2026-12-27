@@ -1,0 +1,53 @@
+//! stdout: ^db durability transactions ok$
+// A durable SQLite connection used through the db table handle: a rolled-back
+// transaction leaves nothing behind, a committed row survives close and reopen,
+// the WAL checkpoint answers, and the reopened database passes integrity_check.
+
+import * as db from "../../lib/db/db.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-durable-table-");
+const path = dir + "/app.db";
+
+const conn = sql.open(path, { durable: true });
+conn.exec('CREATE TABLE "jobs"("id" INTEGER PRIMARY KEY, "name" TEXT, "state" TEXT)', []);
+const jobs = db.table(conn, "jobs");
+
+jobs.create({ name: "one", state: "done" });
+
+// A throw inside the transaction must roll back every write before it.
+try {
+  conn.transaction(() => {
+    jobs.create({ name: "two", state: "pending" });
+    jobs.update({ state: "failed" }, { where: { name: "one" } });
+    throw new Error("stop");
+  });
+  assert(false, "unreachable");
+} catch (err) {
+  assert(err is Error && err.message === "stop");
+}
+assert(jobs.find().length === 1, "rollback left rows behind");
+assert((jobs.findOne({ where: { name: "one" } }) as any)["state"] === "done");
+
+// Commit, checkpoint the WAL into the file, and close.
+conn.transaction(() => {
+  jobs.create({ name: "three", state: "new" });
+});
+const cp = conn.checkpoint("truncate");
+assert(cp.busy === 0 && cp.log >= 0 && cp.checkpointed >= 0);
+assert(conn.integrityCheck() === "ok");
+conn.close();
+
+// Reopen: both committed rows are there, the rolled-back one is not.
+const again = sql.open(path, { durable: true });
+assert(again.journalMode() === "wal");
+assert(again.integrityCheck() === "ok");
+const reopened = db.table(again, "jobs");
+const all = reopened.find({ order: [{ by: "id" }] });
+assert(all.length === 2, "rows after reopen: " + String(all.length));
+assert(all[0]["name"] === "one" && all[0]["state"] === "done");
+assert(all[1]["name"] === "three" && all[1]["state"] === "new");
+again.close();
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("db durability transactions ok");
