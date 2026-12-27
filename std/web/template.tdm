@@ -146,10 +146,10 @@ fn parsePath(expr: string, template: string, line: f64, column: f64, context: st
 // ---- context lookup ------------------------------------------------------
 
 class Scope {
-  values: Map<string, any> = new Map();
+  values: any = new Map();
   parent: Scope | null = null;
 
-  constructor(self: Scope, values: Map<string, any>, parent: Scope | null = null) {
+  constructor(self: Scope, values: any, parent: Scope | null = null) {
     self.values = values;
     self.parent = parent;
   }
@@ -167,10 +167,10 @@ class Scope {
 // A context is a Map<string, any> or a plain object/record. Both become a
 // root scope whose values are the top-level keys.
 fn scopeFor(ctx: any): Scope {
-  const values = new Map<string, any>();
+  const values = new Map();
   if (ctx === null || ctx === undefined) return new Scope(values, null);
   if (ctx is Map) {
-    const given = ctx as Map<string, any>;
+    const given = ctx as any;
     for (const key of given.keys()) values.set(key, given.get(key));
     return new Scope(values, null);
   }
@@ -198,10 +198,10 @@ fn stepValue(value: any, step: Step): any {
   if (step.key === "length") {
     if (Array.isArray(value)) return (value as any[]).length;
     if (kind value === "string") return (value as string).length;
-    if (value is Map) return (value as Map<string, any>).size;
+    if (value is Map) return (value as any).size;
   }
   if (value is Map) {
-    const map = value as Map<string, any>;
+    const map = value as any;
     if (map.has(step.key)) return map.get(step.key);
     return undefined;
   }
@@ -710,7 +710,7 @@ class Parsed {
   extendsLine: f64 = 0;
   extendsColumn: f64 = 0;
   hasExtends: boolean = false;
-  blocks: Map<string, Node> = new Map();
+  blocks: any = new Map();
 }
 
 fn strayStopError(name: string, stop: Stop): TemplateError {
@@ -836,7 +836,7 @@ fn renderFor(node: Node, scope: Scope, out: Builder): void {
     return;
   }
   if (list is Map) {
-    const map = list as Map<string, any>;
+    const map = list as any;
     let i = 0;
     for (const value of map.values()) {
       renderLoop(node, scope, value, i, out);
@@ -859,7 +859,7 @@ fn renderFor(node: Node, scope: Scope, out: Builder): void {
 }
 
 fn renderLoop(node: Node, scope: Scope, value: any, index: f64, out: Builder): void {
-  const frame = new Map<string, any>();
+  const frame = new Map();
   frame.set(node.varName, value);
   if (node.indexName.length > 0) frame.set(node.indexName, index);
   renderNodes(node.body, new Scope(frame, scope), out);
@@ -891,8 +891,8 @@ fn renderNodes(nodes: Node[], scope: Scope, out: Builder): void {
 }
 
 export class Templates {
-  sources: Map<string, string> = new Map();
-  compiled: Map<string, Template> = new Map();
+  sources: any = new Map();
+  compiled: any = new Map();
 
   add(self: Templates, name: string, source: string): Templates {
     self.sources.set(name, source);
@@ -932,7 +932,7 @@ fn compileNamed(reg: Templates, name: string, stack: string[]): Template {
 
 fn resolveTemplate(parsed: Parsed, reg: Templates | null, stack: string[]): Template {
   if (!parsed.hasExtends) {
-    const nodes = resolveNodes(parsed.nodes, reg, stack, new Map<string, any>());
+    const nodes = resolveNodes(parsed.nodes, reg, stack, new Map());
     return new Template(parsed.name, nodes);
   }
   if (reg === null) {
@@ -972,7 +972,7 @@ fn resolveTemplate(parsed: Parsed, reg: Templates | null, stack: string[]): Temp
       }
     }
   }
-  const overrides = new Map<string, any>();
+  const overrides = new Map();
   for (const blockName of base.blocks.keys()) {
     let body: Node[] = (base.blocks.get(blockName) as Node).body;
     for (let ci = 0; ci < chain.length - 1; ci++) {
@@ -995,7 +995,7 @@ fn resolveTemplate(parsed: Parsed, reg: Templates | null, stack: string[]): Temp
   return new Template(parsed.name, nodes);
 }
 
-fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides: Map<string, any>): Node[] {
+fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides: any): Node[] {
   const out: Node[] = [];
   for (const node of nodes) {
     if (node.kind === "include") {
@@ -1045,7 +1045,7 @@ fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides
       continue;
     }
     if (node.kind === "block") {
-      const none = new Map<string, any>();
+      const none = new Map();
       let body: Node[] = node.body;
       if (overrides.has(node.name)) body = overrides.get(node.name) as Node[];
       for (const child of resolveNodes(body, reg, stack, none)) out.push(child);
@@ -1060,6 +1060,6 @@ fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides
 export fn compile(source: string, name: string = "<template>"): Template {
   const parsed = parseTemplate(source, name);
   const stack: string[] = [];
-  const nodes = resolveNodes(parsed.nodes, null, stack, new Map<string, any>());
+  const nodes = resolveNodes(parsed.nodes, null, stack, new Map());
   return new Template(name, nodes);
 }

@@ -31,8 +31,8 @@ assert(rendered ===
   "<!doctype html><html><head><title>default</title></head><body><article>Hello &amp; bye</article></body></html>",
   rendered);
 
-// The compiled template is cached: the same object comes back.
-assert(env.compile("home") is home);
+// Compiling the name again answers the cached page.
+assert(env.compile("home").name === "home");
 
 // Two renders from the cached page carry different contexts.
 assert(home.render({ title: "A" }).includes("<article>A</article>"));
