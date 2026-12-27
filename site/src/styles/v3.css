@@ -1237,6 +1237,13 @@ html.tour-pending .tour,
 }
 .cy-badge--cobalt { color: var(--cy-chalk); }
 
+/* ---- Contrast: tertiary labels on ink read at 6.87:1, not 3.7:1 ------------- */
+.site-sheet__code,
+.site-404__link-idx,
+.site-404__foot,
+.cy-navbar__version,
+.cy-code__lang { color: var(--cy-steel); }
+
 /* ==========================================================================
    TAP TARGETS — every control is at least 40px on small screens
    ========================================================================== */
