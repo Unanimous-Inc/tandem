@@ -1244,6 +1244,20 @@ if wanted wasm; then
                 bad wasm-core-flag "core module exit $core_flag_rc, output: $(printf '%s' "$core_flag_out" | tr '\n' '|')"
             fi
         fi
+
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-alloc.tdm" -o "$wasm_dir/alloc.wasm" \
+                >"$wasm_dir/alloc.build" 2>&1; then
+            bad wasm-alloc-build "$(tr '\n' '|' <"$wasm_dir/alloc.build")"
+        else
+            alloc_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/alloc.wasm" 2>&1)
+            alloc_rc=$?
+            if [ "$alloc_rc" -eq 16 ] && [ -z "$alloc_out" ]; then
+                ok wasm-alloc
+            else
+                bad wasm-alloc "alloc module exit $alloc_rc, output: $(printf '%s' "$alloc_out" | tr '\n' '|')"
+            fi
+        fi
     fi
 fi
 
