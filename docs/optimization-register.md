@@ -492,7 +492,7 @@ first appears in; the release note follows the tag.
   the fallback for a count above 16,777,216 or a refused growth. A regression
   case in the new tests also pinned a pre-existing bug: a heap-backed builder
   returned by `toString()` was not detached before an append that fit in its
-  spare capacity, so the caller's string changed. Cases 2335-2339 cover the
+  spare capacity, so the caller's string changed. Cases 2341-2345 cover the
   fill count, non-zero start, inclusive and fractional bounds, non-ASCII code
   points, parity with the generic loop, handover, and the shared detach.
 
