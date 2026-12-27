@@ -79,3 +79,15 @@ container v1 holding one file (the name defaults to `data`) and
 content CRC-32C; a block coded with the BWT engine is refused by name. Each
 block is parsed with a price-driven optimal LZ parse over the shared token
 grammar and stored (kind 1) when the coded form would not be smaller.
+
+`crush.compressDir(path)` archives a whole directory: it walks the tree
+(symlinks are stored as symlink entries, never followed), sorts the file table
+by extension then path so two runs give the same order, and deduplicates
+identical blocks across files. The index carries each entry's kind — files,
+directories, symlinks — with its mode and mtime. `crush.list(blob)` answers
+those entries without decoding a block (`path`, `kind`, `size`, `mode`,
+`mtime`, and `target` for a symlink) and `crush.extract(blob)` decodes every
+file, checks each block and the whole content against the trailer, and answers
+`path`, `kind`, `data` (`target` for a symlink). `crush.decompress` stays the
+one-file call: a multi-file archive is refused by name. The crush CLI lists,
+tests and extracts what these write, and a CLI archive of a tree reads here.
