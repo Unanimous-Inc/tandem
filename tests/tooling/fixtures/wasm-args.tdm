@@ -1,0 +1,5 @@
+// Wasm tooling case: program arguments arrive through the shim's WASI
+// args_get, the same path the benchmark rows use for their sizes.
+assert(argv.length === 2, "argv has " + String(argv.length) + " entries");
+assert(argv[0] === "12" && argv[1] === "two", "argv is " + argv.join(","));
+println("args ok " + argv.join(","));
