@@ -737,7 +737,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `ws` | `connect accept send sendBinary recv ping close isOpen` |
 | `h2` | `connect request read close` |
 | `dns` | `lookup lookupAsync reverse reverseAsync getServers getDefaultResultOrder setDefaultResultOrder lookupService` |
-| `os` | POSIX/host surface: `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv environ homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid` (109 names; full list in `docs/os.md`) |
+| `os` | POSIX/host surface: `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv clearenv environ loadEnvFile homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid` (full list in `docs/os.md`) |
 | `process` | `exit cwd chdir kill spawn wait poll exec signalName signalNumber` |
 | `log` | `debug info warn error setLevel level setFormat setOutput` |
 | `unicode` | `normalize lower upper fold equalFold width truncate` |
@@ -750,6 +750,8 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `env`, `argv` | built-in host values: `env` is an object of environment strings; `argv` is the program's arguments |
 
 One call form per host object: `cbor.encode(v)`, `crush.compress(s, name?)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `crush.compress(s, name?)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
+
+Start-up `.env`: a program loads `<cwd>/.env`, then the project root's `.env` (nearest ancestor holding `package.tdm`, else `.git`), before its first statement; `env.get(name)`, `env.has(name)`, `env.all()` and `env.NAME` read those values. A real environment variable wins over the file, the values are never `setenv`'d into children, `.env.example` and other `.env.*` files are not loaded, and a malformed line is skipped silently. `os.loadEnvFile(path?)` loads a file on demand (`docs/os.md`).
 
 Notes on SQL, Postgres, Mongo, KV and the SQLite driver live in `docs/` (`sql.md`, `sqlite.md`, `pg.md`, `mongo.md`, `kv.md`); `sqlite` is the built-in object listed above. SQL keywords are upper case in every statement Tandem sends through `lib/sql` or `sqlite.*`: `select name from users` is refused before the engine parses it (`SqlError: KEYWORD_CASE SQL keywords are upper case: write 'select' as 'SELECT'`); string literals, quoted identifiers and comments are free text (`docs/sql.md`).
 
