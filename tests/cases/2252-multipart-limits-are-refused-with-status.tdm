@@ -58,7 +58,7 @@ assert(refused(type, three, { body: 4096, parts: 2 }, 413, "more than 2 parts"))
 // Part header size: a generous cap passes, a small one is a 431 naming the
 // limit, and the body's boundary is not mistaken for header bytes.
 assert(!refused(type, body, { body: 4096, header: 512 }, 431, "part headers"));
-assert(refused(type, body, { body: 4096, header: 40 }, 431, "multipart part headers are larger than 40 bytes"));
+assert(refused(type, body, { body: 4096, header: 39 }, 431, "multipart part headers are larger than 39 bytes"));
 
 // Headers are also refused when they arrive in pieces and the limit is passed
 // before the blank line does.

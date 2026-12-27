@@ -1168,6 +1168,9 @@ export class MultipartParser {
   }
 
   finish(self: MultipartParser): MultipartForm {
+    if (self.state === 0) {
+      throw new HttpError(400, "multipart body has no opening boundary");
+    }
     if (self.state !== 4) {
       throw new HttpError(400, "multipart body ended without its closing boundary");
     }

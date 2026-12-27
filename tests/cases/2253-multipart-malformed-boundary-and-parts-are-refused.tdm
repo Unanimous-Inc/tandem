@@ -47,7 +47,7 @@ try {
 assert(wrongType);
 
 // The body's boundary framing.
-assert(refused(type, "no boundary here at all", "boundary is not at a line start"));
+assert(refused(type, "no boundary here at all", "no opening boundary"));
 assert(refused(type, "--" + b + "junk\r\n", "malformed multipart boundary"));
 assert(refused(type, "--" + b + "\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv\r\n--" + b + "--\r\n",
                "malformed multipart boundary"));
