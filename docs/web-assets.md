@@ -55,8 +55,9 @@ const res = uploads.serve(stored.name); // 200 or 404
 - **Written temp-then-rename**, mode 0644, so a reader never sees half a file.
 - **Served back as an attachment** with `X-Content-Type-Options: nosniff` and a
   private cache policy.
-- `multipart/form-data` is not accepted (415): the handler wants the raw file.
-  A multipart parser is a later unit.
+- `multipart/form-data` is not accepted by `Uploads.put` (415): it wants the
+  raw file. Use `Request.multipart()` and the parser in `std/net/http` for
+  browser form uploads (see `docs/net-http.md`).
 
 ## Limits
 
