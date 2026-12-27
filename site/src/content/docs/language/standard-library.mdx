@@ -192,6 +192,13 @@ The native UI library is written in Tandem and builds its X11 requests itself
 (`lib/ui/x11.tdm`); it wraps no toolkit. The terminal UI host object `tui` owns
 raw mode, the alternate screen, a cell framebuffer and key events.
 
+## Build targets
+
+| Target | What it is | How to build |
+| --- | --- | --- |
+| native | The default target: one binary, no VM | `tandem build app.tdm` |
+| `wasm32-wasip1` | WASI preview 1 WebAssembly module for the browser playground | `tandem wasm app.tdm -o app.wasm` (see [Compiling to wasm32 and the browser playground](/docs/guides/wasm32)) |
+
 ## Library guides
 
 - [Networking: sockets, HTTP, TLS, WebSockets, DNS and OAuth](/docs/guides/networking)
