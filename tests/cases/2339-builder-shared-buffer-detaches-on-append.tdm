@@ -1,0 +1,20 @@
+//! stdout: ^builder shared detach ok$
+//
+// A heap-backed builder handed out by toString() must not write a later append
+// into the handed-out string, even when the existing buffer still has room for
+// it. This is the generic append path (the piece is a variable, not a literal
+// loop), so it is covered independently of the literal fill helper.
+let bad = 0;
+
+const piece = "abcd";
+const b = new Builder();
+for (let i = 0; i < 10; i++) {
+  b.append(piece);
+}
+const held = b.toString();
+if (held !== "abcdabcdabcdabcdabcdabcdabcdabcdabcdabcd") bad++;
+b.append("end");
+if (held !== "abcdabcdabcdabcdabcdabcdabcdabcdabcdabcd") bad++;
+if (b.toString() !== "abcdabcdabcdabcdabcdabcdabcdabcdabcdabcdend") bad++;
+
+println(bad === 0 ? "builder shared detach ok" : "builder shared detach bad " + bad);
