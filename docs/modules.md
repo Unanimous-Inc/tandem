@@ -26,7 +26,9 @@ A package's `package.tdm` may name its dependencies the same way: a bare entry
 in `deps` is an installed package, resolved exactly as a bare import is, so
 `deps = ["redis"]` and `import { connect } from "redis"` name the same package.
 A path entry (`"./vendor/units"`, `"../shared"`) stays a path relative to the
-package.
+package. A project package installed under `vendor/<name>/` needs no path in
+`deps`: `deps = ["redis"]` finds `vendor/redis`, and a package checked out beside
+the consumer resolves the same way a bare import does.
 
 ## Where packages live
 

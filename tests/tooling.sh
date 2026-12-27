@@ -890,6 +890,76 @@ TDM
             bad pkg-bare-dep "$(tr '\n' '|' <"$work/barepkg.err")"
         fi
 
+        # A bare dependency resolves through the loader path too: a package
+        # installed in the project's vendor/ directory, with no loki prefix.
+        mkdir -p "$work/vendorpkg/app/vendor/greeter/src"
+        printf 'name = "greeter"\nentry = "src/lib.tdm"\ndeps = []\n' \
+            >"$work/vendorpkg/app/vendor/greeter/package.tdm"
+        printf 'export fn hello(): string { return "vendored"; }\n' \
+            >"$work/vendorpkg/app/vendor/greeter/src/lib.tdm"
+        printf 'name = "app"\nentry = "main.tdm"\ndeps = ["greeter"]\n' \
+            >"$work/vendorpkg/app/package.tdm"
+        cat >"$work/vendorpkg/app/main.tdm" <<'TDM'
+import { hello } from "greeter";
+println(hello());
+TDM
+        if LOKI_PREFIX="$work/vendorpkg/nope" "$tandem" pkg "$work/vendorpkg/app" \
+                >"$work/vendorpkg.pkg" 2>"$work/vendorpkg.err"; then
+            if grep -q "greeter	$work/vendorpkg/app/vendor/greeter/src/lib.tdm" "$work/vendorpkg.pkg"; then
+                ok pkg-bare-dep-vendor
+            else
+                bad pkg-bare-dep-vendor "load order: $(tr '\n' '|' <"$work/vendorpkg.pkg")"
+            fi
+        else
+            bad pkg-bare-dep-vendor "$(tr '\n' '|' <"$work/vendorpkg.err")"
+        fi
+
+        if LOKI_PREFIX="$work/vendorpkg/nope" "$tandem" run "$work/vendorpkg/app" \
+                >"$work/vendorpkg.out" 2>"$work/vendorpkg.runerr"; then
+            if grep -q "^vendored$" "$work/vendorpkg.out"; then
+                ok pkg-bare-dep-vendor-run
+            else
+                bad pkg-bare-dep-vendor-run "output: $(tr '\n' '|' <"$work/vendorpkg.out")"
+            fi
+        else
+            bad pkg-bare-dep-vendor-run "$(tr '\n' '|' <"$work/vendorpkg.runerr")"
+        fi
+
+        # A bare dependency that is nowhere names the command that installs it.
+        mkdir -p "$work/nodep/app"
+        printf 'name = "app"\nentry = "main.tdm"\ndeps = ["notinstalled"]\n' \
+            >"$work/nodep/app/package.tdm"
+        printf 'println("x");\n' >"$work/nodep/app/main.tdm"
+        if LOKI_PREFIX="$work/nodep/nope" "$tandem" pkg "$work/nodep/app" \
+                >/dev/null 2>"$work/nodep.err"; then
+            bad pkg-bare-dep-missing "an uninstalled bare dependency was accepted"
+        elif grep -q "loki add notinstalled" "$work/nodep.err"; then
+            ok pkg-bare-dep-missing
+        else
+            bad pkg-bare-dep-missing "$(tr '\n' '|' <"$work/nodep.err")"
+        fi
+
+        # A bare dependency checked out beside the package walks upward like
+        # the compiler's loader does, and a .tdm suffix names the same package.
+        mkdir -p "$work/besidepkg/app" "$work/besidepkg/units"
+        printf 'name = "units"\nentry = "main.tdm"\ndeps = []\n' \
+            >"$work/besidepkg/units/package.tdm"
+        printf 'export fn two(): f64 { return 2; }\n' >"$work/besidepkg/units/main.tdm"
+        printf 'name = "app"\nentry = "main.tdm"\ndeps = ["units.tdm"]\n' \
+            >"$work/besidepkg/app/package.tdm"
+        printf 'import { two } from "units";\nprintln(two());\n' \
+            >"$work/besidepkg/app/main.tdm"
+        if LOKI_PREFIX="$work/besidepkg/nope" "$tandem" run "$work/besidepkg/app" \
+                >"$work/besidepkg.out" 2>"$work/besidepkg.err"; then
+            if grep -q "^2$" "$work/besidepkg.out"; then
+                ok pkg-bare-dep-beside
+            else
+                bad pkg-bare-dep-beside "output: $(tr '\n' '|' <"$work/besidepkg.out")"
+            fi
+        else
+            bad pkg-bare-dep-beside "$(tr '\n' '|' <"$work/besidepkg.err")"
+        fi
+
         # Building a package directory builds its entry, with dependencies
         # initialised first.
         cat >"$work/pkgs/app/main.tdm" <<'TDM'

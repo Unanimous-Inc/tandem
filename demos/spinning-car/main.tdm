@@ -23,7 +23,7 @@
 // class that implements it by hand — and the checked manual-memory API. It is a
 // demo and a specification in motion at the same time.
 
-import { App, Buffer, Screen, ColorMode, nowMs, rgb } from "../../../bell/src/main.tdm";
+import { App, Buffer, Screen, ColorMode, nowMs, rgb } from "bell";
 import { Mesh, Part, RED_BULL, SPONSORS, Team, buildScene } from "./scene.tdm";
 import { Hud, HudState, LIVERIES, Livery, Palette, Renderer, Surface, pack } from "./render.tdm";
 

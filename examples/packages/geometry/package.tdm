@@ -2,4 +2,4 @@
 # `tandem run` compiles the entry with the dependency initialised first.
 name  = "geometry"
 entry = "main.tdm"
-deps  = ["../units"]
+deps  = ["units"]
