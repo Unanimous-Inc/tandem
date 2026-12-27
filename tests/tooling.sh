@@ -1120,6 +1120,46 @@ STUB
     fi
 fi
 
+# ------------------------------------------------------------------------ wasm
+#
+# `tandem wasm` builds a wasm32-wasip1 module and the playground's WASI shim
+# runs it in node, exactly as the page does. This group needs a wasi-sysroot
+# (TANDEM_WASI_SYSROOT, or the default ~/.local/opt/wasi path) and node; it
+# skips cleanly elsewhere rather than failing for a missing toolchain. The
+# wasm-audit group beside it needs neither and always runs.
+
+if wanted wasm; then
+    wasm_sysroot=${TANDEM_WASI_SYSROOT:-}
+    if [ -z "$wasm_sysroot" ] && [ -d "$HOME/.local/opt/wasi/wasi-sysroot-35.0+m" ]; then
+        wasm_sysroot="$HOME/.local/opt/wasi/wasi-sysroot-35.0+m"
+    fi
+    if ! command -v node >/dev/null 2>&1; then
+        skip_group wasm "needs node"
+    elif [ -z "$wasm_sysroot" ] || [ ! -d "$wasm_sysroot" ]; then
+        skip_group wasm "needs TANDEM_WASI_SYSROOT (wasi-sysroot 35)"
+    else
+        wasm_dir="$work/wasm"
+        mkdir -p "$wasm_dir"
+        wasm_env=(TANDEM_WASI_SYSROOT="$wasm_sysroot")
+        if [ -z "${TANDEM_WASI_RESOURCE_DIR:-}" ] && [ -d "$HOME/.local/opt/wasi/clang-res" ]; then
+            wasm_env+=(TANDEM_WASI_RESOURCE_DIR="$HOME/.local/opt/wasi/clang-res")
+        fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-toon.tdm" -o "$wasm_dir/toon.wasm" \
+                >"$wasm_dir/build.out" 2>&1; then
+            bad wasm-link "$(tr '\n' '|' <"$wasm_dir/build.out")"
+        else
+            ok wasm-link
+            out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/toon.wasm" 2>&1 || true)
+            if [ "$out" = "toon ok" ]; then
+                ok wasm-toon
+            else
+                bad wasm-toon "the wasm TOON program printed: $(printf '%s' "$out" | tr '\n' '|')"
+            fi
+        fi
+    fi
+fi
+
 # ----------------------------------------------------------------- wasm audit
 #
 # The wasm build compiles a fixed source subset (WASM_RUNTIME_SOURCES in
