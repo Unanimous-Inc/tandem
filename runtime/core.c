@@ -2227,8 +2227,22 @@ static Block *block_before(void *payload) {
 // the count of elements written, because this runs before the store and before
 // the length moves), and any other value clears it for good -- the later writes
 // have no way to know what came before.
+#define ARR_PACKED 1u
+#define ARR_PACK_MAX 16
+
+static inline bool array_packed(const Arr *a) {
+    return (a->flags & ARR_PACKED) != 0;
+}
+
+// The block whose kind says what the array holds. A packed array puts its
+// payload directly after the header, so the header's own block is the one that
+// carries the kind; every other array has a separate payload block.
+static inline Block *array_block(Arr *a) {
+    return array_packed(a) ? block_before(a) : block_before(a->data);
+}
+
 static void array_payload_write(Arr *a, Value v) {
-    Block *b = block_before(a->data);
+    Block *b = array_block(a);
     if (is_str(v)) {
         // A string is a pointer, so a buffer the compiler proved numeric is not
         // one any more. A buffer that is all strings stays all strings, and an
