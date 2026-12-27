@@ -51,6 +51,12 @@ export class Limits {
   requestsPerConnection: f64 = 100;
   connections: f64 = 256;
   uploadChunk: f64 = 65536;
+  // Milliseconds a keep-alive connection may sit without sending a byte.
+  idleTimeout: f64 = 30000;
+  // Milliseconds a request head may take once its first byte has arrived.
+  headerTimeout: f64 = 10000;
+  // How long a graceful shutdown waits for in-flight connections.
+  shutdownGrace: f64 = 5000;
 }
 
 // ---- header fields ------------------------------------------------------
@@ -1838,6 +1844,9 @@ export fn create(handler: fn, options: any = {}): Server {
     }
     if (kind given.connections === "number") limits.connections = given.connections;
     if (kind given.uploadChunk === "number") limits.uploadChunk = given.uploadChunk;
+    if (kind given.idleTimeout === "number") limits.idleTimeout = given.idleTimeout;
+    if (kind given.headerTimeout === "number") limits.headerTimeout = given.headerTimeout;
+    if (kind given.shutdownGrace === "number") limits.shutdownGrace = given.shutdownGrace;
   }
   const host: string = kind options.host === "string" ? options.host as string : "127.0.0.1";
   const port: f64 = kind options.port === "number" ? options.port as f64 : 0;
