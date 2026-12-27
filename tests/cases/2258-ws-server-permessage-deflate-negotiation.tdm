@@ -1,0 +1,103 @@
+//! exit: 0
+// A raw client offers permessage-deflate to the std WebSocket route: the 101
+// response accepts the extension, a server message arrives with RSV1 set and a
+// compressed payload that inflates to the original text, and the close handshake
+// still completes. A route that disables the extension does not echo it.
+import * as web from "../../std/net/http.tdm";
+
+const message = "compressible-message-".repeat(60);
+
+fn readN(fd: f64, n: f64): string {
+  let out = "";
+  while (out.length < n) {
+    const chunk = net.recv(fd, n - out.length);
+    if (chunk.length === 0) break;
+    out += chunk;
+  }
+  return out;
+}
+
+fn readHead(fd: f64): string {
+  let head = "";
+  while (head.indexOf("\r\n\r\n") < 0) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    head += chunk;
+  }
+  return head;
+}
+
+fn readFrame(fd: f64): any {
+  const b0 = readN(fd, 1);
+  const b1 = readN(fd, 1);
+  if (b0.length === 0 || b1.length === 0) return { opcode: -1, rsv1: false, payload: "" };
+  const c0 = b0.charCodeAt(0);
+  const c1 = b1.charCodeAt(0);
+  let len = c1 & 0x7f;
+  if (len === 126) {
+    const two = readN(fd, 2);
+    len = (two.charCodeAt(0) << 8) | two.charCodeAt(1);
+  }
+  return { opcode: c0 & 0x0f, rsv1: (c0 & 0x40) !== 0, payload: len > 0 ? readN(fd, len) : "" };
+}
+
+fn handshake(port: f64, offer: boolean): string {
+  const fd = net.connect("127.0.0.1", port);
+  let req =
+    "GET /deflate HTTP/1.1\r\n" +
+    "Host: 127.0.0.1:" + String(port) + "\r\n" +
+    "Upgrade: websocket\r\n" +
+    "Connection: Upgrade\r\n" +
+    "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+    "Sec-WebSocket-Version: 13\r\n";
+  if (offer) req += "Sec-WebSocket-Extensions: permessage-deflate; client_no_context_takeover; server_no_context_takeover\r\n";
+  net.send(fd, req + "\r\n");
+  return fd;
+}
+
+const server = web.create((req) => {
+  if (req.path !== "/deflate") return new web.Response(404, "no route");
+  return web.upgradeWebSocket(req, (sock) => {
+    ws.send(sock, message);
+    ws.recv(sock);
+  }, {});
+}, { port: 0 });
+const port = server.port;
+const running = server.start();
+
+const fd = handshake(port, true);
+const head = readHead(fd);
+assert(head.startsWith("HTTP/1.1 101 Switching Protocols\r\n"));
+assert(head.toLowerCase().indexOf("sec-websocket-extensions: permessage-deflate") >= 0);
+
+const frame = readFrame(fd);
+assert(frame.opcode === 1);
+assert(frame.rsv1);
+assert(frame.payload.length < message.length);
+assert(zlib.inflateRaw(frame.payload) === message);
+
+// Masked close with code 1000: the session sees it and echoes the close.
+net.send(fd, "\x88\x82\x00\x00\x00\x00\x03\xE8");
+const echo = readFrame(fd);
+assert(echo.opcode === 8);
+assert(echo.payload.length === 2);
+assert((echo.payload.charCodeAt(0) << 8) | echo.payload.charCodeAt(1) === 1000);
+net.close(fd);
+server.stop();
+
+// The same offer is refused when the route turns the extension off.
+const plain = web.create((req) => {
+  return web.upgradeWebSocket(req, (sock) => {
+    ws.recv(sock);
+  }, { permessageDeflate: false });
+}, { port: 0 });
+const plainPort = plain.port;
+const plainRunning = plain.start();
+const plainFd = handshake(plainPort, true);
+const plainHead = readHead(plainFd);
+assert(plainHead.startsWith("HTTP/1.1 101 Switching Protocols\r\n"));
+assert(plainHead.toLowerCase().indexOf("sec-websocket-extensions") < 0);
+net.close(plainFd);
+plain.stop();
+
+println("ws server deflate negotiation ok");
