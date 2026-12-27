@@ -1441,6 +1441,7 @@ double tandem_builder_len(Value bv);
 Value tandem_builder_to_string(Value bv);
 Value tandem_builder_take(Value bv);
 size_t tandem_builder_lit_begin(Value bv, Value from_v, Value to_v, int inclusive, int lit_bytes, int ascii);
+size_t tandem_builder_lit_fill(Value bv, Value from_v, Value to_v, int inclusive, uint64_t bits, int lit_bytes, int ascii);
 size_t tandem_builder_lit_cursor(Value bv);
 void tandem_builder_lit_end(Value bv, size_t total, int ascii);
 bool tandem_is_error(Value v);
