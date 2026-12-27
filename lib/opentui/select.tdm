@@ -1,3 +1,4 @@
+#![tier = "std"]
 // A select list: items in a window, one of them selected, moved by the keys a
 // list uses. Everything it draws is derived from `selected` and `offset`, so a
 // frame is the same list drawn twice with different numbers.

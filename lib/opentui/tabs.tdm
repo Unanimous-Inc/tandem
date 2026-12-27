@@ -1,3 +1,4 @@
+#![tier = "std"]
 // A tab strip: one line of tabs, one of them selected.
 //
 // The strip is what a screen with sections shows at the top: left and right move

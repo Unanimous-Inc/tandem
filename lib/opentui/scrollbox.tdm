@@ -1,3 +1,4 @@
+#![tier = "std"]
 // A scroll box: a window onto a tree that is taller (or wider) than the box.
 //
 // The children are laid out as they would be anywhere else; the box paints them

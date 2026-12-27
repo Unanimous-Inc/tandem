@@ -1,3 +1,4 @@
+#![tier = "std"]
 // The interaction layer: which node has focus, where a key goes, and the loop
 // that reads one, draws, and waits for the next.
 //

@@ -1,3 +1,4 @@
+#![tier = "std"]
 // PostgreSQL over its own wire protocol, in tandem, with no libpq.
 //
 // This is the second driver behind `lib/sql/sql.tdm`. It speaks protocol 3.0

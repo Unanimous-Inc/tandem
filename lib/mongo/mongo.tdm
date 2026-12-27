@@ -1,3 +1,4 @@
+#![tier = "std"]
 // MongoDB over its wire protocol, in tandem, with BSON behind it.
 //
 // This module speaks OP_MSG (opcode 2013) on a TCP socket: the client sends a

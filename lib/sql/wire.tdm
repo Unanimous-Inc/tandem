@@ -1,3 +1,4 @@
+#![tier = "std"]
 // Bytes on a wire: the small codec a protocol needs and this language does not
 // ship.
 //

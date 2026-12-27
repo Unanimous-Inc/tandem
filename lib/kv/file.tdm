@@ -1,3 +1,4 @@
+#![tier = "std"]
 // A key-value store in one append-only file, behind the `kv` interface.
 //
 // Every `put` appends a record and every `remove` appends a tombstone; the

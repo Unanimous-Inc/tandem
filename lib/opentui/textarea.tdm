@@ -1,3 +1,4 @@
+#![tier = "std"]
 // A text area: several lines, a cursor that walks them, and soft wrapping.
 //
 // The value is one string with newlines in it, the visual lines are what the

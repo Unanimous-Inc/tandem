@@ -1,3 +1,4 @@
+#![tier = "std"]
 // SQLite, behind the `sql` interface.
 //
 // The engine is tandem's own `sqlite` host module — the system libsqlite3,

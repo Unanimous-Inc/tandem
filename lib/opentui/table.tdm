@@ -1,3 +1,4 @@
+#![tier = "std"]
 // A table: a header row, a rule, and rows of cells in columns.
 //
 // Column widths are the widest cell in the column, so a table is as wide as its

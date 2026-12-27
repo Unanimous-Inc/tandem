@@ -1,3 +1,4 @@
+#![tier = "std"]
 // A table handle over `lib/sql`, with the statement written in Tandem.
 //
 // The SQL text is this layer's output, never the caller's input. A caller

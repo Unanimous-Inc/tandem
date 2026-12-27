@@ -1,3 +1,4 @@
+#![tier = "std"]
 // The canvas: what a window draws on.
 //
 // Two things happen on every call. The pixels are written into `pixels`, so a

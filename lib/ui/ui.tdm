@@ -1,3 +1,4 @@
+#![tier = "std"]
 // The `ui` surface: an application, its windows, the events it dispatches and
 // the frame loop that paces them.
 //
