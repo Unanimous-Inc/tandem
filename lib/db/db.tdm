@@ -83,6 +83,7 @@ fn refused(message: string): DbError {
 }
 
 const OPERATOR_NAMES = "eq, ne, lt, lte, gt, gte, atLeast, atMost, in, like, not";
+const AGGREGATE_NAMES = "count, sum, min, max";
 
 // ---- identifiers and the dialect ---------------------------------------
 
@@ -341,6 +342,69 @@ fn requiredWhere(options: any, verb: string): any {
   return where;
 }
 
+fn compileAggregate(item: any, index: f64): string {
+  if (item === null || kind item !== "object" || Array.isArray(item)) {
+    throw refused("db: aggregate " + String(index) + " must be an object { fn, column, as }");
+  }
+  if (kind item.fn !== "string") {
+    throw refused("db: aggregate " + String(index) + " needs an 'fn' name");
+  }
+  const fn = item.fn;
+  let sqlFn = "";
+  if (fn === "count") sqlFn = "COUNT";
+  else if (fn === "sum") sqlFn = "SUM";
+  else if (fn === "min") sqlFn = "MIN";
+  else if (fn === "max") sqlFn = "MAX";
+  else {
+    throw refused("db: unknown aggregate function '" + fn + "'; the functions are " + AGGREGATE_NAMES);
+  }
+  if (kind item.as !== "string") {
+    throw refused("db: aggregate " + String(index) + " needs an 'as' result name");
+  }
+  const alias = quotedIdentifier("column", item.as);
+  let arg = "";
+  if (fn === "count" && (item.column === undefined || item.column === "*")) {
+    arg = "*";
+  } else {
+    if (item.column === undefined || item.column === null) {
+      throw refused("db: aggregate '" + fn + "' needs a column name");
+    }
+    if (item.column === "*") {
+      throw refused("db: aggregate '" + fn + "' needs a column name, not *");
+    }
+    arg = quotedIdentifier("column", item.column);
+  }
+  return sqlFn + "(" + arg + ") AS " + alias;
+}
+
+fn aggregateList(aggregates: any): string {
+  if (!Array.isArray(aggregates)) throw refused("db: aggregates must be a list of { fn, column, as }");
+  const items = aggregates as any[];
+  if (items.length === 0) {
+    throw refused("db: aggregates is empty; name at least one aggregate or omit it");
+  }
+  let out = "";
+  for (let i = 0; i < items.length; i++) {
+    if (i > 0) out += ", ";
+    out += compileAggregate(items[i], i);
+  }
+  return out;
+}
+
+fn groupList(groupBy: any): string {
+  if (!Array.isArray(groupBy)) throw refused("db: groupBy must be a list of column names");
+  const items = groupBy as any[];
+  if (items.length === 0) {
+    throw refused("db: groupBy is empty; name at least one column or omit it");
+  }
+  let out = "";
+  for (let i = 0; i < items.length; i++) {
+    if (i > 0) out += ", ";
+    out += quotedIdentifier("column", items[i]);
+  }
+  return out;
+}
+
 // ---- the pure compilers ------------------------------------------------
 
 export fn compileCreate(driver: string, table: string, values: Record<string, any>): Compiled {
@@ -411,19 +475,22 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
   const b = new Builder(driver);
   const tableSql = quotedIdentifier("table", table);
   const opts: any = options === undefined || options === null ? {} : options;
-  let projection = "*";
+  let groupSql = "";
+  if (opts.groupBy !== undefined) groupSql = groupList(opts.groupBy);
+  let aggSql = "";
+  if (opts.aggregates !== undefined) aggSql = aggregateList(opts.aggregates);
+  let selectList = "";
   if (opts.columns !== undefined) {
     if (!Array.isArray(opts.columns)) throw refused("db: columns must be a list of column names");
     const cols = opts.columns as any[];
     if (cols.length === 0) {
       throw refused("db: columns is empty; name at least one column or omit it");
     }
-    let list = "";
     for (let i = 0; i < cols.length; i++) {
       const entry = cols[i];
-      if (i > 0) list += ", ";
+      if (i > 0) selectList += ", ";
       if (kind entry === "string") {
-        list += quotedIdentifier("column", entry);
+        selectList += quotedIdentifier("column", entry);
       } else if (entry !== null && kind entry === "object" && !Array.isArray(entry)) {
         if (kind entry.column !== "string") {
           throw refused("db: column item " + String(i) + " needs a 'column' name");
@@ -431,15 +498,22 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
         if (kind entry.as !== "string") {
           throw refused("db: column item " + String(i) + " needs an 'as' name");
         }
-        list += quotedIdentifier("column", entry.column) + " AS " + quotedIdentifier("column", entry.as);
+        selectList += quotedIdentifier("column", entry.column) + " AS " + quotedIdentifier("column", entry.as);
       } else {
         throw refused("db: column item " + String(i) + " must be a column name or { column, as }");
       }
     }
-    projection = list;
+  } else if (groupSql !== "") {
+    selectList = groupSql;
   }
-  let text = "SELECT " + projection + " FROM " + tableSql;
+  if (aggSql !== "") {
+    if (selectList !== "") selectList += ", ";
+    selectList += aggSql;
+  }
+  if (selectList === "") selectList = "*";
+  let text = "SELECT " + selectList + " FROM " + tableSql;
   if (opts.where !== undefined) text += " WHERE " + compileFilter(b, opts.where);
+  if (groupSql !== "") text += " GROUP BY " + groupSql;
   if (opts.order !== undefined) text += " " + orderClause(b, opts.order);
   if (opts.limit !== undefined) text += " LIMIT " + boundCount(b, "limit", opts.limit);
   if (opts.offset !== undefined) text += " OFFSET " + boundCount(b, "offset", opts.offset);
