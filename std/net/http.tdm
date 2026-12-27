@@ -466,7 +466,6 @@ class Reader {
   buf: f64[] = [];
   eof: boolean = false;
   scanned: f64 = 0;
-  deadline: f64 = 0;
 
   constructor(self: Reader, fd: f64) {
     self.fd = fd;
@@ -474,20 +473,7 @@ class Reader {
 
   fill(self: Reader): boolean {
     if (self.eof) return false;
-    if (self.deadline > 0) {
-      const left = self.deadline - Date.now();
-      if (left <= 0) throw new HttpError(408, "the request timed out");
-      net.setTimeout(self.fd, left);
-    }
-    let chunk: f64[] = [];
-    try {
-      chunk = net.recvBytes(self.fd, 16384);
-    } catch (e) {
-      if (self.deadline > 0 && String(e).indexOf("timed out") >= 0) {
-        throw new HttpError(408, "the request timed out");
-      }
-      throw e;
-    }
+    const chunk = net.recvBytes(self.fd, 16384);
     if (chunk.length === 0) {
       self.eof = true;
       return false;
@@ -533,6 +519,116 @@ class Reader {
   get empty(self: Reader): boolean {
     return self.buf.length === 0;
   }
+}
+
+// The client's reader polls so a deadline is a language error the caller can
+// catch, not the runtime's fatal socket timeout. It is async for that reason.
+class ClientReader {
+  fd: f64;
+  buf: f64[] = [];
+  eof: boolean = false;
+  scanned: f64 = 0;
+  deadline: f64 = 0;
+
+  constructor(self: ClientReader, fd: f64, deadline: f64) {
+    self.fd = fd;
+    self.deadline = deadline;
+  }
+
+  async fill(self: ClientReader): any {
+    if (self.eof) return false;
+    for (;;) {
+      if (self.deadline > 0 && Date.now() >= self.deadline) {
+        throw new HttpError(408, "the request timed out");
+      }
+      const waiting = net.available(self.fd);
+      if (waiting > 0) {
+        const chunk = net.recvBytes(self.fd, 16384);
+        if (chunk.length === 0) {
+          self.eof = true;
+          return false;
+        }
+        for (const b of chunk) self.buf.push(b);
+        return true;
+      }
+      await delay(1);
+    }
+    return false;
+  }
+
+  async until(self: ClientReader, marker: f64[], limit: f64): any {
+    for (;;) {
+      const at = bytes.indexOf(self.buf, marker, self.scanned > marker.length ? self.scanned - marker.length : 0);
+      if (at >= 0) {
+        const head = bytes.sliceOf(self.buf, 0, at);
+        self.buf = bytes.sliceOf(self.buf, at + marker.length);
+        self.scanned = 0;
+        return head;
+      }
+      if (self.buf.length > limit) {
+        throw new HttpError(431, "response head is larger than " + String(limit) + " bytes");
+      }
+      self.scanned = self.buf.length;
+      if (!(await self.fill())) return null;
+    }
+    return null;
+  }
+
+  async exactly(self: ClientReader, n: f64): any {
+    while (self.buf.length < n) {
+      if (!(await self.fill())) break;
+    }
+    const want = n < self.buf.length ? n : self.buf.length;
+    const out = bytes.sliceOf(self.buf, 0, want);
+    self.buf = bytes.sliceOf(self.buf, want);
+    return out;
+  }
+}
+
+async fn readClientChunked(reader: ClientReader, max: f64): any {
+  const out: f64[] = [];
+  for (;;) {
+    const line = await reader.until(bytes.CRLF, MAX_LINE);
+    if (line === null) throw new HttpError(400, "chunked response ended mid-size");
+    let text = bytes.asciiText(line);
+    const semi = text.indexOf(";");
+    if (semi >= 0) text = text.slice(0, semi);
+    text = text.trim();
+    if (text.length === 0 || !/^[0-9a-fA-F]+$/.test(text)) {
+      throw new HttpError(400, "invalid chunk size");
+    }
+    const size = parseInt(text, 16);
+    if (size === 0) {
+      for (;;) {
+        const trailer = await reader.until(bytes.CRLF, MAX_LINE);
+        if (trailer === null) throw new HttpError(400, "chunked response ended mid-trailer");
+        if (trailer.length === 0) break;
+      }
+      return out;
+    }
+    if (out.length + size > max) {
+      throw new HttpError(413, "response body is larger than " + String(max) + " bytes");
+    }
+    const data = await reader.exactly(size);
+    if (data.length !== size) throw new HttpError(400, "truncated chunked response");
+    for (const b of data) out.push(b);
+    const tail = await reader.exactly(2);
+    if (tail.length !== 2 || tail[0] !== bytes.CR || tail[1] !== bytes.LF) {
+      throw new HttpError(400, "chunk is not followed by CRLF");
+    }
+  }
+  return out;
+}
+
+async fn readClientBody(reader: ClientReader, frame: Framing, max: f64): any {
+  if (frame.chunked) return await readClientChunked(reader, max);
+  if (frame.length === 0) return [];
+  if (frame.length > max) {
+    throw new HttpError(413, "response body is larger than " + String(max) + " bytes");
+  }
+  const body = await reader.exactly(frame.length);
+  if (body.length !== frame.length) throw new HttpError(400, "truncated response body");
+  return body;
 }
 
 export class HttpError extends Error {
@@ -2172,7 +2268,7 @@ export class Client {
     if (kind options.gzip === "boolean") self.gzip = options.gzip as boolean;
   }
 
-  request(self: Client, method: string, url: string, options: any = {}): Response {
+  async request(self: Client, method: string, url: string, options: any = {}): any {
     let name = method.toUpperCase();
     if (name.length === 0) throw new HttpError(400, "request method is empty");
     for (const ch of name) {
@@ -2190,7 +2286,7 @@ export class Client {
     const deadline = timeout > 0 ? Date.now() + timeout : 0;
     let hops = 0;
     for (;;) {
-      const res = self.exchange(name, u, headers, bodyBytes, hasBody, deadline);
+      const res = await self.exchange(name, u, headers, bodyBytes, hasBody, deadline);
       const status = res.status;
       const redirect = status === 301 || status === 302 || status === 303 ||
         status === 307 || status === 308;
@@ -2223,17 +2319,17 @@ export class Client {
     return new Response(500);
   }
 
-  get(self: Client, url: string, options: any = {}): Response {
-    return self.request("GET", url, options);
+  async get(self: Client, url: string, options: any = {}): any {
+    return await self.request("GET", url, options);
   }
 
-  post(self: Client, url: string, body: any, options: any = {}): Response {
+  async post(self: Client, url: string, body: any, options: any = {}): any {
     const opts: any = {};
     if (kind options === "object" && options !== null) {
       for (const key of Object.keys(options)) opts[key] = options[key];
     }
     opts.body = body;
-    return self.request("POST", url, opts);
+    return await self.request("POST", url, opts);
   }
 
   close(self: Client): void {
@@ -2252,8 +2348,8 @@ export class Client {
     return null;
   }
 
-  private exchange(self: Client, method: string, u: ParsedUrl, headers: any,
-                   bodyBytes: f64[], hasBody: boolean, deadline: f64): Response {
+  private async exchange(self: Client, method: string, u: ParsedUrl, headers: any,
+                         bodyBytes: f64[], hasBody: boolean, deadline: f64): any {
     let pooled: PooledConnection | null = self.keepAlive ? self.take(u.origin()) : null;
     for (let attempt = 0; attempt < 2; attempt++) {
       const fromPool = pooled !== null;
@@ -2270,7 +2366,7 @@ export class Client {
         conn = new PooledConnection(u.origin(), fd);
       }
       try {
-        const result = self.sendRequest(conn, method, u, headers, bodyBytes, hasBody, deadline);
+        const result = await self.sendRequest(conn, method, u, headers, bodyBytes, hasBody, deadline);
         if (result.reusable && self.keepAlive && self.idle.length < self.limits.pool) {
           self.idle.push(conn);
         } else {
@@ -2305,9 +2401,9 @@ export class Client {
     return head.version === "HTTP/1.1";
   }
 
-  private sendRequest(self: Client, conn: PooledConnection, method: string, u: ParsedUrl,
-                      headers: any, bodyBytes: f64[], hasBody: boolean,
-                      deadline: f64): ExchangeResult {
+  private async sendRequest(self: Client, conn: PooledConnection, method: string, u: ParsedUrl,
+                            headers: any, bodyBytes: f64[], hasBody: boolean,
+                            deadline: f64): any {
     const outHeaders: any = new Map();
     for (const [key, value] of headers) outHeaders.set(key, value);
     if (!outHeaders.has("host")) outHeaders.set("host", u.hostHeader());
@@ -2331,27 +2427,21 @@ export class Client {
     let head = method + " " + u.path + " HTTP/1.1\r\n";
     for (const [key, value] of outHeaders) head += key + ": " + value + "\r\n";
     head += "\r\n";
-    if (deadline > 0) {
-      const left = deadline - Date.now();
-      if (left <= 0) throw new HttpError(408, "the request timed out");
-      net.setTimeout(conn.fd, left);
+    if (deadline > 0 && Date.now() >= deadline) {
+      throw new HttpError(408, "the request timed out");
     }
     try {
       net.send(conn.fd, head);
       if (bodyBytes.length > 0) net.sendBytes(conn.fd, bodyBytes);
     } catch (e) {
-      if (deadline > 0 && (Date.now() >= deadline || String(e).indexOf("timed out") >= 0)) {
-        throw new HttpError(408, "the request timed out");
-      }
       throw new HttpError(502, "could not send the request: " + String(e));
     }
-    const reader = new Reader(conn.fd);
-    reader.deadline = deadline;
-    let raw = reader.until(bytes.CRLFCRLF, self.limits.head);
+    const reader = new ClientReader(conn.fd, deadline);
+    let raw = await reader.until(bytes.CRLFCRLF, self.limits.head);
     if (raw === null) throw new HttpError(502, "connection closed before the response head");
     let respHead = parseClientHead(raw, self.limits);
     while (respHead.status >= 100 && respHead.status < 200) {
-      raw = reader.until(bytes.CRLFCRLF, self.limits.head);
+      raw = await reader.until(bytes.CRLFCRLF, self.limits.head);
       if (raw === null) throw new HttpError(502, "connection closed before the response head");
       respHead = parseClientHead(raw, self.limits);
     }
@@ -2363,14 +2453,9 @@ export class Client {
       const hasCL = respHead.all("content-length").length > 0;
       if (hasTE || hasCL) {
         const frame = framing(respHead);
-        const lim = new Limits();
-        lim.body = self.limits.body;
-        body = readBody(reader, frame, lim);
+        body = await readClientBody(reader, frame, self.limits.body);
       } else {
-        while (reader.fill()) {}
-        body = reader.buf;
-        reader.buf = [];
-        reusable = false;
+        throw new HttpError(502, "response has no Content-Length or chunked framing");
       }
     }
     for (const field of respHead.fields) {
@@ -2383,7 +2468,7 @@ export class Client {
       const encoding = res.get("content-encoding");
       if (encoding !== null && encoding.toLowerCase().indexOf("gzip") >= 0) {
         try {
-          const decoded = gzip.decompress(bytes.text(res.body));
+          const decoded = gzip.decompress(res.body);
           res.body = bytes.fromText(decoded);
         } catch (e) {
           throw new HttpError(502, "response has an invalid gzip body");

@@ -201,13 +201,13 @@ const client = new web.Client({
   redirects: 5,     // maximum hops
   pool: 4,          // idle connections kept for reuse
 });
-const res = client.get("http://127.0.0.1:8080/health");
+const res = await client.get("http://127.0.0.1:8080/health");
 if (res.status === 200) println(res.text());
 client.close();
 ```
 
 `client.request(method, url, options)`, `client.get(url, options)` and
-`client.post(url, body, options)` answer a `Response` with `status`, `fields`,
+`client.post(url, body, options)` are async and resolve to a `Response` with `status`, `fields`,
 `body`, `url` (the final URL after redirects), `get(name)`, `text()` and
 `json()`. `options` accepts `headers` (an object or a `Map`), `body` (a string
 or bytes), `redirects` and `timeout`; the client's `limits` carry the same
@@ -216,9 +216,9 @@ knobs as fields plus its response bounds.
 `keepAlive: true` is the default. A response that is not closed by the server
 and whose framing is explicit (or `HEAD`, 204, 304) returns its socket to the
 client's idle pool, keyed by origin; the pool holds at most `pool` connections.
-A `Connection: close` response, a close-delimited body, and any framing error
-close the socket instead. A pooled socket that the server closed while idle is
-retried once on a fresh connection.
+A `Connection: close` response and any framing error close the socket instead.
+The client requires an explicit `Content-Length` or chunked framing on a body; a
+close-delimited response is refused rather than read to EOF.
 
 Redirects follow `301`, `302`, `303`, `307` and `308` up to the hop limit, and a
 `508` is raised past it. `303` always turns into a bodyless `GET`; `301` and
@@ -239,8 +239,8 @@ It covers the connect/send/head/body waits and every redirect hop, and expiry
 raises `HttpError` with status `408` instead of hanging the caller. The client
 reads at most `head` bytes of response head (32768), `headers` response fields
 (100), and `body` bytes of response body (4 MiB); a bigger body is refused with
-`413`. A response with neither `Content-Length` nor chunked framing is read to
-EOF and its connection is not reused.
+`413`. A response with neither `Content-Length` nor chunked framing is refused
+with `502`.
 
 ## Limits
 

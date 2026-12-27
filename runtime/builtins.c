@@ -6302,14 +6302,35 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         case M_ZLIB2_GUNZIP_SYNC: {
             // A decoder reads bytes it did not write, so a bad stream is a
             // catchable error rather than a panic that takes the program down.
-            Str *s = str_arg(a0);
+            // Accept a byte array as well as a string: a network body arrives
+            // as bytes and cannot always pass through UTF-8 unchanged.
+            unsigned char *owned = NULL;
+            const unsigned char *input = NULL;
+            size_t input_len = 0;
+            if (is_arr(a0)) {
+                Arr *arr = as_arr(a0);
+                input_len = arr->len;
+                owned = (unsigned char *)malloc(input_len ? input_len : 1);
+                if (!owned) tandem_panic("out of memory", 0, 0);
+                for (uint32_t i = 0; i < arr->len; i++) {
+                    double d = to_double(arr->data[i]);
+                    owned[i] = (unsigned char)((long)d & 0xFF);
+                }
+                input = owned;
+            } else {
+                Str *s = str_arg(a0);
+                input = (const unsigned char *)s->data;
+                input_len = s->len;
+            }
             unsigned char *out = NULL;
             size_t n = 0;
-            if (!tandem_gzip_inflate((const unsigned char *)s->data, s->len, &out, &n)) {
+            if (!tandem_gzip_inflate(input, input_len, &out, &n)) {
+                free(owned);
                 tandem_throw(tandem_error_new(
                     "Type error: gzip.decompress got invalid gzip input"));
                 return V_UNDEF;
             }
+            free(owned);
             Value r = tandem_str_new((const char *)out, n);
             free(out);
             return r;

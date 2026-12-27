@@ -15,39 +15,39 @@ const running = server.start();
 const otherRunning = other.start();
 
 const client = new web.Client({ timeout: 2000, pool: 1 });
-const a = client.get(base + "/ok");
+const a = await client.get(base + "/ok");
 assert(a.status === 200);
 assert(a.text() === "ok");
 assert(server.accepted === 1);
 assert(client.idle.length === 1);
 
-const b = client.get(base + "/echo");
+const b = await client.get(base + "/echo");
 assert(JSON.parse(b.text()).connection === "keep-alive");
 assert(server.accepted === 1);
 
 // A request that asks the server to close is answered on the same socket and
 // not returned to the pool.
-const c = client.get(base + "/ok", { headers: { connection: "close" } });
+const c = await client.get(base + "/ok", { headers: { connection: "close" } });
 assert(c.text() === "ok");
 assert(server.accepted === 1);
 assert(client.idle.length === 0);
 
-const d = client.get(base + "/ok");
+const d = await client.get(base + "/ok");
 assert(d.text() === "ok");
 assert(server.accepted === 2);
 assert(client.idle.length === 1);
 
 // The pool holds one idle connection: a second origin opens its own, and the
 // second request to it cannot reuse the connection because the pool is full.
-const e = client.get(otherBase + "/");
+const e = await client.get(otherBase + "/");
 assert(e.text() === "other");
 assert(other.accepted === 1);
 assert(client.idle.length === 1);
-const f = client.get(otherBase + "/");
+const f = await client.get(otherBase + "/");
 assert(f.text() === "other");
 assert(other.accepted === 2);
 // The first origin's idle socket survived the cap.
-const g = client.get(base + "/ok");
+const g = await client.get(base + "/ok");
 assert(g.text() === "ok");
 assert(server.accepted === 2);
 

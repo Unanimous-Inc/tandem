@@ -17,28 +17,28 @@ const base = "http://127.0.0.1:" + String(server.port);
 const running = server.start();
 
 const client = new web.Client({ timeout: 2000 });
-const first = client.get(base + "/start");
+const first = await client.get(base + "/start");
 assert(first.status === 200);
 assert(first.text() === "finished");
 assert(first.url === base + "/final");
 
 // 307 preserves both method and body; a relative Location resolves against the
 // current URL's directory.
-const kept = client.post(base + "/submit", "payload");
+const kept = await client.post(base + "/submit", "payload");
 const keptDoc = kept.json();
 assert(keptDoc.method === "POST");
 assert(keptDoc.body === "payload");
 assert(kept.url === base + "/echo");
 
 // 303 turns the request into a bodyless GET.
-const changed = client.post(base + "/see", "dropped");
+const changed = await client.post(base + "/see", "dropped");
 const changedDoc = changed.json();
 assert(changedDoc.method === "GET");
 assert(changedDoc.body === "");
 
 let capped = false;
 try {
-  client.get(base + "/loop", { redirects: 2 });
+  await client.get(base + "/loop", { redirects: 2 });
 } catch (e) {
   capped = e is web.HttpError && (e as web.HttpError).status === 508;
 }

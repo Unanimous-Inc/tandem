@@ -16,18 +16,18 @@ const running = server.start();
 const client = new web.Client({ timeout: 50 });
 let timedOut = false;
 try {
-  client.get(base + "/slow");
+  await client.get(base + "/slow");
 } catch (e) {
   timedOut = e is web.HttpError && (e as web.HttpError).status === 408 &&
     (e as web.HttpError).message.indexOf("timed out") >= 0;
 }
 assert(timedOut);
 
-const fast = client.get(base + "/fast");
+const fast = await client.get(base + "/fast");
 assert(fast.status === 200);
 assert(fast.text() === "ok");
 
-const slow = client.get(base + "/slow", { timeout: 1000 });
+const slow = await client.get(base + "/slow", { timeout: 1000 });
 assert(slow.status === 200);
 assert(slow.text() === "late");
 

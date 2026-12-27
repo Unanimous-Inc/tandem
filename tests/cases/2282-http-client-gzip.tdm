@@ -12,14 +12,14 @@ const base = "http://127.0.0.1:" + String(server.port);
 const running = server.start();
 
 const client = new web.Client({ timeout: 2000 });
-const packed = client.get(base + "/big");
+const packed = await client.get(base + "/big");
 assert(packed.status === 200);
 assert(packed.text() === payload);
 assert(packed.get("content-encoding") === "identity");
 assert(packed.get("content-length") === String(packed.body.length));
 
 const plain = new web.Client({ timeout: 2000, gzip: false });
-const raw = plain.get(base + "/big");
+const raw = await plain.get(base + "/big");
 assert(raw.status === 200);
 assert(raw.text() === payload);
 assert(raw.get("content-encoding") === null);

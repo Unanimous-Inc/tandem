@@ -35,22 +35,22 @@ const base = "http://127.0.0.1:" + String(server.port);
 const running = server.start();
 
 const client = new web.Client({ timeout: 2000 });
-client.get(base + "/set");
-const me = client.get(base + "/me").json();
+await client.get(base + "/set");
+const me = (await client.get(base + "/me")).json();
 assert(me.sid === "abc");
 assert(me.theme === null);
 
-const app = client.get(base + "/app/page").json();
+const app = (await client.get(base + "/app/page")).json();
 assert(app.sid === "abc");
 assert(app.theme === "dark");
 
-client.get(base + "/secure");
-const peek = client.get(base + "/peek").json();
+await client.get(base + "/secure");
+const peek = (await client.get(base + "/peek")).json();
 assert(peek.secret === null);
 assert(peek.sid === "abc");
 
-client.get(base + "/clear");
-const after = client.get(base + "/me").json();
+await client.get(base + "/clear");
+const after = (await client.get(base + "/me")).json();
 assert(after.sid === null);
 
 client.close();
