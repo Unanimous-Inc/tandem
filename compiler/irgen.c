@@ -7551,6 +7551,16 @@ static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
     Node *enode = e->as.ternary.els;
     Node *tcond = e->as.ternary.cond;
     Ty *ty = e->t ? e->t : T_unknown;
+    if (ty->k == TY_NUMBER && tnode && enode && tnode->kind == N_NUM &&
+        enode->kind == N_NUM) {
+        Val cv = emit_expr(g, f, tcond);
+        char *cnd = to_cond(g, f, tcond, cv);
+        char *out = tmp(f);
+        emit(f, "%s = select i1 %s, double %s, double %s", out, cnd,
+             double_lit(tnode->as.num.value), double_lit(enode->as.num.value));
+        Val v = {out, REP_DOUBLE};
+        return v;
+    }
     if (ty->k == TY_NUMBER && pure_number_node(tnode) && pure_number_node(enode) &&
         arm_backed_by_cond(tnode, tcond) && arm_backed_by_cond(enode, tcond)) {
         Val cv = emit_expr(g, f, e->as.ternary.cond);
