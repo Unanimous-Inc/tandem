@@ -1183,6 +1183,18 @@ if wanted wasm; then
             fi
         fi
         if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-fetch.tdm" -o "$wasm_dir/fetch.wasm" \
+                >"$wasm_dir/fetch.build" 2>&1; then
+            bad wasm-fetch-build "$(tr '\n' '|' <"$wasm_dir/fetch.build")"
+        else
+            fetch_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/fetch.wasm" 2>&1 || true)
+            if [ "$fetch_out" = "fetch ok" ]; then
+                ok wasm-fetch
+            else
+                bad wasm-fetch "the wasm fetch program printed: $(printf '%s' "$fetch_out" | tr '\n' '|')"
+            fi
+        fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
                 "$here/tooling/fixtures/wasm-gc.tdm" -o "$wasm_dir/gc.wasm" \
                 >"$wasm_dir/gc.build" 2>&1; then
             bad wasm-gc-build "$(tr '\n' '|' <"$wasm_dir/gc.build")"
