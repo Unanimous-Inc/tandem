@@ -26,16 +26,17 @@ envs="TANDEM_FUZZ_ROUNDS=${TANDEM_FUZZ_ROUNDS:-200}"
 if [ "${TANDEM_FUZZ_GC_STRESS:-}" = "1" ]; then
     envs="$envs TANDEM_GC_STRESS=1"
 fi
-if env $envs timeout "${TANDEM_FUZZ_TIMEOUT:-120}" "$work/fuzz" >"$work/out" 2>"$work/err"; then
-    out=$(cat "$work/out")
-    if [ "$out" = "fuzz ok" ]; then
-        echo "ok    runtime-fuzz ($envs)"
-        exit 0
-    fi
-    echo "FAIL  runtime-fuzz: unexpected output '$out'"
+env $envs timeout "${TANDEM_FUZZ_TIMEOUT:-120}" "$work/fuzz" >"$work/out" 2>"$work/err"
+rc=$?
+if [ "$rc" -ne 0 ]; then
+    echo "FAIL  runtime-fuzz exited $rc"
+    tail -20 "$work/err"
     exit 1
 fi
-rc=$?
-echo "FAIL  runtime-fuzz exited $rc"
-tail -20 "$work/err"
+out=$(cat "$work/out")
+if [ "$out" = "fuzz ok" ]; then
+    echo "ok    runtime-fuzz ($envs)"
+    exit 0
+fi
+echo "FAIL  runtime-fuzz: unexpected output '$out'"
 exit 1
