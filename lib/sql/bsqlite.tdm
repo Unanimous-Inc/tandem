@@ -150,6 +150,61 @@ fn refusedFatal(message: string, code: string): sql.SqlError {
   return new sql.SqlError(message, code, "bsqlite", "", "", true);
 }
 
+// ---- durability ---------------------------------------------------------
+
+// A PRAGMA that answers no row worth reading.
+fn pragmaExec(db: f64, text: string): void {
+  try {
+    sqlite.exec(db, text);
+  } catch (err) {
+    throw failure(db, err, text);
+  }
+}
+
+// The first column of the first row a PRAGMA answers, as text.
+fn pragmaText(db: f64, text: string): string {
+  let handle: f64 = 0;
+  try {
+    handle = sqlite.prepare(db, text);
+  } catch (err) {
+    throw failure(db, err, text);
+  }
+  try {
+    if (!sqlite.step(handle)) {
+      throw refused("bsqlite: " + text + " answered no row", "SQLITE_ERROR", text);
+    }
+    const value = sqlite.column(handle, 0);
+    if (kind value === "string") return value as string;
+    return String(value);
+  } catch (err) {
+    if (err is sql.SqlError) throw err;
+    throw failure(db, err, text);
+  } finally {
+    sqlite.finalize(handle);
+  }
+}
+
+// The validated options are applied once, right after the handle opens. The
+// journal mode's answer is checked: asking for WAL on a filesystem that cannot
+// provide it must fail at the open rather than leave a caller believing it has
+// a durable connection.
+fn applyDurability(db: f64, plan: DurabilityPlan): void {
+  if (plan.journal !== "") {
+    const text = "PRAGMA journal_mode = " + plan.journal.toUpperCase();
+    const got = pragmaText(db, text);
+    if (got.toLowerCase() !== plan.journal) {
+      throw refused("bsqlite: journal_mode is '" + got + "', not the requested '" +
+        plan.journal + "'", "SQLITE_ERROR", text);
+    }
+  }
+  if (plan.synchronous !== "") {
+    pragmaExec(db, "PRAGMA synchronous = " + plan.synchronous.toUpperCase());
+  }
+  if (plan.busyTimeout >= 0) {
+    pragmaExec(db, "PRAGMA busy_timeout = " + String(plan.busyTimeout));
+  }
+}
+
 // ---- statements ---------------------------------------------------------
 
 export class BsqliteStatement implements sql.Statement {
@@ -387,6 +442,7 @@ export class BsqliteConnection implements sql.Connection {
 
   constructor(self: BsqliteConnection, path: string, options: OpenOptions = {}) {
     self.source = path;
+    const plan = planDurability(options, path);
     let handle: f64 = 0;
     try {
       handle = sqlite.openWith(path, {
@@ -401,6 +457,15 @@ export class BsqliteConnection implements sql.Connection {
     }
     self.db = handle;
     self.limit = options.cache === undefined ? 32 : options.cache;
+    try {
+      applyDurability(handle, plan);
+    } catch (err) {
+      try {
+        sqlite.close(handle);
+      } catch (inner) {
+      }
+      throw err;
+    }
   }
 
   // The statement cache, made once. It holds this connection's own `prepare`,
