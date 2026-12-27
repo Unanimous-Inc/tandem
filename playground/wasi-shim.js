@@ -3,8 +3,8 @@
 // The compiled module is a wasm32-wasip1 command: it imports
 // wasi_snapshot_preview1 and exports `_start`. The playground has no real
 // filesystem, network or processes, so this shim answers only what libc needs
-// to start, print, read the clock and exit. Every call into the filesystem or
-// network is not wired up in v1 and returns ENOSYS.
+// to start, print, read the clock and exit, plus the host fetch bridge over
+// JSPI. Filesystem calls are not wired up in v1 and return ENOSYS.
 
 const ERRNO_SUCCESS = 0;
 const ERRNO_BADF = 8;
@@ -32,7 +32,7 @@ async function load(wasmBytes) {
     throw new Error('this wasm module needs WebAssembly JSPI (stack switching): ' +
       'run it in Node 26 or a browser with JSPI enabled');
   }
-  const state = { instance: null, flows: new Map(), started: new Set(), flowError: null };
+  const state = { instance: null, flows: new Map(), started: new Set(), flowError: null, origin: 'http://127.0.0.1' };
   state.fail = (e) => { if (!state.flowError) state.flowError = e; };
 
   // Coroutine flows. Every coroutine (and the scheduler, key 0) is a separate
@@ -56,6 +56,10 @@ async function load(wasmBytes) {
     });
   };
   state.rejectMain = () => {};
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  const bytesAt = (ptr, len) =>
+    new Uint8Array(state.instance.exports.memory.buffer, ptr, len);
   const tandem = {
     tandem_wasm_switch: new WebAssembly.Suspending((from, to) => new Promise((resolve) => {
       state.flows.set(from, resolve);
@@ -63,6 +67,43 @@ async function load(wasmBytes) {
     })),
     tandem_wasm_sleep: new WebAssembly.Suspending(
       (ms) => new Promise((resolve) => setTimeout(resolve, ms))),
+    // The only network the wasm build has: a fixed-response fetch bridge.
+    // Relative URLs resolve against the page origin (or run-wasm's local
+    // server); failures come back as an error string the Tandem side raises.
+    tandem_wasm_fetch: new WebAssembly.Suspending(async (methodPtr, methodLen, urlPtr, urlLen, bodyPtr, bodyLen) => {
+      const method = decoder.decode(bytesAt(methodPtr, methodLen));
+      const rawUrl = decoder.decode(bytesAt(urlPtr, urlLen));
+      const body = bodyLen > 0 ? decoder.decode(bytesAt(bodyPtr, bodyLen)) : undefined;
+      let status = 0;
+      let statusText = '';
+      let text = '';
+      let error = '';
+      try {
+        const url = new URL(rawUrl, state.origin).toString();
+        const res = await fetch(url, { method, body });
+        status = res.status;
+        statusText = res.statusText || '';
+        text = await res.text();
+      } catch (e) {
+        error = (e && e.message) ? e.message : String(e);
+      }
+      const bodyBytes = encoder.encode(text);
+      const errBytes = encoder.encode(error);
+      const textBytes = encoder.encode(statusText);
+      const total = 16 + bodyBytes.length + errBytes.length + textBytes.length;
+      const ptr = state.instance.exports.tandem_wasm_fetch_alloc(total);
+      if (!ptr) return 0;
+      const view = memory(state.instance);
+      view.setInt32(ptr, status, true);
+      view.setInt32(ptr + 4, bodyBytes.length, true);
+      view.setInt32(ptr + 8, errBytes.length, true);
+      view.setInt32(ptr + 12, textBytes.length, true);
+      const out = new Uint8Array(state.instance.exports.memory.buffer, ptr + 16, total - 16);
+      out.set(bodyBytes, 0);
+      out.set(errBytes, bodyBytes.length);
+      out.set(textBytes, bodyBytes.length + errBytes.length);
+      return ptr;
+    }),
   };
 
   const impl = {
@@ -170,9 +211,12 @@ async function load(wasmBytes) {
   return state;
 }
 
-export async function runWasm(wasmBytes, { onOutput = () => {} } = {}) {
+export async function runWasm(wasmBytes, { onOutput = () => {}, origin } = {}) {
   const state = await load(wasmBytes);
   state.onOutput = onOutput;
+  if (origin) state.origin = origin;
+  else if (typeof globalThis.location !== 'undefined' && globalThis.location.origin)
+    state.origin = globalThis.location.origin;
   let exitCode = 0;
   let rejectMain;
   const failed = new Promise((_, reject) => { rejectMain = reject; });

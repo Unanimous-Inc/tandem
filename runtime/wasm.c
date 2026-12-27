@@ -10,8 +10,80 @@
 
 #include "tandem.h"
 #include "crypto.h"
+#include <stdlib.h>
 
 #if defined(__wasm__)
+
+// ---- fetch bridge ---------------------------------------------------------
+//
+// The host (playground/wasi-shim.js) implements a suspending fetch import:
+// the call yields the flow while fetch() is in flight, then returns a pointer
+// to a result buffer it allocated with the exported tandem_wasm_fetch_alloc.
+// Layout: int32 status, bodyLen, errLen, statusTextLen, then body, error and
+// status text bytes. Only GET/POST/request are bridged; no streaming, no
+// request headers, no response headers.
+__attribute__((import_module("tandem"), import_name("tandem_wasm_fetch")))
+int32_t tandem_wasm_fetch(const char *method, int32_t method_len,
+                          const char *url, int32_t url_len,
+                          const char *body, int32_t body_len);
+
+__attribute__((export_name("tandem_wasm_fetch_alloc")))
+void *tandem_wasm_fetch_alloc(int32_t n) { return malloc((size_t)n); }
+
+static Str *wasm_str_arg(Value v, const char *what) {
+    if (!is_str(v)) {
+        char buf[96];
+        snprintf(buf, sizeof buf, "http.%s expects a string", what);
+        tandem_throw(tandem_error_new(buf));
+        return NULL;
+    }
+    return str_view(v);
+}
+
+static Value wasm_fetch_call(const char *method, Value url_v, Value body_v) {
+    Str *url = wasm_str_arg(url_v, "get");
+    const char *body = NULL;
+    size_t body_len = 0;
+    if (body_v != V_UNDEF) {
+        Str *b = wasm_str_arg(body_v, "post");
+        body = b->data;
+        body_len = b->len;
+    }
+    int32_t res = tandem_wasm_fetch(method, (int32_t)strlen(method),
+                                    url->data, (int32_t)url->len,
+                                    body, (int32_t)body_len);
+    if (!res) {
+        tandem_throw(tandem_error_new("fetch: the host returned no response"));
+        return V_UNDEF;
+    }
+    unsigned char *p = (unsigned char *)(uintptr_t)res;
+    int32_t status = 0, body_len_r = 0, err_len = 0, text_len = 0;
+    memcpy(&status, p, 4);
+    memcpy(&body_len_r, p + 4, 4);
+    memcpy(&err_len, p + 8, 4);
+    memcpy(&text_len, p + 12, 4);
+    const char *body_p = (const char *)(p + 16);
+    const char *err_p = body_p + body_len_r;
+    const char *text_p = err_p + err_len;
+    Value out;
+    if (err_len > 0) {
+        char msg[256];
+        size_t n = (size_t)err_len < sizeof msg - 16 ? (size_t)err_len : sizeof msg - 17;
+        memcpy(msg + 7, err_p, n);
+        memcpy(msg, "fetch: ", 7);
+        msg[7 + n] = 0;
+        free(p);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    out = tandem_objmap_new();
+    tandem_objmap_set(out, "status", from_double((double)status));
+    tandem_objmap_set(out, "statusText", tandem_str_new(text_p, (size_t)text_len));
+    tandem_objmap_set(out, "headers", tandem_objmap_new());
+    tandem_objmap_set(out, "body", tandem_str_new(body_p, (size_t)body_len_r));
+    free(p);
+    return out;
+}
 
 static Value wasm_unsupported(const char *what) {
     char buf[128];
@@ -51,8 +123,42 @@ Value tandem_h2_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Valu
 }
 
 Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Value a3, Value a4, Value a5) {
-    (void)id; (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
-    return wasm_unsupported("network (http)");
+    (void)argc; (void)a4; (void)a5;
+    switch (id) {
+        case M_HTTP_REQUEST: {
+            Str *method = wasm_str_arg(a0, "request");
+            return wasm_fetch_call(method->data, a1, argc >= 4 ? a3 : V_UNDEF);
+        }
+        case M_HTTP_GET:
+            return wasm_fetch_call("GET", a0, V_UNDEF);
+        case M_HTTP_POST:
+            return wasm_fetch_call("POST", a0, a1);
+        case M_HTTP_STATUS_TEXT: {
+            // The bridge reads status text off the response when it can, and
+            // the small shared phrase table is already in the language core.
+            int code = is_num(a0) ? (int)to_double(a0) : 0;
+            const char *text = "";
+            switch (code) {
+                case 200: text = "OK"; break;
+                case 201: text = "Created"; break;
+                case 204: text = "No Content"; break;
+                case 301: text = "Moved Permanently"; break;
+                case 302: text = "Found"; break;
+                case 400: text = "Bad Request"; break;
+                case 401: text = "Unauthorized"; break;
+                case 403: text = "Forbidden"; break;
+                case 404: text = "Not Found"; break;
+                case 405: text = "Method Not Allowed"; break;
+                case 500: text = "Internal Server Error"; break;
+                case 502: text = "Bad Gateway"; break;
+                case 503: text = "Service Unavailable"; break;
+                default: return V_UNDEF;
+            }
+            return tandem_str_new(text, strlen(text));
+        }
+        default:
+            return wasm_unsupported("network (http)");
+    }
 }
 
 Value tandem_image_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Value a3, Value a4, Value a5) {

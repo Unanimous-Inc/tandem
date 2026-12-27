@@ -86,6 +86,18 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify(result));
       return;
     }
+    if (req.method === 'GET' && req.url === '/hello') {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('hello from the playground');
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/echo') {
+      let echo = '';
+      for await (const chunk of req) echo += chunk;
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end('echo:' + echo);
+      return;
+    }
     if (req.method === 'GET' && req.url === '/examples.json') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify(await examples()));

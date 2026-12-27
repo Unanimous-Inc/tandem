@@ -23,7 +23,7 @@ inside the browser.
 
 **Not in v1**
 
-- sockets and HTTP (`net`, `fetch`, WebSocket, DNS)
+- sockets and streaming HTTP; one fixed fetch bridge covers GET/POST/request (see below)
 - files and directories
 - processes (`spawn`, `exec`, arguments beyond `argv[0]`)
 - OS threads and the worker pool
@@ -45,7 +45,7 @@ available in the wasm build. Nothing silently returns a fake value.
 | `clock`, `Date` | WASI `clock_time_get` |
 | `Math.random` seed, `randomBytes` | WASI `random_get` |
 | files | none in v1; a virtual in-memory filesystem is the planned replacement |
-| network | none in v1; a `fetch` bridge can be added as an import later |
+| network | a host fetch bridge (`http.get`/`http.post`/`http.request`), see below; no sockets or WebSocket |
 | threads | single-threaded only; no `wasm32-wasip1-threads` |
 | coroutine stacks | JSPI (WebAssembly JavaScript Promise Integration): each coroutine is a separate promising wasm flow switched through two suspending host imports |
 | timers / event loop | the page host sleeps on its own `setTimeout` and wakes the scheduler |
@@ -167,6 +167,22 @@ and the shim refuses with a plain message naming JSPI. The GC runs in wasm
 (see the known differences above); Node 26 and
 Chrome with JSPI enabled run the playground; Firefox and Safari have not
 shipped JSPI yet.
+
+## The fetch bridge
+
+`http.get`, `http.post` and `http.request` work on wasm through one
+suspending host import, `tandem_wasm_fetch(method, url, body)`. The shim
+(`playground/wasi-shim.js`) calls the host's `fetch`, awaits it (JSPI suspends
+the Tandem coroutine while it is in flight), copies the result into linear
+memory with the runtime's exported `tandem_wasm_fetch_alloc`, and the runtime
+returns `{ status, statusText, headers: {}, body }`. Relative URLs resolve
+against the page origin; the playground server serves `GET /hello` and
+`POST /echo` for the example and tooling case. A transport failure or a host
+error comes back as an error string and is raised in Tandem as a catchable
+`Error` (`fetch: ...`) rather than hanging. The bridge does not cover request
+or response headers, streaming bodies, sockets, WebSocket, DNS, or any
+Tandem-side server (`http.listen`/`serve` still report the wasm-unsupported
+error); there are no worker threads on wasm.
 
 ## How the pieces fit
 

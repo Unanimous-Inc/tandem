@@ -1,0 +1,6 @@
+// The wasm build has one network call: the host fetch bridge. Relative URLs
+// hit the playground server's fixed responses (/hello and /echo).
+const res = http.get("/hello");
+println("GET /hello -> " + String(res.status) + " " + res.statusText + ": " + res.body);
+const echo = http.post("/echo", "ping");
+println("POST /echo -> " + String(echo.status) + ": " + echo.body);
