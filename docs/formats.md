@@ -80,6 +80,24 @@ content CRC-32C; a block coded with the BWT engine is refused by name. Each
 block is parsed with a price-driven optimal LZ parse over the shared token
 grammar and stored (kind 1) when the coded form would not be smaller.
 
+`crush.extractTo(blob, dir)` streams an archive out to a directory: it walks
+each file's block list, decodes one block at a time into a temporary file, and
+renames that file into place only after its size and every block CRC-32C check
+out. A refused extract unlinks the temporary file, so a half-written file is
+never left under a stored name; absolute paths and `.` or `..` components are
+refused.
+
+Kind 3 (BWT) is read and written: a block is cut into pieces of at most 1 MiB,
+each piece suffix-sorted, move-to-front coded, zero runs written as RUNA/RUNB
+in bijective base 2, and coded with a four-context rANS (258 symbols, scale
+4096). The reference `ref/rust-reference` branch needed four repairs before its
+own BWT round trip worked: the suffix array's first-symbol ordering, an
+inverse that knows the sentinel at the primary row (so a data byte 0 is not
+confused with it), a 258-symbol table (RUN_B is 257, not 256), and reading the
+rANS state big-endian after the stream reversal. With those repairs the CLI's
+`--engine bwt` archives decode here, and an archive this runtime writes with a
+kind-3 block passes the CLI's `crush t` and extracts the same bytes.
+
 `crush.compressDir(path)` archives a whole directory: it walks the tree
 (symlinks are stored as symlink entries, never followed), sorts the file table
 by extension then path so two runs give the same order, and deduplicates
@@ -91,3 +109,5 @@ file, checks each block and the whole content against the trailer, and answers
 `path`, `kind`, `data` (`target` for a symlink). `crush.decompress` stays the
 one-file call: a multi-file archive is refused by name. The crush CLI lists,
 tests and extracts what these write, and a CLI archive of a tree reads here.
+The compressor tries stored, LZ and BWT per block and keeps the smallest; the
+engine that wins is recorded in the block's kind.
