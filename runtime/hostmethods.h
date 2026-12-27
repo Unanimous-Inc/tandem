@@ -533,6 +533,11 @@
     X(M_HTTP3_IS_VALID_HEADER_NAME, 2060) \
     X(M_HTTP3_IS_VALID_HEADER_VALUE, 2061) \
     X(M_HTTP3_MAX, 2061) \
+    /* host: ws2 2070..2079 (the handshake an HTTP server already read, */ \
+    /* completed on the socket). */ \
+    X(M_WS2_MIN, 2070) \
+    X(M_WS_ACCEPT_REQUEST, 2070) \
+    X(M_WS2_MAX, 2079) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
@@ -991,6 +996,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_HTTP2_MAX 1269
 #define M_WS_MIN M_WS_CONNECT
 #define M_WS_MAX M_WS_IS_OPEN
+#define M_WS2_MIN M_WS_ACCEPT_REQUEST
+#define M_WS2_MAX 2079
 #define M_H2_MIN 156
 #define M_H2_MAX 163
 #define M_FS_MIN M_FS_READ_FILE
@@ -1085,6 +1092,8 @@ _Static_assert(M_HTTP_MIN == M_HTTP_REQUEST, "m_http must start at 132");
 // m_http's second block runs 1240..1269, past the net and stream blocks.
 _Static_assert(M_HTTP2_MIN == M_HTTP_PARSE_DATE_HEADER, "m_http2 must start at 1240");
 _Static_assert(M_WS_MIN == M_WS_CONNECT && M_WS_MAX == M_WS_IS_OPEN, "m_ws must stay 148..155");
+_Static_assert(M_WS2_MIN == M_WS_ACCEPT_REQUEST && M_WS2_MAX == 2079,
+               "m_ws2 must stay 2070..2079");
 // m_h2 runs 156..163 with the top of the range reserved for more ids.
 _Static_assert(M_H2_MIN == M_H2_CONNECT, "m_h2 must start at 156");
 _Static_assert(M_FS_MIN == M_FS_READ_FILE && M_FS_MAX == M_FS_COPY_FILE_ASYNC, "m_fs must stay 164..254");
