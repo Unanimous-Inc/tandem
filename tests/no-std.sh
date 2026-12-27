@@ -218,6 +218,84 @@ else
     bad "an alloc program refuses a std host call naming the std tier" "$out"
 fi
 
+# Module-tier boundary: imports allowed at core and alloc, refused above.
+cat > "$work/core-mod.tdm" <<'TDM'
+#![tier = "core"]
+export fn twice(x: i64): i64 { return x * 2; }
+TDM
+cat > "$work/core-import.tdm" <<'TDM'
+#![no_std]
+import { twice } from "./core-mod.tdm";
+fn main(): i64 { return twice(21); }
+TDM
+if "$tandem" build --no-std "$work/core-import.tdm" -o "$work/core-import" >"$work/core-import.out" 2>&1; then
+    "$work/core-import"
+    rc=$?
+    if [ "$rc" -eq 42 ]; then ok "a core program imports a core module"; else bad "a core program imports a core module" "exit status was $rc"; fi
+else
+    bad "a core program imports a core module" "$(tail -3 "$work/core-import.out")"
+fi
+
+cat > "$work/alloc-import.tdm" <<TDM
+#![tier = "alloc"]
+import { Bytes } from "$root/lib/ui/bytes.tdm";
+fn main(): i64 {
+  const b = new Bytes();
+  b.u32(258);
+  if (b.data.length != 4) { return 1; }
+  if (b.data[0] != 2 || b.data[1] != 1) { return 2; }
+  return 0;
+}
+TDM
+if "$tandem" build --tier alloc "$work/alloc-import.tdm" -o "$work/alloc-import" >"$work/alloc-import.out" 2>&1; then
+    "$work/alloc-import"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then ok "an alloc program imports an alloc module"; else bad "an alloc program imports an alloc module" "exit status was $rc"; fi
+else
+    bad "an alloc program imports an alloc module" "$(tail -3 "$work/alloc-import.out")"
+fi
+
+cat > "$work/std-import.tdm" <<TDM
+#![tier = "std"]
+import { Bytes } from "$root/lib/ui/bytes.tdm";
+fn main(): i64 {
+  const b = new Bytes();
+  b.u8(7);
+  return b.data[0] == 7 ? 0 : 1;
+}
+TDM
+if "$tandem" build "$work/std-import.tdm" -o "$work/std-import" >"$work/std-import.out" 2>&1; then
+    "$work/std-import"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then ok "a std program imports an alloc module"; else bad "a std program imports an alloc module" "exit status was $rc"; fi
+else
+    bad "a std program imports an alloc module" "$(tail -3 "$work/std-import.out")"
+fi
+
+cat > "$work/core-std-import.tdm" <<TDM
+#![no_std]
+import * as store from "$root/lib/kv/file.tdm";
+fn main(): i64 { return 0; }
+TDM
+out=$("$tandem" check "$work/core-std-import.tdm" 2>&1)
+if [ $? -ne 0 ] && printf '%s\n' "$out" | grep -q "'lib/kv/file.tdm' needs the std tier" && printf '%s\n' "$out" | grep -q 'links only the core tier'; then
+    ok "a core program refuses a std module import naming the tier and module"
+else
+    bad "a core program refuses a std module import naming the tier and module" "$out"
+fi
+
+cat > "$work/alloc-std-import.tdm" <<TDM
+#![tier = "alloc"]
+import * as store from "$root/lib/kv/file.tdm";
+fn main(): i64 { return 0; }
+TDM
+out=$("$tandem" check "$work/alloc-std-import.tdm" 2>&1)
+if [ $? -ne 0 ] && printf '%s\n' "$out" | grep -q "'lib/kv/file.tdm' needs the std tier" && printf '%s\n' "$out" | grep -q 'links only the alloc tier'; then
+    ok "an alloc program refuses a std module import naming the tier and module"
+else
+    bad "an alloc program refuses a std module import naming the tier and module" "$out"
+fi
+
 # For contrast an ordinary build still links the runtime and prints.
 cat > "$work/std.tdm" <<'TDM'
 println("hello");
