@@ -1,0 +1,177 @@
+---
+const rows = [
+  { id: 'python', name: 'Python', cost: 'imports, a runtime', tax: 'import sys · from collections import Counter' },
+  { id: 'rust', name: 'Rust', cost: 'lifetimes, a borrow checker', tax: "use std::collections · fn top<'a> · Result" },
+  { id: 'cpp', name: 'C++', cost: '8 headers, 11 semicolons', tax: '#include <fstream> · -std=c++17' },
+  { id: 'ts', name: 'TypeScript', cost: 'a runtime to run it', tax: 'import node:fs · Node or Deno' },
+];
+---
+
+<section class="site-merge" data-merge aria-labelledby="merge-title">
+  <div class="site-merge__sticky">
+    <div class="cy-container site-merge__inner">
+      <header class="site-merge__head">
+        <span class="cy-eyebrow">FIG. 03 / The merge</span>
+        <h2 class="cy-display-2 site-merge__title" id="merge-title">Four languages.<br />One line.</h2>
+        <p class="site-merge__lead">
+          Every language asks for bookkeeping before the first word is counted. Tandem takes one small program, one
+          file, and compiles it to one native binary.
+        </p>
+      </header>
+
+      <div class="merge-stage" data-merge-stage>
+        <div class="merge-axis" aria-hidden="true">
+          <span class="merge-axis__tick"></span>
+          <span class="merge-axis__tick"></span>
+          <span class="merge-axis__tick"></span>
+        </div>
+
+        {rows.map((row, index) => (
+          <div class="merge-row" data-merge-row data-row={index} data-id={row.id}>
+            <div class="merge-row__card float-card">
+              <span class="float-card__mark float-card__mark--sm">
+                {row.id === 'python' && (
+                  <svg viewBox="0 0 28 28" focusable="false" aria-hidden="true">
+                    <path d="M6 11c0-3 2.4-5 5.4-5h5.2c3 0 5.4 2 5.4 5v3h-9c-1.6 0-2.6 1-2.6 2.6V21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                    <path d="M22 17c0 3-2.4 5-5.4 5h-5.2c-3 0-5.4-2-5.4-5v-3h9c1.6 0 2.6-1 2.6-2.6V7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity="0.55" />
+                  </svg>
+                )}
+                {row.id === 'rust' && (
+                  <svg viewBox="0 0 28 28" focusable="false" aria-hidden="true">
+                    <circle cx="14" cy="14" r="7.2" fill="none" stroke="currentColor" stroke-width="1.6" />
+                    <circle cx="14" cy="14" r="2.6" fill="none" stroke="currentColor" stroke-width="1.4" />
+                    <path d="M14 2.5v3.2M14 22.3v3.2M2.5 14h3.2M22.3 14h3.2M5.9 5.9l2.2 2.2M19.9 19.9l2.2 2.2M22.1 5.9l-2.2 2.2M8.1 19.9l-2.2 2.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+                  </svg>
+                )}
+                {row.id === 'cpp' && (
+                  <svg viewBox="0 0 28 28" focusable="false" aria-hidden="true">
+                    <rect x="2.5" y="2.5" width="23" height="23" rx="3" fill="none" stroke="currentColor" stroke-width="1.5" />
+                    <path d="M12.6 10.2a4.4 4.4 0 1 0 0 7.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                    <path d="M16.4 13.4v2.4M15.2 14.6h2.4M21.4 13.4v2.4M20.2 14.6h2.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+                  </svg>
+                )}
+                {row.id === 'ts' && (
+                  <svg viewBox="0 0 28 28" focusable="false" aria-hidden="true">
+                    <rect x="2.5" y="2.5" width="23" height="23" rx="3" fill="none" stroke="currentColor" stroke-width="1.5" />
+                    <path d="M9.4 10.4h7.2M13 10.4v8.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                    <path d="M22 11.2c-.5-1-1.4-1.4-2.5-1.4-1.5 0-2.6.8-2.6 2 0 2.8 5.3 1.6 5.3 4.4 0 1.3-1.1 2.1-2.7 2.1-1.3 0-2.3-.5-2.8-1.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  </svg>
+                )}
+              </span>
+              <span class="float-card__name">{row.name}</span>
+              <span class="float-card__sub">{row.cost}</span>
+            </div>
+            <div class="merge-row__line" aria-hidden="true">
+              <span class="merge-row__dash"></span>
+              <span class="merge-row__cost">{row.tax}</span>
+            </div>
+          </div>
+        ))}
+
+        <div class="merge-fused" data-merge-fused aria-hidden="true">
+          <span class="merge-fused__line"></span>
+          <div class="merge-tandem">
+            <span class="merge-tandem__tag">TANDEM</span>
+            <span class="merge-tandem__name">One line.</span>
+            <span class="merge-tandem__sub">wordcount.tdm · one file · one binary · no VM</span>
+            <span class="merge-tandem__cmd">$ tandem build wordcount.tdm -o wordcount</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="site-merge__hint" data-merge-hint>
+        <span class="site-merge__hint-a">Scroll to merge. Hover a language to read its tax.</span>
+        <span class="site-merge__hint-b">Merged. One file, one binary, no VM.</span>
+      </p>
+    </div>
+  </div>
+</section>
+
+<script>
+  const root = document.querySelector<HTMLElement>('[data-merge]');
+  const stage = root?.querySelector<HTMLElement>('[data-merge-stage]');
+  if (root && stage) {
+    const rows = [...root.querySelectorAll<HTMLElement>('[data-merge-row]')];
+    const fused = root.querySelector<HTMLElement>('[data-merge-fused]');
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const clamp = (v: number) => Math.min(1, Math.max(0, v));
+    const ease = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+    const layout = () => {
+      const mid = stage.clientHeight * 0.5;
+      const centers = rows.map((row) => row.offsetTop + row.offsetHeight / 2 + (row.style.top ? 0 : 0));
+      return { mid, centers };
+    };
+
+    let metrics = layout();
+
+    const paint = (p: number) => {
+      const travel = ease(clamp(p / 0.56));
+      const fuse = ease(clamp((p - 0.5) / 0.22));
+      const card = ease(clamp((p - 0.66) / 0.26));
+      root.style.setProperty('--p', p.toFixed(3));
+      root.dataset.phase = p < 0.5 ? 'travel' : p < 0.72 ? 'fuse' : 'tandem';
+      const { mid, centers } = metrics;
+      rows.forEach((row, i) => {
+        const dy = (mid - centers[i]) * travel;
+        const lift = 1 - travel * 0.1;
+        row.style.transform = `translate3d(${travel * 6}%, ${dy}px, 0) scale(${lift})`;
+        row.style.opacity = String(1 - ease(clamp((p - 0.44) / 0.12)));
+        const line = row.querySelector<HTMLElement>('.merge-row__line');
+        if (line) {
+          line.style.opacity = String(1 - ease(clamp((p - 0.38) / 0.14)));
+          line.style.transform = `scaleX(${1 - travel * 0.22})`;
+        }
+      });
+      if (fused) {
+        fused.style.setProperty('--fuse', fuse.toFixed(3));
+        fused.style.setProperty('--card', card.toFixed(3));
+      }
+    };
+
+    let raf = 0;
+    const onScroll = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (reduce.matches) {
+          paint(1);
+          return;
+        }
+        const rect = root.getBoundingClientRect();
+        const total = root.offsetHeight - window.innerHeight;
+        const p = total > 0 ? clamp(-rect.top / total) : 1;
+        paint(p);
+      });
+    };
+
+    const onResize = () => {
+      metrics = layout();
+      onScroll();
+    };
+
+    rows.forEach((row) => {
+      row.addEventListener('pointerenter', () => {
+        root.classList.add('is-hot');
+        row.classList.add('is-hot');
+      });
+      row.addEventListener('pointerleave', () => {
+        root.classList.remove('is-hot');
+        row.classList.remove('is-hot');
+      });
+    });
+
+    if (reduce.matches) {
+      paint(1);
+    } else {
+      paint(0);
+      window.addEventListener('scroll', onScroll, { passive: true });
+      window.addEventListener('resize', onResize);
+    }
+    reduce.addEventListener?.('change', () => {
+      if (reduce.matches) paint(1);
+      else onScroll();
+    });
+    document.fonts?.ready.then(onResize);
+  }
+</script>
