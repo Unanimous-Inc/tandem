@@ -29,6 +29,17 @@ static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmetho
                                                "unicode_norm_tables.h",
                                                "hpack_tables.h", "img.h", "font.h", "canvas.h", NULL};
 
+// Runtime tier requested on the command line (-1: not given). The file's own
+// attribute can only make the tier stricter, never bring std back in.
+static int g_tier_override = -1;
+void build_set_tier(int tier) { g_tier_override = tier; }
+
+static int effective_tier(const Module *m) {
+    int t = m && m->tierAttr >= 0 ? m->tierAttr : TIER_STD;
+    if (g_tier_override >= 0 && g_tier_override < t) t = g_tier_override;
+    return t;
+}
+
 static char *g_runtime_dir = NULL;
 
 // Absolute path of the running executable, or false when it cannot be read.
@@ -594,6 +605,13 @@ int check_source(const char *path) {
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
+    int tier = effective_tier(main_module);
+    if (tier < TIER_STD) {
+        Buf check;
+        buf_init(&check);
+        generate_core_ir(&analyzed, &check, tier);
+        free(check.data);
+    }
     return 0;
 }
 
@@ -607,7 +625,9 @@ void compile_to_ir(const char *path, Buf *out) {
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
-    generate_ir(&analyzed, out);
+    int tier = effective_tier(main_module);
+    if (tier < TIER_STD) generate_core_ir(&analyzed, out, tier);
+    else generate_ir(&analyzed, out);
 }
 
 // Starts `argv` and returns its pid, or -1.
