@@ -1,0 +1,20 @@
+[
+  {
+    "label": "tandem: build compiler",
+    "command": "make"
+  },
+  {
+    "label": "tandem: test cases",
+    "command": "bin/tandem",
+    "args": [
+      "test"
+    ]
+  },
+  {
+    "label": "tandem: test suite",
+    "command": "make",
+    "args": [
+      "test"
+    ]
+  }
+]
