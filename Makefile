@@ -114,7 +114,7 @@ test-fuzz: bin/tandem
 # The compiler front end under AddressSanitizer and UndefinedBehaviorSanitizer:
 # random bytes and mutations of valid programs into the lexer, parser and
 # checker, expecting a clean diagnostic or a controlled error.
-test-front-fuzz:
+test-front-fuzz: compiler/version.h
 	./tests/front-fuzz.sh
 
 # Dynamic libraries: a host loading compiled plugins at run time. Builds its own
