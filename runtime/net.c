@@ -5000,7 +5000,7 @@ static Value ws_accept_request(Value fdv, Value keyv, Value options) {
     if (options != V_UNDEF && options != V_NULL) {
         protocol_value = tandem_objmap_get(options, "protocol", 0, 0);
         if (is_str(protocol_value)) {
-            Str *p = as_str(protocol_value);
+            Str *p = str_view(protocol_value);
             if (p->len > 0 && !header_name_is_valid(p))
                 tandem_panic("ws.acceptRequest: the subprotocol is not an HTTP token",
                              0, 0);
@@ -5032,7 +5032,7 @@ static Value ws_accept_request(Value fdv, Value keyv, Value options) {
     buf_init(&resp);
     buf_str(&resp, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n");
     buf_printf(&resp, "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n",
-               as_str(accept)->data);
+               str_view(accept)->data);
     if (protocol)
         buf_printf(&resp, "Sec-WebSocket-Protocol: %s\r\n", protocol);
     buf_str(&resp, "\r\n");
