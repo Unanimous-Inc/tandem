@@ -5127,11 +5127,13 @@ static Value ws_accept_request(Value fdv, Value keyv, Value options) {
     unsigned char *owned = NULL;
     size_t buffered_len = 0;
     const unsigned char *buffered = NULL;
+    bool deflate = false;
     if (options != V_UNDEF && options != V_NULL) {
         Value buffered_value = tandem_objmap_get(options, "buffered", 0, 0);
         if (buffered_value != V_UNDEF && buffered_value != V_NULL)
             buffered = net_bytes(buffered_value, &owned, &buffered_len,
                                  "ws.acceptRequest");
+        deflate = tandem_truthy(tandem_objmap_get(options, "permessageDeflate", 0, 0));
     }
 
     WsConn *w = (WsConn *)calloc(1, sizeof *w);
@@ -5139,6 +5141,7 @@ static Value ws_accept_request(Value fdv, Value keyv, Value options) {
     w->conn.fd = fd;
     w->client = false;
     w->reader.conn = &w->conn;
+    w->permessage_deflate = deflate;
     buf_init(&w->message);
     if (buffered_len > 0) buf_add(&w->reader.buf, buffered, buffered_len);
     free(owned);
@@ -5151,6 +5154,10 @@ static Value ws_accept_request(Value fdv, Value keyv, Value options) {
                str_view(accept)->data);
     if (protocol)
         buf_printf(&resp, "Sec-WebSocket-Protocol: %s\r\n", protocol);
+    if (deflate) {
+        buf_str(&resp, "Sec-WebSocket-Extensions: permessage-deflate; "
+                       "client_no_context_takeover; server_no_context_takeover\r\n");
+    }
     buf_str(&resp, "\r\n");
     conn_write_all(&w->conn, resp.data ? resp.data : "", resp.len);
     buf_free(&resp);
