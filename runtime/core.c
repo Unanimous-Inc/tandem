@@ -3151,10 +3151,12 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
         Value ks = tandem_str_from_value(index);
         return tandem_objmap_get(obj, str_view(ks)->data, line, col);
     }
+#ifndef TANDEM_ALLOC_TIER
     if (obj == HOST_ENV && is_str(index)) {
         const char *v = tandem_env_value(str_view(index)->data);
         return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
     }
+#endif
         tandem_panic_value("Type error: expected a number for an index but got ",
                            index, "", line, col);
     }
@@ -3917,6 +3919,7 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
         }
         return tandem_objmap_get(obj, name, line, col);
     }
+#ifndef TANDEM_ALLOC_TIER
     if (obj == HOST_TERMINAL) return tandem_terminal_prop(name, line, col);
     if (obj == HOST_FS) return tandem_fs_prop(name);
     if (obj == HOST_OS) return tandem_os_prop(name);
@@ -3929,6 +3932,7 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
     if (obj == HOST_PROCESS) return tandem_process_prop(name);
     if (obj == HOST_STDOUT || obj == HOST_STDERR)
         return tandem_process_stream_prop(obj, name);
+#endif
     if (obj == HOST_MATH) {
         double c;
         if (math_constant(name, &c)) return from_double(c);
@@ -4009,11 +4013,13 @@ Value tandem_member_get(Value obj, const char *name, int line, int col) {
     if (own != V_UNDEF) return own;
     int id = tandem_method_id(obj, name);
     if (id) return tandem_bound_new(obj, (uint32_t)id);
+#ifndef TANDEM_ALLOC_TIER
     if (obj == HOST_ENV) {
         // env.NAME: the environment is a dynamic map.
         const char *v = tandem_env_value(name);
         return v ? tandem_str_new(v, strlen(v)) : V_UNDEF;
     }
+#endif
     tandem_panic_value("Type error: cannot read property of ", obj, "", line, col);
     return V_UNDEF;
 }
@@ -4043,10 +4049,12 @@ void tandem_member_set(Value obj, const char *name, Value v, int line, int col) 
         tandem_objmap_set(obj, name, v);
         return;
     }
+#ifndef TANDEM_ALLOC_TIER
     if (obj == HOST_OS) {
         tandem_os_set_prop(name, v, line, col);
         return;
     }
+#endif
     if (is_ptr(obj) && ((Obj *)to_ptr(obj))->tag == T_REGEX &&
         strcmp(name, "lastIndex") == 0) {
         Regex *r = (Regex *)to_ptr(obj);
@@ -4313,12 +4321,14 @@ Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
         Value got = tandem_host_method_many(method, recv, argc, argv);
         if (got != V_UNDEF) return got;
     }
+#ifndef TANDEM_ALLOC_TIER
     // The path block carries no family, so a wide call to it would fall through
     // to "unknown method" below: answer it from argv first.
     if (argc > 6 && (method == M_PATH_JOIN || method == M_PATH_RESOLVE)) {
         Value got = tandem_path_method_many(method, argc, argv);
         if (got != V_UNDEF) return got;
     }
+#endif
     if (method_is_fn(method)) return tandem_fn_method(method, recv, argc, argv, line, col);
     Value a[6];
     for (int i = 0; i < 6; i++) a[i] = i < argc ? argv[i] : V_UNDEF;
@@ -4391,10 +4401,12 @@ Value tandem_builtin(int id) {
     void *code = NULL;
     uint32_t min_args = 0, max_args = 6, flags = FN_BUILTIN;
     switch (id) {
+#ifndef TANDEM_ALLOC_TIER
         case B_PRINT:
             code = (void *)tandem_b_print_mem;
             flags = FN_BUILTIN | FN_MEM;
             break;
+#endif
         case B_PARSEINT:
             code = (void *)tandem_b_parseint;
             min_args = 1;
@@ -4433,6 +4445,7 @@ Value tandem_builtin(int id) {
             min_args = 1;
             max_args = 1;
             break;
+#ifndef TANDEM_ALLOC_TIER
         case B_SETTIMEOUT:
             code = (void *)tandem_b_settimeout_mem;
             flags = FN_BUILTIN | FN_MEM;
@@ -4473,6 +4486,7 @@ Value tandem_builtin(int id) {
             min_args = 1;
             max_args = 1;
             break;
+#endif
         case B_STRINGRAW:
             code = (void *)tandem_b_stringraw_mem;
             flags = FN_BUILTIN | FN_MEM;
@@ -4483,6 +4497,7 @@ Value tandem_builtin(int id) {
             min_args = 1;
             max_args = 1;
             break;
+#ifndef TANDEM_ALLOC_TIER
         case B_PRINTLN:
             code = (void *)tandem_b_println_mem;
             flags = FN_BUILTIN | FN_MEM;
@@ -4503,6 +4518,7 @@ Value tandem_builtin(int id) {
             max_args = 1;
             break;
         case B_DELAY: code = (void *)tandem_b_delay; min_args = 1; max_args = 1; break;
+#endif
         case B_ASSERT: code = (void *)tandem_b_assert; min_args = 1; max_args = 2; break;
         case B_NUMBER: code = (void *)tandem_b_number; min_args = 1; max_args = 1; break;
         case B_STRING: code = (void *)tandem_b_string; min_args = 1; max_args = 1; break;
@@ -5061,7 +5077,9 @@ void tandem_init(void) {
     tandem_gc_add_root(&tandem_AggregateError_class);
     tandem_gc_add_root(&tandem_Date_class);
     tandem_gc_add_root(&tandem_Builder_class);
+#ifndef TANDEM_ALLOC_TIER
     tandem_dotenv_load();
+#endif
 }
 
 // ---- exceptions ----------------------------------------------------------
