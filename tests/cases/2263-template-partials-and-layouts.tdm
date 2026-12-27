@@ -1,0 +1,71 @@
+//! stdout: ^template partials ok$
+// Partials and layouts resolved at compile time: includes share the current
+// scope (loop variables included), extends fills a layout's blocks with the
+// child's overrides while keeping defaults, chained layouts resolve from the
+// root down, and Templates caches the compiled page.
+
+import * as tpl from "../../std/web/template.tdm";
+
+const env = new tpl.Templates();
+
+// A partial sees the loop variable of the place that includes it.
+env.add("badge", "<span>{{ item }}</span>");
+env.add("list", "{% for item in items %}{% include \"badge\" %}{% endfor %}");
+assert(env.render("list", { items: ["a", "b"] }) === "<span>a</span><span>b</span>");
+
+// A partial may include another partial.
+env.add("outer", "[{% include \"badge\" %}]");
+env.add("page", "{% for item in items %}{% include \"outer\" %}{% endfor %}");
+assert(env.render("page", { items: [1, 2] }) === "[<span>1</span>][<span>2</span>]");
+
+// Layouts: base defaults, child overrides, and an included partial in a block.
+env.add("base",
+  "<!doctype html><html><head>{% block head %}<title>default</title>{% endblock %}</head>" +
+  "<body>{% block content %}{% endblock %}</body></html>");
+env.add("card", "<article>{{ title }}</article>");
+env.add("home",
+  "{% extends \"base\" %}{% block content %}{% include \"card\" %}{% endblock %}");
+const home = env.compile("home");
+const rendered = home.render({ title: "Hello & bye" });
+assert(rendered ===
+  "<!doctype html><html><head><title>default</title></head><body><article>Hello &amp; bye</article></body></html>",
+  rendered);
+
+// The compiled template is cached: the same object comes back.
+assert(env.compile("home") is home);
+
+// Two renders from the cached page carry different contexts.
+assert(home.render({ title: "A" }).includes("<article>A</article>"));
+assert(home.render({ title: "B" }).includes("<article>B</article>"));
+
+// A child overriding two blocks fills both, and a chained layout resolves
+// from the root layout.
+env.add("mid",
+  "{% extends \"base\" %}{% block head %}<meta charset=\"utf-8\">{% endblock %}{% block content %}<section>{{ body }}</section>{% endblock %}");
+env.add("deep",
+  "{% extends \"mid\" %}{% block content %}<main>{{ body }}</main>{% endblock %}{% block head %}<title>{{ title }}</title>{% endblock %}");
+const deep = env.render("deep", { title: "Deep", body: "text" });
+assert(deep ===
+  "<!doctype html><html><head><title>Deep</title></head><body><main>text</main></body></html>",
+  deep);
+
+// The middle layout's own block defaults show when the child does not override.
+env.add("shallow", "{% extends \"mid\" %}{% block content %}<p>{{ body }}</p>{% endblock %}");
+const shallow = env.render("shallow", { body: "middle" });
+assert(shallow ===
+  "<!doctype html><html><head><meta charset=\"utf-8\"></head><body><p>middle</p></body></html>",
+  shallow);
+
+// A layout rendered directly keeps all its defaults.
+assert(env.render("base", {}) ===
+  "<!doctype html><html><head><title>default</title></head><body></body></html>");
+
+// Replacing a registered template drops its cached compile.
+env.add("changing", "one");
+assert(env.render("changing", {}) === "one");
+env.add("changing", "two");
+assert(env.render("changing", {}) === "two");
+assert(env.has("changing"));
+assert(!env.has("absent"));
+
+println("template partials ok");
