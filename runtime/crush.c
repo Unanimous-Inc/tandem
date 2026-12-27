@@ -1110,11 +1110,11 @@ static Value crush_compress(Value data, Value namev) {
         tandem_throw(tandem_error_new("Type error: crush.compress expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(data);
+    Str *s = str_view(tandem_str_from_value(data));
     const unsigned char *name = (const unsigned char *)"data";
     size_t name_len = 4;
     if (is_str(namev)) {
-        Str *ns = as_str(namev);
+        Str *ns = str_view(tandem_str_from_value(namev));
         name = (const unsigned char *)ns->data;
         name_len = ns->len;
     }
@@ -1138,7 +1138,7 @@ static Value crush_decompress(Value blob) {
         tandem_throw(tandem_error_new("Type error: crush.decompress expects a string"));
         return V_UNDEF;
     }
-    Str *s = as_str(blob);
+    Str *s = str_view(tandem_str_from_value(blob));
     CBuf out;
     memset(&out, 0, sizeof out);
     const char *err = crush_extract((const unsigned char *)s->data, s->len, &out);
