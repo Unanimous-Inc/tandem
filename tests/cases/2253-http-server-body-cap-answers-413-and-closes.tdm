@@ -1,0 +1,52 @@
+//! exit: 0
+// A fixed body whose declared length is over the cap is a 413 before it is
+// read, and a chunked stream over the cap is a 413 as it is consumed; both
+// refusals close the connection cleanly.
+import * as web from "../../std/net/http.tdm";
+
+fn exchange(port: f64, request: string): any {
+  const fd = net.connect("127.0.0.1", port);
+  net.send(fd, request);
+  let all = "";
+  while (true) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    all += chunk;
+  }
+  net.close(fd);
+  const end = all.indexOf("\r\n\r\n");
+  return { status: end < 0 ? 0 : Number(all.slice(0, end).split(" ")[1]),
+           head: all.slice(0, end), body: all.slice(end + 4) };
+}
+
+const fixed = web.create((req) => "ok", { port: 0, limits: { body: 16 } });
+const fixedPort = fixed.port;
+const fixedRunning = fixed.start();
+
+const fixedRefused = exchange(fixedPort,
+  "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 20\r\nConnection: close\r\n\r\n");
+assert(fixedRefused.status === 413);
+assert(fixedRefused.head.indexOf("Connection: close") >= 0);
+fixed.stop();
+
+const streaming = web.create((req) => {
+  const body = req.bodyStream as web.BodyStream;
+  let total = 0;
+  while (true) {
+    const chunk = body.read();
+    if (chunk.length === 0) break;
+    total += chunk.length;
+  }
+  return "total:" + String(total);
+}, { port: 0, streaming: true, limits: { body: 16 } });
+const streamingPort = streaming.port;
+const streamingRunning = streaming.start();
+
+const chunkedRefused = exchange(streamingPort,
+  "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n" +
+  "5\r\nhello\r\n5\r\nworld\r\n5\r\n12345\r\n5\r\n12345\r\n0\r\n\r\n");
+assert(chunkedRefused.status === 413);
+assert(chunkedRefused.head.indexOf("Connection: close") >= 0);
+streaming.stop();
+
+println("body cap ok");
