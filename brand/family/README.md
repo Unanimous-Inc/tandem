@@ -57,3 +57,4 @@ Tandem also carries the centered favicon at `site/public/favicon.svg` and `brand
 | 05 | spoke | SPOKE | [mark](marks/spoke-mark.svg) | [mono](marks/spoke-mark-mono.svg) | Unanimous-Inc/spoke | A wheel with an oxide hub: one hub, many spokes; one binary, many names. |
 | 06 | bell | BELL | [mark](marks/bell-mark.svg) | [mono](marks/bell-mark-mono.svg) | Unanimous-Inc/bell | A blocky bell with an oxide clapper: the terminal UI library. |
 | 07 | packages | PACKAGES | [mark](marks/packages-mark.svg) | [mono](marks/packages-mark-mono.svg) | Unanimous-Inc/packages | A tabbed catalog card with two entries, one marked oxide: the catalog of packages. |
+| 08 | redis-tandem | REDIS-TANDEM | [mark](marks/redis-tandem-mark.svg) | [mono](marks/redis-tandem-mark-mono.svg) | Unanimous-Inc/redis-tandem | Request and response arrows around an oxide node: the RESP client. |
