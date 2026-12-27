@@ -4,6 +4,7 @@
 //   node playground/run-wasm.mjs /tmp/hello.wasm
 
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { runWasm } from './wasi-shim.js';
 
 const path = process.argv[2];
@@ -14,9 +15,33 @@ if (!path) {
 const bytes = await readFile(path);
 const W = process.stdout.write.bind(process.stdout);
 const E = process.stderr.write.bind(process.stderr);
-const code = await runWasm(bytes, {
-  onOutput(text, isError) {
-    (isError ? E : W)(text);
-  },
+// The fetch bridge needs an origin for relative URLs; this is the same fixed
+// response the playground server serves at /hello.
+const hello = createServer(async (req, res) => {
+  if (req.url === '/hello') {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('hello from the playground');
+  } else if (req.url === '/echo') {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('echo:' + body);
+  } else {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('not found');
+  }
 });
+await new Promise((resolve) => hello.listen(0, '127.0.0.1', resolve));
+const origin = `http://127.0.0.1:${hello.address().port}`;
+let code = 1;
+try {
+  code = await runWasm(bytes, {
+    origin,
+    onOutput(text, isError) {
+      (isError ? E : W)(text);
+    },
+  });
+} finally {
+  hello.close();
+}
 process.exitCode = code;
