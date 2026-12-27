@@ -1,0 +1,54 @@
+//! stdout: ^builder literal ok$
+//
+// The Builder literal-append loop is answered by the fill helper in
+// runtime/builder.c instead of one append per iteration. These pin the count,
+// the growth across the inline edge, a non-zero start, inclusive and
+// fractional bounds, and a literal length of 1 through 8 bytes.
+let bad = 0;
+
+const a = new Builder();
+for (let i = 0; i < 8; i++) {
+  a.append("abcd");
+}
+if (a.len() !== 32) bad++;
+if (a.toString() !== "abcdabcdabcdabcdabcdabcdabcdabcd") bad++;
+
+const b = new Builder();
+b.append("hi");
+for (let i = 0; i <= 5; i++) {
+  b.append("xy");
+}
+if (b.len() !== 14) bad++;
+if (b.toString() !== "hixyxyxyxyxyxy") bad++;
+
+const c = new Builder();
+for (let i = 0; i < 0; i++) {
+  c.append("abcd");
+}
+if (c.len() !== 0) bad++;
+if (c.toString() !== "") bad++;
+
+const d = new Builder();
+for (let i = 5; i < 10; i++) {
+  d.append("Z");
+}
+if (d.len() !== 5) bad++;
+if (d.toString() !== "ZZZZZ") bad++;
+
+const e = new Builder();
+for (let i = 0; i < 3.5; i++) {
+  e.append("12345678");
+}
+if (e.len() !== 32) bad++;
+if (e.toString() !== "12345678123456781234567812345678") bad++;
+
+const f = new Builder();
+for (let i = 0; i < 100; i++) {
+  f.append("wxyz");
+}
+if (f.len() !== 400) bad++;
+if (f.toString().length !== 400) bad++;
+if (f.toString().slice(0, 8) !== "wxyzwxyz") bad++;
+if (f.toString().slice(396) !== "wxyz") bad++;
+
+println(bad === 0 ? "builder literal ok" : "builder literal bad " + bad);
