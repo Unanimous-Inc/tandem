@@ -64,6 +64,22 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
+- **Packed small arrays: the header and its payload live in one block** — after
+  4.13.0. An array with capacity at most 16 now allocates `sizeof(Arr) + cap *
+  sizeof(Value)` bytes in one block; `Arr.flags` marks the payload as following
+  the header. It is one allocation and one collector block instead of two. GC
+  stays correct: a numeric packed block is `BLOCK_KIND_NUMBERS` and is skipped; a
+  non-numeric packed block is zeroed once and scanned; when a packed array grows
+  past its capacity, the payload moves to its own block, the header's block is
+  marked `BLOCK_KIND_BYTES` so its `data` pointer is traced, and the old payload
+  words are cleared for string/mixed arrays so the collector does not retain
+  them. `array_block()` is the one place that chooses header block vs payload
+  block for the kind reads and writes. Case 2333.
+  **Measured** on `levenshtein-matrix 8 x40000` against clean main at
+  `63ebe8c2`: instructions 208.673M -> 181.078M (**-13.2%**), branch misses
+  295,051 -> 96,588 (**-67.3%**), cycles 157.0M -> 140.8M (**-10.3%**). A
+  direct 15-round paired check of `collection 1000000` gave base mean 170.1 ms
+  vs branch mean 150.6 ms (-11.5%).
 - **Pricing the two representation fixes for the same row: a flattened matrix
   and cheap small-array allocation** (27 December 2026). Both were priced from
   the 8 x40000 profile, which records 208.7M Tandem instructions against C's
