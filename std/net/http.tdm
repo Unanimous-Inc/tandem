@@ -2147,18 +2147,50 @@ export class Client {
   }
 
   request(self: Client, method: string, url: string, options: any = {}): Response {
-    const name = method.toUpperCase();
+    let name = method.toUpperCase();
     if (name.length === 0) throw new HttpError(400, "request method is empty");
     for (const ch of name) {
       if (!isTokenChar(ch.codePointAt(0))) throw new HttpError(400, "request method is not a token");
     }
-    const u = parseClientUrl(url);
-    const headers = normalizeClientHeaders(options.headers);
-    const bodyBytes = clientBodyBytes(options.body);
-    const hasBody = options.body !== null && options.body !== undefined;
-    const res = self.exchange(name, u, headers, bodyBytes, hasBody);
-    res.url = u.text();
-    return res;
+    let u = parseClientUrl(url);
+    let headers = normalizeClientHeaders(options.headers);
+    let bodyBytes = clientBodyBytes(options.body);
+    let hasBody = options.body !== null && options.body !== undefined;
+    let redirects = self.limits.redirects;
+    if (kind options.redirects === "number") redirects = options.redirects as f64;
+    if (redirects < 0) redirects = 0;
+    let hops = 0;
+    for (;;) {
+      const res = self.exchange(name, u, headers, bodyBytes, hasBody);
+      const status = res.status;
+      const redirect = status === 301 || status === 302 || status === 303 ||
+        status === 307 || status === 308;
+      const location = res.get("location");
+      if (!redirect || location === null || location.length === 0 || redirects <= 0) {
+        res.url = u.text();
+        return res;
+      }
+      if (hops >= redirects) {
+        throw new HttpError(508, "too many redirects (limit " + String(redirects) + ")");
+      }
+      const next = resolveClientUrl(u, location);
+      const kept: any = new Map();
+      for (const [key, value] of headers) {
+        if (key === "host") continue;
+        if (next.origin() !== u.origin() &&
+            (key === "authorization" || key === "cookie")) continue;
+        kept.set(key, value);
+      }
+      headers = kept;
+      if (status === 303 ||
+          ((status === 301 || status === 302) && name !== "GET" && name !== "HEAD")) {
+        name = "GET";
+        bodyBytes = [];
+        hasBody = false;
+      }
+      hops++;
+      u = next;
+    }
   }
 
   get(self: Client, url: string, options: any = {}): Response {
