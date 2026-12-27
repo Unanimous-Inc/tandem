@@ -242,3 +242,24 @@ Measured on beasted with `TANDEM_CC=/usr/bin/clang-23` at `-O2` (27 Dec 2026);
 The core binary is the program plus libc start-up glue; alloc adds the collector,
 strings, arrays, classes and exceptions without the host families; std adds the
 full runtime.
+
+## The alloc heap
+
+The allocator is a conservative mark-sweep collector over an arena of large
+chunks. A chunk is 64 MiB (`TANDEM_ARENA_CHUNK_DEFAULT` in `runtime/core.c`), or
+the remaining budget when that is smaller. The documented total budget is
+256 MiB (`TANDEM_ARENA_LIMIT_DEFAULT`); `TANDEM_ARENA_LIMIT` overrides it in
+bytes for tests and embedders that need a tighter box.
+
+Before this limit the allocator kept adding chunks without an upper bound. When
+the budget is reached the allocator first runs a collection and retries the
+free list; if no reusable block can hold the request, the process writes
+
+```text
+Tandem: out of memory: arena limit reached (4194304 bytes)
+```
+
+to stderr and exits with status 1. A program cannot catch this as a Tandem
+exception because building an exception itself needs the arena; the failure is
+the process ending, not a value. `tests/no-std.sh` exercises this path with a
+4 MiB limit and a program that holds onto its arrays.
