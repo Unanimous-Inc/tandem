@@ -1,0 +1,38 @@
+// Malformed WebSocket frames are refused with a catchable error rather than
+// ending the process: reserved bits, a length past the message cap, a split
+// control frame, a continuation without a start, and an unknown opcode.
+//! stdout: ^websocket frame refusals ok$
+const badFrames: string[] = [
+  "\xF1\x00",
+  "\x81\x7F\x00\x00\x00\x01\x00\x00\x00\x00",
+  "\x09\x00",
+  "\x80\x00",
+  "\x83\x00",
+];
+
+const srv = net.listen(0);
+const port = net.localPort(srv);
+
+async fn serve(s: any): void {
+  for (const frame of badFrames) {
+    const sock = ws.accept(net.accept(s));
+    net.send(sock, frame);
+    ws.close(sock);
+  }
+}
+
+const task = serve(srv);
+for (let i = 0; i < badFrames.length; i++) {
+  const c = ws.connect("ws://127.0.0.1:" + port + "/");
+  let caught = "";
+  try {
+    ws.recv(c);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.length > 0, "frame " + i + " was not refused");
+  ws.close(c);
+}
+await task;
+net.close(srv);
+println("websocket frame refusals ok");
