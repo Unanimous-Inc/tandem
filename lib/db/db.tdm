@@ -34,9 +34,31 @@ export interface OrderBy {
 export interface FindOptions {
   where?: any;
   columns?: any;
+  join?: any;
+  groupBy?: any;
+  aggregates?: any;
   order?: any;
   limit?: f64;
   offset?: f64;
+}
+
+// One inner join: the table to join and the two columns its ON clause compares.
+export interface JoinOptions {
+  table: string;
+  on: JoinOn;
+}
+
+export interface JoinOn {
+  left: string;
+  right: string;
+}
+
+// One aggregate over a column: count, sum, min or max. `column` may be omitted
+// or "*" only for count; every aggregate names its result with `as`.
+export interface Aggregate {
+  fn: string;
+  column?: string;
+  as: string;
 }
 
 export interface UpdateOptions {
@@ -89,6 +111,29 @@ fn quotedIdentifier(what: string, name: any): string {
     }
   }
   return "\"" + name + "\"";
+}
+
+// A column reference in a query that may join: a bare name, or table.column
+// with both segments bare and the table one of the query's two tables. Without
+// a join there is no second table to qualify against, so a dot is refused by
+// the bare-name rule.
+fn quotedRef(what: string, name: any, joined: boolean, left: string, right: string): string {
+  if (kind name !== "string") {
+    throw refused("db: " + what + " name must be a string, not " + kind name);
+  }
+  if (!joined) return quotedIdentifier(what, name);
+  const parts = name.split(".");
+  if (parts.length === 1) return quotedIdentifier(what, name);
+  if (parts.length !== 2) {
+    throw refused("db: " + what + " name '" + name + "' is not a column or table.column");
+  }
+  const tablePart = quotedIdentifier("table", parts[0]);
+  const columnPart = quotedIdentifier("column", parts[1]);
+  if (parts[0] !== left && parts[0] !== right) {
+    throw refused("db: " + what + " name '" + name + "' names table '" + parts[0] +
+      "', which is not in this query (tables: " + left + ", " + right + ")");
+  }
+  return tablePart + "." + columnPart;
 }
 
 fn dialectOf(driver: any): string {
