@@ -1210,6 +1210,40 @@ if wanted wasm; then
                 bad wasm-gc "unexpected collector numbers: $(printf '%s' "$gc_out" | tr '\n' '|')"
             fi
         fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-core.tdm" -o "$wasm_dir/core.wasm" \
+                >"$wasm_dir/core.build" 2>&1; then
+            bad wasm-core-build "$(tr '\n' '|' <"$wasm_dir/core.build")"
+        else
+            core_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/core.wasm" 2>&1)
+            core_rc=$?
+            if [ "$core_rc" -eq 21 ] && [ -z "$core_out" ]; then
+                ok wasm-core
+            else
+                bad wasm-core "core module exit $core_rc, output: $(printf '%s' "$core_out" | tr '\n' '|')"
+            fi
+            core_imports=$(node -e 'const fs=require("fs");const m=new WebAssembly.Module(fs.readFileSync(process.argv[1]));console.log(WebAssembly.Module.imports(m).map(i=>i.module+"."+i.name).join("\n"))' "$wasm_dir/core.wasm" 2>&1)
+            if ! printf '%s\n' "$core_imports" | grep -q '^tandem\.'; then
+                ok wasm-core-no-runtime
+            else
+                bad wasm-core-no-runtime "core module imports runtime hosts: $(printf '%s' "$core_imports" | grep '^tandem\.' | head -3)"
+            fi
+        fi
+
+        sed '/^#!\[no_std\]/d' "$here/tooling/fixtures/wasm-core.tdm" >"$wasm_dir/core-flag.tdm"
+        if ! env "${wasm_env[@]}" "$tandem" wasm --tier core \
+                "$wasm_dir/core-flag.tdm" -o "$wasm_dir/core-flag.wasm" \
+                >"$wasm_dir/core-flag.build" 2>&1; then
+            bad wasm-core-flag-build "$(tr '\n' '|' <"$wasm_dir/core-flag.build")"
+        else
+            core_flag_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/core-flag.wasm" 2>&1)
+            core_flag_rc=$?
+            if [ "$core_flag_rc" -eq 21 ] && [ -z "$core_flag_out" ]; then
+                ok wasm-core-flag
+            else
+                bad wasm-core-flag "core module exit $core_flag_rc, output: $(printf '%s' "$core_flag_out" | tr '\n' '|')"
+            fi
+        fi
     fi
 fi
 
