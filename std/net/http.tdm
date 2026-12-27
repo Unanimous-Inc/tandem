@@ -458,6 +458,7 @@ class Reader {
   buf: f64[] = [];
   eof: boolean = false;
   scanned: f64 = 0;
+  deadline: f64 = 0;
 
   constructor(self: Reader, fd: f64) {
     self.fd = fd;
@@ -465,7 +466,20 @@ class Reader {
 
   fill(self: Reader): boolean {
     if (self.eof) return false;
-    const chunk = net.recvBytes(self.fd, 16384);
+    if (self.deadline > 0) {
+      const left = self.deadline - Date.now();
+      if (left <= 0) throw new HttpError(408, "the request timed out");
+      net.setTimeout(self.fd, left);
+    }
+    let chunk: f64[] = [];
+    try {
+      chunk = net.recvBytes(self.fd, 16384);
+    } catch (e) {
+      if (self.deadline > 0 && String(e).indexOf("timed out") >= 0) {
+        throw new HttpError(408, "the request timed out");
+      }
+      throw e;
+    }
     if (chunk.length === 0) {
       self.eof = true;
       return false;
@@ -2161,9 +2175,12 @@ export class Client {
     let redirects = self.limits.redirects;
     if (kind options.redirects === "number") redirects = options.redirects as f64;
     if (redirects < 0) redirects = 0;
+    let timeout = self.limits.timeout;
+    if (kind options.timeout === "number") timeout = options.timeout as f64;
+    const deadline = timeout > 0 ? Date.now() + timeout : 0;
     let hops = 0;
     for (;;) {
-      const res = self.exchange(name, u, headers, bodyBytes, hasBody);
+      const res = self.exchange(name, u, headers, bodyBytes, hasBody, deadline);
       const status = res.status;
       const redirect = status === 301 || status === 302 || status === 303 ||
         status === 307 || status === 308;
@@ -2225,7 +2242,7 @@ export class Client {
   }
 
   private exchange(self: Client, method: string, u: ParsedUrl, headers: any,
-                   bodyBytes: f64[], hasBody: boolean): Response {
+                   bodyBytes: f64[], hasBody: boolean, deadline: f64): Response {
     let pooled: PooledConnection | null = self.keepAlive ? self.take(u.origin()) : null;
     for (let attempt = 0; attempt < 2; attempt++) {
       const fromPool = pooled !== null;
@@ -2242,7 +2259,7 @@ export class Client {
         conn = new PooledConnection(u.origin(), fd);
       }
       try {
-        const result = self.sendRequest(conn, method, u, headers, bodyBytes, hasBody);
+        const result = self.sendRequest(conn, method, u, headers, bodyBytes, hasBody, deadline);
         if (result.reusable && self.keepAlive && self.idle.length < self.limits.pool) {
           self.idle.push(conn);
         } else {
@@ -2251,7 +2268,8 @@ export class Client {
         return result.response;
       } catch (e) {
         conn.close();
-        if (fromPool && attempt === 0) {
+        const timedOut = e is HttpError && (e as HttpError).status === 408;
+        if (fromPool && attempt === 0 && !timedOut) {
           pooled = null;
           continue;
         }
@@ -2277,7 +2295,8 @@ export class Client {
   }
 
   private sendRequest(self: Client, conn: PooledConnection, method: string, u: ParsedUrl,
-                      headers: any, bodyBytes: f64[], hasBody: boolean): ExchangeResult {
+                      headers: any, bodyBytes: f64[], hasBody: boolean,
+                      deadline: f64): ExchangeResult {
     const outHeaders: any = new Map();
     for (const [key, value] of headers) outHeaders.set(key, value);
     if (!outHeaders.has("host")) outHeaders.set("host", u.hostHeader());
@@ -2301,13 +2320,22 @@ export class Client {
     let head = method + " " + u.path + " HTTP/1.1\r\n";
     for (const [key, value] of outHeaders) head += key + ": " + value + "\r\n";
     head += "\r\n";
+    if (deadline > 0) {
+      const left = deadline - Date.now();
+      if (left <= 0) throw new HttpError(408, "the request timed out");
+      net.setTimeout(conn.fd, left);
+    }
     try {
       net.send(conn.fd, head);
       if (bodyBytes.length > 0) net.sendBytes(conn.fd, bodyBytes);
     } catch (e) {
+      if (deadline > 0 && (Date.now() >= deadline || String(e).indexOf("timed out") >= 0)) {
+        throw new HttpError(408, "the request timed out");
+      }
       throw new HttpError(502, "could not send the request: " + String(e));
     }
     const reader = new Reader(conn.fd);
+    reader.deadline = deadline;
     let raw = reader.until(bytes.CRLFCRLF, self.limits.head);
     if (raw === null) throw new HttpError(502, "connection closed before the response head");
     let respHead = parseClientHead(raw, self.limits);
