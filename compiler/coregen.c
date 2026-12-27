@@ -957,30 +957,8 @@ void generate_core_ir(Analyzed *a, Buf *out, int tier) {
     }
     if (g.nglobals) buf_str(out, "\n");
 
-    // Prototypes for every top-level function.
-    for (int i = 0; i < m->body.len; i++) {
-        Node *st = m->body.data[i];
-        if (st->kind != N_FN_DECL) continue;
-        FnNode *fn = st->as.fnDecl.fn;
-        // Validate params cheaply; the definition emits them again.
-        char fn_name[64];
-        fn_symbol(fn, fn_name, sizeof fn_name);
-        Buf params;
-        buf_init(&params);
-        for (int j = 0; j < fn->params.len; j++) {
-            Param *p = fn->params.data[j];
-            CoreTy ty = param_ty(&g, p);
-            if (j) buf_str(&params, ", ");
-            buf_printf(&params, "%s", ll_ty(ty));
-        }
-        CoreTy ret = fn_ret_ty(&g, fn);
-        buf_printf(out, "declare %s @%s(%s)\n", ll_ty(ret), fn_name,
-                   params.data ? params.data : "");
-        free(params.data);
-    }
-
-    // Function definitions. Functions may call each other, so declarations
-    // came first.
+    // Function definitions. LLVM treats a definition as its own declaration,
+    // and a call to a function defined later resolves at the end of the module.
     for (int i = 0; i < m->body.len; i++) {
         Node *st = m->body.data[i];
         if (st->kind == N_FN_DECL) emit_function(&g, st->as.fnDecl.fn, NULL, out, &mainfn);
