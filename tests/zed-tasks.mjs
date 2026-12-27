@@ -319,10 +319,46 @@ for (const label of labels) {
   }
 }
 
+const readme = readFileSync(path.join(root, "README.md"), "utf8");
+for (const needle of [".zed/tasks.json", "docs/zed.md"]) {
+  if (!readme.includes(needle)) fail(`README.md does not mention ${needle}`);
+}
+
+let docsTasks = 0;
+for (const match of docs.matchAll(/```json\n([\s\S]*?)```/g)) {
+  let parsed;
+  try {
+    parsed = JSON.parse(match[1]);
+  } catch (error) {
+    fail(`docs/zed.md has a json block that does not parse: ${error.message}`);
+    continue;
+  }
+  if (!Array.isArray(parsed)) continue;
+  docsTasks += parsed.length;
+  const example = validateTasks(parsed, "docs/zed.md", {
+    makeTargets,
+    subcommands,
+    allowMake: false,
+  });
+  for (const subcommand of FILE_SUBCOMMANDS) {
+    const found = example.some(
+      (task) =>
+        task.command === "tandem" &&
+        Array.isArray(task.args) &&
+        task.args[0] === subcommand &&
+        task.args.some((arg) => arg.includes("$ZED_FILE")),
+    );
+    if (!found) {
+      fail(`docs/zed.md task example has no tandem ${subcommand} task for the current file`);
+    }
+  }
+}
+if (docsTasks === 0) fail("docs/zed.md has no JSON task example");
+
 if (errors.length > 0) {
   for (const error of errors) console.log(`FAIL  zed-tasks: ${error}`);
   process.exit(1);
 }
 console.log(
-  `ok    zed-tasks: ${validated.length} project tasks, every make target and tandem subcommand exists`,
+  `ok    zed-tasks: ${validated.length} project tasks, ${docsTasks} documented tasks, every make target and tandem subcommand exists`,
 );
