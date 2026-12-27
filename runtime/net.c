@@ -3682,12 +3682,20 @@ static Value ws_accept(Value fdv, Value certv, Value keyv, Value options) {
         tandem_panic("ws.accept: not a WebSocket upgrade request", 0, 0);
     }
 
+    const char *extension = got_head ? objmap_string(req_headers, "sec-websocket-extensions") : NULL;
+    bool deflate = extension && strcasestr(extension, "permessage-deflate");
+    w->permessage_deflate = deflate;
     Value accept = ws_accept_for(tandem_str_new(key, strlen(key)));
     Buf resp;
     buf_init(&resp);
     buf_str(&resp, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n");
-    buf_printf(&resp, "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+    buf_printf(&resp, "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n",
                str_view(accept)->data);
+    if (deflate) {
+        buf_str(&resp, "Sec-WebSocket-Extensions: permessage-deflate; "
+                       "client_no_context_takeover; server_no_context_takeover\r\n");
+    }
+    buf_str(&resp, "\r\n");
     conn_write_all(&w->conn, resp.data ? resp.data : "", resp.len);
     buf_free(&resp);
 
