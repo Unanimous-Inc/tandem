@@ -182,3 +182,68 @@ Grace 29
 `sqlite.available()` answers whether a build links SQLite; without it the call
 fails and says the build has no database.
 
+## Compile a statement without a database
+
+The compilation is a pure function from options to `{ sql, params }`, exported
+as `compileCreate(driver, table, values)`,
+`compileCreateMany(driver, table, rows)`,
+`compileFind(driver, table, options)`,
+`compileUpdate(driver, table, patch, options)` and
+`compileRemove(driver, table, options)`, each answering `{ sql, params }`.
+After the handle is bound, the same compiled output drives `conn.prepare` and
+`conn.exec`.
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+
+const c = db.compileFind("bsqlite", "users", {
+  where: { age: { atLeast: 18 }, name: { like: "A%" } },
+  columns: ["id", "name"],
+  limit: 10,
+});
+println(c.sql);
+println(c.params.join("|"));
+
+try {
+  db.compileFind("bsqlite", "users", { where: { age: { between: [1, 2] } } });
+} catch (err) {
+  if (err is Error) println(err.message);
+}
+```
+
+Output:
+
+```text
+SELECT "id", "name" FROM "users" WHERE "age" >= ? AND "name" LIKE ? LIMIT ?
+18|A%|10
+db: unknown filter operator 'between' on column 'age'; the operators are eq, ne, lt, lte, gt, gte, atLeast, atMost, in, like, not
+```
+
+The same call with driver `"pg"` emits `$1`, `$2`, `$3` in the same places, and
+an unknown driver is refused naming itself.
+
+## Errors and limits
+
+The first cut is deliberately one table and one statement:
+
+- no joins, subqueries, CTEs, set operations, aggregates, `GROUP BY`, `HAVING`,
+  window functions or `DISTINCT`; a query that needs one is written as SQL
+  through `sql.Connection`;
+- no schema language and no migrations: tables are created by `CREATE TABLE`
+  through `conn.exec`;
+- no relations, no lazy loading, no identity map: `find` answers plain rows;
+- no `RETURNING`, `ON CONFLICT` / upsert, `REPLACE` or `TRUNCATE`; `create`
+  answers the row count, and a generated key needs raw SQL or a follow-up
+  `find`;
+- no raw-fragment escape hatch, no `ORDER BY` expression, no `LIKE ESCAPE` and
+  no type casts or database functions; the operator table is the whole
+  language;
+- no automatic transaction wrapping: atomicity is the caller's
+  `conn.transaction`;
+- identifiers must match `[A-Za-z_][A-Za-z0-9_]*`; schema-qualified names and
+  quoted identifiers with spaces are out of scope.
+
+`docs/db-api.md` holds the full reference. See
+[SQL and databases](/docs/guides/sql-and-databases) for the `Connection`
+interface and the drivers, and [Standard library](/docs/language/standard-library)
+for the module index.
