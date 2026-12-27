@@ -914,6 +914,17 @@ TDM
             bad pkg-bare-dep-vendor "$(tr '\n' '|' <"$work/vendorpkg.err")"
         fi
 
+        if LOKI_PREFIX="$work/vendorpkg/nope" "$tandem" run "$work/vendorpkg/app" \
+                >"$work/vendorpkg.out" 2>"$work/vendorpkg.runerr"; then
+            if grep -q "^vendored$" "$work/vendorpkg.out"; then
+                ok pkg-bare-dep-vendor-run
+            else
+                bad pkg-bare-dep-vendor-run "output: $(tr '\n' '|' <"$work/vendorpkg.out")"
+            fi
+        else
+            bad pkg-bare-dep-vendor-run "$(tr '\n' '|' <"$work/vendorpkg.runerr")"
+        fi
+
         # Building a package directory builds its entry, with dependencies
         # initialised first.
         cat >"$work/pkgs/app/main.tdm" <<'TDM'
