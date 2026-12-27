@@ -1,0 +1,4 @@
+// A malformed escape inside a string releases the partial literal before the
+// diagnostic unwinds.
+//! expect: x needs two hex digits
+const s = "\x";
