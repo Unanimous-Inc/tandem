@@ -2895,3 +2895,96 @@ export class CookieJar {
     return parts.join("; ");
   }
 }
+
+// ---- server-sent events: writer ----------------------------------------
+
+// The server half of text/event-stream. It wraps the response Writer, so a
+// slow reader applies backpressure through the socket: event() does not return
+// until the runtime has handed the bytes to the connection. Every id-bearing
+// event is followed by a `: resync <id>` comment, and the stream opens with
+// `: resync 0`, so a reconnecting client can resume from the comment even when
+// it did not retain the event.
+export class SseWriter {
+  out: Writer;
+  lastId: string = "";
+  retry: f64 = 0;
+  pingEvery: f64 = 0;
+  lastWriteAt: f64 = 0;
+  eventsSent: f64 = 0;
+
+  constructor(self: SseWriter, out: Writer, options: any = {}) {
+    self.out = out;
+    if (kind options.retry === "number") self.retry = options.retry as f64;
+    if (kind options.pingEvery === "number") self.pingEvery = options.pingEvery as f64;
+  }
+
+  private send(self: SseWriter, text: string): void {
+    self.out.sendText(text);
+    self.lastWriteAt = Date.now();
+  }
+
+  start(self: SseWriter): void {
+    if (self.retry > 0) self.send("retry: " + String(self.retry) + "\n\n");
+    self.resync();
+  }
+
+  resync(self: SseWriter): void {
+    const id = self.lastId.length > 0 ? self.lastId : "0";
+    self.send(": resync " + id + "\n\n");
+  }
+
+  ping(self: SseWriter): void {
+    const id = self.lastId.length > 0 ? self.lastId : "0";
+    self.send(": ping " + id + "\n\n");
+  }
+
+  comment(self: SseWriter, text: string): void {
+    if (text.indexOf("\n") >= 0 || text.indexOf("\r") >= 0) {
+      throw new Error("sse: a comment cannot contain a newline");
+    }
+    self.send(": " + text + "\n\n");
+  }
+
+  event(self: SseWriter, data: string, options: any = {}): void {
+    if (self.pingEvery > 0 && self.lastWriteAt > 0 &&
+        Date.now() - self.lastWriteAt >= self.pingEvery) {
+      self.ping();
+    }
+    let id = "";
+    if (kind options.id === "string") id = options.id as string;
+    if (id.indexOf("\n") >= 0 || id.indexOf("\r") >= 0 || id.indexOf("\u0000") >= 0) {
+      throw new Error("sse: id cannot contain a newline or NUL");
+    }
+    let eventName = "";
+    if (kind options.event === "string") eventName = options.event as string;
+    if (eventName.indexOf("\n") >= 0 || eventName.indexOf("\r") >= 0) {
+      throw new Error("sse: event name cannot contain a newline");
+    }
+    let retry = self.retry;
+    let hasRetry = false;
+    if (kind options.retry === "number") {
+      retry = options.retry as f64;
+      hasRetry = true;
+      if (retry < 0 || retry !== Math.floor(retry)) {
+        throw new Error("sse: retry must be a non-negative integer");
+      }
+    }
+    let text = "";
+    if (id.length > 0) text += "id: " + id + "\n";
+    if (eventName.length > 0) text += "event: " + eventName + "\n";
+    if (hasRetry) text += "retry: " + String(retry) + "\n";
+    for (const line of data.split("\n")) {
+      let clean = line;
+      if (clean.endsWith("\r")) clean = clean.slice(0, clean.length - 1);
+      text += "data: " + clean + "\n";
+    }
+    text += "\n";
+    self.send(text);
+    if (hasRetry) self.retry = retry;
+    if (id.length > 0 && id !== self.lastId) {
+      self.lastId = id;
+      self.resync();
+    }
+    self.eventsSent++;
+  }
+}
