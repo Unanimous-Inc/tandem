@@ -52,3 +52,4 @@ Tandem also carries the centered favicon at `site/public/favicon.svg` and `brand
 |---|---|---|---|---|---|---|
 | 01 | tandem | TANDEM | [mark](marks/tandem-mark.svg) | [mono](marks/tandem-mark-mono.svg) | Unanimous-Inc/tandem | Three staggered bars: two lines running in step. |
 | 02 | loki | LOKI | [mark](marks/loki-mark.svg) | [mono](marks/loki-mark-mono.svg) | Unanimous-Inc/loki | Two interlocked square links with an oxide node: the package and version manager linking packages. |
+| 03 | hel | HEL | [mark](marks/hel-mark.svg) | [mono](marks/hel-mark-mono.svg) | Unanimous-Inc/hel | A bounded frame with one gate, a confined square and an oxide core: the confined sandbox runner. |
