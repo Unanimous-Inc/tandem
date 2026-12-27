@@ -151,6 +151,73 @@ else
     bad "an alloc construct is refused with the alloc tier" "$out"
 fi
 
+# The alloc tier links the heap, strings, arrays, classes, closures and the
+# collector, and leaves every std host surface out of the binary.
+cat > "$work/alloc.tdm" <<'TDM'
+#![tier = "alloc"]
+
+class Box {
+  n: i64 = 0;
+  bump(self: Box, k: i64): i64 {
+    self.n = self.n + k;
+    return self.n;
+  }
+}
+
+fn main(): i64 {
+  let a: i64[] = [1, 2, 3];
+  let s: string = "hello";
+  let twice = (x: i64): i64 => x * 2;
+  let total: i64 = 0;
+  for (let i: i64 = 0; i < a.length; i++) {
+    total = total + twice(a[i]);
+  }
+  const box = new Box();
+  total = box.bump(total + s.length);
+  const parts: string[] = s.split("l");
+  if (parts.length != 3) { return 1; }
+  if (total != 17) { return 2; }
+  return 0;
+}
+TDM
+if "$tandem" build --tier alloc "$work/alloc.tdm" -o "$work/alloc" >"$work/alloc.out" 2>&1; then
+    "$work/alloc"
+    rc=$?
+    if [ "$rc" -eq 0 ]; then ok "the alloc tier runs strings, arrays, classes, closures and the collector"; else bad "the alloc tier program exits 0" "exit status was $rc"; fi
+    if command -v nm >/dev/null 2>&1; then
+        nm -a "$work/alloc" > "$work/alloc.nm" 2>/dev/null || nm "$work/alloc" > "$work/alloc.nm"
+        if grep -Eq 'tandem_(fs|net|http|ws|h2|os|process|url|path|dns|crypto|sqlite|tui|stream|tar|zip|lz4|snappy|zstd|xz|csv|toml|cbor|msgpack|yaml|proto|md|toon|crush|image|canvas|dyn|ffi|env|dotenv)(_|$)' "$work/alloc.nm"; then
+            bad "the alloc binary carries no std runtime symbol" "$(grep -E 'tandem_(fs|net|http|ws|h2|os|process|url|path|dns|crypto|sqlite|tui|stream|tar|zip|lz4|snappy|zstd|xz|csv|toml|cbor|msgpack|yaml|proto|md|toon|crush|image|canvas|dyn|ffi|env|dotenv)(_|$)' "$work/alloc.nm" | head -3)"
+        else
+            ok "the alloc binary carries no std runtime symbol"
+        fi
+        if grep -q ' tandem_alloc$' "$work/alloc.nm"; then
+            ok "the alloc binary carries the collector and heap"
+        else
+            bad "the alloc binary carries the collector and heap" "$(head -5 "$work/alloc.nm")"
+        fi
+    else
+        bad "nm is available for the alloc binary" "nm not found"
+    fi
+else
+    bad "the alloc tier program builds" "$(tail -3 "$work/alloc.out")"
+fi
+
+# A std host call in an alloc program is refused with the std tier named.
+cat > "$work/alloc-std.tdm" <<'TDM'
+#![tier = "alloc"]
+fn main(): i64 {
+  let text = fs.readFile("x");
+  return 0;
+}
+TDM
+out=$("$tandem" build --tier alloc "$work/alloc-std.tdm" -o "$work/alloc-std" 2>&1)
+if [ $? -ne 0 ] && printf '%s\n' "$out" | grep -q 'fs needs the std tier'; then
+    ok "an alloc program refuses a std host call naming the std tier"
+else
+    bad "an alloc program refuses a std host call naming the std tier" "$out"
+fi
+
 # For contrast an ordinary build still links the runtime and prints.
 cat > "$work/std.tdm" <<'TDM'
 println("hello");
