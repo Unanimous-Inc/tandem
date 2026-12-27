@@ -86,7 +86,9 @@ file tasks into your own project.
   [formats](docs/formats.md) (TOON, the preferred default, beside JSON and
   the rest of the document family), the [db table API](docs/db-api.md) over
   SQLite and PostgreSQL, [HTML templates](docs/web-template.md) for
-  server-rendered pages, and
+  server-rendered pages,
+  [no-std mode](docs/no-std.md) (core, alloc and std tiers, with the runtime
+  left out of a core binary), and
   [reference divergences](docs/reference-divergences.md).
 - [docs/zed.md](docs/zed.md) — using Tandem in Zed: the extension, the language
   server, snippets and the project tasks.
@@ -95,3 +97,11 @@ file tasks into your own project.
   [docs/benchmark-results.md](docs/benchmark-results.md).
 - [MANIFESTO.md](MANIFESTO.md) — what Tandem is for. MIT licence, see
   [LICENSE](LICENSE).
+
+## No-std builds
+
+A program can declare the runtime tier it needs with `#![no_std]` (the `core`
+tier) or build with `--no-std`: scalar arithmetic, control flow and functions
+compile to a freestanding binary with no runtime, no collector and no `tandem_`
+symbols. Calls that need the heap (`alloc`) or the full runtime (`std`) are
+refused with the tier they need named. See [docs/no-std.md](docs/no-std.md).
