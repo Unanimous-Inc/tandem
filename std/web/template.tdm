@@ -13,7 +13,10 @@
 //
 // See docs/web-template.md for the specification and the error format.
 
+import * as bytes from "../net/bytes.tdm";
+
 const MAX_TEMPLATE_DEPTH = 128;
+const HEX_DIGITS = "0123456789ABCDEF";
 
 export class TemplateError extends Error {
   code: string = "TPL_SYNTAX";
@@ -48,6 +51,94 @@ export fn escapeHtml(text: string): string {
     else out.append(ch);
   }
   return out.toString();
+}
+
+// An attribute value: the five HTML characters plus the ones that can end an
+// unquoted value or start something new in a quoted one.
+export fn escapeAttr(text: string): string {
+  const out = new Builder();
+  for (const ch of text) {
+    if (ch === "&") out.append("&amp;");
+    else if (ch === "<") out.append("&lt;");
+    else if (ch === ">") out.append("&gt;");
+    else if (ch === "\"") out.append("&quot;");
+    else if (ch === "'") out.append("&#39;");
+    else if (ch === "`") out.append("&#96;");
+    else if (ch === "=") out.append("&#61;");
+    else if (ch === " ") out.append("&#32;");
+    else if (ch === "\t") out.append("&#9;");
+    else if (ch === "\n") out.append("&#10;");
+    else if (ch === "\r") out.append("&#13;");
+    else if (ch === "\f") out.append("&#12;");
+    else {
+      const cp = ch.codePointAt(0) as f64;
+      if (cp < 32 || cp === 127) out.append("&#" + String(cp) + ";");
+      else out.append(ch);
+    }
+  }
+  return out.toString();
+}
+
+fn percentByte(byte: f64, out: Builder): void {
+  const hi = Math.floor(byte / 16);
+  const lo = byte - hi * 16;
+  out.append("%" + HEX_DIGITS.charAt(hi) + HEX_DIGITS.charAt(lo));
+}
+
+// One URL component: percent-encode every UTF-8 byte outside the RFC 3986
+// unreserved set, in upper-case hex.
+export fn escapeUrl(text: string): string {
+  const out = new Builder();
+  for (const byte of bytes.fromText(text)) {
+    const b = byte as f64;
+    if ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) ||
+        b === 45 || b === 46 || b === 95 || b === 126) {
+      out.append(String.fromCharCode(b));
+    } else {
+      percentByte(b, out);
+    }
+  }
+  return out.toString();
+}
+
+fn jsHex4(cp: f64): string {
+  const out = new Builder();
+  const d1 = Math.floor(cp / 4096);
+  const r1 = cp - d1 * 4096;
+  const d2 = Math.floor(r1 / 256);
+  const r2 = r1 - d2 * 256;
+  const d3 = Math.floor(r2 / 16);
+  const d4 = r2 - d3 * 16;
+  out.append("\\u" + HEX_DIGITS.charAt(d1) + HEX_DIGITS.charAt(d2) +
+             HEX_DIGITS.charAt(d3) + HEX_DIGITS.charAt(d4));
+  return out.toString();
+}
+
+// The content of a JavaScript string literal (quotes are written by the
+// surrounding template): quotes, backslash, the three HTML-significant
+// characters and the control/line-separator code points are escaped.
+export fn escapeJs(text: string): string {
+  const out = new Builder();
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) as f64;
+    if (ch === "\\") out.append("\\\\");
+    else if (ch === "\"") out.append("\\\"");
+    else if (ch === "'") out.append("\\'");
+    else if (ch === "<") out.append("\\u003C");
+    else if (ch === ">") out.append("\\u003E");
+    else if (ch === "&") out.append("\\u0026");
+    else if (cp < 32 || cp === 127 || cp === 8232 || cp === 8233) out.append(jsHex4(cp));
+    else out.append(ch);
+  }
+  return out.toString();
+}
+
+export fn escapeIn(context: string, value: string): string {
+  if (context === "html" || context === "text") return escapeHtml(value);
+  if (context === "attr" || context === "attribute") return escapeAttr(value);
+  if (context === "url") return escapeUrl(value);
+  if (context === "js" || context === "script") return escapeJs(value);
+  throw new Error("template: unknown escape context '" + context + "'; use \"html\", \"attr\", \"url\" or \"js\"");
 }
 
 // ---- paths ---------------------------------------------------------------
