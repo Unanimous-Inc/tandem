@@ -228,6 +228,25 @@ x.tdm:4:14: fs needs the std tier, and this program links only the alloc tier (n
 `RegExp` and the std host namespaces are all refused the same way. `std`
 remains the default and is unchanged.
 
+## The wasm target
+
+`tandem wasm` honors the same tiers as a native build. A `core` module (`#![no_std]`
+or `--tier core`) is compiled from the program's own IR with no runtime object,
+no arena and no `-lm` or `-lwasi-emulated-mman` on the link line; the wasi
+sysroot only supplies the `_start` shim that runs `main` and calls `proc_exit`.
+Inspect the module's imports and they are WASI imports only: no `tandem` host
+module and no allocator. The `wasm-core.tdm` fixture in `tests/tooling/fixtures`
+executes in the playground through `playground/run-wasm.mjs` and returns its
+core exit status; `--tier core` is checked the same way.
+
+An `alloc` wasm module links the alloc wasm source subset (the collector,
+strings, arrays, objects, classes, closures, regex and coroutines) with
+`TANDEM_ALLOC_TIER` and `--gc-sections`, and stubs the remaining host hooks in
+`runtime/wasm.c`; `wasm-alloc.tdm` proves the subset in the playground. A
+`std` wasm module keeps the full ported runtime. The runtime cache key
+includes the tier, so a core build never populates it and an alloc build
+cannot reuse a std object.
+
 ## Measured cost
 
 Measured on beasted with `TANDEM_CC=/usr/bin/clang-23` at `-O2` (27 Dec 2026);
