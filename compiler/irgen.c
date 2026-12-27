@@ -2745,9 +2745,12 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             // One test of the whole loop's range in place of one per element,
             // with the untested body behind it and the original body on the
             // other branch. See loop_guard.
+            f->guard_int_sym = NULL;
             char *guard = f->versionDepth ? NULL
                                       : loop_guard(g, f, st, headers_before,
                                                     strsubs_before);
+            Sym *guard_int = f->guard_int_sym;
+            f->guard_int_sym = NULL;
             char *fast = guard ? label(f, "forfast") : NULL;
             char *slow = guard ? label(f, "forslow") : NULL;
             if (guard) cond_br(f, guard, fast, slow);
@@ -2772,13 +2775,43 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
                 }
             }
             f->npendbytes = pendbytes_before;
-            emit_for_body(g, f, st, loop_sym, exit);
+            char *fast_exit = exit;
+            char *int_slot = NULL;
+            char *int_orig = NULL;
+            if (guard && guard_int && guard_int == loop_sym && loop_sym &&
+                f->nintvars < (int)(sizeof f->intvars / sizeof f->intvars[0])) {
+                Storage *lst = (Storage *)imap_get(&f->storages, loop_sym->id);
+                if (lst && lst->kind == ST_ALLOCA && lst->ty == REP_DOUBLE) {
+                    int_slot = alloca_(f, "i64", str_fmt("iv%d", f->intvarCount++));
+                    int_orig = lst->ptr;
+                    char *dv = tmp(f);
+                    emit(f, "%s = load double, ptr %s, align 8", dv, int_orig);
+                    char *iv = tmp(f);
+                    emit(f, "%s = fptosi double %s to i64", iv, dv);
+                    emit(f, "store i64 %s, ptr %s, align 8", iv, int_slot);
+                    f->intvars[f->nintvars].sym = loop_sym;
+                    f->intvars[f->nintvars].slot = int_slot;
+                    f->nintvars++;
+                    fast_exit = label(f, "forintexit");
+                }
+            }
+            emit_for_body(g, f, st, loop_sym, fast_exit);
             f->nunchecked = unchecked_before;
             f->nstrunchecked = strunchecked_before;
             f->nstrascii = strascii_before;
             f->nstrbytes = strbytes_before;
             if (guard) {
                 f->versionDepth--;
+                if (int_slot) {
+                    label_line(f, fast_exit);
+                    char *fv = tmp(f);
+                    emit(f, "%s = load i64, ptr %s, align 8", fv, int_slot);
+                    char *fd = tmp(f);
+                    emit(f, "%s = sitofp i64 %s to double", fd, fv);
+                    emit(f, "store double %s, ptr %s, align 8", fd, int_orig);
+                    f->nintvars--;
+                    br(f, exit);
+                }
                 label_line(f, slow);
                 emit_for_body(g, f, st, loop_sym, exit);
             }
@@ -3276,10 +3309,42 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
     char *step = label(f, "forstep");
     int strlens_before = f->nstrlens;
     hoist_string_lengths(g, f, st);
+    // A loop counter carried as i64 compares against its bound as an i64. The
+    // bound is converted once here, in the preheader of the guarded copy; the
+    // guard proved it whole and in range.
+    int iv = loop_sym ? int_var_find(f, loop_sym) : -1;
+    char *int_bound = NULL;
+    const char *int_pred = NULL;
+    if (iv >= 0 && st->as.forLoop.cond &&
+        st->as.forLoop.cond->kind == N_BINARY &&
+        st->as.forLoop.cond->as.binary.left &&
+        st->as.forLoop.cond->as.binary.left->kind == N_NAME &&
+        st->as.forLoop.cond->as.binary.left->as.name.sym == loop_sym) {
+        Node *cn = st->as.forLoop.cond;
+        bool ordered = false;
+        const char *pred = int_cmp_pred(cn->as.binary.op, &ordered);
+        if (pred && ordered) {
+            Node *rhs = cn->as.binary.right;
+            Val bv = emit_expr(g, f, rhs);
+            char *bd = unbox(g, f, bv, rhs->t ? rhs->t : T_f64, rhs->line,
+                             rhs->col);
+            int_bound = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", int_bound, bd);
+            int_pred = pred;
+        }
+    }
     br(f, cond);
     label_line(f, cond);
     if (st->as.forLoop.cond) {
-        char *c = emit_cond(g, f, st->as.forLoop.cond);
+        char *c;
+        if (int_pred) {
+            char *jv = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", jv, f->intvars[iv].slot);
+            c = tmp(f);
+            emit(f, "%s = icmp %s i64 %s, %s", c, int_pred, jv, int_bound);
+        } else {
+            c = emit_cond(g, f, st->as.forLoop.cond);
+        }
         cond_br(f, c, body, exit);
     } else {
         br(f, body);
@@ -5697,6 +5762,18 @@ static bool shadow_index(FnEmitter *f, Node *e, char **out) {
     }
     if (!base || base->kind != N_NAME || !base->as.name.sym) return false;
     Sym *sym = base->as.name.sym;
+    int iv = int_var_find(f, sym);
+    if (iv >= 0) {
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", v, f->intvars[iv].slot);
+        if (off) {
+            char *w = tmp(f);
+            emit(f, "%s = add i64 %s, %ld", w, v, off);
+            v = w;
+        }
+        *out = v;
+        return true;
+    }
     for (int i = f->nshadows - 1; i >= 0; i--) {
         if (f->shadows[i].sym != sym) continue;
         f->shadows[i].used = 1;
