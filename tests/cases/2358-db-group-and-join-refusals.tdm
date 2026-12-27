@@ -1,0 +1,154 @@
+//! stdout: ^db group join refusals ok$
+// Every refusal the grouping and join surface adds, before a statement reaches
+// an engine: unknown aggregate functions, aggregates without a column, empty
+// group and aggregate lists, duplicate result names, a malformed join, a
+// qualified name outside the query's two tables, and a join whose star would
+// repeat column names.
+
+import * as db from "../../lib/db/db.tdm";
+
+fn refusal(body: () => void): string {
+  try {
+    body();
+  } catch (err) {
+    if (err is Error) return err.message;
+    return "not an Error";
+  }
+  return "accepted";
+}
+
+fn has(text: string, part: string): boolean {
+  return text.includes(part);
+}
+
+// ---- aggregates ---------------------------------------------------------
+
+const badFn = refusal(() => db.compileFind("bsqlite", "orders", {
+  aggregates: [{ fn: "avg", column: "amount", as: "a" }],
+}));
+assert(has(badFn, "unknown aggregate function 'avg'"), badFn);
+assert(has(badFn, "count, sum, min, max"), badFn);
+
+const noFn = refusal(() => db.compileFind("bsqlite", "orders", {
+  aggregates: [{ column: "amount", as: "a" }],
+}));
+assert(has(noFn, "needs an 'fn' name"), noFn);
+
+const noAs = refusal(() => db.compileFind("bsqlite", "orders", {
+  aggregates: [{ fn: "count" }],
+}));
+assert(has(noAs, "needs an 'as' result name"), noAs);
+
+const sumNoColumn = refusal(() => db.compileFind("bsqlite", "orders", {
+  aggregates: [{ fn: "sum", as: "total" }],
+}));
+assert(has(sumNoColumn, "aggregate 'sum' needs a column name"), sumNoColumn);
+
+const minStar = refusal(() => db.compileFind("bsqlite", "orders", {
+  aggregates: [{ fn: "min", column: "*", as: "least" }],
+}));
+assert(has(minStar, "aggregate 'min' needs a column name, not *"), minStar);
+
+const maxNull = refusal(() => db.compileFind("bsqlite", "orders", {
+  aggregates: [{ fn: "max", column: null, as: "most" }],
+}));
+assert(has(maxNull, "aggregate 'max' needs a column name"), maxNull);
+
+assert(has(refusal(() => db.compileFind("bsqlite", "orders", { aggregates: [] })), "aggregates is empty"), "empty aggregates");
+assert(has(refusal(() => db.compileFind("bsqlite", "orders", { aggregates: "count" })), "aggregates must be a list"), "aggregates not list");
+assert(has(refusal(() => db.compileFind("bsqlite", "orders", { aggregates: [42] })), "must be an object"), "aggregate not object");
+
+// ---- groupBy ------------------------------------------------------------
+
+assert(has(refusal(() => db.compileFind("bsqlite", "orders", { groupBy: [] })), "groupBy is empty"), "empty groupBy");
+assert(has(refusal(() => db.compileFind("bsqlite", "orders", { groupBy: "dept" })), "groupBy must be a list"), "groupBy not list");
+assert(has(refusal(() => db.compileFind("bsqlite", "orders", { groupBy: ["dept DESC"] })),
+           "column name 'dept DESC' is not a bare identifier"), "groupBy column identifier");
+
+// ---- result names are unique and bare -----------------------------------
+
+const twice = refusal(() => db.compileFind("bsqlite", "orders", {
+  columns: ["dept"],
+  aggregates: [{ fn: "count", as: "dept" }],
+}));
+assert(has(twice, "aggregate result 'dept' is named twice in the result"), twice);
+const twiceAgg = refusal(() => db.compileFind("bsqlite", "orders", {
+  aggregates: [{ fn: "count", as: "n" }, { fn: "sum", column: "amount", as: "n" }],
+}));
+assert(has(twiceAgg, "aggregate result 'n' is named twice in the result"), twiceAgg);
+const twiceGroup = refusal(() => db.compileFind("bsqlite", "orders", { groupBy: ["dept", "dept"] }));
+assert(has(twiceGroup, "output column 'dept' is named twice in the result"), twiceGroup);
+
+const badAlias = refusal(() => db.compileFind("bsqlite", "orders", {
+  columns: [{ column: "name", as: "user name" }],
+}));
+assert(has(badAlias, "column name 'user name' is not a bare identifier"), badAlias);
+assert(has(refusal(() => db.compileFind("bsqlite", "orders", { columns: [{ as: "x" }] })),
+           "needs a 'column' name"), "alias without column");
+assert(has(refusal(() => db.compileFind("bsqlite", "orders", { columns: [{ column: "x" }] })),
+           "needs an 'as' name"), "alias without as");
+assert(has(refusal(() => db.compileFind("bsqlite", "orders", { columns: [42] })),
+           "must be a column name or { column, as }"), "column item shape");
+
+// ---- the join shape -----------------------------------------------------
+
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { join: "orders" })), "join must be an object"), "join not object");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { join: [] })), "join must be an object"), "join array");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders; DROP TABLE users", on: { left: "id", right: "user_id" } },
+})), "table name 'orders; DROP TABLE users' is not a bare identifier"), "join bad table");
+
+const self = refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "users", on: { left: "id", right: "parent_id" } },
+  columns: ["users.id"],
+}));
+assert(has(self, "join table 'users' is the base table"), self);
+assert(has(self, "self-join"), self);
+
+assert(has(refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders" }, columns: ["users.id"],
+})), "join needs an on object"), "join no on");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id" } }, columns: ["users.id"],
+})), "join on needs a left and right column name"), "join on right missing");
+assert(has(refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id DESC", right: "user_id" } }, columns: ["users.id"],
+})), "column name 'id DESC' is not a bare identifier"), "join on bad column");
+
+const star = refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+}));
+assert(has(star, "a join needs its columns named or an aggregate"), star);
+
+// ---- qualified names are checked against the query's tables -------------
+
+const foreign = refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: ["payments.total"],
+}));
+assert(has(foreign, "names table 'payments', which is not in this query (tables: users, orders)"), foreign);
+
+const foreignWhere = refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: ["users.name"],
+  where: { "payments.total": 1 },
+}));
+assert(has(foreignWhere, "names table 'payments'"), foreignWhere);
+
+const three = refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: ["a.b.c"],
+}));
+assert(has(three, "is not a column or table.column"), three);
+
+const badHalf = refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: ["orders.total DESC"],
+}));
+assert(has(badHalf, "column name 'total DESC' is not a bare identifier"), badHalf);
+
+// Without a join there is no table to qualify, so a dot is still refused.
+assert(has(refusal(() => db.compileFind("bsqlite", "users", { columns: ["users.name"] })),
+           "column name 'users.name' is not a bare identifier"), "qualified without join");
+
+println("db group join refusals ok");
