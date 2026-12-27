@@ -147,6 +147,7 @@ a%20b%26c
 | `std/net/oauth` | OAuth 2.0 | with `std/web/session` for state and sessions |
 | `std/web/session` | Cookie and server sessions | `SqliteStore`, `MemoryStore`, `FileStore`, `Sessions.fromEnv`, `open` |
 | `std/web/assets` | Static files, ranges, compression, uploads | `new Assets({ root })`, `handle` |
+| `std/web/router` | Route table, method dispatch and middleware over `std/net/http` | `new Router()`, `get post put patch delete head options add use notFound handler` (see [Router and middleware](/docs/guides/web-router)) |
 
 `http.request(method, url, headers?, body?, options?)` takes the method first;
 `http.get(url, headers?, options?)`, `http.delete(url, headers?, options?)` and
