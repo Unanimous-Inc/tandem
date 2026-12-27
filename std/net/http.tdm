@@ -238,6 +238,8 @@ export fn urlDecodeComponent(s: string): string {
 export class Response {
   status: f64 = 200;
   fields: Field[] = [];
+  // Set by the client to the URL whose response this is, after redirects.
+  url: string = "";
   body: f64[] = [];
   // A handler that streams sets this and the server writes chunked; the writer
   // it hands over is the only way to add bytes afterwards. When the length is
@@ -324,6 +326,14 @@ export class Response {
   sendBytes(self: Response, data: f64[]): Response {
     self.body = data;
     return self;
+  }
+
+  text(self: Response): string {
+    return bytes.text(self.body);
+  }
+
+  json(self: Response): any {
+    return JSON.parse(self.text());
   }
 
   streamWith(self: Response, producer: fn): Response {
@@ -554,6 +564,116 @@ class Reader {
   }
 }
 
+// The client's reader polls so a deadline is a language error the caller can
+// catch, not the runtime's fatal socket timeout. It is async for that reason.
+class ClientReader {
+  fd: f64;
+  buf: f64[] = [];
+  eof: boolean = false;
+  scanned: f64 = 0;
+  deadline: f64 = 0;
+
+  constructor(self: ClientReader, fd: f64, deadline: f64) {
+    self.fd = fd;
+    self.deadline = deadline;
+  }
+
+  async fill(self: ClientReader): any {
+    if (self.eof) return false;
+    for (;;) {
+      if (self.deadline > 0 && Date.now() >= self.deadline) {
+        throw new HttpError(408, "the request timed out");
+      }
+      const waiting = net.available(self.fd);
+      if (waiting > 0) {
+        const chunk = net.recvBytes(self.fd, 16384);
+        if (chunk.length === 0) {
+          self.eof = true;
+          return false;
+        }
+        for (const b of chunk) self.buf.push(b);
+        return true;
+      }
+      await delay(1);
+    }
+    return false;
+  }
+
+  async until(self: ClientReader, marker: f64[], limit: f64): any {
+    for (;;) {
+      const at = bytes.indexOf(self.buf, marker, self.scanned > marker.length ? self.scanned - marker.length : 0);
+      if (at >= 0) {
+        const head = bytes.sliceOf(self.buf, 0, at);
+        self.buf = bytes.sliceOf(self.buf, at + marker.length);
+        self.scanned = 0;
+        return head;
+      }
+      if (self.buf.length > limit) {
+        throw new HttpError(431, "response head is larger than " + String(limit) + " bytes");
+      }
+      self.scanned = self.buf.length;
+      if (!(await self.fill())) return null;
+    }
+    return null;
+  }
+
+  async exactly(self: ClientReader, n: f64): any {
+    while (self.buf.length < n) {
+      if (!(await self.fill())) break;
+    }
+    const want = n < self.buf.length ? n : self.buf.length;
+    const out = bytes.sliceOf(self.buf, 0, want);
+    self.buf = bytes.sliceOf(self.buf, want);
+    return out;
+  }
+}
+
+async fn readClientChunked(reader: ClientReader, max: f64): any {
+  const out: f64[] = [];
+  for (;;) {
+    const line = await reader.until(bytes.CRLF, MAX_LINE);
+    if (line === null) throw new HttpError(400, "chunked response ended mid-size");
+    let text = bytes.asciiText(line);
+    const semi = text.indexOf(";");
+    if (semi >= 0) text = text.slice(0, semi);
+    text = text.trim();
+    if (text.length === 0 || !/^[0-9a-fA-F]+$/.test(text)) {
+      throw new HttpError(400, "invalid chunk size");
+    }
+    const size = parseInt(text, 16);
+    if (size === 0) {
+      for (;;) {
+        const trailer = await reader.until(bytes.CRLF, MAX_LINE);
+        if (trailer === null) throw new HttpError(400, "chunked response ended mid-trailer");
+        if (trailer.length === 0) break;
+      }
+      return out;
+    }
+    if (out.length + size > max) {
+      throw new HttpError(413, "response body is larger than " + String(max) + " bytes");
+    }
+    const data = await reader.exactly(size);
+    if (data.length !== size) throw new HttpError(400, "truncated chunked response");
+    for (const b of data) out.push(b);
+    const tail = await reader.exactly(2);
+    if (tail.length !== 2 || tail[0] !== bytes.CR || tail[1] !== bytes.LF) {
+      throw new HttpError(400, "chunk is not followed by CRLF");
+    }
+  }
+  return out;
+}
+
+async fn readClientBody(reader: ClientReader, frame: Framing, max: f64): any {
+  if (frame.chunked) return await readClientChunked(reader, max);
+  if (frame.length === 0) return [];
+  if (frame.length > max) {
+    throw new HttpError(413, "response body is larger than " + String(max) + " bytes");
+  }
+  const body = await reader.exactly(frame.length);
+  if (body.length !== frame.length) throw new HttpError(400, "truncated response body");
+  return body;
+}
+
 export class HttpError extends Error {
   status: f64;
 
@@ -567,6 +687,8 @@ class Head {
   method: string = "";
   target: string = "";
   version: string = "";
+  status: f64 = 0;
+  reason: string = "";
   fields: Field[] = [];
 
   first(self: Head, name: string): string | null {
@@ -626,8 +748,17 @@ export fn parseHead(raw: f64[], limits: Limits): Head {
     throw new HttpError(505, "only HTTP/1.1 and HTTP/1.0 are served");
   }
 
+  head.fields = parseHeaderFields(lines, 1, limits.headers);
+  return head;
+}
+
+// The fields shared by a request head and a response head. `start` skips the
+// start line; an obs-fold or a non-ASCII value is refused the same way on both
+// sides of the connection.
+fn parseHeaderFields(lines: string[], start: f64, max: f64): Field[] {
+  const fields: Field[] = [];
   let count = 0;
-  for (let i = 1; i < lines.length; i++) {
+  for (let i = start; i < lines.length; i++) {
     const line = lines[i];
     if (line.length === 0) continue;
     if (line[0] === " " || line[0] === "\t") {
@@ -644,10 +775,10 @@ export fn parseHead(raw: f64[], limits: Limits): Head {
     }
     if (!isValidHeaderValue(value)) throw new HttpError(400, "invalid header value");
     count++;
-    if (count > limits.headers) throw new HttpError(431, "too many header fields");
-    head.fields.push(new Field(name.toLowerCase(), value));
+    if (count > max) throw new HttpError(431, "too many header fields");
+    fields.push(new Field(name.toLowerCase(), value));
   }
-  return head;
+  return fields;
 }
 
 // How the body is framed, decided before a byte of it is read. `length` is -1
@@ -1648,6 +1779,7 @@ export class Server {
   gzip: boolean = false;
   running: boolean = true;
   live: f64 = 0;
+  accepted: f64 = 0;
   served: f64 = 0;
   failed: f64 = 0;
   // The connection tasks in flight, keyed by descriptor: the loop keeps a
@@ -1688,6 +1820,7 @@ export class Server {
         continue;
       }
       self.live++;
+      self.accepted++;
       self.tasks.set(fd, self.handle(fd));
     }
     net.close(self.listenFd);
@@ -1949,4 +2082,620 @@ export fn create(handler: fn, options: any = {}): Server {
 export fn serve(handler: fn, options: any = {}): any {
   const server = create(handler, options);
   return { server: server, running: server.start() };
+}
+
+// ---- the client ---------------------------------------------------------
+
+// The client speaks HTTP/1.1 over a plain TCP socket. It is deliberately
+// narrower than the runtime's host helper: no TLS, no HTTP/2, and every
+// response body is bounded before it is read.
+export class ClientLimits {
+  head: f64 = 32768;
+  headers: f64 = 100;
+  body: f64 = 4 * 1024 * 1024;
+  redirects: f64 = 5;
+  pool: f64 = 4;
+  timeout: f64 = 30000;
+
+  merge(self: ClientLimits, given: any): ClientLimits {
+    const out = new ClientLimits();
+    if (kind given === "object" && given !== null) {
+      if (kind given.head === "number") out.head = given.head as f64;
+      if (kind given.headers === "number") out.headers = given.headers as f64;
+      if (kind given.body === "number") out.body = given.body as f64;
+      if (kind given.redirects === "number") out.redirects = given.redirects as f64;
+      if (kind given.pool === "number") out.pool = given.pool as f64;
+      if (kind given.timeout === "number") out.timeout = given.timeout as f64;
+    }
+    return out;
+  }
+}
+
+class ParsedUrl {
+  host: string = "";
+  port: f64 = 80;
+  path: string = "/";
+
+  constructor(self: ParsedUrl, host: string, port: f64, path: string) {
+    self.host = host;
+    self.port = port;
+    self.path = path;
+  }
+
+  origin(self: ParsedUrl): string {
+    return self.host + ":" + String(self.port);
+  }
+
+  hostHeader(self: ParsedUrl): string {
+    return self.port === 80 ? self.host : self.host + ":" + String(self.port);
+  }
+
+  text(self: ParsedUrl): string {
+    return "http://" + self.hostHeader() + self.path;
+  }
+}
+
+fn normalizeClientPath(raw: string): string {
+  let path = raw;
+  const hash = path.indexOf("#");
+  if (hash >= 0) path = path.slice(0, hash);
+  if (path.length === 0) return "/";
+  let query = "";
+  const q = path.indexOf("?");
+  if (q >= 0) {
+    query = path.slice(q);
+    path = path.slice(0, q);
+  }
+  if (!path.startsWith("/")) path = "/" + path;
+  const trailing = path.length > 1 && path.endsWith("/");
+  const out: string[] = [];
+  for (const seg of path.split("/")) {
+    if (seg.length === 0 || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length > 0) out.pop();
+      continue;
+    }
+    out.push(seg);
+  }
+  let clean = "/" + out.join("/");
+  if (trailing && clean !== "/") clean += "/";
+  return clean + query;
+}
+
+fn parseClientUrl(raw: string): ParsedUrl {
+  const text = raw.trim();
+  const sep = text.indexOf("://");
+  if (sep <= 0) throw new HttpError(400, "http URL must start with http://");
+  const scheme = text.slice(0, sep).toLowerCase();
+  if (scheme === "https") {
+    throw new HttpError(501, "the HTTP client does not support TLS (https)");
+  }
+  if (scheme !== "http") {
+    throw new HttpError(400, "unsupported URL scheme \"" + scheme + "\"");
+  }
+  let rest = text.slice(sep + 3);
+  const hash = rest.indexOf("#");
+  if (hash >= 0) rest = rest.slice(0, hash);
+  if (rest.length === 0) throw new HttpError(400, "http URL has no host");
+
+  let auth = rest;
+  let path = "/";
+  const slash = rest.indexOf("/");
+  const query = rest.indexOf("?");
+  let cut = slash;
+  if (query >= 0 && (cut < 0 || query < cut)) cut = query;
+  if (cut >= 0) {
+    auth = rest.slice(0, cut);
+    const tail = rest.slice(cut);
+    path = tail.startsWith("?") ? "/" + tail : tail;
+  }
+  if (auth.length === 0) throw new HttpError(400, "http URL has no host");
+  if (auth.indexOf("@") >= 0) {
+    throw new HttpError(400, "userinfo in an http URL is not supported");
+  }
+
+  let host = "";
+  let portText = "";
+  if (auth.startsWith("[")) {
+    const close = auth.indexOf("]");
+    if (close < 0) throw new HttpError(400, "unterminated IPv6 host in URL");
+    host = auth.slice(1, close);
+    const after = auth.slice(close + 1);
+    if (after.length > 0) {
+      if (!after.startsWith(":")) throw new HttpError(400, "malformed IPv6 authority");
+      portText = after.slice(1);
+    }
+  } else {
+    const colon = auth.lastIndexOf(":");
+    if (colon >= 0) {
+      host = auth.slice(0, colon);
+      portText = auth.slice(colon + 1);
+    } else {
+      host = auth;
+    }
+  }
+  if (host.length === 0) throw new HttpError(400, "http URL has no host");
+  if (host.indexOf(":") >= 0) {
+    throw new HttpError(400, "an IPv6 host must be bracketed in an http URL");
+  }
+  let port = 80;
+  if (portText.length > 0) {
+    if (!/^[0-9]+$/.test(portText)) throw new HttpError(400, "http URL has a malformed port");
+    port = parseInt(portText, 10);
+    if (port < 1 || port > 65535) throw new HttpError(400, "http URL port is out of range");
+  }
+  return new ParsedUrl(host.toLowerCase(), port, normalizeClientPath(path));
+}
+
+fn resolveClientUrl(base: ParsedUrl, location: string): ParsedUrl {
+  let target = location.trim();
+  const hash = target.indexOf("#");
+  if (hash >= 0) target = target.slice(0, hash);
+  if (target.length === 0) return base;
+  if (target.startsWith("http://") || target.startsWith("https://")) {
+    return parseClientUrl(target);
+  }
+  if (target.startsWith("//")) return parseClientUrl("http:" + target);
+  if (target.startsWith("/")) {
+    return parseClientUrl("http://" + base.hostHeader() + target);
+  }
+  if (target.startsWith("?")) {
+    const q = base.path.indexOf("?");
+    const path = q < 0 ? base.path : base.path.slice(0, q);
+    return new ParsedUrl(base.host, base.port, normalizeClientPath(path + target));
+  }
+  const q = base.path.indexOf("?");
+  const only = q < 0 ? base.path : base.path.slice(0, q);
+  const slash = only.lastIndexOf("/");
+  const dir = slash >= 0 ? only.slice(0, slash + 1) : "/";
+  return new ParsedUrl(base.host, base.port, normalizeClientPath(dir + target));
+}
+
+export fn parseClientHead(raw: f64[], limits: ClientLimits): Head {
+  if (raw.length > limits.head) {
+    throw new HttpError(431, "response head is larger than " + String(limits.head) + " bytes");
+  }
+  if (!bytes.isAscii(raw)) throw new HttpError(400, "response head is not ASCII");
+  const text = bytes.asciiText(raw);
+  const lines = text.split("\r\n");
+  if (lines.length === 0 || lines[0].length === 0) {
+    throw new HttpError(400, "empty response status line");
+  }
+  const first = lines[0];
+  const sp1 = first.indexOf(" ");
+  if (sp1 <= 0) throw new HttpError(400, "malformed response status line");
+  const version = first.slice(0, sp1);
+  if (version !== "HTTP/1.1" && version !== "HTTP/1.0") {
+    throw new HttpError(505, "only HTTP/1.1 and HTTP/1.0 responses are supported");
+  }
+  const rest = first.slice(sp1 + 1);
+  const sp2 = rest.indexOf(" ");
+  const codeText = sp2 < 0 ? rest : rest.slice(0, sp2);
+  if (!/^[0-9][0-9][0-9]$/.test(codeText)) {
+    throw new HttpError(400, "malformed response status code");
+  }
+  const head = new Head();
+  head.version = version;
+  head.status = parseInt(codeText, 10);
+  head.reason = sp2 < 0 ? "" : rest.slice(sp2 + 1);
+  head.fields = parseHeaderFields(lines, 1, limits.headers);
+  return head;
+}
+
+fn normalizeClientHeaders(given: any): any {
+  const out: any = new Map();
+  if (given === null || given === undefined) return out;
+  if (kind given !== "object") {
+    throw new HttpError(400, "request headers must be an object or Map");
+  }
+  if (kind given.keys === "function" && kind given.get === "function") {
+    for (const key of given.keys()) {
+      const name = String(key).toLowerCase();
+      const value = String(given.get(key));
+      if (!isValidHeaderName(name)) throw new HttpError(400, "invalid request header name");
+      if (!isValidHeaderValue(value)) throw new HttpError(400, "invalid request header value");
+      out.set(name, value);
+    }
+    return out;
+  }
+  for (const key of Object.keys(given)) {
+    const name = key.toLowerCase();
+    const value = String(given[key]);
+    if (!isValidHeaderName(name)) throw new HttpError(400, "invalid request header name");
+    if (!isValidHeaderValue(value)) throw new HttpError(400, "invalid request header value");
+    out.set(name, value);
+  }
+  return out;
+}
+
+fn clientBodyBytes(body: any): f64[] {
+  if (body === null || body === undefined) return [];
+  if (kind body === "string") return bytes.fromText(body as string);
+  if (Array.isArray(body)) return body as f64[];
+  return bytes.fromText(String(body));
+}
+
+class PooledConnection {
+  origin: string;
+  fd: f64;
+
+  constructor(self: PooledConnection, origin: string, fd: f64) {
+    self.origin = origin;
+    self.fd = fd;
+  }
+
+  close(self: PooledConnection): void {
+    if (self.fd >= 0) {
+      net.close(self.fd);
+      self.fd = -1;
+    }
+  }
+}
+
+class ExchangeResult {
+  response: Response;
+  reusable: boolean;
+
+  constructor(self: ExchangeResult, response: Response, reusable: boolean) {
+    self.response = response;
+    self.reusable = reusable;
+  }
+}
+
+export class Client {
+  limits: ClientLimits;
+  keepAlive: boolean = true;
+  gzip: boolean = true;
+  jar: CookieJar = new CookieJar();
+  idle: PooledConnection[] = [];
+
+  constructor(self: Client, options: any = {}) {
+    self.limits = new ClientLimits().merge(options);
+    if (kind options.keepAlive === "boolean") self.keepAlive = options.keepAlive as boolean;
+    if (kind options.gzip === "boolean") self.gzip = options.gzip as boolean;
+  }
+
+  async request(self: Client, method: string, url: string, options: any = {}): any {
+    let name = method.toUpperCase();
+    if (name.length === 0) throw new HttpError(400, "request method is empty");
+    for (const ch of name) {
+      if (!isTokenChar(ch.codePointAt(0))) throw new HttpError(400, "request method is not a token");
+    }
+    let u = parseClientUrl(url);
+    let headers = normalizeClientHeaders(options.headers);
+    let bodyBytes = clientBodyBytes(options.body);
+    let hasBody = options.body !== null && options.body !== undefined;
+    let redirects = self.limits.redirects;
+    if (kind options.redirects === "number") redirects = options.redirects as f64;
+    if (redirects < 0) redirects = 0;
+    let timeout = self.limits.timeout;
+    if (kind options.timeout === "number") timeout = options.timeout as f64;
+    const deadline = timeout > 0 ? Date.now() + timeout : 0;
+    let hops = 0;
+    for (;;) {
+      const res = await self.exchange(name, u, headers, bodyBytes, hasBody, deadline);
+      const status = res.status;
+      const redirect = status === 301 || status === 302 || status === 303 ||
+        status === 307 || status === 308;
+      const location = res.get("location");
+      if (!redirect || location === null || location.length === 0 || redirects <= 0) {
+        res.url = u.text();
+        return res;
+      }
+      if (hops >= redirects) {
+        throw new HttpError(508, "too many redirects (limit " + String(redirects) + ")");
+      }
+      const next = resolveClientUrl(u, location);
+      const kept: any = new Map();
+      for (const [key, value] of headers) {
+        if (key === "host") continue;
+        if (next.origin() !== u.origin() &&
+            (key === "authorization" || key === "cookie")) continue;
+        kept.set(key, value);
+      }
+      headers = kept;
+      if (status === 303 ||
+          ((status === 301 || status === 302) && name !== "GET" && name !== "HEAD")) {
+        name = "GET";
+        bodyBytes = [];
+        hasBody = false;
+      }
+      hops++;
+      u = next;
+    }
+    return new Response(500);
+  }
+
+  async get(self: Client, url: string, options: any = {}): any {
+    return await self.request("GET", url, options);
+  }
+
+  async post(self: Client, url: string, body: any, options: any = {}): any {
+    const opts: any = {};
+    if (kind options === "object" && options !== null) {
+      for (const key of Object.keys(options)) opts[key] = options[key];
+    }
+    opts.body = body;
+    return await self.request("POST", url, opts);
+  }
+
+  close(self: Client): void {
+    for (const conn of self.idle) conn.close();
+    self.idle = [];
+  }
+
+  private take(self: Client, origin: string): PooledConnection | null {
+    for (let i = 0; i < self.idle.length; i++) {
+      const conn = self.idle[i];
+      if (conn.origin === origin && conn.fd >= 0) {
+        self.idle.splice(i, 1);
+        return conn;
+      }
+    }
+    return null;
+  }
+
+  private async exchange(self: Client, method: string, u: ParsedUrl, headers: any,
+                         bodyBytes: f64[], hasBody: boolean, deadline: f64): any {
+    let pooled: PooledConnection | null = self.keepAlive ? self.take(u.origin()) : null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const fromPool = pooled !== null;
+      let conn: PooledConnection;
+      if (pooled !== null) {
+        conn = pooled;
+      } else {
+        let fd = -1;
+        try {
+          fd = net.connect(u.host, u.port);
+        } catch (e) {
+          throw new HttpError(502, "could not connect to " + u.hostHeader() + ": " + String(e));
+        }
+        conn = new PooledConnection(u.origin(), fd);
+      }
+      try {
+        const result = await self.sendRequest(conn, method, u, headers, bodyBytes, hasBody, deadline);
+        if (result.reusable && self.keepAlive && self.idle.length < self.limits.pool) {
+          self.idle.push(conn);
+        } else {
+          conn.close();
+        }
+        return result.response;
+      } catch (e) {
+        conn.close();
+        const timedOut = e is HttpError && (e as HttpError).status === 408;
+        if (fromPool && attempt === 0 && !timedOut) {
+          pooled = null;
+          continue;
+        }
+        throw e;
+      }
+    }
+    throw new HttpError(502, "could not complete the request");
+  }
+
+  private responseReusable(self: Client, head: Head, method: string): boolean {
+    if (!self.keepAlive) return false;
+    let connection = "";
+    for (const field of head.fields) {
+      if (field.name === "connection") {
+        if (connection.length > 0) connection += ",";
+        connection += field.value;
+      }
+    }
+    connection = connection.toLowerCase();
+    if (connection.indexOf("close") >= 0) return false;
+    if (connection.indexOf("keep-alive") >= 0) return true;
+    return head.version === "HTTP/1.1";
+  }
+
+  private async sendRequest(self: Client, conn: PooledConnection, method: string, u: ParsedUrl,
+                            headers: any, bodyBytes: f64[], hasBody: boolean,
+                            deadline: f64): any {
+    const outHeaders: any = new Map();
+    for (const [key, value] of headers) outHeaders.set(key, value);
+    if (!outHeaders.has("host")) outHeaders.set("host", u.hostHeader());
+    if (!outHeaders.has("user-agent")) outHeaders.set("user-agent", "tandem");
+    if (!outHeaders.has("accept")) outHeaders.set("accept", "*/*");
+    if (!outHeaders.has("connection")) {
+      outHeaders.set("connection", self.keepAlive ? "keep-alive" : "close");
+    }
+    if (!outHeaders.has("cookie")) {
+      const cookieHeader = self.jar.header(u.host, u.path);
+      if (cookieHeader.length > 0) outHeaders.set("cookie", cookieHeader);
+    }
+    if (self.gzip && !outHeaders.has("accept-encoding")) {
+      outHeaders.set("accept-encoding", "gzip");
+    }
+    if (hasBody) {
+      outHeaders.set("content-length", String(bodyBytes.length));
+    } else if (method === "POST" || method === "PUT" || method === "PATCH") {
+      outHeaders.set("content-length", "0");
+    }
+    let head = method + " " + u.path + " HTTP/1.1\r\n";
+    for (const [key, value] of outHeaders) head += key + ": " + value + "\r\n";
+    head += "\r\n";
+    if (deadline > 0 && Date.now() >= deadline) {
+      throw new HttpError(408, "the request timed out");
+    }
+    try {
+      net.send(conn.fd, head);
+      if (bodyBytes.length > 0) net.sendBytes(conn.fd, bodyBytes);
+    } catch (e) {
+      throw new HttpError(502, "could not send the request: " + String(e));
+    }
+    const reader = new ClientReader(conn.fd, deadline);
+    let raw = await reader.until(bytes.CRLFCRLF, self.limits.head);
+    if (raw === null) throw new HttpError(502, "connection closed before the response head");
+    let respHead = parseClientHead(raw, self.limits);
+    while (respHead.status >= 100 && respHead.status < 200) {
+      raw = await reader.until(bytes.CRLFCRLF, self.limits.head);
+      if (raw === null) throw new HttpError(502, "connection closed before the response head");
+      respHead = parseClientHead(raw, self.limits);
+    }
+    let reusable = self.responseReusable(respHead, method);
+    const noBody = method === "HEAD" || respHead.status === 204 || respHead.status === 304;
+    let body: f64[] = [];
+    if (!noBody) {
+      const hasTE = respHead.all("transfer-encoding").length > 0;
+      const hasCL = respHead.all("content-length").length > 0;
+      if (hasTE || hasCL) {
+        const frame = framing(respHead);
+        body = await readClientBody(reader, frame, self.limits.body);
+      } else {
+        throw new HttpError(502, "response has no Content-Length or chunked framing");
+      }
+    }
+    for (const field of respHead.fields) {
+      if (field.name === "set-cookie") self.jar.store(u.host, u.path, field.value);
+    }
+    const res = new Response(respHead.status);
+    res.fields = respHead.fields;
+    res.body = body;
+    if (self.gzip) {
+      const encoding = res.get("content-encoding");
+      if (encoding !== null && encoding.toLowerCase().indexOf("gzip") >= 0) {
+        try {
+          const decoded = gzip.decompress(res.body);
+          res.body = bytes.fromText(decoded);
+        } catch (e) {
+          throw new HttpError(502, "response has an invalid gzip body");
+        }
+        res.set("content-encoding", "identity");
+        res.set("content-length", String(res.body.length));
+      }
+    }
+    return new ExchangeResult(res, reusable);
+  }
+}
+
+export fn client(options: any = {}): Client {
+  return new Client(options);
+}
+
+// ---- cookies ------------------------------------------------------------
+
+export class Cookie {
+  name: string = "";
+  value: string = "";
+  domain: string = "";
+  path: string = "/";
+  expires: f64 = 0;
+  secure: boolean = false;
+  httpOnly: boolean = false;
+  hostOnly: boolean = true;
+}
+
+fn cookieDefaultPath(requestPath: string): string {
+  let path = requestPath;
+  const q = path.indexOf("?");
+  if (q >= 0) path = path.slice(0, q);
+  const slash = path.lastIndexOf("/");
+  if (slash <= 0) return "/";
+  return path.slice(0, slash);
+}
+
+fn cookiePathMatches(requestPath: string, prefix: string): boolean {
+  let path = requestPath;
+  const q = path.indexOf("?");
+  if (q >= 0) path = path.slice(0, q);
+  if (path === prefix) return true;
+  if (!path.startsWith(prefix)) return false;
+  if (prefix.endsWith("/")) return true;
+  return path.length > prefix.length && path[prefix.length] === "/";
+}
+
+fn cookieDomainMatches(host: string, domain: string, hostOnly: boolean): boolean {
+  const h = host.toLowerCase();
+  const d = domain.toLowerCase();
+  if (hostOnly) return h === d;
+  return h === d || h.endsWith("." + d);
+}
+
+export class CookieJar {
+  cookies: Cookie[] = [];
+
+  clear(self: CookieJar): void {
+    self.cookies = [];
+  }
+
+  store(self: CookieJar, host: string, requestPath: string, header: string): void {
+    const parts = header.split(";");
+    if (parts.length === 0) return;
+    const first = parts[0];
+    const eq = first.indexOf("=");
+    if (eq <= 0) return;
+    const name = first.slice(0, eq).trim();
+    const value = first.slice(eq + 1).trim();
+    if (name.length === 0) return;
+    let domain = host.toLowerCase();
+    let hostOnly = true;
+    let path = "";
+    let expires = 0;
+    let secure = false;
+    let httpOnly = false;
+    for (let i = 1; i < parts.length; i++) {
+      const attr = parts[i].trim();
+      if (attr.length === 0) continue;
+      const split = attr.indexOf("=");
+      const key = (split < 0 ? attr : attr.slice(0, split)).trim().toLowerCase();
+      const val = split < 0 ? "" : attr.slice(split + 1).trim();
+      if (key === "path") {
+        if (val.startsWith("/")) path = val;
+      } else if (key === "domain") {
+        if (val.length > 0) {
+          let d = val.toLowerCase();
+          while (d.startsWith(".")) d = d.slice(1);
+          if (!cookieDomainMatches(host, d, false)) return;
+          if (d.indexOf(".") < 0 && d !== "localhost") return;
+          domain = d;
+          hostOnly = false;
+        }
+      } else if (key === "max-age") {
+        if (/^-?[0-9]+$/.test(val)) {
+          const seconds = parseInt(val, 10);
+          expires = Date.now() + seconds * 1000;
+        }
+      } else if (key === "expires") {
+        if (expires === 0) {
+          const parsed = Date.parse(val);
+          if (!Number.isNaN(parsed)) expires = parsed;
+        }
+      } else if (key === "secure") {
+        secure = true;
+      } else if (key === "httponly") {
+        httpOnly = true;
+      }
+    }
+    if (path.length === 0) path = cookieDefaultPath(requestPath);
+    const kept: Cookie[] = [];
+    for (const cookie of self.cookies) {
+      if (!(cookie.name === name && cookie.domain === domain && cookie.path === path)) {
+        kept.push(cookie);
+      }
+    }
+    self.cookies = kept;
+    const created = new Cookie();
+    created.name = name;
+    created.value = value;
+    created.domain = domain;
+    created.path = path;
+    created.expires = expires;
+    created.secure = secure;
+    created.httpOnly = httpOnly;
+    created.hostOnly = hostOnly;
+    self.cookies.push(created);
+  }
+
+  header(self: CookieJar, host: string, path: string): string {
+    const now = Date.now();
+    const parts: string[] = [];
+    for (const cookie of self.cookies) {
+      if (cookie.expires !== 0 && cookie.expires <= now) continue;
+      if (cookie.secure) continue;
+      if (!cookieDomainMatches(host, cookie.domain, cookie.hostOnly)) continue;
+      if (!cookiePathMatches(path, cookie.path)) continue;
+      parts.push(cookie.name + "=" + cookie.value);
+    }
+    return parts.join("; ");
+  }
 }

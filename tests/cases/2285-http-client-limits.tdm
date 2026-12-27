@@ -1,0 +1,42 @@
+//! exit: 0
+// The client buffers no more than its response-body limit and states its two
+// protocol limits: no TLS and no HTTP/2.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+
+const server = web.create((req) => {
+  if (req.path === "/big") return new web.Response(200, "x".repeat(300));
+  return new web.Response(200, "ok");
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const client = new web.Client({ timeout: 2000, body: 128 });
+let tooBig = false;
+try {
+  await client.get(base + "/big");
+} catch (e) {
+  tooBig = e is web.HttpError && (e as web.HttpError).status === 413;
+}
+assert(tooBig);
+
+let refusedTls = false;
+try {
+  await client.get("https://127.0.0.1:1/");
+} catch (e) {
+  refusedTls = e is web.HttpError && (e as web.HttpError).status === 501 &&
+    (e as web.HttpError).message.indexOf("TLS") >= 0;
+}
+assert(refusedTls);
+
+let refusedH2 = false;
+try {
+  web.parseClientHead(bytes.fromText("HTTP/2.0 200 OK\r\n\r\n"), new web.ClientLimits());
+} catch (e) {
+  refusedH2 = e is web.HttpError && (e as web.HttpError).status === 505;
+}
+assert(refusedH2);
+
+client.close();
+server.stop();
+println("client limits ok");

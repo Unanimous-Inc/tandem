@@ -1,0 +1,58 @@
+//! exit: 0
+// The client stores Set-Cookie values, sends them by host and path, never
+// sends a Secure cookie over plain HTTP, and lets Max-Age=0 delete one.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => {
+  if (req.path === "/set") {
+    const res = new web.Response(200, "set");
+    res.append("set-cookie", "sid=abc; Path=/; HttpOnly");
+    res.append("set-cookie", "theme=dark; Path=/app");
+    return res;
+  }
+  if (req.path === "/me") {
+    return web.Response.json({ sid: req.cookie("sid"), theme: req.cookie("theme") });
+  }
+  if (req.path === "/app/page") {
+    return web.Response.json({ sid: req.cookie("sid"), theme: req.cookie("theme") });
+  }
+  if (req.path === "/secure") {
+    const res = new web.Response(204);
+    res.append("set-cookie", "secret=x; Path=/; Secure");
+    return res;
+  }
+  if (req.path === "/peek") {
+    return web.Response.json({ secret: req.cookie("secret"), sid: req.cookie("sid") });
+  }
+  if (req.path === "/clear") {
+    const res = new web.Response(204);
+    res.append("set-cookie", "sid=; Max-Age=0; Path=/");
+    return res;
+  }
+  return new web.Response(404, "no");
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const client = new web.Client({ timeout: 2000 });
+await client.get(base + "/set");
+const me = (await client.get(base + "/me")).json();
+assert(me.sid === "abc");
+assert(me.theme === null);
+
+const app = (await client.get(base + "/app/page")).json();
+assert(app.sid === "abc");
+assert(app.theme === "dark");
+
+await client.get(base + "/secure");
+const peek = (await client.get(base + "/peek")).json();
+assert(peek.secret === null);
+assert(peek.sid === "abc");
+
+await client.get(base + "/clear");
+const after = (await client.get(base + "/me")).json();
+assert(after.sid === null);
+
+client.close();
+server.stop();
+println("client cookies ok");

@@ -1,0 +1,36 @@
+//! exit: 0
+// A per-request deadline raises a 408 instead of waiting forever, and a later
+// request still works once the timed-out socket is closed.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create(async (req) => {
+  if (req.path === "/slow") {
+    await delay(200);
+    return new web.Response(200, "late");
+  }
+  return new web.Response(200, "ok");
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const client = new web.Client({ timeout: 50 });
+let timedOut = false;
+try {
+  await client.get(base + "/slow");
+} catch (e) {
+  timedOut = e is web.HttpError && (e as web.HttpError).status === 408 &&
+    (e as web.HttpError).message.indexOf("timed out") >= 0;
+}
+assert(timedOut);
+
+const fast = await client.get(base + "/fast");
+assert(fast.status === 200);
+assert(fast.text() === "ok");
+
+const slow = await client.get(base + "/slow", { timeout: 1000 });
+assert(slow.status === 200);
+assert(slow.text() === "late");
+
+client.close();
+server.stop();
+println("client timeout ok");
