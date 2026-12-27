@@ -1,0 +1,95 @@
+// The branchless select lowers a numeric ternary and the min/max conditional
+// assignment to a bit-select of the two operand doubles. It must keep the
+// comparison's ordered semantics exactly: a NaN comparison is false, so the
+// fallback operand wins, and -0.0 and 0.0 select by their own bits. Shapes
+// that are not a pure numeric ternary or a matching min/max stay branches.
+
+fn ternaryMin(a: f64, b: f64): f64 {
+  return a < b ? a : b;
+}
+
+fn ternaryMax(a: f64, b: f64): f64 {
+  return a > b ? a : b;
+}
+
+assert(ternaryMin(2, 5) === 2, "min picks the smaller number");
+assert(ternaryMin(5, 2) === 2, "min picks the smaller number in the other order");
+assert(ternaryMin(-3, 0) === -3, "min keeps a negative");
+assert(ternaryMax(2, 5) === 5, "max picks the larger number");
+assert(ternaryMax(-3, -8) === -3, "max of two negatives");
+const nan = 0 / 0;
+assert(ternaryMin(nan, 4) === 4, "a NaN condition falls to the else arm of a ternary");
+assert(ternaryMax(nan, 4) === 4, "a NaN condition falls to the else arm of max");
+
+// A ternary whose arms are not pure keeps the branch and must still evaluate
+// only the chosen arm.
+let calls = 0;
+fn bump(v: f64): f64 {
+  calls++;
+  return v;
+}
+const chosen = 1 < 2 ? bump(7) : bump(9);
+assert(chosen === 7, "a pure condition chooses the first arm");
+assert(calls === 1, "the rejected arm is not evaluated");
+const other = 2 < 1 ? bump(7) : bump(9);
+assert(other === 9, "the second arm is chosen when the condition is false");
+assert(calls === 2, "exactly one arm is evaluated per ternary");
+
+// The min-of-three conditional assignment inside a loop, with an array read in
+// both the condition and the value, both with a guard-proved bound and with a
+// fractional bound that takes the unguarded copy.
+fn minNeighbours(xs: f64[], n: f64): f64 {
+  let best = xs[0];
+  for (let i = 1; i < n; i++) {
+    if (xs[i] < best) {
+      best = xs[i];
+    }
+  }
+  return best;
+}
+
+assert(minNeighbours([9, 4, 7, 2, 8], 5) === 2, "min over the whole array");
+assert(minNeighbours([9, 4, 7, 2, 8], 2.5) === 4, "a fractional bound stops mid-array");
+
+fn maxWithIndex(xs: f64[]): f64 {
+  let best = xs[0];
+  for (let i = 1; i < xs.length; i++) {
+    if (best > xs[i]) {
+      best = xs[i];
+    }
+  }
+  return best;
+}
+
+assert(maxWithIndex([5, 3, 9, 1]) === 1, "a reversed comparison lowers to the same select");
+
+// A conditional assignment that does not mirror one side of the comparison
+// must not be selected: the body would run when it should not.
+let stored = 0;
+fn notice(v: f64): f64 {
+  stored = v;
+  return 1;
+}
+let picked = 10;
+if (picked > 3) {
+  picked = notice(42);
+}
+assert(stored === 42, "a side-effecting value still runs when its condition is true");
+assert(picked === 1, "and its result is stored");
+
+let untouched = 10;
+if (untouched < 3) {
+  untouched = notice(99);
+}
+assert(stored === 42, "a side-effecting value does not run when its condition is false");
+assert(untouched === 10, "and the old value stays");
+
+// The bit-select must preserve the sign of zero and the exact bits of a NaN
+// payload through a false comparison.
+const negZero = -0.0;
+const zero = 0.0;
+assert(1 / ternaryMin(zero, negZero) === 1 / negZero, "equal zeros: the false arm's -0 is kept");
+assert(1 / ternaryMax(negZero, zero) === 1 / zero, "false arm keeps +0 when zero is not greater");
+assert(Number.isNaN(ternaryMin(nan, nan)) === true, "a NaN else arm stays NaN");
+
+println("branchless select and min/max ok");
