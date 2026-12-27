@@ -2988,3 +2988,88 @@ export class SseWriter {
     self.eventsSent++;
   }
 }
+
+// ---- server-sent events: parser ----------------------------------------
+
+export class SseEvent {
+  id: string | null = null;
+  event: string = "message";
+  data: string = "";
+  retry: f64 = 0;
+  lastEventId: string = "";
+}
+
+// The line grammar of text/event-stream: fields, a blank line to dispatch,
+// comments ignored except a `: resync <id>` note, which updates the resume
+// cursor without producing an event.
+export class SseParser {
+  buf: f64[] = [];
+  events: SseEvent[] = [];
+  dataLines: string[] = [];
+  eventName: string = "";
+  eventId: string | null = null;
+  lastEventId: string = "";
+  retryMs: f64 = 1000;
+
+  feed(self: SseParser, chunk: f64[]): void {
+    for (const b of chunk) self.buf.push(b);
+    for (;;) {
+      let lf = -1;
+      for (let i = 0; i < self.buf.length; i++) {
+        if (self.buf[i] === 10) {
+          lf = i;
+          break;
+        }
+      }
+      if (lf < 0) break;
+      let line = bytes.sliceOf(self.buf, 0, lf);
+      self.buf = bytes.sliceOf(self.buf, lf + 1);
+      if (line.length > 0 && line[line.length - 1] === 13) {
+        line = bytes.sliceOf(line, 0, line.length - 1);
+      }
+      self.line(bytes.text(line));
+    }
+  }
+
+  private line(self: SseParser, line: string): void {
+    if (line.length === 0) {
+      if (self.dataLines.length > 0) {
+        const ev = new SseEvent();
+        ev.id = self.eventId;
+        ev.event = self.eventName.length > 0 ? self.eventName : "message";
+        ev.data = self.dataLines.join("\n");
+        ev.retry = self.retryMs;
+        ev.lastEventId = self.lastEventId;
+        self.events.push(ev);
+      }
+      self.dataLines = [];
+      self.eventName = "";
+      self.eventId = null;
+      return;
+    }
+    if (line.startsWith(":")) {
+      const note = line.slice(1).trim();
+      if (note.startsWith("resync ")) {
+        const id = note.slice(7).trim();
+        self.lastEventId = id === "0" ? "" : id;
+      }
+      return;
+    }
+    const colon = line.indexOf(":");
+    const field = colon < 0 ? line : line.slice(0, colon);
+    let value = colon < 0 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    if (field === "data") {
+      self.dataLines.push(value);
+    } else if (field === "event") {
+      self.eventName = value;
+    } else if (field === "id") {
+      if (value.indexOf("\u0000") < 0) {
+        self.lastEventId = value;
+        self.eventId = value;
+      }
+    } else if (field === "retry") {
+      if (/^[0-9]+$/.test(value)) self.retryMs = parseInt(value, 10);
+    }
+  }
+}
