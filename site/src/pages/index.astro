@@ -10,6 +10,10 @@ import Tape from '../components/Tape.astro';
 import Onboarding from '../components/Onboarding.astro';
 import { orderClass, generator } from '../lib/samples';
 import { benchmarkMeta } from '../data/benchmarks';
+import { OG_IMAGES, SITE_DESCRIPTION, canonicalUrl, softwareApplicationJsonLd, websiteJsonLd } from '../lib/seo';
+
+const homeUrl = canonicalUrl('/');
+const homeJsonLd = [websiteJsonLd(homeUrl), softwareApplicationJsonLd(homeUrl, SITE_DESCRIPTION)];
 
 const features = [
   {
@@ -71,6 +75,9 @@ const steps = [
 <BaseLayout
   title="Tandem"
   description="Tandem is a small, TypeScript-flavoured language that compiles to native code: one binary, no VM. The compiler and runtime are written in C."
+  image={OG_IMAGES.home}
+  canonical="/"
+  jsonLd={homeJsonLd}
 >
   <section class="site-hero">
     <div class="site-hero__grid" aria-hidden="true"></div>
