@@ -1207,6 +1207,17 @@ if wanted wasm; then
             fi
         fi
         if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-fetch-stream.tdm" -o "$wasm_dir/stream.wasm" \
+                >"$wasm_dir/stream.build" 2>&1; then
+            bad wasm-fetch-stream-build "$(tr '\n' '|' <"$wasm_dir/stream.build")"
+        else
+            stream_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/stream.wasm" 2>&1 || true)
+            case "$stream_out" in
+                stream\ ok\ chunks=*\ total=131072) ok wasm-fetch-stream ;;
+                *) bad wasm-fetch-stream "the wasm stream program printed: $(printf '%s' "$stream_out" | tr '\n' '|')" ;;
+            esac
+        fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
                 "$here/tooling/fixtures/wasm-gc.tdm" -o "$wasm_dir/gc.wasm" \
                 >"$wasm_dir/gc.build" 2>&1; then
             bad wasm-gc-build "$(tr '\n' '|' <"$wasm_dir/gc.build")"
