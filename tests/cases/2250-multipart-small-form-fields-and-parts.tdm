@@ -1,0 +1,88 @@
+//! exit: 0
+// A multipart form small enough to buffer: two text fields, a field with a
+// CRLF inside it, part Content-Type, the same parse delivered one byte at a
+// time, and a real server round trip through Request.multipart().
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+
+const boundary = "----tandem2250";
+const type = "multipart/form-data; boundary=" + boundary;
+const body = "--" + boundary + "\r\n" +
+  "Content-Disposition: form-data; name=\"title\"\r\n" +
+  "Content-Type: text/plain; charset=utf-8\r\n\r\n" +
+  "hello world\r\n" +
+  "--" + boundary + "\r\n" +
+  "Content-Disposition: form-data; name=\"notes\"\r\n\r\n" +
+  "line one\r\nline two\r\n" +
+  "--" + boundary + "\r\n" +
+  "Content-Disposition: form-data; name=\"empty\"\r\n\r\n" +
+  "\r\n" +
+  "--" + boundary + "--\r\n";
+
+const raw = bytes.fromText(body);
+const form = web.parseMultipart(type, raw);
+assert(form.boundary === boundary);
+assert(form.parts.length === 3);
+assert(form.field("title") === "hello world");
+assert(form.field("notes") === "line one\r\nline two");
+assert(form.field("empty") === "");
+assert(form.field("missing") === null);
+assert(form.file("title") === null);
+assert(form.parts[0].contentType === "text/plain; charset=utf-8");
+assert(form.parts[1].contentType === null);
+assert(form.parts[0].header("content-disposition").indexOf("form-data") === 0);
+
+// The same body split at every possible byte boundary: the parser's pending
+// window must find the delimiter across chunk edges, not only inside one.
+const parser = new web.MultipartParser(type);
+for (const b of raw) parser.write([b]);
+const split = parser.finish();
+assert(split.field("title") === "hello world");
+assert(split.field("notes") === "line one\r\nline two");
+assert(split.parts.length === 3);
+
+// A preamble that ends in CRLF is legal; the boundary starts on its own line.
+const withPreamble = bytes.fromText("this part is ignored\r\n" + body);
+const pre = web.parseMultipart(type, withPreamble);
+assert(pre.field("title") === "hello world");
+
+// On the real server the handler gets the form without parsing again, and
+// Request.multipart() on a hand-made request reads a buffered body.
+const server = web.create((req) => {
+  const got = req.multipart();
+  return web.Response.json({
+    title: got.field("title"),
+    notes: got.field("notes"),
+    parts: got.parts.length,
+    ct: got.parts[0].contentType,
+  });
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const res = http.post(base + "/form", body, { "content-type": type });
+assert(res.status === 200);
+const answer = JSON.parse(res.body);
+assert(answer.title === "hello world");
+assert(answer.notes === "line one\r\nline two");
+assert(answer.parts === 3);
+assert(answer.ct === "text/plain; charset=utf-8");
+
+const handmade = new web.Request();
+handmade.headers.set("content-type", type);
+handmade.body = raw;
+assert(handmade.multipart().field("title") === "hello world");
+assert(handmade.multipart() === handmade.multipart());
+
+// A request without the multipart content type says so.
+const plain = new web.Request();
+let refused = false;
+try {
+  plain.multipart();
+} catch (e) {
+  refused = e is web.HttpError && (e as web.HttpError).status === 400;
+}
+assert(refused);
+
+server.stop();
+println("multipart small form ok");
