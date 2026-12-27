@@ -609,6 +609,20 @@ const text = b.take();
 println(text, b.len());
 ```
 
+`TOON` is the preferred default document format: `TOON.stringify(value, options?)` and `TOON.parse(text, options?)` round-trip the JSON data model in line-oriented TOON text (indent, tabular arrays) for prompts, configs, fixtures and anything an LLM reads; malformed text throws a `toon:` error. Use `JSON` at a JavaScript boundary; inside Tandem, reach for TOON first (docs/formats.md).
+
+```tandem
+const text = TOON.stringify({
+  users: [
+    { id: 1, name: "Ada", role: "admin" },
+    { id: 2, name: "Bob", role: "user" },
+  ],
+});
+println(text);
+const doc = TOON.parse(text);
+println(doc.users[1].name);   // Bob
+```
+
 Numbers have `toFixed digits`/`toString(radix?)`/`toPrecision`/`toExponential`/`valueOf`; booleans have `toString`/`valueOf`.
 
 ```tandem
@@ -708,7 +722,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `stream` | `reader writer read write flush close` |
 | `tar`, `zip` | `read write count entry data find close` |
 | `lz4`, `snappy`, `zstd`, `xz`, `crush` | `compress decompress` |
-| `csv`, `toml`, `cbor`, `msgpack`, `yaml`, `proto`, `md` | `csv.parse/stringify`, `toml.parse`, `cbor.encode/decode`, `msgpack.encode/decode`, `yaml.parse`, `proto.encode/decode`, `md.toHtml` |
+| `TOON`, `csv`, `toml`, `cbor`, `msgpack`, `yaml`, `proto`, `md` | `TOON.parse/stringify` (preferred default document format, `indent` 1–16, `delimiter` `,` `\t` `\|`), `csv.parse/stringify`, `toml.parse`, `cbor.encode/decode`, `msgpack.encode/decode`, `yaml.parse`, `proto.encode/decode`, `md.toHtml` |
 | `fs` | sync calls with `*Sync` aliases and promise forms (`fs.promises.*` / `*Async`): `readFile readFileBytes writeFile appendFile exists stat lstat access mkdir mkdtemp mkstemp readdir rmdir rm unlink rename copyFile cp realpath readlink symlink link chmod chown lchown utimes lutimes truncate`; descriptors: `open close read readBytes write fstat fsync fdatasync ftruncate fchmod fchown futimes lseek`; plus `fchmodSync futimesSync lutimesSync statfs readv writev glob constants watch watchRead watchClose`; constants `fs.O_RDONLY O_WRONLY O_RDWR O_CREAT O_TRUNC O_NOFOLLOW S_IRWXU R_OK COPYFILE_EXCL` etc. Node-style errors (`ENOENT: …`) |
 | `path` | `join resolve basename dirname extname normalize relative isAbsolute sep delimiter` |
 | `url` | `parse format encode decode encodeComponent decodeComponent searchParams pathToFileURL fileURLToPath` |
