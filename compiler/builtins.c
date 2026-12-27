@@ -948,6 +948,7 @@ static const MethodInfo HTTP_METHODS[] = {
 static const MethodInfo WS_METHODS[] = {
     {"connect", M_WS_CONNECT, FAM_HOST, ret_number, false},
     {"accept", M_WS_ACCEPT, FAM_HOST, ret_number, false},
+    {"acceptRequest", M_WS_ACCEPT_REQUEST, FAM_HOST, ret_number, false},
     {"send", M_WS_SEND, FAM_HOST, ret_number, false},
     {"sendBinary", M_WS_SEND_BINARY, FAM_HOST, ret_number, false},
     {"recv", M_WS_RECV, FAM_HOST, ret_string, false},
