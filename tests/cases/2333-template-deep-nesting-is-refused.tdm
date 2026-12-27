@@ -22,5 +22,5 @@ try {
 } catch (e) {
   truncated = String(e);
 }
-assert(truncated.includes("unclosed 'if'"), truncated);
+assert(truncated.includes("unclosed '{% if %}'"), truncated);
 println("template depth ok");

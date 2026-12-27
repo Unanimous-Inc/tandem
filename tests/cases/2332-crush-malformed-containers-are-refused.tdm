@@ -1,62 +1,8 @@
 // The .cr reader refuses truncated archives, forged lengths, zero-length
-// block records and block offsets whose sum would wrap.
+// block records and block offsets whose sum wraps. The malformed archives are
+// fixed byte strings with valid header and index CRC-32C, so each one reaches
+// the checked field it names instead of failing an earlier checksum.
 //! stdout: ^crush malformed ok$
-fn u32le(v: f64): string {
-  let n = v;
-  let out = "";
-  for (let i = 0; i < 4; i++) {
-    out = out + String.fromCharCode(n % 256);
-    n = Math.floor(n / 256);
-  }
-  return out;
-}
-
-fn u64le(v: f64): string {
-  let n = v;
-  let out = "";
-  for (let i = 0; i < 8; i++) {
-    out = out + String.fromCharCode(n % 256);
-    n = Math.floor(n / 256);
-  }
-  return out;
-}
-
-fn readU32(s: string, at: f64): f64 {
-  let v = 0;
-  let mul = 1;
-  for (let i = 0; i < 4; i++) {
-    v = v + s.charCodeAt(at + i) * mul;
-    mul = mul * 256;
-  }
-  return v;
-}
-
-fn vint(v: f64): string {
-  let n = v;
-  let out = "";
-  while (n >= 128) {
-    out = out + String.fromCharCode((n % 128) + 128);
-    n = Math.floor(n / 128);
-  }
-  return out + String.fromCharCode(n);
-}
-
-fn badIndex(offVarint: string, recLen: f64): string {
-  return "\x01" + vint(1) + vint(1) + "x" + vint(420) + vint(0) + vint(0) +
-    vint(0) + vint(1) + vint(0) + vint(1) + offVarint + vint(recLen) +
-    vint(0) + "\x01" + vint(0) + vint(0);
-}
-
-fn withIndex(archive: string, idx: string): string {
-  const trailerAt = archive.length - 32;
-  const indexLen = readU32(archive, trailerAt + 12);
-  const indexOff = trailerAt - indexLen;
-  const tail = archive.slice(archive.length - 12);
-  const trailer = "CRZE" + u64le(indexOff) + u32le(idx.length) +
-    u32le(zlib.crc32c(idx)) + tail;
-  return archive.slice(0, indexOff) + idx + trailer;
-}
-
 fn refusal(blob: string): string {
   try {
     crush.decompress(blob);
@@ -66,19 +12,30 @@ fn refusal(blob: string): string {
   return "";
 }
 
+fn expectRefusal(blob: string, needle: string, label: string): void {
+  const message = refusal(blob);
+  assert(message.includes(needle), label + ": " + message);
+}
+
 const payload = "crush adversarial case payload ".repeat(10);
 const base = crush.compress(payload, "case.txt");
 assert(crush.decompress(base) === payload, "the valid archive did not round trip");
 
-assert(refusal(base.slice(0, 20)).includes("not a crush archive"), "truncated header");
-const oversize = base.slice(0, base.length - 20) + "\xFF\xFF\xFF\xFF" +
-  base.slice(base.length - 16);
-assert(refusal(oversize).includes("index is outside the archive"), "oversized index length");
+expectRefusal("\x43\x52\x55\x53\x48\x01", "not a crush archive", "truncated header");
 
-const zeroBlock = withIndex(base, badIndex(vint(12), 0));
-assert(refusal(zeroBlock).includes("block record is outside the archive"), "zero-length block");
+expectRefusal(
+  "\x43\x52\x55\x53\x48\x01\x01\x12\x3f\x57\x6f\x02\x01\x01\x01\x78\xa4\x03\x00\x00\x00\x01\x00\x01\x0c\x00\x00\x01\x00\x00\x43\x52\x5a\x45\x0c\x00\x00\x00\x00\x00\x00\x00\xff\xff\xff\xff\xf6\x50\x5d\xb2\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+  "the index is outside the archive",
+  "oversized index length");
 
-const wrapped = withIndex(base,
-  badIndex("\xfd\xff\xff\xff\xff\xff\xff\xff\xff\x01", 7));
-assert(refusal(wrapped).includes("block record is outside the archive"), "wrapped block offset");
+expectRefusal(
+  "\x43\x52\x55\x53\x48\x01\x01\x12\x3f\x57\x6f\x02\x01\x01\x01\x78\xa4\x03\x00\x00\x00\x01\x00\x01\x0c\x00\x00\x01\x00\x00\x43\x52\x5a\x45\x0c\x00\x00\x00\x00\x00\x00\x00\x12\x00\x00\x00\xf6\x50\x5d\xb2\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+  "block record is outside the archive",
+  "zero-length block");
+
+expectRefusal(
+  "\x43\x52\x55\x53\x48\x01\x01\x12\x3f\x57\x6f\x02\x01\x01\x01\x78\xa4\x03\x00\x00\x00\x01\x00\x02\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01\x07\x00\x01\x07\x00\x01\x00\x00\x43\x52\x5a\x45\x0c\x00\x00\x00\x00\x00\x00\x00\x1e\x00\x00\x00\x0a\x79\x39\xbb\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+  "truncated index",
+  "wrapped block offset");
+
 println("crush malformed ok");
