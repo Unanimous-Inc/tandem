@@ -60,3 +60,4 @@ Tandem also carries the centered favicon at `site/public/favicon.svg` and `brand
 | 08 | redis-tandem | REDIS-TANDEM | [mark](marks/redis-tandem-mark.svg) | [mono](marks/redis-tandem-mark-mono.svg) | Unanimous-Inc/redis-tandem | Request and response arrows around an oxide node: the RESP client. |
 | 09 | discord-tdm | DISCORD-TDM | [mark](marks/discord-tdm-mark.svg) | [mono](marks/discord-tdm-mark-mono.svg) | Unanimous-Inc/discord-tdm | A rectilinear DT monogram with an oxide notification dot: the Discord library, built on the existing DT icon. |
 | 10 | editors | EDITORS | [mark](marks/editors-mark.svg) | [mono](marks/editors-mark-mono.svg) | Unanimous-Inc/tandem.nvim, Unanimous-Inc/zed-tandem, Unanimous-Inc/tandem-treesitter | A syntax tree with an oxide leaf: Neovim, Zed and tree-sitter support. |
+| 11 | tap | TAP | [mark](marks/tap-mark.svg) | [mono](marks/tap-mark-mono.svg) | Unanimous-Inc/homebrew-tandem | A faucet with an oxide drop: the Homebrew tap. |
