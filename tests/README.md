@@ -16,6 +16,7 @@ are slower or noisier.
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
 | pool | `tests/pool-tests.sh` | the worker pool's C interface (`make test-pool`) |
 | site docs | `tests/site-docs.sh` | the website's MDX: the frontmatter contract and every Tandem sample (`make test-site-docs`) |
+| site audit | `site/scripts/qa-audit.mjs` | the built website in headless Chromium: routes x viewports, the tour keyboard smoke and the SEO pass (`bun run audit` in `site/`) |
 
 ## The website's MDX documents
 
@@ -49,6 +50,33 @@ fence with the wrong stated message, and an unclosed fence.
 
 `make test-docs` runs `tests/docs.sh`, then `tests/site-docs.sh` and its
 self-test; `make test-site-docs` runs the site guard on its own.
+
+## The website's build and browser audit
+
+Compiling the MDX is not the same as the site a reader gets: Astro can build
+and the browser still sees a page that overflows sideways, loses its `h1`, logs
+a console error or links to a missing URL. The `site` CI job builds `site/`
+with bun and then walks the built output in headless Chromium with
+`site/scripts/qa-audit.mjs`; `build + test` waits on it, so a regression in
+`site/` fails the pull request instead of being noticed by hand. The commands
+are in `site/README.md`, and the same chain runs locally as `bun install
+--frozen-lockfile && bun run check` inside `site/`.
+
+- **fails the job** — a console error or broken request on a route, horizontal
+  overflow, a missing or duplicate `h1`, a broken internal link or anchor, text
+  on cobalt under WCAG AA, an interactive control under 40px at 390, any
+  failed keyboard step of the onboarding-tour smoke at 1440 or 390, and any
+  SEO check: `<title>`, meta description, an absolute canonical matching the
+  page path, Open Graph/Twitter tags, an `og:image` 1200x630 PNG in `dist`,
+  sitemap membership, `robots.txt`, `noindex` on the 404, and parseable
+  JSON-LD.
+- **does not check** — screenshots or pixel diffs, GPU rendering, video
+  playback, scroll animation, viewports other than 1440x900, 1280x800,
+  768x1024 and 390x844, or links that leave the site.
+
+The playwright devDependency in `site/package.json` is pinned so the local and
+CI browser match; the job caches `~/.cache/ms-playwright` on that version and
+sets `CHROME_PATH` to the installed Chromium.
 
 ## Numbering
 
