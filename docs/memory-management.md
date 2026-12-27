@@ -144,3 +144,17 @@ without rewriting the allocator. The one cheap improvement worth doing first is
 making the silent leak visible: report manual buffers still live at exit (or in
 `memory.stats()`), so a forgotten `free` becomes a sentence instead of lost
 bytes.
+
+## The wasm target
+
+The same mark/sweep collector runs on wasm32. There is no `mmap`: the arena is
+a series of 1 MiB `calloc` chunks, and the first collection threshold is
+256 KiB. The stack scan walks the linear-memory stack of the running flow from
+the current frame up to the top its start frame recorded, plus the saved range
+of each suspended JSPI flow and the scheduler flow; the wasm runtime and the
+generated program are compiled `-O0` so every live `Value` is in a
+linear-memory stack slot rather than a wasm local, and the module is linked
+with a 1 MiB stack. A loop that builds 4000 strings (1,548,968 bytes handed
+out) stays at 10,056 bytes live after 5 collections, as the `wasm-gc` tooling
+case checks. A browser with JSPI is still required; descriptor waits and the
+worker pool still have no wasm equivalent.
