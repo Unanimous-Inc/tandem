@@ -1,0 +1,35 @@
+//! stdout: ^template escaping ok$
+// HTML escaping is the default for interpolation in text and attributes; the
+// triple-brace form is the explicit raw escape. Numbers, booleans and nullish
+// values turn into the right text, and nothing is escaped twice.
+
+import * as tpl from "../../std/web/template.tdm";
+
+// The five escaped characters, on their own and inside text.
+assert(tpl.escapeHtml("&<>\"'") === "&amp;&lt;&gt;&quot;&#39;");
+assert(tpl.escapeHtml("plain text") === "plain text");
+assert(tpl.escapeHtml("café — 日本") === "café — 日本");
+
+const t = tpl.compile("<p title=\"{{ value }}\">{{ value }}</p>", "attr.tdm");
+const dangerous = "a&b<c>d\"e'f";
+const expected = "<p title=\"a&amp;b&lt;c&gt;d&quot;e&#39;f\">a&amp;b&lt;c&gt;d&quot;e&#39;f</p>";
+assert(t.render({ value: dangerous }) === expected, t.render({ value: dangerous }));
+
+// The raw escape passes markup through untouched.
+const raw = tpl.compile("{{{ markup }}}", "raw.tdm");
+assert(raw.render({ markup: "<em>hi</em> & more" }) === "<em>hi</em> & more");
+assert(raw.render({ markup: null }) === "");
+
+// A script tag written into a value appears as text, never as markup.
+const script = tpl.compile("<div>{{ body }}</div>");
+assert(script.render({ body: "<script>alert(1)</script>" }) ===
+  "<div>&lt;script&gt;alert(1)&lt;/script&gt;</div>");
+
+// Numbers, booleans and nullish values.
+const values = tpl.compile("{{ n }}|{{ t }}|{{ f }}|{{ nil }}|{{ missing }}");
+assert(values.render({ n: 42, t: true, f: false, nil: null }) === "42|true|false||");
+
+// A value that already looks escaped is escaped again: one pass, no guessing.
+assert(tpl.compile("{{ x }}").render({ x: "&amp;" }) === "&amp;amp;");
+
+println("template escaping ok");
