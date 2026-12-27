@@ -40,7 +40,7 @@ while (at < body.length) {
 }
 const form = parser.finish();
 assert(form.field("label") === "holiday");
-const photo = form.file("photo");
+const photo = form.file("photo") as any;
 assert(photo !== null);
 assert(photo.filename === "photo.png");
 assert(photo.contentType === "image/png");
@@ -52,7 +52,7 @@ const stored = fs.readFileBytes(photo.tempPath);
 assert(stored.length === payload.length);
 for (let i = 0; i < payload.length; i++) assert(stored[i] === payload[i]);
 
-const second = form.file("second");
+const second = form.file("second") as any;
 assert(second !== null && second.size === 3);
 assert(form.files("second").length === 1);
 assert(fs.exists(second.tempPath));
@@ -75,7 +75,7 @@ assert(fs.readdir(badDir).length === 0);
 const bigDir = dir + "/big";
 const server = web.create((req) => {
   const got = req.multipart();
-  const part = got.file("blob");
+  const part = got.file("blob") as any;
   const stat = fs.stat(part.tempPath);
   return web.Response.json({
     emptyBody: req.body.length,

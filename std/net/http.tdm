@@ -1124,6 +1124,14 @@ export class MultipartForm {
 // State: 0 before the first boundary, 1 inside a part's headers, 2 inside its
 // content, 3 just after a boundary token, 4 closed. Only state 4 is a complete
 // body: `finish` refuses anything else, including a missing closing boundary.
+fn multipartTextBytes(text: string): f64[] {
+  return bytes.fromText(text);
+}
+
+fn multipartCrlfBytes(data: f64[]): f64[] {
+  return bytes.concat(bytes.CRLF, data);
+}
+
 export class MultipartParser {
   boundary: string;
   limits: MultipartLimits;
@@ -1140,8 +1148,9 @@ export class MultipartParser {
     self.boundary = multipartBoundary(contentType);
     self.limits = new MultipartLimits().merge(limits);
     self.sink = sink;
-    self.first = bytes.fromText("--" + self.boundary);
-    self.delim = bytes.concat(bytes.CRLF, self.first);
+    const marker = "--" + self.boundary;
+    self.first = multipartTextBytes(marker);
+    self.delim = multipartCrlfBytes(self.first);
     const form = new MultipartForm();
     form.boundary = self.boundary;
     self.form = form;
