@@ -43,4 +43,15 @@ for (let r = 0; r < 400; r++) {
 assert(held[0] === "s0", "the held array survives collections");
 assert(held.join(",") === "s0,s1,s2,s3,s4,s5,s6,s7,s8,s9,s10,s11,s12,s13,s14,s15,s16,s17,s18,s19,s20,s21,s22,s23,s24,s25,s26,s27,s28,s29", "the held join");
 
+// The payload moved out of its packed block when these strings crossed the
+// capacity; a forced collection must trace the new payload through the header
+// and must not retain the old packed words.
+fn grown(n: f64): string {
+  const a: string[] = [];
+  for (let i = 0; i < n; i++) a.push("g" + i);
+  return a.join("-");
+}
+const g40 = grown(40);
+for (let k = 0; k < 4; k++) memory.collect();
+assert(g40 === "g0-g1-g2-g3-g4-g5-g6-g7-g8-g9-g10-g11-g12-g13-g14-g15-g16-g17-g18-g19-g20-g21-g22-g23-g24-g25-g26-g27-g28-g29-g30-g31-g32-g33-g34-g35-g36-g37-g38-g39", "a grown string payload survives collections");
 print("ok");
