@@ -215,6 +215,28 @@ else
     bad "an alloc program refuses a std host call naming the std tier" "$out"
 fi
 
+# When the arena budget is exhausted the process reports it on stderr and exits 1.
+cat > "$work/arena-limit.tdm" <<'TDM'
+#![tier = "alloc"]
+const keep: i64[][] = [];
+for (let i: i64 = 0; i < 1000; i++) {
+  const row: i64[] = [];
+  for (let j: i64 = 0; j < 100000; j++) { row.push(j); }
+  keep.push(row);
+}
+TDM
+if "$tandem" build --tier alloc "$work/arena-limit.tdm" -o "$work/arena-limit" >"$work/arena-limit.out" 2>&1; then
+    TANDEM_ARENA_LIMIT=4194304 "$work/arena-limit" >"$work/arena-limit.run" 2>"$work/arena-limit.err"
+    rc=$?
+    if [ "$rc" -eq 1 ] && grep -q 'arena limit reached' "$work/arena-limit.err"; then
+        ok "an exhausted arena reports the limit and exits 1"
+    else
+        bad "an exhausted arena reports the limit and exits 1" "exit status $rc, stderr: $(cat "$work/arena-limit.err")"
+    fi
+else
+    bad "the arena-limit program builds" "$(tail -3 "$work/arena-limit.out")"
+fi
+
 # Module-tier boundary: imports allowed at core and alloc, refused above.
 cat > "$work/core-mod.tdm" <<'TDM'
 #![tier = "core"]
