@@ -18,6 +18,7 @@ keeps every decision in typed Tandem code.
 | tag | meaning |
 | --- | --- |
 | `{{ name }}` | interpolate a value, HTML-escaped |
+| `{{ name | upper }}` | interpolate through a filter pipeline |
 | `{{{ name }}}` | interpolate a value raw, unescaped |
 | `{# any text #}` | comment, emits nothing |
 | `{% if name %}` … `{% else if name %}` … `{% else %}` … `{% endif %}` | conditional |
@@ -94,6 +95,117 @@ page.render(ctx);   // <h1>Ada</h1>
 - Interpolation prints a string as is, a number with Tandem's own number
   spelling, `true`/`false` as those words, and `null`/`undefined` as the empty
   string. Any other value is printed with `String`.
+
+## Filters
+
+A value expression is a path followed by zero or more filters, written with
+`|` after the path. Filters run left to right, and each filter's result is the
+next one's value:
+
+```html
+<h1>{{ title | default "Untitled" | upper }}</h1>
+<p>{{ items | length }} item(s)</p>
+<time>{{ publishedAt | date "long" }}</time>
+```
+
+| filter | argument | result |
+| --- | --- | --- |
+| `upper` | none | the value as text, upper-cased |
+| `lower` | none | the value as text, lower-cased |
+| `length` | none | code-point count of a string, element count of an array, entry count of a Map, own-key count of an object; 0 for nullish or any other value |
+| `default` | one value | the value unless it is `undefined`, `null` or the empty string; then the argument. `0` and `false` are kept |
+| `date` | optional format: `"iso"` (default), `"date"`, `"time"`, `"long"`, `"datetime"` | UTC date text from a `Date`, an epoch-millisecond number or a parseable date string; empty for nullish or invalid dates |
+| `attr` | none | HTML attribute escaping; terminal |
+| `url` | none | URL-component percent-encoding; terminal |
+| `js` | none | JavaScript string-literal content escaping; terminal |
+
+A filter argument is a quoted string, a number, `true`, `false`, `null` or a
+path into the context. Every filter takes at most one argument, so an argument
+with spaces is a quoted string. A path argument is read when the page is
+rendered, so `default fallback` uses whatever `fallback` holds in the context.
+
+`length` needs no argument because it reads the runtime shape of the value.
+`default` makes a missing field safe to print and to compute with; because it
+runs in the pipeline, `{% if items | length %}` tests a filtered value too.
+`date` formats in UTC so a page's output does not depend on the server's
+timezone, and `"long"` is the day-month-year spelling `14 November 2023`:
+
+| input (epoch 1700000000000) | format | output |
+| --- | --- | --- |
+| `1700000000000` (number), `new Date(1700000000000)`, or the ISO string | `"iso"` (or omitted) | `2023-11-14T22:13:20.000Z` |
+| the same instant | `"date"` | `2023-11-14` |
+| the same instant | `"time"` | `22:13` |
+| the same instant | `"datetime"` | `2023-11-14 22:13` |
+| the same instant | `"long"` | `14 November 2023` |
+| `null`, `undefined`, `"not a date"`, `NaN` | any | empty string |
+
+The three escape filters are the exception to "results feed the next filter":
+they must be the **last** filter in a pipeline, because they turn the value
+into already-escaped output (see [Escape contexts](#escape-contexts)). A
+pipeline that puts anything after them is refused when the template is
+compiled.
+
+Filters work in `if` conditions and `for` sources as well as interpolation:
+
+```html
+{% if items | length %}
+  {% for item in items | default fallback %}<li>{{ item }}</li>{% endfor %}
+{% endif %}
+```
+
+## Escape contexts
+
+Escaping depends on where the value lands. The default `{{ … }}` form escapes
+HTML text (and quoted attribute values correctly, because it escapes both
+quote characters). The other positions have their own helpers, each available
+as an exported function for a handler and as a terminal filter for a template:
+
+| position | helper | filter | what it does |
+| --- | --- | --- | --- |
+| HTML text and quoted attributes | `escapeHtml` | default escaping | `& < > " '` become entities |
+| HTML attribute value, quoted or unquoted | `escapeAttr` | `attr` | the five HTML characters plus backtick, `=`, whitespace and other control characters become numeric entities |
+| URL component: a query parameter value or path segment | `escapeUrl` | `url` | every UTF-8 byte except unreserved `A-Z a-z 0-9 - . _ ~` becomes `%XX` in upper-case hex |
+| JavaScript string literal content | `escapeJs` | `js` | backslash, both quotes, `<`, `>` and `&` are escaped (the angle/ampersand as `\uXXXX`), and control characters, `U+2028` and `U+2029` become `\uXXXX` |
+
+```tandem
+import * as tpl from "../std/web/template.tdm";
+
+tpl.escapeAttr("a b=c");          // a&#32;b&#61;c
+tpl.escapeUrl("a b&c");           // a%20b%26c
+tpl.escapeJs("</script>");        // \u003C/script\u003E
+tpl.escapeIn("url", "café");      // caf%C3%A9
+```
+
+In a template the position chooses the terminal filter, and the filter's
+output is emitted once, never escaped again:
+
+```html
+<input value="{{ query | attr }}" data-v={{ query | attr }}>
+<a href="/search?q={{ query | url }}&lang=en">search</a>
+<script>const name = "{{ name | js }}";</script>
+```
+
+Points that belong to the handler, not the escaper:
+
+- **Full URLs.** `url` encodes a component, so `https://example.com` would be
+  encoded as data. A complete URL placed in `href`/`src` should be checked by
+  the handler against its allowed schemes (`http`, `https`, `mailto`, or a
+  relative path) before it enters the context; `javascript:` must be refused
+  there. Pass a validated URL through the default HTML escape (or `attr` in an
+  attribute) — the `url` filter is for pieces inside a URL, not the scheme.
+- **Inline event handlers and script bodies.** An escaped attribute value is
+  still JavaScript inside `onclick="…"` or a `<script>` block. Use `js` inside
+  a quoted JavaScript string, or better, compute the behaviour in a handler
+  rather than writing inline JavaScript.
+- **CSS positions.** No CSS-context escaper is provided; keep dynamic style
+  values out of `style` attributes or restrict them in the handler.
+
+`escapeIn(context, value)` exposes the same matrix to handlers: `context` is
+`"html"` (or `"text"`), `"attr"` (or `"attribute"`), `"url"` or `"js"` (or
+`"script"`); anything else throws `template: unknown escape context '…'; use
+"html", "attr", "url" or "js"`. An escaping filter is terminal in a pipeline:
+its output is not escaped a second time, so `{{ q | attr }}` and
+`{{ q | url }}` are exact.
 
 ## Conditionals
 
@@ -200,6 +312,10 @@ page.tdm:1:14: include needs a quoted template name (got card); write {% include
 page.tdm:1:1: template 'layout' is not registered; add it with templates.add("layout", source) before compiling this template
 page.tdm:4:5: block 'sidebar' is not defined by layout 'base'; add {% block sidebar %}{% endblock %} to the layout, or rename the block
 page.tdm:6:3: loop source 'items' is a number; loop over an array, a Map or a string, or guard it with {% if %}
+page.tdm:1:6: unknown filter 'shout'; use upper, lower, length, default, date, attr, url or js
+page.tdm:1:6: escape filter 'attr' must be the last filter in the pipeline; move it after the filters that change the value
+page.tdm:1:6: filter 'default' needs one value; write {{ name | default "Guest" }}
+page.tdm:1:6: date filter has unknown format 'century'; use "iso", "date", "time", "long" or "datetime"
 ```
 
 When a template has no explicit name, diagnostics say `<template>`. Syntax
@@ -210,8 +326,11 @@ location, so a malformed partial is reported where it was written.
 
 ## Limits
 
-- Paths only: no arithmetic, comparisons or function calls inside a template.
-  A handler computes them and passes named values.
+- Paths and filters only: no arithmetic, comparisons or function calls inside
+  a template. A handler computes them and passes named values.
+- Escaping helpers cover HTML text, HTML attributes, URL components and
+  JavaScript string-literal content. Full-URL scheme validation, CSS positions
+  and inline script bodies stay in the handler; see [Escape contexts](#escape-contexts).
 - `if`, `for` and `block` regions may nest at most 128 levels deep; a deeper
   template is refused at compile time with `TPL_SYNTAX`.
 - No partial-context syntax beyond the shared scope; an include reads the
@@ -219,8 +338,6 @@ location, so a malformed partial is reported where it was written.
 - `render` builds the whole string in memory. Streaming a large page is a
   later concern, and the pieces it would need (an append sink) are already in
   the parsed tree.
-- HTML escaping only; attribute-safe URL and JavaScript escaping are the
-  caller's job, as in every engine whose values enter URL or script contexts.
 
 ## Tests
 
@@ -231,3 +348,6 @@ location, so a malformed partial is reported where it was written.
 | `tests/cases/2262-template-loops-and-conditionals.tdm` | loops over arrays, Maps and strings, index binding, nested loops, if/else if/else and Tandem truthiness |
 | `tests/cases/2263-template-partials-and-layouts.tdm` | includes sharing scope, extends with block overrides and defaults, chained layouts, and compile-time resolution |
 | `tests/cases/2264-template-malformed-tag-error.tdm` | the malformed-tag, unknown-tag, unclosed-region and unknown-partial diagnostics, with their location and fix clause |
+| `tests/cases/2265-template-filters.tdm` | `upper`, `lower`, `length`, `default`, `date` and pipelines in interpolation, conditions and loops |
+| `tests/cases/2266-template-escape-contexts.tdm` | the escape matrix: HTML, attribute, URL and JavaScript positions through helpers, `escapeIn` and the terminal filters |
+| `tests/cases/2267-template-filter-refusals.tdm` | unknown filters, misplaced escape filters, wrong arguments and bad date formats, each with its location and fix |
