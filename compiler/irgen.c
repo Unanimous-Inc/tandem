@@ -2591,50 +2591,19 @@ static bool try_builder_loop(IRGen *g, FnEmitter *f, Node *st) {
     Val bval = emit_expr(g, f, recv);
     Val bound = emit_expr(g, f, cond->as.binary.right);
     int inclusive = op == OP_LE ? 1 : 0;
-    declare(g, "tandem_builder_lit_begin",
-            "i64 (i64, i64, i64, i32, i32, i32)");
+    declare(g, "tandem_builder_lit_fill",
+            "i64 (i64, i64, i64, i32, i64, i32, i32)");
     char *res = tmp(f);
     emit(f,
-         "%s = call i64 @tandem_builder_lit_begin(i64 %s, i64 %s, i64 %s, "
-         "i32 %d, i32 %d, i32 %d)",
-         res, box(f, bval), box(f, from), box(f, bound), inclusive, (int)k,
-         ascii);
+         "%s = call i64 @tandem_builder_lit_fill(i64 %s, i64 %s, i64 %s, "
+         "i32 %d, i64 %s, i32 %d, i32 %d)",
+         res, box(f, bval), box(f, from), box(f, bound), inclusive, u64s(bits),
+         (int)k, ascii);
     char *fell = tmp(f);
     emit(f, "%s = icmp eq i64 %s, 0", fell, res);
     char *slow = label(f, "bbldslow");
-    char *fast = label(f, "bbldfast");
     char *done = label(f, "bblddone");
-    cond_br(f, fell, slow, fast);
-
-    label_line(f, fast);
-    declare(g, "tandem_builder_lit_cursor", "i64 (i64)");
-    char *cur = tmp(f);
-    emit(f, "%s = call i64 @tandem_builder_lit_cursor(i64 %s)", cur,
-         box(f, bval));
-    char *slot = alloca_(f, "i64", str_fmt("bldcur%d", f->scratchCount++));
-    emit(f, "store i64 %s, ptr %s, align 8", cur, slot);
-    Sym *bsym_before = f->builder_sym;
-    char *slot_before = f->builder_slot;
-    int blen_before = f->builder_lit_len;
-    uint64_t bbits_before = f->builder_lit_bits;
-    bool quiet_before = f->quiet_body;
-    f->builder_sym = recv->as.name.sym;
-    f->builder_slot = slot;
-    f->builder_lit_len = (int)k;
-    f->builder_lit_bits = bits;
-    f->quiet_body = true;
-    char *exit_fast = label(f, "forexit");
-    emit_for_body(g, f, st, sym, exit_fast);
-    label_line(f, exit_fast);
-    f->builder_sym = bsym_before;
-    f->builder_slot = slot_before;
-    f->builder_lit_len = blen_before;
-    f->builder_lit_bits = bbits_before;
-    f->quiet_body = quiet_before;
-    declare(g, "tandem_builder_lit_end", "void (i64, i64, i32)");
-    emit(f, "call void @tandem_builder_lit_end(i64 %s, i64 %s, i32 %d)",
-         box(f, bval), res, ascii);
-    br(f, done);
+    cond_br(f, fell, slow, done);
 
     label_line(f, slow);
     char *exit_slow = label(f, "forexit");
