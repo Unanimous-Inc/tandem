@@ -2256,30 +2256,50 @@ static void array_payload_write(Arr *a, Value v) {
     if (b->kind == BLOCK_KIND_STRINGS) b->kind = BLOCK_KIND_BYTES;
 }
 
-Value tandem_array_new(size_t cap) {
+static Value array_new_typed(size_t cap, bool numbers) {
     tandem_census_add(SITE_ARRAY_NEW, cap * sizeof(Value));
     if (cap < 4) cap = 4;
+    if (cap <= ARR_PACK_MAX) {
+        // Header and payload share one block, so a small array costs one
+        // allocation and one block for the collector instead of two. The
+        // non-numeric case zeroes the tail so the collector may scan the whole
+        // block safely; a numeric block is skipped, and any write that could put
+        // a pointer in changes the kind before the collector next sees it.
+        Arr *a = (Arr *)tandem_alloc(sizeof(Arr) + cap * sizeof(Value));
+        a->h.tag = T_ARR;
+        a->h.size = sizeof(Arr);
+        a->len = 0;
+        a->cap = (uint32_t)cap;
+        a->flags = ARR_PACKED;
+        a->data = (Value *)((char *)a + sizeof(Arr));
+        Block *b = block_before(a);
+        if (numbers) {
+            b->kind = BLOCK_KIND_NUMBERS;
+        } else {
+            memset(a->data, 0, cap * sizeof(Value));
+            b->kind = BLOCK_KIND_STRINGS;
+        }
+        return ptr_value(a);
+    }
     Arr *a = (Arr *)tandem_alloc(sizeof(Arr));
     a->h.tag = T_ARR;
     a->h.size = sizeof(Arr);
     a->len = 0;
     a->cap = (uint32_t)cap;
+    a->flags = 0;
     a->data = (Value *)tandem_alloc(cap * sizeof(Value));
-    // An empty buffer holds no value that is not a string, so it starts saying
-    // every element is one -- which is what makes a builder's loop free: a push
-    // of a string has nothing to say, and a push of anything else clears the flag
-    // at the site that knows it is not a string. See BLOCK_KIND_STRINGS.
-    block_before(a->data)->kind = BLOCK_KIND_STRINGS;
+    array_block(a)->kind = numbers ? BLOCK_KIND_NUMBERS : BLOCK_KIND_STRINGS;
     return ptr_value(a);
+}
+
+Value tandem_array_new(size_t cap) {
+    return array_new_typed(cap, false);
 }
 
 // The same array for an array the compiler proved holds numbers: its payload is
 // flagged so the collector can skip it.
 Value tandem_array_new_numbers(size_t cap) {
-    Value v = tandem_array_new(cap);
-    Arr *a = as_arr(v);
-    block_before(a->data)->kind = BLOCK_KIND_NUMBERS;
-    return v;
+    return array_new_typed(cap, true);
 }
 
 // A write from another translation unit: the array may be one the compiler
