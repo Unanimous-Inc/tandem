@@ -212,6 +212,8 @@ location, so a malformed partial is reported where it was written.
 
 - Paths only: no arithmetic, comparisons or function calls inside a template.
   A handler computes them and passes named values.
+- `if`, `for` and `block` regions may nest at most 128 levels deep; a deeper
+  template is refused at compile time with `TPL_SYNTAX`.
 - No partial-context syntax beyond the shared scope; an include reads the
   context and loop variables it is included with.
 - `render` builds the whole string in memory. Streaming a large page is a
