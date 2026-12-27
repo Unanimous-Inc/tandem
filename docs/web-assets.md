@@ -7,7 +7,12 @@ does not trust what the client says its file is.
 ```tandem
 import * as assets from "../../std/web/assets.tdm";
 
-const statics = new assets.Assets({ root: "public" });
+const statics = new assets.Assets({
+  root: "public",
+  // Optional: one explicit Cache-Control for every file answer. Leave it empty
+  // to keep the content-hash policy below.
+  cacheControl: "private, max-age=60",
+});
 const server = web.create((req) => statics.handle(req), { port: 8080 });
 server.start();
 ```
@@ -22,10 +27,10 @@ server.start();
 | which file | the path is percent-decoded once, refused on `..` or a backslash (403) and on a NUL (400), joined under the root, and the file's canonical path is checked against the root again — so a symlink that points outside is refused too (403) |
 | directory | without its trailing slash a 301 to the slash; with it, `index.html` or whatever `index` names; no index is a 404, and `index: ""` refuses directories (403) rather than listing them |
 | type | the extension, from a table of the types a page is made of; anything else is `application/octet-stream` |
-| changed? | a strong `ETag` of size and mtime; `If-None-Match` (and `*`) answers 304 with no body; `If-Modified-Since` when there is no tag |
-| which bytes | a single `Range` is a 206 with `Content-Range`; a suffix range is the last N bytes; past the end is a 416 naming the size; a multi-range request gets the whole file |
+| changed? | a strong `ETag` of size and mtime and a `Last-Modified` date; `If-None-Match` (and `*`) answers 304 with no body and takes precedence over the date; `If-Modified-Since` answers 304 when there is no tag |
+| which bytes | a single `Range` is a 206 with `Content-Range`; a suffix range is the last N bytes; past the end or a multi-range request is a 416 naming the size (`Content-Range: bytes */size`) with no partial body |
 | compression | `gzip` when the client accepts it and the type is text worth it; a `.gz` beside a file is preferred; a `.br` beside a file is served if one exists |
-| how long | a name carrying a content hash (`app.9f2c1ab4.js`) is `public, max-age=31536000, immutable`; anything else is `public, max-age=3600` with its `ETag` |
+| how long | a name carrying a content hash (`app.9f2c1ab4.js`) is `public, max-age=31536000, immutable`; anything else is `public, max-age=3600` with its `ETag`; a non-empty `cacheControl` option replaces this header on every file answer, including 304 |
 
 The body is streamed in 64 KiB windows through the connection's writer, so a
 large video is never one value in memory. `HEAD` returns the headers a `GET`
@@ -62,3 +67,4 @@ const res = uploads.serve(stored.name); // 200 or 404
   of the HTTP server is separate and comes first).
 - **No directory listing.**
 - **`If-Range` is compared by tag**, not by date.
+- **A multi-range request is not served as multipart/byteranges**: it is a 416 with `Content-Range: bytes */size`; a client can retry without `Range` for the whole file.
