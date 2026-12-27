@@ -1,0 +1,11 @@
+// The ownership checker's seen map is freed after each class declaration; the
+// sanitized front-end run found it leaking for every class with a method.
+//! stdout: ^class ownership ok$
+class Node {
+  value: f64 = 0;
+  constructor(self: Node, value: f64) { self.value = value; }
+  double(self: Node): f64 { return self.value * 2; }
+}
+const n = new Node(21);
+assert(n.double() === 42, "the class method changed");
+println("class ownership ok");

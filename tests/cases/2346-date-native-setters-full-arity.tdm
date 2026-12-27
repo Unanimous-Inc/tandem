@@ -1,0 +1,19 @@
+// Every Date setter accepts its full arity. The native method table used to
+// point the multi-argument setters at a one-name parameter array, which read
+// past the end of that array while the Date class was being declared.
+//! stdout: ^date setters ok$
+const d = new Date(0);
+d.setUTCHours(1, 2, 3, 4);
+d.setUTCMinutes(2, 3, 4);
+d.setUTCSeconds(5, 678);
+d.setUTCMilliseconds(7);
+d.setUTCMonth(1, 2);
+d.setUTCFullYear(2020, 2, 3);
+d.setHours(1, 2, 3, 4);
+d.setMinutes(2, 3, 4);
+d.setSeconds(5, 678);
+d.setMilliseconds(7);
+d.setMonth(1, 2);
+d.setFullYear(2020, 2, 3);
+assert(d.getTime() === d.getTime(), "a full-arity setter returned NaN");
+println("date setters ok");
