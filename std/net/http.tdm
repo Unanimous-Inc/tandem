@@ -113,6 +113,10 @@ export class Request {
   keepAlive: boolean = true;
   // The number of bytes the client claimed, before the body was read.
   declaredLength: f64 = -1;
+  // When the server was created with `streaming: true`, the body is not read
+  // into `body` before the handler runs: this is the bounded reader over the
+  // connection, and the handler pulls chunks from it instead.
+  bodyStream: BodyStream | null = null;
 
   header(self: Request, name: string): string | null {
     const got = self.headers.get(name.toLowerCase());
@@ -674,6 +678,113 @@ fn readChunked(reader: Reader, limits: Limits): f64[] {
     }
   }
   return out;
+}
+
+// A request body handed to a handler instead of being buffered first. `read`
+// answers the next chunk (at most `limits.uploadChunk` bytes) or an empty array
+// at the end; fixed-length and chunked framing both arrive through it. The
+// total is still bounded by `limits.body` (a fixed declaration over the cap is
+// refused before the handler runs, and a chunked stream is cut off as soon as
+// the running total crosses the cap), so a slow upload needs memory for one
+// chunk, not the whole body.
+export class BodyStream {
+  reader: Reader;
+  limits: Limits;
+  chunked: boolean;
+  remaining: f64 = 0;
+  total: f64 = 0;
+  done: boolean = false;
+
+  constructor(self: BodyStream, reader: Reader, frame: Framing, limits: Limits) {
+    self.reader = reader;
+    self.limits = limits;
+    self.chunked = frame.chunked;
+    if (frame.chunked) {
+      self.remaining = 0;
+    } else {
+      if (frame.length > limits.body) {
+        throw new HttpError(413, "request body is larger than " + String(limits.body) + " bytes");
+      }
+      self.remaining = frame.length;
+      if (frame.length === 0) self.done = true;
+    }
+  }
+
+  read(self: BodyStream): f64[] {
+    if (self.done) return [];
+    const cap = self.limits.uploadChunk;
+    if (!self.chunked) {
+      if (self.remaining === 0) {
+        self.done = true;
+        return [];
+      }
+      const want = self.remaining < cap ? self.remaining : cap;
+      const data = self.reader.exactly(want);
+      if (data.length !== want) throw new HttpError(400, "truncated request body");
+      self.remaining -= want;
+      self.total += want;
+      if (self.remaining === 0) self.done = true;
+      return data;
+    }
+    for (;;) {
+      if (self.remaining === 0) {
+        const line = self.reader.until(bytes.CRLF, MAX_LINE);
+        if (line === null) throw new HttpError(400, "chunked body ended mid-size");
+        let text = bytes.asciiText(line);
+        const semi = text.indexOf(";");
+        if (semi >= 0) text = text.slice(0, semi);
+        text = text.trim();
+        if (text.length === 0 || !/^[0-9a-fA-F]+$/.test(text)) {
+          throw new HttpError(400, "invalid chunk size");
+        }
+        const size = parseInt(text, 16);
+        if (size === 0) {
+          for (;;) {
+            const trailer = self.reader.until(bytes.CRLF, MAX_LINE);
+            if (trailer === null) throw new HttpError(400, "chunked body ended mid-trailer");
+            if (trailer.length === 0) break;
+          }
+          self.done = true;
+          return [];
+        }
+        if (self.total + size > self.limits.body) {
+          throw new HttpError(413, "request body is larger than " + String(self.limits.body) + " bytes");
+        }
+        self.remaining = size;
+      }
+      const want = self.remaining < cap ? self.remaining : cap;
+      const data = self.reader.exactly(want);
+      if (data.length !== want) throw new HttpError(400, "truncated chunked body");
+      self.remaining -= want;
+      self.total += want;
+      if (self.remaining === 0) {
+        const tail = self.reader.exactly(2);
+        if (tail.length !== 2 || tail[0] !== bytes.CR || tail[1] !== bytes.LF) {
+          throw new HttpError(400, "chunk is not followed by CRLF");
+        }
+      }
+      return data;
+    }
+    return [];
+  }
+
+  readAll(self: BodyStream): f64[] {
+    const out: f64[] = [];
+    for (;;) {
+      const piece = self.read();
+      if (piece.length === 0) break;
+      for (const b of piece) out.push(b);
+    }
+    return out;
+  }
+
+  text(self: BodyStream): string {
+    return bytes.text(self.readAll());
+  }
+
+  discard(self: BodyStream): void {
+    while (!self.done) self.read();
+  }
 }
 
 // ---- writing a connection ----------------------------------------------
