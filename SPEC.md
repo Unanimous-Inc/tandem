@@ -468,7 +468,7 @@ const mod = await import("./lib/geometry.tdm"); // dynamic: a promise of the nam
 
 ## 10. Memory
 
-Values are collected automatically (conservative mark-and-sweep); `memory.collect()` forces a collection, `memory.liveBytes()` and `memory.stats()` report. Manual buffers are separate: `memory.alloc(size)`, `memory.free(buf)`, `memory.read`, `memory.write`, `memory.readString`, `memory.writeString`, `memory.size`, plus `memory.collect`, `memory.liveBytes`, `memory.stats` (fields `allocs bytes gcRuns gcFreed live peak blockLookups blockLookupScan`). Manual buffer accesses are checked: `Use after free`, `Double free`, out-of-bounds offsets.
+Values are collected automatically (conservative mark-and-sweep); `memory.collect()` forces a collection, `memory.liveBytes()` and `memory.stats()` report. Manual buffers are separate: `memory.alloc(size)`, `memory.free(buf)`, `memory.read`, `memory.write`, `memory.readString`, `memory.writeString`, `memory.size`, plus `memory.collect`, `memory.liveBytes`, `memory.stats` (fields `allocs bytes gcRuns gcFreed live peak blockLookups blockLookupScan`; on wasm also `wasmBytes wasmChunks wasmReleased`). Manual buffer accesses are checked: `Use after free`, `Double free`, out-of-bounds offsets.
 
 A manual buffer has one owner: storing it in another variable, passing it to a Tandem function or returning it **moves** it and the source cannot be used again (`Use after move`). Builtins and host methods borrow. `&buf` is a shared borrow (caller keeps ownership), `&mut buf` an exclusive borrow; moving or freeing while borrowed is an error. Lifetimes are lexical.
 
