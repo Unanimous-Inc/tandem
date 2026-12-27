@@ -3073,3 +3073,96 @@ export class SseParser {
     }
   }
 }
+
+// The client half: a small async stream consumer over Client.openStream. On
+// EOF or a failed read it closes the socket, waits for the server's `retry`
+// interval, reconnects, and sends the parser's last event id as Last-Event-ID.
+export class SseClient {
+  client: Client;
+  url: string;
+  options: any;
+  parser: SseParser = new SseParser();
+  stream: ClientStream | null = null;
+  closed: boolean = false;
+  failures: f64 = 0;
+  maxRetries: f64 = 5;
+
+  constructor(self: SseClient, client: Client, url: string, options: any = {}) {
+    self.client = client;
+    self.url = url;
+    self.options = options;
+    if (kind options.retryMs === "number") self.parser.retryMs = options.retryMs as f64;
+    if (kind options.maxRetries === "number") self.maxRetries = options.maxRetries as f64;
+  }
+
+  lastEventId(self: SseClient): string {
+    return self.parser.lastEventId;
+  }
+
+  close(self: SseClient): void {
+    self.closed = true;
+    if (self.stream !== null) {
+      (self.stream as ClientStream).close();
+      self.stream = null;
+    }
+  }
+
+  private async connect(self: SseClient): any {
+    const headers: any = {};
+    if (kind self.options.headers === "object" && self.options.headers !== null) {
+      for (const key of Object.keys(self.options.headers)) headers[key] = self.options.headers[key];
+    }
+    headers["accept"] = "text/event-stream";
+    headers["cache-control"] = "no-cache";
+    if (self.parser.lastEventId.length > 0) {
+      headers["last-event-id"] = self.parser.lastEventId;
+    }
+    const opts: any = { headers: headers };
+    if (kind self.options.timeout === "number") opts.timeout = self.options.timeout as f64;
+    const stream = await self.client.openStream("GET", self.url, opts);
+    const type = stream.get("content-type");
+    if (stream.status !== 200 ||
+        (type !== null && type.toLowerCase().indexOf("text/event-stream") < 0)) {
+      const status = stream.status;
+      stream.close();
+      throw new HttpError(502, "SSE endpoint answered " + String(status));
+    }
+    self.stream = stream;
+  }
+
+  async next(self: SseClient): any {
+    for (;;) {
+      if (self.closed) return null;
+      const ready = self.parser.events.shift();
+      if (ready !== undefined && ready !== null) return ready;
+      if (self.stream === null) {
+        try {
+          await self.connect();
+          self.failures = 0;
+        } catch (e) {
+          self.failures++;
+          if (self.maxRetries > 0 && self.failures > self.maxRetries) throw e;
+          await delay(self.parser.retryMs);
+          continue;
+        }
+      }
+      let chunk: f64[] = [];
+      try {
+        chunk = (self.stream as ClientStream).read();
+      } catch (e) {
+        (self.stream as ClientStream).close();
+        self.stream = null;
+        await delay(self.parser.retryMs);
+        continue;
+      }
+      if (chunk.length === 0) {
+        (self.stream as ClientStream).close();
+        self.stream = null;
+        await delay(self.parser.retryMs);
+        continue;
+      }
+      self.parser.feed(chunk);
+    }
+    return null;
+  }
+}
