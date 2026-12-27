@@ -14,6 +14,40 @@ are slower or noisier.
 | differential | `tests/differential.sh` | Tandem and a reference language agree, or differ on the record |
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
 | pool | `tests/pool-tests.sh` | the worker pool's C interface (`make test-pool`) |
+| site docs | `tests/site-docs.sh` | the website's MDX: the frontmatter contract and every Tandem sample (`make test-site-docs`) |
+
+## The website's MDX documents
+
+`site/src/content/docs/**/*.mdx` are the pages a reader sees on the site, and
+`tests/docs.sh` never reads them. `tests/site-docs.sh` does, with the compiler
+this tree built, and runs in the same `docs` CI job.
+
+- **frontmatter** — every page opens with a `---` block carrying `title`,
+  `description`, `section` and `order`; none of the first three may be empty;
+  `order` is a whole number; and `(section, order)` is unique across the tree,
+  so every page has one place in the sidebar. A duplicate names both files and
+  lines.
+- **blocks** — every ```` ```tandem ```` fence is compiled with
+  `bin/tandem check` on a temp `.tdm`. A sample that imports a module the
+  reader supplies (`lib/sql/sql.tdm` beside a project) is counted, the way
+  `tests/docs.sh` counts a schematic block. Every ```` ```tandem-refused ````
+  fence must be refused, and when the sample states the expected diagnostic in
+  a `//` comment the compiler's answer must contain that text. A fence that is
+  never closed is a failure.
+
+A failure names the page and line and prints what the compiler answered.
+`SITE_DOCS_DIR` points the checker at another tree (the self-test does) and
+`DOCS_QUIET=1` prints only failures and the tally; a missing
+`site/src/content/docs` skips cleanly.
+
+`tests/site-docs-selftest.sh` builds fixture trees: one good page tree that
+must pass, a missing directory that must skip, and pages that must fail for a
+missing key, non-integer order, empty title, absent frontmatter, duplicate
+`(section, order)`, a broken sample, a refused fence that compiles, a refused
+fence with the wrong stated message, and an unclosed fence.
+
+`make test-docs` runs `tests/docs.sh`, then `tests/site-docs.sh` and its
+self-test; `make test-site-docs` runs the site guard on its own.
 
 ## Numbering
 
