@@ -111,6 +111,12 @@ test-leaks-stress: bin/tandem
 test-fuzz: bin/tandem
 	./tests/fuzz.sh
 
+# The compiler front end under AddressSanitizer and UndefinedBehaviorSanitizer:
+# random bytes and mutations of valid programs into the lexer, parser and
+# checker, expecting a clean diagnostic or a controlled error.
+test-front-fuzz:
+	./tests/front-fuzz.sh
+
 # Dynamic libraries: a host loading compiled plugins at run time. Builds its own
 # libraries with `--shared`, so it runs clang several times.
 test-plugins: bin/tandem
