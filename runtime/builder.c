@@ -125,7 +125,7 @@ static void builder_put(Builder *b, const char *data, size_t n, bool ascii_piece
     if (n == 0) return;
     size_t len = b_len(b);
     size_t need = len + n;
-    if (need > b_cap(b)) builder_grow(b, need);
+    if (b->shared || need > b_cap(b)) builder_grow(b, need);
     char *dst = b_data(b) + len;
     tandem_copy_short(dst, data, n);
     uint32_t cp = b_cplen(b);
