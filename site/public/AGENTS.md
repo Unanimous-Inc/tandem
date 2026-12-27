@@ -748,6 +748,12 @@ One call form per host object: `cbor.encode(v)`, `crush.compress(s, name?)`, `cs
 
 Notes on SQL, Postgres, Mongo, KV and the SQLite driver live in `docs/` (`sql.md`, `sqlite.md`, `pg.md`, `mongo.md`, `kv.md`); `sqlite` is the built-in object listed above.
 
+Tandem-source libraries live in the repo and are imported by relative path:
+
+| Module | Surface |
+| --- | --- |
+| `lib/db/db.tdm` | `db.table(conn, name)` → `create createMany find findOne update remove` over a closed filter (`eq ne lt lte gt gte atLeast atMost in like not`, `or`, `not`); compiled to quoted upper-case SQL with bound placeholders, no joins/aggregates/migrations/raw fragments; pure `compileFind` etc. answer `{ sql, params }` (`docs/db-api.md`) |
+
 ## 4. Worked examples
 
 Each block compiles and was run on `main`; the comment is the printed output.
