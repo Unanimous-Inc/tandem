@@ -79,7 +79,15 @@ verified and what happened. "Done" means code + test + docs in this tree.
   `63ebe8c2`: instructions 208.673M -> 181.078M (**-13.2%**), branch misses
   295,051 -> 96,588 (**-67.3%**), cycles 157.0M -> 140.8M (**-10.3%**). A
   direct 15-round paired check of `collection 1000000` gave base mean 170.1 ms
-  vs branch mean 150.6 ms (-11.5%).
+  vs branch mean 150.6 ms (-11.5%). The 25-round 22-row gate against clean main
+  at `63ebe8c2` (load 9.5-12.4) gave **-19.3%** on `levenshtein-matrix 8 x4000`
+  and **-15.7% / -12.4%** on the two passing rows (`bintree 14 2` /
+  `bintree 16 4`). Rows that do not build small arrays still scatter with load;
+  the two `levenshtein-rows` rows that the Captain named were checked directly
+  in 15 paired rounds: 128 x20 base mean 157.9 ms vs branch 141.2 ms (faster),
+  2048 base mean 155.1 ms vs branch 158.8 ms (+2.4%, instructions identical
+  263.165M vs 263.164M, branch misses 2.70M vs 2.54M). The full 22-row table is
+  in the PR body.
 - **Pricing the two representation fixes for the same row: a flattened matrix
   and cheap small-array allocation** (27 December 2026). Both were priced from
   the 8 x40000 profile, which records 208.7M Tandem instructions against C's
