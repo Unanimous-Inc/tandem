@@ -237,7 +237,16 @@ const pageAudit = async (page, route, viewport) => {
         for (const el of nodes) {
           const style = getComputedStyle(el);
           if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
-          if (el.closest('[hidden], .tour')) continue;
+          if (el.closest('[hidden]')) continue;
+          // Inline links inside running prose keep the WCAG 2.5.8 inline exception.
+          if (
+            el.tagName === 'A' &&
+            style.display === 'inline' &&
+            !el.closest('nav') &&
+            el.closest('p, li, .cy-prose, .cy-callout')
+          ) {
+            continue;
+          }
           const rect = el.getBoundingClientRect();
           if (rect.width === 0 || rect.height === 0) continue;
           if (rect.width < 40 || rect.height < 40) {
@@ -367,6 +376,22 @@ const tourSmoke = async (viewport) => {
   step('count starts 01 / 04', (await page.locator('[data-tour-count]').textContent()) === '01 / 04');
   step('focus lands on first choice', await page.evaluate(() => document.activeElement?.dataset?.choice === 'python'));
   step('no horizontal overflow at 390', !viewport.mobile || (await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)));
+  if (viewport.mobile) {
+    const tiny = await page.evaluate(() => {
+      const out = [];
+      for (const el of document.querySelectorAll('[data-onboarding] button, [data-onboarding] a[href]')) {
+        const style = getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        if (rect.width < 40 || rect.height < 40) {
+          out.push(`${(el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 20)} ${Math.round(rect.width)}x${Math.round(rect.height)}`);
+        }
+      }
+      return out;
+    });
+    step('tour controls >= 40px', tiny.length === 0, tiny.join('; '));
+  }
 
   await page.keyboard.press('ArrowRight');
   step('ArrowRight moves to Rust', await page.evaluate(() => document.activeElement?.dataset?.choice === 'rust'));

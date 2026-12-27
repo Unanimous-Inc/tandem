@@ -1229,6 +1229,20 @@ html.tour-pending .tour,
 }
 
 /* ==========================================================================
+   TAP TARGETS — every control is at least 40px on small screens
+   ========================================================================== */
+@media (max-width: 760px) {
+  .cy-navbar__brand,
+  .cy-footer__replay,
+  .cy-footer__link,
+  .cy-breadcrumb a { display: inline-flex; align-items: center; min-height: 40px; }
+  .cy-btn--sm { min-height: 40px; }
+  .cy-btn--icon.cy-btn--sm { width: 40px; min-height: 40px; }
+  .cy-copy { min-height: 40px; min-width: 40px; }
+  .tour__btn { min-height: 40px; padding-inline: 10px; }
+}
+
+/* ==========================================================================
    REDUCED MOTION — stills, instant states, nothing hidden
    ========================================================================== */
 @media (prefers-reduced-motion: reduce) {
