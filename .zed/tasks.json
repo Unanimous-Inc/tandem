@@ -6,61 +6,62 @@
   {
     "label": "tandem: run current file",
     "command": "bin/tandem",
-    "args": [
-      "run",
-      "\"$ZED_FILE\""
-    ],
+    "args": ["run", "\"$ZED_FILE\""],
     "save": "current",
     "allow_concurrent_runs": true
   },
   {
     "label": "tandem: build current file",
     "command": "bin/tandem",
-    "args": [
-      "build",
-      "\"$ZED_FILE\""
-    ],
+    "args": ["build", "\"$ZED_FILE\""],
     "save": "current"
   },
   {
     "label": "tandem: check current file",
     "command": "bin/tandem",
-    "args": [
-      "check",
-      "\"$ZED_FILE\""
-    ],
+    "args": ["check", "\"$ZED_FILE\""],
     "save": "current"
   },
   {
     "label": "tandem: format current file",
     "command": "bin/tandem",
-    "args": [
-      "fmt",
-      "\"$ZED_FILE\""
-    ],
+    "args": ["fmt", "\"$ZED_FILE\""],
     "save": "current"
   },
   {
     "label": "tandem: lint current file",
     "command": "bin/tandem",
-    "args": [
-      "lint",
-      "\"$ZED_FILE\""
-    ],
+    "args": ["lint", "\"$ZED_FILE\""],
     "save": "current"
   },
   {
     "label": "tandem: test cases",
     "command": "bin/tandem",
-    "args": [
-      "test"
-    ]
+    "args": ["test"]
+  },
+  {
+    "label": "tandem: test tooling",
+    "command": "make",
+    "args": ["test-tools"]
+  },
+  {
+    "label": "tandem: test docs",
+    "command": "make",
+    "args": ["test-docs"]
   },
   {
     "label": "tandem: test suite",
     "command": "make",
-    "args": [
-      "test"
-    ]
+    "args": ["test"]
+  },
+  {
+    "label": "tandem: run examples",
+    "command": "make",
+    "args": ["examples"]
+  },
+  {
+    "label": "tandem: bench",
+    "command": "make",
+    "args": ["bench"]
   }
 ]
