@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# no-std mode: a core-tier program builds with no runtime attached.
+#
+# Proves the tier door and the binary itself: a program declared with
+# `#![no_std]` (or built with `--no-std`) runs, reports its exit status, carries
+# no `tandem_` runtime symbol, never touches the runtime cache, and that a std
+# or alloc call is refused with the tier it needs named.
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+tandem=${TANDEM:-$root/bin/tandem}
+export TANDEM_CC=${TANDEM_CC:-clang}
+
+if [ ! -x "$tandem" ]; then
+    echo "tests/no-std.sh: build the compiler first (make)" >&2
+    exit 2
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+pass=0
+fail=0
+
+ok() {
+    pass=$((pass + 1))
+    printf 'ok    %s\n' "$1"
+}
+
+bad() {
+    fail=$((fail + 1))
+    printf 'FAIL  %s\n        %s\n' "$1" "$2"
+}
+
+cat > "$work/core.tdm" <<'TDM'
+#![no_std]
+
+fn gcd(a: i64, b: i64): i64 {
+  while (b != 0) {
+    const t: i64 = a % b;
+    a = b;
+    b = t;
+  }
+  return a;
+}
+
+fn main(): i64 {
+  return gcd(1071, 462);
+}
+TDM
+
+if "$tandem" build --no-std "$work/core.tdm" -o "$work/core" >"$work/build.out" 2>&1; then
+    set +e
+    "$work/core"
+    rc=$?
+    set -e
+    if [ "$rc" -eq 42 ]; then ok "attribute build runs and returns 42"; else bad "attribute build returns 42" "exit status was $rc"; fi
+else
+    bad "attribute build succeeds" "$(tail -3 "$work/build.out")"
+fi
+
+if ! command -v nm >/dev/null 2>&1; then
+    bad "nm is available" "nm not found; the symbol list is the proof this test exists for"
+else
+    nm -a "$work/core" > "$work/core.nm" 2>/dev/null || nm "$work/core" > "$work/core.nm"
+    if grep -q 'tandem_' "$work/core.nm"; then
+        bad "the core binary carries no runtime symbol" "$(grep 'tandem_' "$work/core.nm" | head -3)"
+    else
+        ok "the core binary carries no runtime symbol"
+    fi
+    if grep -q ' main$' "$work/core.nm" && grep -q 't_fn_' "$work/core.nm"; then
+        ok "the core binary has the program's own main and functions"
+    else
+        bad "the core binary has the program's functions" "$(head -5 "$work/core.nm")"
+    fi
+fi
+
+# The same program with no attribute: the flag alone declares the tier.
+sed '/#!\[no_std\]/d' "$work/core.tdm" > "$work/core-flag.tdm"
+if "$tandem" build --no-std "$work/core-flag.tdm" -o "$work/core-flag" >"$work/flag.out" 2>&1; then
+    set +e
+    "$work/core-flag"
+    rc=$?
+    set -e
+    if [ "$rc" -eq 42 ]; then ok "--no-std builds the same program"; else bad "--no-std returns 42" "exit status was $rc"; fi
+else
+    bad "--no-std builds" "$(tail -3 "$work/flag.out")"
+fi
+
+# An explicit --tier std cannot put the runtime back into a #![no_std] file.
+if "$tandem" build --tier std "$work/core.tdm" -o "$work/core-strict" >"$work/strict.out" 2>&1; then
+    nm -a "$work/core-strict" 2>/dev/null > "$work/core-strict.nm" || nm "$work/core-strict" > "$work/core-strict.nm"
+    if grep -q 'tandem_' "$work/core-strict.nm"; then
+        bad "--tier std does not override #![no_std]" "runtime symbols came back"
+    else
+        ok "--tier std does not override #![no_std]"
+    fi
+else
+    bad "--tier std builds the strict file" "$(tail -3 "$work/strict.out")"
+fi
+
+# A std call is refused before clang runs, naming the tier it needs.
+cat > "$work/std-call.tdm" <<'TDM'
+#![no_std]
+
+println("hello");
+TDM
+out=$("$tandem" build --no-std "$work/std-call.tdm" -o "$work/std-call" 2>&1)
+if [ $? -ne 0 ] && printf '%s\n' "$out" | grep -q 'println needs the std tier'; then
+    ok "a std call is refused with the tier it needs"
+else
+    bad "a std call is refused with the tier it needs" "$out"
+fi
+
+# An alloc call is refused with the alloc tier.
+cat > "$work/alloc-call.tdm" <<'TDM'
+#![no_std]
+
+fn main(): i64 {
+  const s: string = "x";
+  return 0;
+}
+TDM
+out=$("$tandem" build --no-std "$work/alloc-call.tdm" -o "$work/alloc-call" 2>&1)
+if [ $? -ne 0 ] && printf '%s\n' "$out" | grep -q 'needs the alloc tier'; then
+    ok "an alloc construct is refused with the alloc tier"
+else
+    bad "an alloc construct is refused with the alloc tier" "$out"
+fi
+
+# For contrast an ordinary build still links the runtime and prints.
+cat > "$work/std.tdm" <<'TDM'
+println("hello");
+TDM
+if "$tandem" build "$work/std.tdm" -o "$work/std" >"$work/std.out" 2>&1; then
+    out=$("$work/std")
+    nm "$work/std" 2>/dev/null | grep -q 'tandem_init' &&
+        out_has_runtime=yes || out_has_runtime=no
+    if [ "$out" = "hello" ] && [ "$out_has_runtime" = yes ]; then
+        ok "an ordinary build still prints with the runtime linked"
+    else
+        bad "an ordinary build still prints with the runtime linked" "output '$out', runtime $out_has_runtime"
+    fi
+else
+    bad "an ordinary build succeeds" "$(tail -3 "$work/std.out")"
+fi
+
+printf '\n%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
