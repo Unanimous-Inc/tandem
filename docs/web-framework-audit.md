@@ -19,7 +19,7 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
 | sessions | **present** | `std/web/session`: `Sessions`, `open`, `commit`, `rotate`, `destroy`, `MemoryStore`/`FileStore`/`SqliteStore`, CSRF (`session.tdm:546,638,669,679,722`); cases 2220-2224. Cookie or server mode both present. |
 | multipart | **missing** | `Uploads.put` refuses `multipart/` with a 415 (`assets.tdm:599-600`); `docs/web-assets.md:53-54` says "A multipart parser is a later unit". `Request.form()` reads urlencoded only (`http.tdm:152`). |
 | static files | **present** | `std/web/assets`: `Assets.handle` (ETag, ranges, conditional, compression, traversal and symlink refusal, content-hash cache policy) (`assets.tdm:192`); `Uploads.put` sniffs the type from bytes (`assets.tdm:491,585`); cases 2230-2234. |
-| templating | **missing** | no HTML template engine and no HTML escape helper in `std/`; the only markup call is `md.toHtml` (`SPEC.md:525`), a Markdown renderer. The language's template literals interpolate without escaping. |
+| templating | **present** | `std/web/template`: HTML escaping by default with `{{{ … }}}` as the explicit raw escape, `{expr}`-style path interpolation over a Map/object context, loops and conditionals, compile-time includes and `extends`/`block` layouts, and a parsed `Template` that renders many times (`docs/web-template.md`; cases 2260-2264). |
 | WebSocket | **partial** | runtime side present: `ws.connect accept send sendBinary recv ping close isOpen` (`SPEC.md:532`, `runtime/net.c:3575`), cases 149, 150, 153, 192. But `std/net/http` has no upgrade hook: `ws.accept(fd)` reads the handshake itself, and the connection loop has already consumed it (`docs/net-http.md:115`). |
 | streaming | **partial** | responses stream: `Response.streamWith` (`http.tdm:290`), `Writer` with chunked framing (`http.tdm:550`), assets stream in 64 KiB windows (`docs/web-assets.md:30`). Requests do not: `readBody` buffers the whole body under a 1 MiB limit (`http.tdm:499,837`, `docs/net-http.md:81`), so a large upload or a slow request holds the value in memory. No SSE helper. |
 | body parsing | **present** | urlencoded `Request.form()` (`http.tdm:152`), `Request.json()` (`http.tdm:169`), query `Request.queryParam` with percent-decoding (`http.tdm:173`), byte/string conversion in `std/net/bytes`. Multipart is the gap. |
@@ -39,10 +39,12 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
    half a frame.
 3. **Multipart** — every browser form with a file input is
    `multipart/form-data`; today `uploads.put` answers 415. Next unit on the list.
-4. **Templating** — a page framework has to turn data into HTML with escaping
-   on by default. Needs a short design first: what the syntax is, how
-   interpolation is escaped, how layouts/partials compose, and whether it is a
-   module over strings or something the compiler sees. `md.toHtml` is not it.
+4. **Templating** — closed by `std/web/template` and its spec
+   (`docs/web-template.md`): a module over strings rather than a compiler
+   feature, escaping on by default with an explicit raw escape, paths into a
+   Map or object context, loops and conditionals, compile-time includes and
+   layouts, and a `Template` parsed once and rendered many times. Cases
+   2260-2264 pin the behaviour and the diagnostics. `md.toHtml` is not it.
 5. **WebSocket upgrade on the HTTP server** — the runtime primitives exist, but
    the std server must hand the socket over before the handshake is consumed.
    Blocked on one runtime entry point (or an upgrade hook in the std loop).
@@ -54,7 +56,7 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
 | unit | what it changes | size |
 | --- | --- | --- |
 | multipart parser | new `std/web/multipart.tdm` over `f64[]` bytes: boundary scan, part headers, name/filename, per-part and total limits, nested/traversed filenames refused; one wiring function for `uploads.put` to store file parts; two cases (text fields + file part; refusal shapes) and a doc page | one focused PR, ~300 lines + 2 cases |
-| template story | first a spec (syntax, auto-escaping, loops/conditionals, layouts, how a handler returns a `Response`); then a small module with `escape`, a renderer, and a case per behavior | spec first, then ~1-2 PRs |
+| template story | landed: spec in `docs/web-template.md`, the engine in `std/web/template`, and cases 2260-2264 (smoke, escaping, loops, partials/layouts, malformed-tag errors) | shipped |
 | WebSocket upgrade in `std/net/http` | one runtime entry point that completes a handshake from an already-read request (or `ws.acceptRequest`), plus the std loop's upgrade branch and a case over a socket | one PR, touches C and std |
 | request body streaming | `Limits.body` streaming path in `readBody` + a handler-readable reader, with upload-to-disk using it; tests for chunked and fixed-length | one PR |
 | TLS/HTTP/2 on the std server | runtime listener with certificate and h2, `Server` options and an ALPN branch; tests with the existing test certificate | one PR, C + std |
