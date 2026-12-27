@@ -270,7 +270,8 @@ Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
   `wasm-async.tdm` (a generator, `await delay(ms)` and `Promise.all`) through
   the shim's JSPI flow scheduler and checks for `async ok`; then compiles and
   runs `wasm-gc.tdm` (4000 strings in a loop) and checks that the collector
-  ran and the live heap stayed bounded (`gc ok runs=... live=...`). It needs
+  ran, the live heap stayed under 2 MiB and linear memory under 8 MiB
+  (`gc ok runs=... live=... wasm=...`). It needs
   `node` with JSPI and a wasi-sysroot (`TANDEM_WASI_SYSROOT`, or
   `~/.local/opt/wasi/wasi-sysroot-35.0+m`) and skips cleanly when either is
   absent.
