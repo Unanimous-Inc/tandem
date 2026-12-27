@@ -86,6 +86,16 @@ const server = createServer(async (req, res) => {
       res.end(JSON.stringify(result));
       return;
     }
+    if (req.method === 'GET' && req.url === '/stream') {
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+      const piece = 'x'.repeat(16384);
+      for (let i = 0; i < 8; i++) {
+        res.write(piece);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+      }
+      res.end();
+      return;
+    }
     if (req.method === 'GET' && req.url === '/hello') {
       res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
       res.end('hello from the playground');
