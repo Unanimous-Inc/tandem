@@ -1,0 +1,13 @@
+// TOON (Token-Oriented Object Notation) written and read back: the codec is
+// pure C over the shared value model, so it runs in the wasm build too.
+
+const rows = [
+  { sku: "A1", qty: 2, price: 9.99 },
+  { sku: "B2", qty: 1, price: 14.5 },
+];
+
+const text = TOON.stringify(rows);
+println(text);
+
+const back = TOON.parse(text);
+println("row 1:", back[1].sku, back[1].qty, back[1].price);
