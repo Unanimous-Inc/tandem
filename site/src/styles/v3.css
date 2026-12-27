@@ -509,7 +509,7 @@ html.site-nav-open { overflow: hidden; }
 .site-merge__head { display: grid; gap: 0.6rem; }
 .site-merge__title { font-size: clamp(2.4rem, 5.4vw, 4.6rem); line-height: 0.88; }
 .site-merge__lead { max-width: 62ch; color: var(--cy-steel); font-size: var(--cy-text-body); line-height: 1.55; }
-.merge-stage { position: relative; --stage-h: clamp(280px, 46vh, 420px); height: var(--stage-h); }
+.merge-stage { position: relative; --stage-h: clamp(280px, 46vh, 420px); height: var(--stage-h); contain: layout style; }
 .merge-axis {
   position: absolute;
   left: 0;
@@ -590,6 +590,7 @@ html.site-nav-open { overflow: hidden; }
   background: var(--cy-chalk);
   transform: translate(-50%, -50%) scaleX(0);
   transform-origin: center;
+  will-change: transform;
 }
 .merge-fused__line::before,
 .merge-fused__line::after {
