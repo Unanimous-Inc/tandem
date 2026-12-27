@@ -1357,7 +1357,7 @@ static const char *crush_compress_block(const unsigned char *raw, size_t n,
     size_t best_len = coded.len < n ? coded.len : n;
     CBuf bwt;
     memset(&bwt, 0, sizeof bwt);
-    if (n >= 4096) {
+    if (n >= 4096 && crush_bwt_worthwhile(raw, n)) {
         bwt.ok = true;
         if (!crush_bwt_compress(raw, n, &bwt)) {
             free(bwt.data);
