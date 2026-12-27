@@ -80,6 +80,17 @@ verified and what happened. "Done" means code + test + docs in this tree.
   -4.11% (IQR -8.04% to -0.13%)**; the arena limit still collects and retries
   the free list before the OOM message. Cases 2350 and 2351.
 
+- **Generated programs are compiled for the host CPU** — 27 December 2026.
+  The native build now passes `-march=native` and `-ffp-contract=off`, so clang
+  can use the host's AVX/SSE4 forms for the kernel and runtime while keeping FP
+  contraction out of the generated arithmetic. `TANDEM_NO_NATIVE=1` restores
+  the generic target and defaults for binaries that will be copied to another
+  machine. **Measured** on beasted at `200000` steps: instructions 129.95M ->
+  98.95M (-23.9%), cycles ~101M -> ~82.5M (-18.3%), against C's 118.79M and
+  ~81.0M. A direct paired wall check gave 118.4 ms against C's 110.1 ms
+  (1.075x) at `200000` and 180.2 ms against 173.5 ms (1.039x) at `1000000`, so
+  the flag closed most of the instruction gap but the 200k row was still not
+  under C by itself.
 - **`nbody` was the last pair above C: its profile before this unit** (27
   December 2026). On clean main `aa2117b7` the `nbody 200000` row ran 129.95M
   instructions and ~101M cycles against C's 118.79M and ~81.0M, and the 1M row
