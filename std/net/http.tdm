@@ -947,6 +947,7 @@ export class Server {
   host: string;
   handler: fn;
   limits: Limits;
+  streaming: boolean = false;
   running: boolean = true;
   live: f64 = 0;
   served: f64 = 0;
@@ -1038,6 +1039,11 @@ export class Server {
           ws.close(sock);
           break;
         }
+        if (req.bodyStream !== null && !(req.bodyStream as BodyStream).done) {
+          // An unread body is not drained into memory or guessed at: the
+          // connection closes after this response instead of being reused.
+          req.keepAlive = false;
+        }
         const keep = await Promise.resolve(writeResponse(fd, req, res, self.limits));
         if (!keep) break;
         count++;
@@ -1096,7 +1102,11 @@ export class Server {
     if (expect.indexOf("100-continue") >= 0 && (frame.chunked || frame.length > 0)) {
       net.send(fd, "HTTP/1.1 100 Continue\r\n\r\n");
     }
-    req.body = readBody(reader, frame, self.limits);
+    if (self.streaming) {
+      req.bodyStream = new BodyStream(reader, frame, self.limits);
+    } else {
+      req.body = readBody(reader, frame, self.limits);
+    }
     return req;
   }
 
@@ -1144,7 +1154,9 @@ export fn create(handler: fn, options: any = {}): Server {
   }
   const host: string = kind options.host === "string" ? options.host as string : "127.0.0.1";
   const port: f64 = kind options.port === "number" ? options.port as f64 : 0;
-  return new Server(handler, limits, host, port);
+  const server = new Server(handler, limits, host, port);
+  if (kind options.streaming === "boolean") server.streaming = options.streaming as boolean;
+  return server;
 }
 
 // Listen and start serving in one call. The promise settles when the server
