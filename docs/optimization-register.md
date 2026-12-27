@@ -80,6 +80,18 @@ verified and what happened. "Done" means code + test + docs in this tree.
   -4.11% (IQR -8.04% to -0.13%)**; the arena limit still collects and retries
   the free list before the OOM message. Cases 2350 and 2351.
 
+- **A single-subscript whole loop counter keeps its integer mirror** — 27
+  December 2026. The whole-counter mirror was kept only when the counter
+  appeared in at least two subscripts; nbody's outer loop uses it in one, so
+  the threshold is now one. The mirror steps beside the double counter and the
+  subscript reads the i64, removing a conversion per address. Case 2350 pins
+  the sum, an in-place update, nested loops, a fractional limit and the final
+  value. **Measured** with the host target in place: instructions 98.95M ->
+  99.95M, cycles ~82.5M -> ~81.8M against C's ~81.0M; a 21-round direct
+  comparison at `200000` put the branch at 157.6 ms against C's 148.3 ms and
+  at `1000000` at 229.3 ms against C's 245.5 ms. The mirror's trade is one
+  extra induction step per outer iteration for fewer conversions in the
+  address.
 - **Generated programs are compiled for the host CPU** — 27 December 2026.
   The native build now passes `-march=native` and `-ffp-contract=off`, so clang
   can use the host's AVX/SSE4 forms for the kernel and runtime while keeping FP
