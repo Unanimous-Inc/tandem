@@ -64,31 +64,6 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
-- **Array trip counts count without libm `floor`/`ceil`** — after 4.13.0. The
-  `levenshtein-matrix 8 x4000` profile put 25.5% of that row's branch misses in
-  libm `floorf32x` and 2.1% of its retired instructions there.
-  `tandem_array_fill_loop` and `tandem_array_reserve_loop` use `floor`/`ceil`
-  only to turn `to - from` into a trip count. For `|x| < 4.5e15` that count is
-  now a truncating conversion with a sign correction; outside that window the
-  libm call stays, so the fractional and very large bounds keep the old answer.
-  **Measured** on `levenshtein-matrix 8 x40000` against clean main at
-  `63ebe8c2`, four interleaved `perf stat -e instructions:u,branch-misses:u,cycles:u`
-  runs on beasted at load 26-31: instructions 208.676M -> 212.279M (+1.7%),
-  branch misses median 456k -> 296k (-35%), cycles median 169.6M -> 166.4M
-  (-1.9%). Twenty-one interleaved timed rounds of the same shape gave base
-  median 170.3 ms and branch median 157.2 ms (-7.7%); the spread was wide
-  (base 108.5-216.7 ms, branch 110.8-469.9 ms) under that load, so the
-  instruction and branch-miss counts are the stable evidence and the timer is
-  directional. The passing bintree rows retire identical instructions before and
-  after: `bintree 16 4` x3 544,071,419 vs 544,069,974, `bintree 14 2` x3
-  125,604,341 vs 125,604,663. The 25-round 22-row gate against clean main at
-  `63ebe8c2` (rotated arms on core 0, load 26.6-52.3) has the two passing rows
-  at **-12.3%** (`bintree 14 2`) and **-1.4%** (`bintree 16 4`), and the target
-  row `levenshtein-matrix 8 x4000` at **-8.6%**. The non-passing rows scatter
-  -37.1% to +70.4%; the `levenshtein-rows` 512 and 2048 regressions retire the
-  same instructions (+0.001%) and move their branch misses into `t_fn_2`
-  (250k-294k -> 3.80M-5.19M), a code-layout shift rather than extra work in the
-  helper. The full table is in the PR body.
 - **Pricing the two representation fixes for the same row: a flattened matrix
   and cheap small-array allocation** (27 December 2026). Both were priced from
   the 8 x40000 profile, which records 208.7M Tandem instructions against C's
