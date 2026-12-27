@@ -324,7 +324,7 @@ jobs:
   # disagree with. `!cancelled()` so a superseded run skips instead of failing.
   build-and-test:
     name: build + test
-    needs: [cases, tooling, docs, plugins, negative, differential, gc-and-guard, front-fuzz]
+    needs: [cases, tooling, docs, plugins, negative, differential, gc-and-guard, front-fuzz, site]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
