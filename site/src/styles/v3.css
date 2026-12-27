@@ -1333,13 +1333,14 @@ html.tour-pending .tour,
    animations on the root scroll timeline where supported, JS fallback in
    motion.ts otherwise. */
 @supports (animation-timeline: scroll()) {
+  :root { --site-scroll: scroll(root block); }
   .site-header__progress {
     animation: site-progress linear both;
-    animation-timeline: scroll(root block);
+    animation-timeline: var(--site-scroll);
   }
   .site-float__slot {
     animation: site-float-scroll linear both;
-    animation-timeline: scroll(root block);
+    animation-timeline: var(--site-scroll);
   }
 }
 
