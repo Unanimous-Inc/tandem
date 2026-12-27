@@ -164,21 +164,18 @@ class Box {
   }
 }
 
-fn main(): i64 {
-  let a: i64[] = [1, 2, 3];
-  let s: string = "hello";
-  let twice = (x: i64): i64 => x * 2;
-  let total: i64 = 0;
-  for (let i: i64 = 0; i < a.length; i++) {
-    total = total + twice(a[i]);
-  }
-  const box = new Box();
-  total = box.bump(total + s.length);
-  const parts: string[] = s.split("l");
-  if (parts.length != 3) { return 1; }
-  if (total != 17) { return 2; }
-  return 0;
+const a: i64[] = [1, 2, 3];
+const s: string = "hello";
+const twice = (x: i64): i64 => x * 2;
+let total: i64 = 0;
+for (let i: i64 = 0; i < a.length; i++) {
+  total = total + twice(a[i]);
 }
+const box = new Box();
+total = box.bump(total + s.length);
+const parts: string[] = s.split("l");
+assert(parts.length == 3);
+assert(total == 17);
 TDM
 if "$tandem" build --tier alloc "$work/alloc.tdm" -o "$work/alloc" >"$work/alloc.out" 2>&1; then
     "$work/alloc"
@@ -239,13 +236,10 @@ fi
 cat > "$work/alloc-import.tdm" <<TDM
 #![tier = "alloc"]
 import { Bytes } from "$root/lib/ui/bytes.tdm";
-fn main(): i64 {
-  const b = new Bytes();
-  b.u32(258);
-  if (b.data.length != 4) { return 1; }
-  if (b.data[0] != 2 || b.data[1] != 1) { return 2; }
-  return 0;
-}
+const b = new Bytes();
+b.u32(258);
+assert(b.data.length == 4);
+assert(b.data[0] == 2 && b.data[1] == 1);
 TDM
 if "$tandem" build --tier alloc "$work/alloc-import.tdm" -o "$work/alloc-import" >"$work/alloc-import.out" 2>&1; then
     "$work/alloc-import"
@@ -258,11 +252,9 @@ fi
 cat > "$work/std-import.tdm" <<TDM
 #![tier = "std"]
 import { Bytes } from "$root/lib/ui/bytes.tdm";
-fn main(): i64 {
-  const b = new Bytes();
-  b.u8(7);
-  return b.data[0] == 7 ? 0 : 1;
-}
+const b = new Bytes();
+b.u8(7);
+assert(b.data[0] == 7);
 TDM
 if "$tandem" build "$work/std-import.tdm" -o "$work/std-import" >"$work/std-import.out" 2>&1; then
     "$work/std-import"
