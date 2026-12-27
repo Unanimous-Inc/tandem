@@ -159,6 +159,27 @@ static size_t wasm_chunks_released = 0;
 static void wasm_recycle_chunks(void);
 #endif
 
+#define TANDEM_ARENA_LIMIT_DEFAULT (256u << 20)
+#define TANDEM_ARENA_CHUNK_DEFAULT (64u << 20)
+
+static size_t arena_total = 0;
+static size_t arena_limit = 0;
+
+// The allocator's total budget. A chunk is 64 MiB, or whatever is left of the
+// budget when that is smaller; the environment override is for tests and
+// embedders that need a tighter box than the default.
+static size_t arena_limit_bytes(void) {
+    if (arena_limit) return arena_limit;
+    size_t limit = TANDEM_ARENA_LIMIT_DEFAULT;
+    const char *env = getenv("TANDEM_ARENA_LIMIT");
+    if (env && *env) {
+        char *end = NULL;
+        unsigned long long v = strtoull(env, &end, 10);
+        if (end != env && v > 0 && v <= (unsigned long long)SIZE_MAX) limit = (size_t)v;
+    }
+    return arena_limit = limit;
+}
+
 static bool gc_enabled = false;
 static bool gc_running = false;
 static bool gc_stress = false;
