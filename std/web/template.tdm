@@ -561,6 +561,15 @@ fn filterArgValue(scope: Scope, f: Filter): any {
   return undefined;
 }
 
+fn lengthOf(value: any): f64 {
+  if (value === null || value === undefined) return 0;
+  if (kind value === "string") return (value as string).length;
+  if (Array.isArray(value)) return (value as any[]).length;
+  if (value is Map) return (value as any).size;
+  if (kind value === "object") return Object.keys(value).length;
+  return 0;
+}
+
 fn evalExpr(scope: Scope, expr: Expr): any {
   let value: any = lookup(scope, expr.path);
   for (const f of expr.filters) {
@@ -568,6 +577,13 @@ fn evalExpr(scope: Scope, expr: Expr): any {
       value = asText(value).toUpperCase();
     } else if (f.name === "lower") {
       value = asText(value).toLowerCase();
+    } else if (f.name === "length") {
+      value = lengthOf(value);
+    } else if (f.name === "default") {
+      if (value === undefined || value === null ||
+          (kind value === "string" && (value as string).length === 0)) {
+        value = filterArgValue(scope, f);
+      }
     }
   }
   return value;
