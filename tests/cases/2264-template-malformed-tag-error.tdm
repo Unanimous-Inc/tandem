@@ -124,7 +124,7 @@ assert(unknownBlock.message.includes("add {% block sidebar %}{% endblock %} to t
 
 env.add("stray", "{% extends \"base\" %}\nhello");
 const outside = refusal(() => env.compile("stray"));
-assert(outside.message.includes("stray:2:1: content outside a block in a template that extends 'base': 'hello'"),
+assert(outside.message.includes("stray:1:21: content outside a block in a template that extends 'base': 'hello'"),
   outside.message);
 assert(outside.message.includes("move it inside a {% block name %}...{% endblock %} region"), outside.message);
 
