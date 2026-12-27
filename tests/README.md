@@ -274,7 +274,9 @@ Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
   ran, the live heap stayed under 2 MiB and linear memory under 8 MiB
   (`gc ok runs=... live=... wasm=...`); then compiles and runs
   `wasm-fetch.tdm` against the local HTTP server `run-wasm.mjs` starts and
-  checks `fetch ok` for a GET, a POST and a catchable connection failure. It needs
+  checks `fetch ok` for a GET, a POST and a catchable connection failure;
+  `wasm-args.tdm` checks that extra `run-wasm.mjs` arguments reach `argv`
+  (`args ok 12,two`). It needs
   `node` with JSPI and a wasi-sysroot (`TANDEM_WASI_SYSROOT`, or
   `~/.local/opt/wasi/wasi-sysroot-35.0+m`) and skips cleanly when either is
   absent.
