@@ -819,6 +819,13 @@ html.tour-pending .site-float,
   will-change: transform;
   opacity: 0.92;
 }
+@keyframes site-float-scroll {
+  from { transform: translate3d(0, 0, 0) rotate(0deg); }
+  to {
+    transform: translate3d(0, calc(var(--float-dir, 1) * 190px * var(--float-depth, 1)), 0)
+      rotate(calc(var(--float-dir, 1) * 8deg * var(--float-depth, 1)));
+  }
+}
 .site-float__slot--1 { left: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); top: 22%; }
 .site-float__slot--2 { left: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); bottom: 14%; }
 .site-float__slot--3 { right: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); top: 30%; }
@@ -1322,11 +1329,16 @@ html.tour-pending .tour,
   .tour__btn { min-height: 40px; padding-inline: 10px; }
 }
 
-/* Scroll-driven header progress: a compositor animation on the root scroll
-   timeline where supported, JS fallback in motion.ts otherwise. */
+/* Scroll-driven header progress and floating-card parallax: compositor
+   animations on the root scroll timeline where supported, JS fallback in
+   motion.ts otherwise. */
 @supports (animation-timeline: scroll()) {
   .site-header__progress {
     animation: site-progress linear both;
+    animation-timeline: scroll(root block);
+  }
+  .site-float__slot {
+    animation: site-float-scroll linear both;
     animation-timeline: scroll(root block);
   }
 }
