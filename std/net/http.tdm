@@ -1637,6 +1637,7 @@ export class Server {
   gzip: boolean = false;
   running: boolean = true;
   live: f64 = 0;
+  accepted: f64 = 0;
   served: f64 = 0;
   failed: f64 = 0;
   // The connection tasks in flight, keyed by descriptor: the loop keeps a
@@ -1677,6 +1678,7 @@ export class Server {
         continue;
       }
       self.live++;
+      self.accepted++;
       self.tasks.set(fd, self.handle(fd));
     }
     net.close(self.listenFd);
