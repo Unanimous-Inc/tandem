@@ -6,15 +6,43 @@ import '../styles/v3.css';
 import Navbar from '../components/Navbar.astro';
 import Footer from '../components/Footer.astro';
 import LanguageCards from '../components/LanguageCards.astro';
+import {
+  OG_HEIGHT,
+  OG_IMAGES,
+  OG_WIDTH,
+  SITE_NAME,
+  absoluteUrl,
+  canonicalUrl,
+  type JsonLd,
+  type SocialImage,
+} from '../lib/seo';
 
 interface Props {
   title: string;
   description: string;
   bodyClass?: string;
+  image?: SocialImage;
+  type?: 'website' | 'article';
+  canonical?: string;
+  noindex?: boolean;
+  jsonLd?: JsonLd | JsonLd[];
 }
 
-const { title, description, bodyClass = '' } = Astro.props;
+const {
+  title,
+  description,
+  bodyClass = '',
+  image = OG_IMAGES.home,
+  type = 'website',
+  canonical: canonicalPath = null,
+  noindex = false,
+  jsonLd = [],
+} = Astro.props;
 const fullTitle = title === 'Tandem' ? title : `${title} · Tandem`;
+const canonical = canonicalUrl(canonicalPath ?? Astro.url.pathname, Astro.site);
+const imageUrl = absoluteUrl(image.src, Astro.site);
+const jsonLdBlocks: JsonLd[] = Array.isArray(jsonLd) ? jsonLd : [jsonLd];
+const serializeJsonLd = (block: JsonLd) => JSON.stringify(block).replace(/</g, '\\u003c');
 ---
 
 <!doctype html>
@@ -25,8 +53,29 @@ const fullTitle = title === 'Tandem' ? title : `${title} · Tandem`;
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#070A0F" />
     <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    {noindex && <meta name="robots" content="noindex, follow" />}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>{fullTitle}</title>
+    <meta property="og:site_name" content={SITE_NAME} />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:type" content={type} />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={imageUrl} />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content={String(OG_WIDTH)} />
+    <meta property="og:image:height" content={String(OG_HEIGHT)} />
+    <meta property="og:image:alt" content={image.alt} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={fullTitle} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={imageUrl} />
+    <meta name="twitter:image:alt" content={image.alt} />
+    {jsonLdBlocks.map((block) => (
+      <script type="application/ld+json" set:html={serializeJsonLd(block)} />
+    ))}
     <script is:inline>
       (function () {
         var root = document.documentElement;
