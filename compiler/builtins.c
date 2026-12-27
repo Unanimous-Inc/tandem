@@ -640,6 +640,9 @@ static const MethodInfo ZSTD_METHODS[] = {
 static const MethodInfo CRUSH_METHODS[] = {
     {"compress", M_CRUSH_COMPRESS, FAM_HOST, ret_string, false},
     {"decompress", M_CRUSH_DECOMPRESS, FAM_HOST, ret_string, false},
+    {"compressDir", M_CRUSH_COMPRESS_DIR, FAM_HOST, ret_string, false},
+    {"list", M_CRUSH_LIST, FAM_HOST, ret_unknown_array, false},
+    {"extract", M_CRUSH_EXTRACT, FAM_HOST, ret_unknown_array, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
