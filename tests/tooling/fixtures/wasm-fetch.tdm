@@ -1,0 +1,25 @@
+// Wasm tooling case: the fetch bridge makes real HTTP requests through the
+// host. run-wasm.mjs serves /hello on a local port and the shim resolves the
+// relative URL against it; a 404 still comes back as a response and a
+// connection failure raises a catchable error instead of hanging.
+const res = http.get("/hello");
+assert(res.status === 200, "status is " + String(res.status));
+assert(res.statusText === "OK", "status text is " + String(res.statusText));
+assert(res.body === "hello from the playground", "body is " + res.body);
+
+const echoed = http.post("/echo", "ping");
+assert(echoed.status === 200, "post status is " + String(echoed.status));
+assert(echoed.body === "echo:ping", "post body is " + echoed.body);
+
+const miss = http.get("/missing");
+assert(miss.status === 404, "missing status is " + String(miss.status));
+assert(miss.statusText === "Not Found", "missing text is " + String(miss.statusText));
+
+let failed = "";
+try {
+  http.get("http://127.0.0.1:1/nope");
+} catch (e) {
+  failed = String(e);
+}
+assert(failed.includes("fetch:"), "unreachable host gave: " + failed);
+println("fetch ok");
