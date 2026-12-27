@@ -670,6 +670,14 @@ const mod = await import("./lib/geometry.tdm"); // dynamic: a promise of the nam
 - Packages: a directory with `package.tdm` (`name = "…"`, `entry = "…"`, `deps = […]`); `tandem pkg <dir>` prints the load order, and `tandem run/build/check <dir>` use the entry. There is no registry, no network and no version solving.
 - A **bare** specifier (no `/`, not starting with `.`) names an installed package: its `entry` from `package.tdm` under `$LOKI_PREFIX/lib/<name>` (`$HOME/.loki` when unset), else `vendor/<name>/` or `<name>/` beside the importer walking upward. A bare `deps` entry resolves by the same rule, so `import { connect } from "redis"` and `deps = ["redis"]` name the same package; a path specifier or `deps` entry stays relative to the importer or package. A missing package error lists the places searched and the install command (`docs/modules.md`).
 
+```
+project/
+  vendor/redis/package.tdm    name = "redis"
+                              entry = "src/lib.tdm"
+  app/package.tdm             deps = ["redis"]
+  app/src/main.tdm            import { connect } from "redis";
+```
+
 ### 3.11 Memory and ownership
 
 Values are collected automatically (conservative mark-and-sweep); `memory.collect()` forces a collection, `memory.liveBytes()` and `memory.stats()` report. Manual buffers are separate: `memory.alloc(size)`, `memory.free(buf)`, `memory.read`, `memory.write`, `memory.readString`, `memory.writeString`, `memory.size`, plus `memory.collect`, `memory.liveBytes`, `memory.stats` (fields `allocs bytes gcRuns gcFreed live peak blockLookups blockLookupScan`). Manual buffer accesses are checked: `Use after free`, `Double free`, out-of-bounds offsets.
@@ -874,6 +882,44 @@ for (const word of "the cat and the hat".split(" ")) {
   counts.set(word, (counts.get(word) ?? 0) + 1);
 }
 println(counts.get("the"), counts.get("cat"), counts.size);   // 2 1 4
+```
+
+### Database query builder
+
+```sh
+tandem run query.tdm
+```
+
+```tandem
+import * as db from "./lib/db/db.tdm";
+const q = db.compileFind("bsqlite", "users", {
+  where: { age: { atLeast: 18 }, name: { like: "A%" } },
+  columns: ["id", "name"],
+  limit: 10,
+});
+println(q.sql);      // SELECT "id", "name" FROM "users" WHERE "age" >= ? AND "name" LIKE ? LIMIT ?
+println(q.params);   // [ 18, 'A%', 10 ]
+```
+
+### A router
+
+```sh
+tandem run router.tdm
+```
+
+```tandem
+import * as web from "./std/net/http.tdm";
+import * as routing from "./std/web/router.tdm";
+const app = new routing.Router();
+app.get("/users/:id", (req, ctx) => "user " + ctx.params.get("id"));
+app.get("/files/*rest", (req, ctx) => "file " + ctx.params.get("rest"));
+const req = new web.Request();
+req.method = "GET";
+req.path = "/users/42";
+println(app.handle(req));                        // user 42
+req.method = "POST";
+const refused = app.handle(req) as web.Response;
+println(refused.status, refused.get("allow"));   // 405 GET, HEAD
 ```
 
 ## 5. Repository docs (for humans)
