@@ -148,6 +148,10 @@ export class Options {
   index: string = "index.html";
   immutableMaxAge: f64 = 31536000;
   maxAge: f64 = 3600;
+  // When set, this exact Cache-Control value overrides the name-based policy
+  // for every successful file response. An empty string keeps the automatic
+  // immutable/max-age choice.
+  cacheControl: string = "";
   // Bodies at least this large are worth a gzip frame.
   gzipMinBytes: f64 = 1024;
   // Whether a `.gz` or `.br` beside a file may be served instead of it.
@@ -162,6 +166,7 @@ export class Options {
     out.index = kind given.index === "string" ? given.index as string : out.index;
     if (kind given.immutableMaxAge === "number") out.immutableMaxAge = given.immutableMaxAge;
     if (kind given.maxAge === "number") out.maxAge = given.maxAge;
+    out.cacheControl = kind given.cacheControl === "string" ? given.cacheControl as string : out.cacheControl;
     if (kind given.gzipMinBytes === "number") out.gzipMinBytes = given.gzipMinBytes;
     if (kind given.precompressed === "boolean") out.precompressed = given.precompressed;
     out.notFound = kind given.notFound === "string" ? given.notFound as string : out.notFound;
