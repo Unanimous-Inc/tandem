@@ -39,11 +39,34 @@ and Escape to skip.
     bun scripts/qa-audit.mjs
     bun scripts/qa-audit.mjs --base http://127.0.0.1:4630 --json qa-report.json
 
+Before the browser walk, the audit also runs a static SEO pass over every
+built HTML page in `dist/`: a non-empty `<title>` and meta description, an
+absolute canonical URL that matches the page's own path, Open Graph and
+Twitter `summary_large_image` tags, an `og:image` that exists in `dist` as a
+1200x630 PNG, the page listed in `sitemap.xml`, `robots.txt` allowing crawlers
+and pointing at the sitemap, `noindex` on the 404, and parseable JSON-LD
+(`WebSite` + `SoftwareApplication` on the home page, `TechArticle` +
+`BreadcrumbList` on every docs page). The canonical origin, `sitemap.xml` and
+`robots.txt` come from `site` in `astro.config.mjs`.
+
 With no `--base` the script serves `dist/` itself on an ephemeral port and
 returns `404.html` for missing paths. It needs `playwright-core` (local or the
 global bun install) and a Chromium binary; set `PLAYWRIGHT_CORE` and
 `CHROME_PATH` to override the defaults. `QA_AUDIT_VERBOSE=1` prints each route
 as it is checked. The exit code is non-zero when any check fails.
+
+## Open Graph cards
+
+`scripts/og-card.html` is the 1200x630 social card template in the Cyanotype
+language (Field Cobalt field, blueprint grid, Anton title, IBM Plex Mono meta,
+the logo-on-field lockup). `scripts/build-og.mjs` renders it in headless
+Chromium once per section and writes the PNGs to `public/media/`:
+`og-card.png` for the home page and 404, `og-docs.png` for the docs, and
+`og-language.png`, `og-benchmarks.png`, `og-install.png` and `og-sponsors.png`
+for those pages. It needs `playwright-core` and a Chromium binary, as the QA
+audit does.
+
+    bun scripts/build-og.mjs
 
 ## Merge scroll benchmark
 
