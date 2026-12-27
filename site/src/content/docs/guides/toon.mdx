@@ -1,0 +1,54 @@
+---
+title: "TOON: compact structured data"
+description: "The TOON codec on main: stringify values to TOON text, parse TOON back to values, the shapes and options it supports, and when to pick it over JSON."
+section: "Library"
+order: 6
+---
+
+## What TOON is
+
+TOON (Token-Oriented Object Notation) carries the JSON data model in a
+line-oriented, indentation-based text. Each array declares its length and field
+list once, strings are quoted only when the format would otherwise misread them,
+and the result reads cleanly for a model as well as for a person. The codec
+follows TOON specification 4.4, and the project calls TOON its preferred default
+document format.
+
+`TOON` is a host object linked into every program, beside `JSON`. Use it for
+prompts, configs, fixtures and anything an LLM reads or writes.
+
+## The API
+
+| Call | Answers |
+| --- | --- |
+| `TOON.stringify(value, options?)` | the canonical TOON text for a value |
+| `TOON.parse(text, options?)` | the value a TOON document describes |
+
+| Option | Where | Values |
+| --- | --- | --- |
+| `indent` | `stringify`, `parse` | spaces per level, whole number from 1 to 16 (default 2) |
+| `delimiter` | `stringify` | `","` (default), `"\t"` or `"\|"` |
+
+Both calls are strict. A malformed header, a count or width mismatch, a
+duplicate key, a bad escape or an indentation fault throws an error whose
+message starts with `toon:`.
+
+## Shapes it supports
+
+The encoder picks the form from the value's shape:
+
+| Shape | Text |
+| --- | --- |
+| object | `key: value` lines; nested objects indent one level |
+| uniform array of objects | tabular: `key[N]{f1,f2}:` then one row per object |
+| uniform nested objects | nested field groups: `key[N]{f1,g{a,b}}:` |
+| object of uniform objects | keyed tabular: `key[N:]{f1,f2}:` then `entry: c1,c2` rows |
+| primitive array | inline: `key[N]: v1,v2` |
+| anything else | list form: `key[N]:` then `- item` lines |
+
+Quoted strings escape `\\`, `\"`, `\n`, `\r`, `\t` and other controls as
+`\u00xx`. Keys match `[A-Za-z_][A-Za-z0-9_.]*` or are quoted. Numbers are the
+canonical decimal form (`-0` becomes `0`, `1e6` becomes `1000000`); booleans and
+null are lowercase. Host values outside the data model normalize to `null`, and
+an out-of-range numeric token decodes to the nearest IEEE double.
+
