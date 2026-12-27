@@ -1,0 +1,89 @@
+//! exit: 0
+// The three multipart limits each refuse with the status and message a caller
+// can act on: total body 413, part count 413 and part header size 431. The
+// live server turns a body over its multipart limit into a 413 answer.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+
+const boundary = "----tandemLimits2252";
+const type = "multipart/form-data; boundary=" + boundary;
+
+fn twoParts(): f64[] {
+  const text = "--" + boundary + "\r\n" +
+    "Content-Disposition: form-data; name=\"a\"\r\n\r\n" +
+    "1\r\n" +
+    "--" + boundary + "\r\n" +
+    "Content-Disposition: form-data; name=\"b\"\r\n\r\n" +
+    "2\r\n" +
+    "--" + boundary + "--\r\n";
+  return bytes.fromText(text);
+}
+
+fn threeParts(): string {
+  return "--" + boundary + "\r\n" +
+    "Content-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n" +
+    "--" + boundary + "\r\n" +
+    "Content-Disposition: form-data; name=\"b\"\r\n\r\n2\r\n" +
+    "--" + boundary + "\r\n" +
+    "Content-Disposition: form-data; name=\"c\"\r\n\r\n3\r\n" +
+    "--" + boundary + "--\r\n";
+}
+
+fn refused(typeText: string, raw: f64[], limits: any, status: f64, fragment: string): boolean {
+  try {
+    web.parseMultipart(typeText, raw, limits);
+  } catch (e) {
+    if (!(e is web.HttpError)) return false;
+    const err = e as web.HttpError;
+    if (err.status !== status) return false;
+    if (err.message.indexOf(fragment) < 0) {
+      println("unexpected message: " + err.message);
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+// Total body: the exact body fits, one byte short of it is refused.
+const body = twoParts();
+assert(!refused(type, body, { body: body.length }, 413, "larger than"));
+assert(refused(type, body, { body: body.length - 1 }, 413, "larger than " + String(body.length - 1) + " bytes"));
+
+// Part count: two parts pass a cap of two, three parts do not.
+const three = bytes.fromText(threeParts());
+assert(!refused(type, three, { body: 4096, parts: 3 }, 413, "parts"));
+assert(refused(type, three, { body: 4096, parts: 2 }, 413, "more than 2 parts"));
+
+// Part header size: a generous cap passes, a small one is a 431 naming the
+// limit, and the body's boundary is not mistaken for header bytes.
+assert(!refused(type, body, { body: 4096, header: 512 }, 431, "part headers"));
+assert(refused(type, body, { body: 4096, header: 40 }, 431, "multipart part headers are larger than 40 bytes"));
+
+// Headers are also refused when they arrive in pieces and the limit is passed
+// before the blank line does.
+const parser = new web.MultipartParser(type, { body: 4096, header: 30 });
+let streamed = false;
+try {
+  const raw = bytes.concat(bytes.fromText("--" + boundary + "\r\nContent-Disposition: form-data; name=\"a"),
+                           bytes.fromText("\"\r\n\r\n1\r\n--" + boundary + "--\r\n"));
+  for (const b of raw) parser.write([b]);
+  parser.finish();
+} catch (e) {
+  streamed = e is web.HttpError && (e as web.HttpError).status === 431;
+}
+assert(streamed);
+
+// On the server the parser's 413 is the response status, not a 500.
+const server = web.create((req) => "should not run", {
+  port: 0,
+  multipart: { body: 64 },
+});
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+const res = http.post(base + "/too-big", threeParts(), { "content-type": type });
+assert(res.status === 413);
+assert(res.body.indexOf("multipart body is larger than 64 bytes") >= 0);
+server.stop();
+
+println("multipart limits ok");
