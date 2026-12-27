@@ -1,0 +1,154 @@
+//! stdout: ^template errors ok$
+// Every refusal in docs/web-template.md follows the house style: the location
+// prefix, what is wrong naming the construct, then how to fix it. The error
+// object carries code, template, line and column beside its message.
+
+import * as tpl from "../../std/web/template.tdm";
+
+class Fail {
+  message: string = "";
+  code: string = "";
+  template: string = "";
+  line: f64 = 0;
+  column: f64 = 0;
+}
+
+fn refusal(body: () => void): Fail {
+  try {
+    body();
+  } catch (err) {
+    if (err is tpl.TemplateError) {
+      const e = err as tpl.TemplateError;
+      const out = new Fail();
+      out.message = e.message;
+      out.code = e.code;
+      out.template = e.template;
+      out.line = e.line;
+      out.column = e.column;
+      return out;
+    }
+    const out = new Fail();
+    if (err is Error) out.message = "not a TemplateError: " + (err as Error).message;
+    else out.message = "not an Error";
+    return out;
+  }
+  const out = new Fail();
+  out.message = "accepted";
+  return out;
+}
+
+fn has(text: string, part: string): boolean {
+  return text.includes(part);
+}
+
+// ---- malformed tags ------------------------------------------------------
+
+const unterminated = refusal(() => tpl.compile("<p>{{ name", "page.tdm"));
+assert(unterminated.message ===
+  "page.tdm:1:4: unterminated '{{' tag: expected '}}' before the end of the template; close the tag with '}}'",
+  unterminated.message);
+assert(unterminated.code === "TPL_SYNTAX", unterminated.code);
+assert(unterminated.template === "page.tdm" && unterminated.line === 1 && unterminated.column === 4,
+  unterminated.template + ":" + String(unterminated.line) + ":" + String(unterminated.column));
+
+const openTag = refusal(() => tpl.compile("x{% if y", "page.tdm"));
+assert(openTag.message.includes("page.tdm:1:2: unterminated '{%' tag"), openTag.message);
+assert(openTag.message.includes("close the tag with '%}'"), openTag.message);
+
+const unknown = refusal(() => tpl.compile("x\n{% iff a %}", "page.tdm"));
+assert(unknown.message.includes("page.tdm:2:1: unknown tag 'iff'"), unknown.message);
+assert(unknown.message.includes("use if, else if, else, for, include, extends, block, raw"), unknown.message);
+
+const badPath = refusal(() => tpl.compile("{{ a + b }}", "page.tdm"));
+assert(badPath.message.includes("page.tdm:1:1: malformed interpolation 'a + b'"), badPath.message);
+assert(badPath.message.includes("write a path like {{ user.name }}"), badPath.message);
+
+const badFor = refusal(() => tpl.compile("{% for %}", "page.tdm"));
+assert(badFor.message.includes("for needs an item name after 'for'"), badFor.message);
+assert(badFor.message.includes("write {% for item in items %}"), badFor.message);
+
+const unquoted = refusal(() => tpl.compile("{% include card %}", "page.tdm"));
+assert(unquoted.message ===
+  "page.tdm:1:1: include needs a quoted template name (got card); write {% include \"card\" %}",
+  unquoted.message);
+
+// ---- unclosed regions and stray end tags --------------------------------
+
+const strayEnd = refusal(() => tpl.compile("a{% endif %}", "page.tdm"));
+assert(strayEnd.message.includes("page.tdm:1:2: unexpected '{% endif %}' with no open 'if'"), strayEnd.message);
+assert(strayEnd.message.includes("add the matching '{% if ... %}'"), strayEnd.message);
+
+const strayElse = refusal(() => tpl.compile("{% else %}", "page.tdm"));
+assert(strayElse.message.includes("unexpected '{% else %}' with no open 'if'"), strayElse.message);
+
+const unclosedIf = refusal(() => tpl.compile("{% if x %}hi", "page.tdm"));
+assert(unclosedIf.message.includes("page.tdm:1:1: unclosed '{% if %}' tag"), unclosedIf.message);
+assert(unclosedIf.message.includes("close it with '{% endif %}'"), unclosedIf.message);
+
+const unclosedFor = refusal(() => tpl.compile("{% for x in xs %}{{ x }}", "page.tdm"));
+assert(unclosedFor.message.includes("unclosed '{% for %}' tag"), unclosedFor.message);
+assert(unclosedFor.message.includes("close it with '{% endfor %}'"), unclosedFor.message);
+
+const unclosedRaw = refusal(() => tpl.compile("{% raw %}text", "page.tdm"));
+assert(unclosedRaw.message.includes("unclosed '{% raw %}' tag"), unclosedRaw.message);
+assert(unclosedRaw.message.includes("close it with '{% endraw %}'"), unclosedRaw.message);
+
+const wrongClose = refusal(() => tpl.compile("{% if x %}{% endfor %}", "page.tdm"));
+assert(wrongClose.message.includes("page.tdm:1:11: unexpected '{% endfor %}' inside '{% if %}'"), wrongClose.message);
+assert(wrongClose.message.includes("close the 'if' with '{% endif %}' first"), wrongClose.message);
+
+// ---- registry and layout refusals ----------------------------------------
+
+const env = new tpl.Templates();
+env.add("page", "{% include \"card\" %}");
+const missingPartial = refusal(() => env.compile("page"));
+assert(missingPartial.message.includes("page.tdm:1:1: template 'card' is not registered"), missingPartial.message);
+assert(missingPartial.message.includes("templates.add(\"card\", source)"), missingPartial.message);
+assert(missingPartial.code === "TPL_REFUSED", missingPartial.code);
+
+const missingTop = refusal(() => env.compile("absent"));
+assert(missingTop.message.includes("template 'absent' is not registered"), missingTop.message);
+assert(missingTop.message.includes("templates.add(\"absent\", source)"), missingTop.message);
+
+env.add("p", "{% extends \"base\" %}{% block content %}x{% endblock %}");
+const missingLayout = refusal(() => env.compile("p"));
+assert(missingLayout.message.includes("p.tdm:1:1: layout 'base' is not registered"), missingLayout.message);
+assert(missingLayout.message.includes("templates.add(\"base\", source)"), missingLayout.message);
+
+env.add("base", "<main>{% block content %}{% endblock %}</main>");
+env.add("side", "{% extends \"base\" %}{% block sidebar %}x{% endblock %}");
+const unknownBlock = refusal(() => env.compile("side"));
+assert(unknownBlock.message.includes("side.tdm:1:21: block 'sidebar' is not defined by layout 'base'"),
+  unknownBlock.message);
+assert(unknownBlock.message.includes("add {% block sidebar %}{% endblock %} to the layout"), unknownBlock.message);
+
+env.add("stray", "{% extends \"base\" %}\nhello");
+const outside = refusal(() => env.compile("stray"));
+assert(outside.message.includes("stray.tdm:2:1: content outside a block in a template that extends 'base': 'hello'"),
+  outside.message);
+assert(outside.message.includes("move it inside a {% block name %}...{% endblock %} region"), outside.message);
+
+env.add("dup", "{% extends \"base\" %}{% block content %}a{% endblock %}{% block content %}b{% endblock %}");
+const duplicate = refusal(() => env.compile("dup"));
+assert(duplicate.message.includes("block 'content' is declared more than once"), duplicate.message);
+
+env.add("cycle-a", "{% include \"cycle-b\" %}");
+env.add("cycle-b", "{% include \"cycle-a\" %}");
+const cycle = refusal(() => env.compile("cycle-a"));
+assert(cycle.message.includes("cycle-b.tdm:1:1: include 'cycle-a' closes an include cycle (cycle-a -> cycle-b -> cycle-a)"),
+  cycle.message);
+assert(cycle.message.includes("remove one of the includes"), cycle.message);
+
+// ---- render-time refusal -------------------------------------------------
+
+const loop = tpl.compile("{% for item in items %}{{ item }}{% endfor %}", "items.tdm");
+const badLoop = refusal(() => loop.render({ items: 5 }));
+assert(badLoop.code === "TPL_RENDER", badLoop.code);
+assert(badLoop.message ===
+  "items.tdm:1:1: loop source 'items' is a number; loop over an array, a Map or a string, or guard it with {% if %}",
+  badLoop.message);
+
+// The same template renders when the value is a real list.
+assert(loop.render({ items: ["a"] }) === "a");
+
+println("template errors ok");
