@@ -158,7 +158,7 @@ with a 1 MiB stack. A chunk whose blocks are all freed by a sweep is detached
 and reused by the next allocation (up to four spare chunks; extras are freed
 back to the C allocator), so the arena stops mapping chunks at the peak live
 set. In the `wasm-gc` tooling case a loop that builds 4000 strings
-(1,549,064 bytes handed out) stays at 9,960 bytes live after 5 collections and
+(1,549,064 bytes handed out) stays at about 10 KB live after 5 collections and
 3,342,336 bytes of linear memory with 2 chunks mapped; a 40,000-string run
 allocates 15.4 MB over 58 collections at the same 3,342,336 bytes. Linear
 memory itself never shrinks in wasm, so the plateau is peak live rounded up to

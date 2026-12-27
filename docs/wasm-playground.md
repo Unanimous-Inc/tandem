@@ -87,7 +87,7 @@ Known differences from the native target:
   detaches it: the next bump allocation reuses that chunk, and only four
   spare chunks are kept (extras go back to the C allocator). Measured on the
   GC tooling case (4000 strings): 1,549,064 bytes allocated, 5 collections,
-  live and peak 9,960 bytes, linear memory 3,342,336 bytes with 2 chunks
+  live and peak about 10 KB (9,960–10,072 bytes across runs), linear memory 3,342,336 bytes with 2 chunks
   mapped (before this change, 1 MiB chunks without recycle gave 3,932,160
   bytes); a 40,000-string run allocates 15,373,928 bytes over 58 collections
   with the same 3,342,336 bytes of linear memory. `memory.stats()` exposes
