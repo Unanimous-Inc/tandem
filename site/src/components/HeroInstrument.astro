@@ -1,0 +1,110 @@
+---
+interface Props {
+  caption?: string;
+}
+const { caption = 'Fig. 01: source, analysis, native code, link, binary.' } = Astro.props;
+---
+
+<figure class="hero-inst" data-hero-instrument>
+  <div class="hero-inst__frame">
+    <svg
+      class="hero-inst__still"
+      viewBox="0 0 640 560"
+      role="img"
+      aria-label="Drafting sheet: Tandem source passes analysis, native code and link, and comes out as one native binary with the C runtime linked in."
+    >
+      <defs>
+        <pattern id="hero-grid-s" width="20" height="20" patternUnits="userSpaceOnUse">
+          <path d="M20 0H0V20" fill="none" stroke="#E9EEF0" stroke-opacity="0.06" stroke-width="1" />
+        </pattern>
+        <pattern id="hero-grid-l" width="100" height="100" patternUnits="userSpaceOnUse">
+          <path d="M100 0H0V100" fill="none" stroke="#E9EEF0" stroke-opacity="0.11" stroke-width="1" />
+        </pattern>
+      </defs>
+      <rect width="640" height="560" fill="#070A0F" />
+      <rect width="640" height="560" fill="url(#hero-grid-s)" />
+      <rect width="640" height="560" fill="url(#hero-grid-l)" />
+
+      <g fill="none" stroke="#E9EEF0" stroke-opacity="0.5" stroke-width="1">
+        <path d="M24 34h20M34 24v20M596 34h20M606 24v20M24 526h20M34 516v20M596 526h20M606 516v20" />
+      </g>
+      <g fill="none" stroke="#E9EEF0" stroke-opacity="0.2" stroke-width="1">
+        <circle cx="320" cy="280" r="176" stroke-dasharray="3 7" />
+        <circle cx="320" cy="280" r="128" />
+        <path d="M120 280h400M320 80v400" />
+      </g>
+
+      <g fill="#8C9AAA" font-family="IBM Plex Mono, monospace" font-size="10" letter-spacing="1">
+        <text x="48" y="46">FIG. 01 / COMPILER INSTRUMENT</text>
+        <text x="592" y="46" text-anchor="end">SCALE 1:1</text>
+        <text x="48" y="532">0 VM · 1 BINARY</text>
+        <text x="592" y="532" text-anchor="end">NATIVE CODE</text>
+      </g>
+
+      <g fill="none" stroke="#7089FF" stroke-width="1.4">
+        <path d="M188 128H226L262 152V270M300 300H346V236H414M450 262V304H500V350" />
+      </g>
+      <g fill="#7089FF">
+        <path d="M262 270l-4 -8h8z" transform="rotate(180 262 270)" />
+        <path d="M414 236l-8 -4v8z" />
+        <path d="M500 350l-4 -8h8z" transform="rotate(180 500 350)" />
+      </g>
+
+      <g>
+        <path d="M56 96h112l20 20v130H56z" fill="#0D121B" stroke="#E9EEF0" stroke-opacity="0.4" stroke-width="1.2" />
+        <path d="M168 96v20h20" fill="none" stroke="#E9EEF0" stroke-opacity="0.4" stroke-width="1.2" />
+        <g fill="#7089FF" opacity="0.85">
+          <rect x="68" y="116" width="42" height="3" />
+          <rect x="68" y="128" width="70" height="3" opacity="0.7" />
+          <rect x="68" y="140" width="54" height="3" opacity="0.55" />
+          <rect x="80" y="152" width="62" height="3" opacity="0.7" />
+          <rect x="80" y="164" width="38" height="3" opacity="0.55" />
+          <rect x="68" y="184" width="72" height="3" opacity="0.7" />
+          <rect x="68" y="196" width="46" height="3" opacity="0.55" />
+        </g>
+        <text x="56" y="86" fill="#E9EEF0" font-family="IBM Plex Mono, monospace" font-size="10" letter-spacing="1">SOURCE</text>
+      </g>
+
+      <g fill="none" stroke="#7089FF" stroke-width="1.4">
+        <path d="M262 106l44 44-44 44-44 -44z" fill="#1D46E6" fill-opacity="0.16" />
+        <path d="M206 246h108v68H206z" fill="#0D121B" fill-opacity="0.9" />
+        <path d="M414 200l36 36-36 36-36 -36z" fill="#0D121B" />
+        <path d="M438 350h152v80H438z" fill="#1D46E6" fill-opacity="0.14" />
+        <path d="M438 446h152v34H438z" fill="#0D121B" />
+      </g>
+      <g fill="#E9EEF0" font-family="IBM Plex Mono, monospace" font-size="10" letter-spacing="1">
+        <text x="262" y="154" text-anchor="middle">ANALYSIS</text>
+        <text x="206" y="236">NATIVE CODE</text>
+        <text x="414" y="240" text-anchor="middle">LINK</text>
+        <text x="438" y="340">BINARY</text>
+        <text x="514" y="270">wordcount</text>
+        <text x="514" y="404" text-anchor="middle" font-family="Anton, sans-serif" font-size="22" letter-spacing="0.04em">./wordcount</text>
+        <text x="514" y="467" text-anchor="middle">C RUNTIME</text>
+      </g>
+      <g fill="#E9EEF0" fill-opacity="0.3">
+        <rect x="222" y="262" width="46" height="4" />
+        <rect x="222" y="274" width="68" height="4" />
+        <rect x="222" y="286" width="58" height="4" />
+        <rect x="222" y="298" width="34" height="4" />
+        <rect x="452" y="360" width="36" height="4" />
+        <rect x="452" y="372" width="58" height="4" />
+        <rect x="452" y="384" width="44" height="4" />
+      </g>
+      <circle cx="500" cy="390" r="3" fill="#FF7F93" />
+      <g fill="none" stroke="#E9EEF0" stroke-opacity="0.32" stroke-width="1">
+        <path d="M56 484h532M56 478v12M588 478v12" />
+      </g>
+      <text x="320" y="476" text-anchor="middle" fill="#8C9AAA" font-family="IBM Plex Mono, monospace" font-size="10" letter-spacing="1">SOURCE TO NATIVE · ONE PASS</text>
+    </svg>
+    <canvas class="hero-inst__canvas" data-hero-canvas aria-hidden="true"></canvas>
+    <span class="hero-inst__corner hero-inst__corner--tl" aria-hidden="true"></span>
+    <span class="hero-inst__corner hero-inst__corner--tr" aria-hidden="true"></span>
+    <span class="hero-inst__corner hero-inst__corner--bl" aria-hidden="true"></span>
+    <span class="hero-inst__corner hero-inst__corner--br" aria-hidden="true"></span>
+  </div>
+  <figcaption class="hero-inst__caption">{caption}</figcaption>
+</figure>
+
+<script>
+  import '../scripts/hero';
+</script>
