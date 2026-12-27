@@ -1182,6 +1182,20 @@ if wanted wasm; then
                 bad wasm-async "the wasm async program printed: $(printf '%s' "$async_out" | tr '\n' '|')"
             fi
         fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-gc.tdm" -o "$wasm_dir/gc.wasm" \
+                >"$wasm_dir/gc.build" 2>&1; then
+            bad wasm-gc-build "$(tr '\n' '|' <"$wasm_dir/gc.build")"
+        else
+            gc_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/gc.wasm" 2>&1 || true)
+            gc_runs=$(printf '%s' "$gc_out" | sed -n 's/.*runs=\([0-9]*\).*/\1/p')
+            gc_live=$(printf '%s' "$gc_out" | sed -n 's/.*live=\([0-9]*\).*/\1/p')
+            if [ -n "$gc_runs" ] && [ -n "$gc_live" ] && [ "$gc_runs" -gt 0 ] && [ "$gc_live" -lt 2097152 ]; then
+                ok wasm-gc
+            else
+                bad wasm-gc "unexpected collector numbers: $(printf '%s' "$gc_out" | tr '\n' '|')"
+            fi
+        fi
     fi
 fi
 

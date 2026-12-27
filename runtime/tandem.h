@@ -1792,6 +1792,10 @@ struct Coro {
     void *sp;
     void *stack;
     size_t stack_size;
+#if defined(__wasm__)
+    void *wasm_top; // address of the start frame's first local
+    void *wasm_sp;  // address where the flow last switched out
+#endif
     Value sent;
     Value resume_value;
     int resume_error;

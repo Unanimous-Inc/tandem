@@ -76,9 +76,19 @@ Known differences from the native target:
   fixed offset for `Fn.cells` at 40 still holds); the IR generator emits `i32`
   for runtime parameters the C prototype types `size_t`
 - no `mmap` (the arena uses `calloc`, which is what WASI's emulated mman does)
-- the conservative GC is disabled in v1: wasm locals can live in wasm
-  registers rather than linear memory, so a stack scan cannot see every live
-  pointer. The arena grows for the life of the page; a reload starts clean.
+- the conservative GC runs: mark/sweep scans the linear-memory stack of the
+  running flow between the current frame and the top its start frame recorded,
+  and scans a suspended flow between the address it switched at and that top.
+  The runtime and generated program are compiled `-O0` so every live Value
+  sits in a stack slot in linear memory instead of a wasm local the scan
+  cannot see; for the same reason a module gets a 1 MiB stack. The arena
+  grows in 1 MiB `calloc` chunks (no `mmap`), and the collection threshold
+  starts at 256 KiB. Measured on the GC tooling case (4000 strings in a
+  loop): 1,548,968 bytes allocated, 5 collections, live and peak both
+  10,056 bytes. What still cannot work: a wasm local held across an
+  allocation inside an imported/builtin leaf not compiled from this runtime,
+  and the wasm32 GC cannot free arena chunks back to the engine (blocks are
+  reused, chunks stay).
 - memory is capped at 4 GiB; strings still cap at 1 GiB by the capacity word
 
 ## Probe: can the compiler itself build for wasm32?
@@ -145,8 +155,8 @@ libc-free event loop the native runtime uses, with the delay handed to JS.
 What still cannot work and why: descriptor waits and the worker pool have no
 host equivalent in v1 (no sockets, no threads); a browser without JSPI cannot
 run the module at all because every Tandem program starts inside a coroutine,
-and the shim refuses with a plain message naming JSPI. The GC is still off in
-v1 (wasm locals can live in registers outside linear memory). Node 26 and
+and the shim refuses with a plain message naming JSPI. The GC runs in wasm
+(see the known differences above); Node 26 and
 Chrome with JSPI enabled run the playground; Firefox and Safari have not
 shipped JSPI yet.
 

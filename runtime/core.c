@@ -150,7 +150,15 @@ static bool gc_running = false;
 static bool gc_stress = false;
 static size_t gc_stress_threshold = 0;
 static size_t gc_allocated = 0; // bytes since the last collection
-static size_t gc_threshold = 32u << 20;
+// wasm32 keeps a small, quickly reached threshold: a playground program's
+// whole heap is small, and a loop that allocates should collect long before
+// the page's memory moves.
+#if defined(__wasm__)
+#define GC_MIN_THRESHOLD (256u << 10)
+#else
+#define GC_MIN_THRESHOLD (32u << 20)
+#endif
+static size_t gc_threshold = GC_MIN_THRESHOLD;
 static size_t gc_live = 0;
 
 // What the allocator and the collector have done so far, so a program can say
@@ -380,8 +388,15 @@ static void drain_marks(void) {
         if (b->kind == BLOCK_KIND_CORO && b->size >= sizeof(Obj) &&
             ((Obj *)payload)->tag == T_CORO) {
             Coro *c = (Coro *)payload;
+#if defined(__wasm__)
+            // A suspended flow's stack is still in linear memory; scan from
+            // where it switched to the top its start frame recorded.
+            if (c->wasm_sp && c->wasm_top)
+                scan_stack_range((char *)c->wasm_sp, (char *)c->wasm_top);
+#else
             if (c->stack)
                 scan_stack_range((char *)c->sp, (char *)c->stack + c->stack_size);
+#endif
         }
         // A payload of numbers holds no pointer, so there is nothing here to
         // mark and the walk of it is the whole cost.
@@ -472,14 +487,6 @@ static void sweep(void) {
 }
 
 static void gc_collect(void) {
-#if defined(__wasm__)
-    // The conservative collector scans C stacks for pointer-shaped words. On
-    // wasm32 locals otherwise held in wasm registers are not in linear memory,
-    // so a collection could free a live object. v1 never collects: a browser
-    // playground program is small and short-lived, and the virtual memory of
-    // the page bounds it.
-    return;
-#endif
     if (!gc_enabled || gc_running) return;
     stat_gc_runs++;
     gc_running = true;
@@ -515,6 +522,20 @@ static void gc_collect(void) {
     {
         char here;
         Coro *cur = tandem_current_coro;
+#if defined(__wasm__)
+        // Every flow has its own stack in linear memory. The running one's
+        // top was recorded when the flow started, and the scheduler's top is
+        // `stack_high` from tandem_gc_start. The wasm runtime and program are
+        // compiled -O0 so every live Value sits in a linear-memory stack slot
+        // rather than in a wasm local the scan cannot see.
+        if (cur) {
+            scan_stack_range(&here, (char *)cur->wasm_top);
+            if (tandem_scheduler_sp)
+                scan_stack_range((char *)tandem_scheduler_sp, stack_high);
+        } else {
+            scan_stack_range(&here, stack_high);
+        }
+#else
         if (cur && cur->stack) {
             scan_stack_range(&here, (char *)cur->stack + cur->stack_size);
             if (tandem_scheduler_sp)
@@ -522,13 +543,14 @@ static void gc_collect(void) {
         } else {
             scan_stack_range(&here, stack_high);
         }
+#endif
     }
 
     drain_marks();
     sweep();
 
     gc_allocated = 0;
-    gc_threshold = gc_live * 2 > (32u << 20) ? gc_live * 2 : (32u << 20);
+    gc_threshold = gc_live * 2 > GC_MIN_THRESHOLD ? gc_live * 2 : GC_MIN_THRESHOLD;
     if (gc_stress) gc_threshold = gc_stress_threshold;
     gc_running = false;
 }
@@ -574,7 +596,13 @@ Value tandem_mem_stats(void) {
 // ---- allocation ----------------------------------------------------------
 
 static void arena_new_chunk(size_t want) {
+#if defined(__wasm__)
+    // A wasm page pays for any memory it reserves, so the arena grows one
+    // small chunk at a time and the collector makes the heap reuse it.
+    size_t size = 1u << 20;
+#else
     size_t size = 64u << 20;
+#endif
     while (size < want) size *= 2;
 #if defined(__wasm__)
     // wasm32 has one linear memory and no mmap: calloc grows it and hands

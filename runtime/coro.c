@@ -136,6 +136,10 @@ Value tandem_argv_value = 0;
 // the host and returns when the host resumes this flow.
 static void coro_switch_raw(Coro *from, Coro *to) {
 #if defined(__wasm__)
+    // Record where this flow stopped so a collection can scan the frames of
+    // a suspended flow: all of them lie between here and the flow's top.
+    char here;
+    if (from) from->wasm_sp = &here;
     tandem_wasm_switch(from, to);
 #else
     tandem_coro_switch(from ? &from->sp : &tandem_scheduler_sp,
@@ -1035,6 +1039,10 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
     c->stack = NULL;
     c->stack_size = 0;
     c->sp = NULL;
+#if defined(__wasm__)
+    c->wasm_top = NULL;
+    c->wasm_sp = NULL;
+#endif
     c->state = 0;
     c->fn = fn;
     c->self = self;
@@ -1143,6 +1151,9 @@ static void coro_entry(void) {
 __attribute__((export_name("tandem_wasm_coro_start")))
 void tandem_wasm_coro_start(void *ptr) {
     Coro *c = (Coro *)ptr;
+    char top;
+    c->wasm_top = &top;
+    c->wasm_sp = &top;
     Coro *prev = tandem_current_coro;
     Frame *prev_frames = tandem_frame_top;
     if (prev) prev->frame_top = prev_frames;
@@ -1409,6 +1420,12 @@ static void resume_from_scheduler(Coro *c) {
     tandem_frame_top = c->frame_top;
     tandem_current_coro = c;
     if (c->state == 0) c->state = 1;
+#if defined(__wasm__)
+    // Where the scheduler's flow stops, for a collection inside a coroutine
+    // that also has to scan the scheduler's frames above this point.
+    char sched_here;
+    tandem_scheduler_sp = &sched_here;
+#endif
     coro_switch_raw(NULL, c);
     tandem_current_coro = NULL;
     c->frame_top = tandem_frame_top;
