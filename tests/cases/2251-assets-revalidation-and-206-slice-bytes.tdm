@@ -1,0 +1,80 @@
+//! exit: 0
+// A static file advertises Last-Modified and a strong ETag. Repeating the
+// conditional request answers 304, a stale date or mismatched tag answers 200,
+// If-None-Match wins over If-Modified-Since, and a 206 carries exactly the
+// sliced bytes and its Content-Range.
+import * as web from "../../std/net/http.tdm";
+import * as assets from "../../std/web/assets.tdm";
+
+const root = "/tmp/tandem-case-2251";
+fs.rm(root, { recursive: true, force: true });
+fs.mkdir(root, { recursive: true });
+fs.writeFile(root + "/data.txt", "abcdefghijklmnopqrstuvwxyz");
+
+const statics = new assets.Assets({ root: root });
+const server = web.create((req) => statics.handle(req), { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const first = http.get(base + "/data.txt");
+assert(first.status === 200);
+assert(first.body === "abcdefghijklmnopqrstuvwxyz");
+const etag = first.headers["etag"];
+const modified = first.headers["last-modified"];
+assert(etag !== undefined && etag.startsWith("\""));
+assert(modified !== undefined && modified.endsWith(" GMT"));
+assert(Date.parse(modified) === Math.floor(fs.stat(root + "/data.txt").mtimeMs / 1000) * 1000);
+
+// Repeating the same conditional request is still a 304 with no body.
+const again = http.get(base + "/data.txt", { "if-none-match": etag });
+assert(again.status === 304);
+assert(again.headers["etag"] === etag);
+assert(again.body === "" || again.body === undefined);
+const still = http.get(base + "/data.txt", { "if-none-match": etag });
+assert(still.status === 304);
+
+// If-Modified-Since answers from the date when no tag is present.
+const byDate = http.get(base + "/data.txt", { "if-modified-since": modified });
+assert(byDate.status === 304);
+const oldDate = http.get(base + "/data.txt", { "if-modified-since": "Sat, 01 Jan 2000 00:00:00 GMT" });
+assert(oldDate.status === 200);
+assert(oldDate.body === "abcdefghijklmnopqrstuvwxyz");
+
+// A present-but-mismatching tag decides against the date.
+const tagWins = http.get(base + "/data.txt", {
+  "if-none-match": "\"other\"",
+  "if-modified-since": modified,
+});
+assert(tagWins.status === 200);
+assert(tagWins.body === "abcdefghijklmnopqrstuvwxyz");
+
+// 206 slices start at the exact requested byte and carry its length.
+const firstByte = http.get(base + "/data.txt", { range: "bytes=0-0" });
+assert(firstByte.status === 206);
+assert(firstByte.body === "a");
+assert(firstByte.headers["content-range"] === "bytes 0-0/26");
+assert(firstByte.headers["content-length"] === "1");
+
+const middle = http.get(base + "/data.txt", { range: "bytes=5-9" });
+assert(middle.status === 206);
+assert(middle.body === "fghij");
+assert(middle.headers["content-range"] === "bytes 5-9/26");
+assert(middle.headers["content-length"] === "5");
+
+const tail = http.get(base + "/data.txt", { range: "bytes=-3" });
+assert(tail.status === 206);
+assert(tail.body === "xyz");
+assert(tail.headers["content-range"] === "bytes 23-25/26");
+
+// If-Range matches the current tag for the same slice, and a stale tag gets
+// the whole representation as a 200.
+const matched = http.get(base + "/data.txt", { range: "bytes=10-12", "if-range": etag });
+assert(matched.status === 206);
+assert(matched.body === "klm");
+assert(matched.headers["content-range"] === "bytes 10-12/26");
+const staleRange = http.get(base + "/data.txt", { range: "bytes=10-12", "if-range": "\"old\"" });
+assert(staleRange.status === 200);
+assert(staleRange.body === "abcdefghijklmnopqrstuvwxyz");
+
+server.stop();
+println("revalidation and slices ok");
