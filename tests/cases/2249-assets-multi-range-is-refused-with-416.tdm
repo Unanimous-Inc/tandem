@@ -1,0 +1,38 @@
+//! exit: 0
+// A multi-range request has no single Content-Range answer. The static server
+// refuses every multi-range form with a 416 naming the whole size instead of
+// serving a partial multipart body or quietly treating it as a full download.
+import * as web from "../../std/net/http.tdm";
+import * as assets from "../../std/web/assets.tdm";
+
+const root = "/tmp/tandem-case-2249";
+fs.rm(root, { recursive: true, force: true });
+fs.mkdir(root, { recursive: true });
+fs.writeFile(root + "/data.txt", "abcdefghijklmnopqrstuvwxyz");
+
+const statics = new assets.Assets({ root: root });
+const server = web.create((req) => statics.handle(req), { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+for (const range of ["bytes=0-1,4-5", "bytes=0-1, -4", "bytes=0-0,2-2,4-4"]) {
+  const refused = http.get(base + "/data.txt", { range: range });
+  assert(refused.status === 416);
+  assert(refused.headers["content-range"] === "bytes */26");
+  assert(refused.headers["content-type"] === undefined);
+  assert(refused.body === "" || refused.body === undefined);
+}
+
+// Single ranges still answer as before, so the refusal is not a blanket one.
+const single = http.get(base + "/data.txt", { range: "bytes=1-3" });
+assert(single.status === 206);
+assert(single.body === "bcd");
+assert(single.headers["content-range"] === "bytes 1-3/26");
+
+// An unsatisfiable single range keeps the same clean 416 shape.
+const outside = http.get(base + "/data.txt", { range: "bytes=50-" });
+assert(outside.status === 416);
+assert(outside.headers["content-range"] === "bytes */26");
+
+server.stop();
+println("multi-range refused ok");

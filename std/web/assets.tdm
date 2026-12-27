@@ -10,10 +10,10 @@
 //   * **whether it changed** — a strong `ETag` from the file's size and
 //     modification time answers `If-None-Match` with a 304 and no body, and
 //     `If-Modified-Since` is honoured when there is no tag;
-//   * **which bytes** — a `Range` request is answered with a 206 and a
+//   * **which bytes** — a single `Range` request is answered with a 206 and a
 //     `Content-Range`, an unsatisfiable one with a 416 and the size, and a
-//     multi-range request with the whole file rather than a partly-correct
-//     multipart body;
+//     multi-range request is refused with a 416 and the size rather than a
+//     partly-correct multipart body;
 //   * **how long it may be kept** — a file whose name carries a content hash
 //     (`app.9f2c1ab4.js`) is immutable and cached for a year, anything else gets
 //     a short max-age and its `ETag`, so a deploy is visible in minutes.
@@ -149,6 +149,10 @@ export class Options {
   index: string = "index.html";
   immutableMaxAge: f64 = 31536000;
   maxAge: f64 = 3600;
+  // When set, this exact Cache-Control value overrides the name-based policy
+  // for every successful file response. An empty string keeps the automatic
+  // immutable/max-age choice.
+  cacheControl: string = "";
   // Bodies at least this large are worth a gzip frame.
   gzipMinBytes: f64 = 1024;
   // Whether a `.gz` or `.br` beside a file may be served instead of it.
@@ -163,6 +167,7 @@ export class Options {
     out.index = kind given.index === "string" ? given.index as string : out.index;
     if (kind given.immutableMaxAge === "number") out.immutableMaxAge = given.immutableMaxAge;
     if (kind given.maxAge === "number") out.maxAge = given.maxAge;
+    out.cacheControl = kind given.cacheControl === "string" ? given.cacheControl as string : out.cacheControl;
     if (kind given.gzipMinBytes === "number") out.gzipMinBytes = given.gzipMinBytes;
     if (kind given.precompressed === "boolean") out.precompressed = given.precompressed;
     out.notFound = kind given.notFound === "string" ? given.notFound as string : out.notFound;
@@ -255,9 +260,12 @@ export class Assets {
     const res = new http.Response(200);
     res.set("etag", etag);
     res.set("last-modified", lastModified.toUTCString());
-    res.set("cache-control", immutable
-      ? "public, max-age=" + String(self.options.immutableMaxAge) + ", immutable"
-      : "public, max-age=" + String(self.options.maxAge));
+    const cachePolicy = self.options.cacheControl.length > 0
+      ? self.options.cacheControl
+      : immutable
+        ? "public, max-age=" + String(self.options.immutableMaxAge) + ", immutable"
+        : "public, max-age=" + String(self.options.maxAge);
+    res.set("cache-control", cachePolicy);
     res.set("accept-ranges", "bytes");
     res.set("x-content-type-options", "nosniff");
 
@@ -424,9 +432,9 @@ export class Range {
   partial: boolean = false;
 }
 
-// A single byte range, or the whole file. Multi-range is answered with the
-// whole file: a multipart/byteranges body that gets one boundary wrong is worse
-// than a 200, and every browser that sends one accepts the whole file.
+// A single byte range, or the whole file. Multi-range is refused with a 416:
+// a multipart/byteranges body that gets one boundary wrong is worse than a
+// clean refusal, and a client can retry the whole file when it needs it.
 export fn parseRange(req: http.Request, size: f64, etag: string = ""): Range | null {
   const out = new Range();
   out.start = 0;
@@ -442,7 +450,10 @@ export fn parseRange(req: http.Request, size: f64, etag: string = ""): Range | n
   const text = header.trim();
   if (!text.startsWith("bytes=")) return out;
   const spec = text.slice(6).trim();
-  if (spec.indexOf(",") >= 0) return out;
+  // A multi-range request has no single Content-Range to answer with. Refusing
+  // it is one honest answer; a whole-file 200 would be a silent lie about the
+  // range the client asked for.
+  if (spec.indexOf(",") >= 0) return null;
   const dash = spec.indexOf("-");
   if (dash < 0) return out;
   const left = spec.slice(0, dash).trim();
