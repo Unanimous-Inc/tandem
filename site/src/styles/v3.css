@@ -1347,8 +1347,10 @@ html.tour-pending .tour,
    REDUCED MOTION — stills, instant states, nothing hidden
    ========================================================================== */
 @media (prefers-reduced-motion: reduce) {
+  .site-header__progress,
+  .site-float__slot,
   .site-hero__regmark,
-  .site-404__reg { animation: none; }
+  .site-404__reg { animation: none !important; }
   .site-hero__title .hero-line__inner { transform: none !important; transition: none !important; }
   .site-hero__title .hero-line--last .hero-line__inner::after { transform: scaleX(1) !important; }
   .site-sec-head__rule { transform: scaleX(1); transition: none; }
@@ -1360,12 +1362,14 @@ html.tour-pending .tour,
   [data-magnetic] { transform: none !important; }
   .site-merge { height: auto; }
   .site-merge__sticky { position: static; height: auto; min-height: 0; padding: 4rem 0; }
-  .merge-row { display: none; }
+  .merge-row { display: none; animation: none !important; }
+  .merge-row__line, .merge-fused__line, .merge-tandem,
+  .site-merge__hint > span { animation: none !important; }
   .merge-fused { position: static; display: block; }
   .merge-fused__line { display: none; }
   .merge-tandem { opacity: 1; transform: none; }
-  .site-merge__hint-a { display: none; }
-  .site-merge__hint-b { display: inline; color: var(--cy-cobalt-text); }
+  .site-merge__hint-a { opacity: 0; }
+  .site-merge__hint-b { opacity: 1; }
   .tour-beat { transition: none; }
   .tour-end__grid.is-run .tour-collapse__card,
   .tour-end__grid.is-run .tour-collapse__seam,
