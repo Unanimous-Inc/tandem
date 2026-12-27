@@ -199,7 +199,7 @@ page.tdm:3:1: unexpected '{% endif %}' with no open 'if'; remove it or add the m
 page.tdm:1:14: include needs a quoted template name (got card); write {% include "card" %}
 page.tdm:1:1: template 'layout' is not registered; add it with templates.add("layout", source) before compiling this template
 page.tdm:4:5: block 'sidebar' is not defined by layout 'base'; add {% block sidebar %}{% endblock %} to the layout, or rename the block
-page.tdm:6:3: '{% for item %}' cannot loop over a number; loop over an array, a Map or a string, or guard it with {% if %}
+page.tdm:6:3: loop source 'items' is a number; loop over an array, a Map or a string, or guard it with {% if %}
 ```
 
 When a template has no explicit name, diagnostics say `<template>`. Syntax
@@ -224,8 +224,8 @@ location, so a malformed partial is reported where it was written.
 
 | case | what it pins |
 | --- | --- |
-| `tests/cases/2250-template-smoke-render.tdm` | text, escaped and raw interpolation, comments, nested paths, missing keys and the compile-once cache |
-| `tests/cases/2251-template-escaping.tdm` | the five escaped characters in text and attributes, numbers, booleans, nullish, and the raw escape's deliberate pass-through |
-| `tests/cases/2252-template-loops-and-conditionals.tdm` | loops over arrays, Maps and strings, index binding, nested loops, if/else if/else and Tandem truthiness |
-| `tests/cases/2253-template-partials-and-layouts.tdm` | includes sharing scope, extends with block overrides and defaults, chained layouts, and compile-time resolution |
-| `tests/cases/2254-template-malformed-tag-error.tdm` | the malformed-tag, unknown-tag, unclosed-region and unknown-partial diagnostics, with their location and fix clause |
+| `tests/cases/2260-template-smoke-render.tdm` | text, escaped and raw interpolation, comments, nested paths, missing keys and the compile-once cache |
+| `tests/cases/2261-template-escaping.tdm` | the five escaped characters in text and attributes, numbers, booleans, nullish, and the raw escape's deliberate pass-through |
+| `tests/cases/2262-template-loops-and-conditionals.tdm` | loops over arrays, Maps and strings, index binding, nested loops, if/else if/else and Tandem truthiness |
+| `tests/cases/2263-template-partials-and-layouts.tdm` | includes sharing scope, extends with block overrides and defaults, chained layouts, and compile-time resolution |
+| `tests/cases/2264-template-malformed-tag-error.tdm` | the malformed-tag, unknown-tag, unclosed-region and unknown-partial diagnostics, with their location and fix clause |
