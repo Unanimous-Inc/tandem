@@ -1302,7 +1302,10 @@ fn renderNodes(nodes: Node[], scope: Scope, out: Builder): void {
       const expr = node.path as Expr;
       const value = evalExpr(scope, expr);
       const text = asText(value);
-      if (node.raw) out.append(text);
+      if (expr.escapeKind === "attr") out.append(escapeAttr(text));
+      else if (expr.escapeKind === "url") out.append(escapeUrl(text));
+      else if (expr.escapeKind === "js") out.append(escapeJs(text));
+      else if (node.raw) out.append(text);
       else out.append(escapeHtml(text));
     } else if (node.kind === "if") {
       let taken = false;
