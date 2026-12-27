@@ -1,7 +1,7 @@
 // Runs a compiled Tandem wasm module with the same WASI shim the page uses,
 // for checking a build from the command line:
 //
-//   node playground/run-wasm.mjs /tmp/hello.wasm
+//   node playground/run-wasm.mjs /tmp/hello.wasm [program args...]
 
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -13,6 +13,7 @@ if (!path) {
   process.exit(2);
 }
 const bytes = await readFile(path);
+const programArgs = process.argv.slice(3);
 const W = process.stdout.write.bind(process.stdout);
 const E = process.stderr.write.bind(process.stderr);
 // The fetch bridge needs an origin for relative URLs; this is the same fixed
@@ -37,6 +38,7 @@ let code = 1;
 try {
   code = await runWasm(bytes, {
     origin,
+    args: programArgs,
     onOutput(text, isError) {
       (isError ? E : W)(text);
     },
