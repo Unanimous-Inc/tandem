@@ -1625,8 +1625,13 @@ static __attribute__((noinline)) Value str_method_other(uint32_t id, Value self,
         case M_STR_PADSTART:
         case M_STR_PADEND: {
             long cplen = (long)cp_length(s);
-            long target = (long)arg_number(a0, 0);
-            if (target <= cplen) return self;
+            double wanted = arg_number(a0, 0);
+            if (!(wanted > (double)cplen)) return self;
+            if (wanted > 1e9) {
+                tandem_panic("Range error: string pad is too large", 0, 0);
+                return V_UNDEF;
+            }
+            long target = (long)wanted;
             Value fill_value = (argc >= 2 && a1 != V_UNDEF) ? tandem_str_from_value(a1)
                                                             : tandem_str_new(" ", 1);
             StrScratch ftmp;
@@ -2311,7 +2316,14 @@ Value tandem_bool_method(uint32_t id, Value self, int argc, Value a0, Value a1,
 // count of depth, and anything else is copied as it stands. A depth below one
 // spreads nothing, which is what the reference answers for flat(0) and for a
 // negative depth.
+static int flat_into_depth = 0;
+
 static void flat_into(Value out, Arr *arr, long depth) {
+    if (flat_into_depth >= 256) {
+        tandem_panic("Range error: array nests too deeply to flatten", 0, 0);
+        return;
+    }
+    flat_into_depth++;
     for (uint32_t i = 0; i < arr->len; i++) {
         Value item = arr->data[i];
         if (depth > 0 && is_ptr(item) && ((Obj *)to_ptr(item))->tag == T_ARR) {
@@ -2320,6 +2332,7 @@ static void flat_into(Value out, Arr *arr, long depth) {
             tandem_array_push(out, item);
         }
     }
+    flat_into_depth--;
 }
 
 static void merge_sort(Value *data, Value *tmp, size_t n, Value cmp,
@@ -3465,7 +3478,10 @@ static void json_write(Value v, const JsonReplacer *rep, const JsonSpacer *sp,
 typedef struct {
     const char *p;
     const char *start; // so a failure can say where in the text it happened
+    int depth;
 } JsonParser;
+
+#define JSON_MAX_DEPTH 512
 
 // A JSON failure with a position. JSON.parse throws where the text stopped
 // being JSON, as JavaScript does, so a malformed config can be caught and
@@ -3662,11 +3678,17 @@ static Value json_value(JsonParser *jp) {
     char c = *jp->p;
     if (c == '"') return json_string(jp);
     if (c == '[') {
+        if (jp->depth >= JSON_MAX_DEPTH) {
+            json_fail(jp, "the document nests too deeply");
+            return V_UNDEF;
+        }
+        jp->depth++;
         jp->p++;
         Value arr = tandem_array_new(8);
         json_skip(jp);
         if (*jp->p == ']') {
             jp->p++;
+            jp->depth--;
             return arr;
         }
         for (;;) {
@@ -3676,7 +3698,10 @@ static Value json_value(JsonParser *jp) {
             // "expected a comma" that follows it, and the reader is told about
             // the token after the one that was wrong.
             Value item = json_value(jp);
-            if (tandem_exception_flag) return V_UNDEF;
+            if (tandem_exception_flag) {
+                jp->depth--;
+                return V_UNDEF;
+            }
             tandem_array_push(arr, item);
             json_skip(jp);
             if (*jp->p == ',') {
@@ -3685,9 +3710,11 @@ static Value json_value(JsonParser *jp) {
             }
             if (*jp->p == ']') {
                 jp->p++;
+                jp->depth--;
                 return arr;
             }
             json_fail(jp, "expected a comma or a closing bracket in an array");
+            jp->depth--;
             return V_UNDEF;
         }
     }
@@ -3704,17 +3731,24 @@ static Value json_value(JsonParser *jp) {
         return V_NULL;
     }
     if (c == '{') {
+        if (jp->depth >= JSON_MAX_DEPTH) {
+            json_fail(jp, "the document nests too deeply");
+            return V_UNDEF;
+        }
+        jp->depth++;
         jp->p++;
         Value obj = tandem_objmap_new();
         json_skip(jp);
         if (*jp->p == '}') {
             jp->p++;
+            jp->depth--;
             return obj;
         }
         for (;;) {
             json_skip(jp);
             if (*jp->p != '"') {
                 json_fail(jp, "expected a quoted key in an object");
+                jp->depth--;
                 return V_UNDEF;
             }
             // A key with no escape in it is placed straight from the document:
@@ -3728,16 +3762,23 @@ static Value json_value(JsonParser *jp) {
             Value key = V_UNDEF;
             if (!raw) {
                 key = json_string(jp);
-                if (tandem_exception_flag) return V_UNDEF;
+                if (tandem_exception_flag) {
+                    jp->depth--;
+                    return V_UNDEF;
+                }
             }
             json_skip(jp);
             if (*jp->p != ':') {
                 json_fail(jp, "expected a colon after a key");
+                jp->depth--;
                 return V_UNDEF;
             }
             jp->p++;
             Value v = json_value(jp);
-            if (tandem_exception_flag) return V_UNDEF;
+            if (tandem_exception_flag) {
+                jp->depth--;
+                return V_UNDEF;
+            }
             if (raw) tandem_objmap_set_bytes(obj, kstart, klen, v);
             else tandem_objmap_set(obj, str_view(key)->data, v);
             json_skip(jp);
@@ -3747,9 +3788,11 @@ static Value json_value(JsonParser *jp) {
             }
             if (*jp->p == '}') {
                 jp->p++;
+                jp->depth--;
                 return obj;
             }
             json_fail(jp, "expected a comma or a closing brace in an object");
+            jp->depth--;
             return V_UNDEF;
         }
     }
@@ -5743,7 +5786,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             // One view: a short string lives in a rotating scratch, and the
             // parser subtracts start from p, so both have to be the same pointer.
             const char *src_data = str_view(src)->data;
-            JsonParser jp = {src_data, src_data};
+            JsonParser jp = {src_data, src_data, 0};
             Value out = json_value(&jp);
             if (tandem_exception_flag) return V_UNDEF;
             json_skip(&jp);
