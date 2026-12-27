@@ -1,0 +1,63 @@
+---
+title: "Tables over SQLite with lib/db"
+description: "The Tandem-native table handle in lib/db: create, find, findOne, update and remove with a closed filter shape that compiles to upper-case SQL with bound parameters."
+section: "Library"
+order: 7
+---
+
+## What it is
+
+`lib/db/db.tdm` is a thin Tandem-native layer on top of
+[`sql`](/docs/guides/sql-and-databases). It turns a table handle and a closed
+filter shape into upper-case SQL with quoted identifiers and bound
+placeholders, so the statement text is the layer's output and never the
+caller's input.
+
+`bsqlite` (SQLite) and `pg` (PostgreSQL) are the two drivers behind `sql`. A
+table handle is bound to one `sql.Connection` and does not care which driver it
+holds beyond the placeholder spelling (`?` for SQLite, `$1, $2, ...` for
+PostgreSQL). It is not a driver and adds no protocol, socket or connection
+type.
+
+## Creating a table handle
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+import { open } from "../lib/sql/bsqlite.tdm";
+
+const conn = open("app.db");
+const users = db.table(conn, "users");
+```
+
+`db.table(conn, name)` answers a `Table` bound to one `sql.Connection`. The
+table must already exist: the layer has no schema language and no migrations,
+so create it with `CREATE TABLE` through `conn.exec`. The connection stays the
+caller's: the handle never opens, closes or transacts it. Wrap calls in
+`conn.transaction(...)` exactly as you would wrap raw statements.
+
+## Verbs
+
+| Door | Answers | Compiles to |
+| --- | --- | --- |
+| `table.create(values)` | rows inserted (1) | `INSERT INTO "t" ("a", "b") VALUES (?, ?)` |
+| `table.createMany(values[])` | rows inserted | one `INSERT` with one row group per record |
+| `table.find(options?)` | rows as `DynRow`s | `SELECT ... FROM "t" [WHERE ...] [ORDER BY ...] [LIMIT ?] [OFFSET ?]` |
+| `table.findOne(options?)` | the first row or `null` | `find` with `LIMIT 1`, no allocation of the rest |
+| `table.update(patch, options)` | rows changed | `UPDATE "t" SET "a" = ? [WHERE ...]` |
+| `table.remove(options)` | rows removed | `DELETE FROM "t" [WHERE ...]` |
+
+`find` with no options is every row and every column. `columns` names the
+projection. `order` is a list of `{ by, desc }`, applied in the order given,
+and an empty list is refused rather than silently ignored; `desc` must be
+`true` or `false`. `limit` and `offset` are bound parameters.
+
+`create` and `update` take the column names from the object's own keys and bind
+the values in insertion order. An empty `patch` and an empty `values` object are
+refused. `createMany` takes its column list from the first record; every later
+record must carry the same columns in any key order and is bound in the first
+record's column order, and an empty list is refused.
+
+`find` and `findOne` return `DynRow`, which is
+`Record<string, sql.SqlValue>` keyed by the selected column names read from the
+statement's own column list. A projection costs what it names.
+
