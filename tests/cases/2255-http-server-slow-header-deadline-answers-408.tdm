@@ -1,0 +1,40 @@
+//! exit: 0
+// A client that starts a request head and then stalls is answered with a 408
+// and a closed connection once the header deadline passes.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => "never", {
+  port: 0,
+  limits: { idleTimeout: 2000, headerTimeout: 120 },
+});
+const port = server.port;
+const running = server.start();
+
+const fd = net.connect("127.0.0.1", port);
+net.send(fd, "GET / HTTP/1.1\r\n");
+await delay(50);
+net.send(fd, "Host: x\r\n");
+
+const started = Date.now();
+let all = "";
+while (true) {
+  const chunk = net.recv(fd, 4096);
+  if (chunk.length === 0) break;
+  all += chunk;
+}
+const elapsed = Date.now() - started;
+net.close(fd);
+
+const end = all.indexOf("\r\n\r\n");
+assert(end >= 0);
+const head = all.slice(0, end);
+assert(Number(head.split(" ")[1]) === 408);
+assert(head.indexOf("Connection: close") >= 0);
+assert(elapsed < 1500);
+
+// A complete head still gets a normal answer on a fresh connection.
+const fine = http.get("http://127.0.0.1:" + String(port) + "/");
+assert(fine.status === 200 && fine.body === "never");
+
+server.stop();
+println("slow header deadline ok");
