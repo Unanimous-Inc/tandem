@@ -303,6 +303,25 @@ in-flight responses to finish writing, and then closes whatever connections are
 still open. `stop()` remains the immediate stop for tests and shutdown paths that
 have already drained their work.
 
+## WebSocket client and framing
+
+`ws.connect(url, headers?, options?)` is the client side of the same framing:
+`ws://` and `wss://`, masked client frames, text and binary messages,
+fragmented messages reassembled across continuation frames, `ping` answered by
+`pong` (and `pong` skipped), close codes validated and echoed, and invalid UTF-8
+text closed with `1007`. `ws.send` sends text, `ws.sendBinary` sends binary, and
+`ws.recv` returns the assembled message or `""` once the close handshake ends.
+`ws.isOpen` reports whether the connection is still open; `ws.close(fd, code?,
+reason?)` sends the close frame and closes the socket.
+
+A `ws.connect` client offers `permessage-deflate` with
+`client_no_context_takeover` and `server_no_context_takeover`. A server that
+accepts it echoes the extension in the `101` response, and both directions then
+set RSV1 on compressed data frames and inflate them on receipt. `upgradeWebSocket`
+accepts the extension when the request offers it, or a route can turn it off with
+`{ permessageDeflate: false }`; pass `{ permessageDeflate: false }` to
+`ws.connect` to keep a client uncompressed.
+
 ## WebSocket upgrades
 
 A route answers a WebSocket handshake with `upgradeWebSocket(req, session,
