@@ -27,7 +27,10 @@ typedef struct {
     YLine *lines;
     int count;
     int at;
+    int depth;
 } YDoc;
+
+#define YAML_MAX_DEPTH 128
 
 static void yaml_fail(int line_no, const char *msg) {
     char buf[160];
@@ -144,7 +147,21 @@ static Value yaml_quoted(const char *s, size_t *used, int line_no) {
 }
 
 // [a, b] and {k: v} in a single scalar position (a flow collection).
+static Value yaml_flow_inner(const char *s, int line_no);
+
 static Value yaml_flow(const char *s, int line_no) {
+    static int flow_depth;
+    if (flow_depth >= YAML_MAX_DEPTH) {
+        yaml_fail(line_no, "the document nests too deeply");
+        return V_UNDEF;
+    }
+    flow_depth++;
+    Value v = yaml_flow_inner(s, line_no);
+    flow_depth--;
+    return v;
+}
+
+static Value yaml_flow_inner(const char *s, int line_no) {
     if (s[0] == '[') {
         Value arr = tandem_array_new(4);
         const char *p = s + 1;
@@ -286,7 +303,21 @@ static Value yaml_block_scalar(YDoc *d, int indent, bool fold, int line_no) {
     return v;
 }
 
+static Value yaml_block_inner(YDoc *d, int indent);
+
 static Value yaml_block(YDoc *d, int indent) {
+    if (d->depth >= YAML_MAX_DEPTH) {
+        int line = d->at < d->count ? d->lines[d->at].line_no : 0;
+        yaml_fail(line, "the document nests too deeply");
+        return V_UNDEF;
+    }
+    d->depth++;
+    Value v = yaml_block_inner(d, indent);
+    d->depth--;
+    return v;
+}
+
+static Value yaml_block_inner(YDoc *d, int indent) {
     if (d->at >= d->count) return V_NULL;
     YLine *first = &d->lines[d->at];
     if (first->indent < indent) return V_NULL;
@@ -342,6 +373,10 @@ static Value yaml_block(YDoc *d, int indent) {
                     if (c2 <= 0) break;
                     char key2[256];
                     size_t n2 = (size_t)c2;
+                    if (n2 >= sizeof key2) {
+                        yaml_fail(k->line_no, "the key is too long");
+                        return V_UNDEF;
+                    }
                     memcpy(key2, k->text, n2);
                     key2[n2] = 0;
                     while (n2 > 0 && key2[n2 - 1] == ' ') key2[--n2] = 0;
@@ -382,6 +417,10 @@ static Value yaml_block(YDoc *d, int indent) {
         }
         char key[256];
         size_t kn = (size_t)colon;
+        if (kn >= sizeof key) {
+            yaml_fail(l->line_no, "the key is too long");
+            return V_UNDEF;
+        }
         memcpy(key, l->text, kn);
         key[kn] = 0;
         while (kn > 0 && key[kn - 1] == ' ') key[--kn] = 0;
@@ -422,7 +461,7 @@ static Value yaml_parse(Value v) {
         return V_UNDEF;
     }
     Str *s = str_view(v);
-    YDoc d = {NULL, 0, 0};
+    YDoc d = {NULL, 0, 0, 0};
     size_t cap = 32;
     d.lines = (YLine *)calloc(cap, sizeof(YLine));
     int line_no = 0;
@@ -456,6 +495,11 @@ static Value yaml_parse(Value v) {
     }
     if (d.lines[0].text[0] == '-' && d.lines[0].text[1] == '-' && d.lines[0].text[2] == '-')
         d.at = 1;
+    if (d.at >= d.count) {
+        for (int k = 0; k < d.count; k++) free(d.lines[k].text);
+        free(d.lines);
+        return V_NULL;
+    }
     Value out = yaml_block(&d, d.lines[d.at].indent);
     for (int k = 0; k < d.count; k++) free(d.lines[k].text);
     free(d.lines);
