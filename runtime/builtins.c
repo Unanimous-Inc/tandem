@@ -5488,6 +5488,7 @@ static Value array_like_length(Value v) {
 // which is why this is reached from tandem_method_call rather than from the host
 // dispatch: without its own branch a wide path call is an unknown method.
 Value tandem_path_method_many(uint32_t id, int argc, Value *argv) {
+#ifndef TANDEM_ALLOC_TIER
     const char **parts = (const char **)malloc(sizeof(char *) * (size_t)(argc > 0 ? argc : 1));
     if (!parts) return V_UNDEF;
     int n = 0;
@@ -5498,11 +5499,19 @@ Value tandem_path_method_many(uint32_t id, int argc, Value *argv) {
     free(out);
     free((void *)parts);
     return r;
+#else
+    (void)id;
+    (void)argc;
+    (void)argv;
+    return V_UNDEF;
+#endif
 }
 
 Value tandem_host_method_many(uint32_t id, Value self, int argc, Value *argv) {
     (void)self;
+#ifndef TANDEM_ALLOC_TIER
     if (id >= M_OS_MIN && id <= M_OS_MAX) return tandem_os_method_many(id, argc, argv);
+#endif
     if (id != M_MATH_MAX && id != M_MATH_MIN && id != M_MATH_HYPOT) return V_UNDEF;
     return math_varargs(id, argc, argv);
 }
@@ -5520,6 +5529,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
     Value a[6] = {a0, a1, a2, a3, a4, a5};
 
     switch (id) {
+#ifndef TANDEM_ALLOC_TIER
         // unicode: one entry point for the namespace, in runtime/unicode.c
         case M_UNICODE_NORMALIZE:
         case M_UNICODE_LOWER:
@@ -5640,6 +5650,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             g_log.out = f;
             return V_UNDEF;
         }
+#endif
         // Math
         case M_MATH_FLOOR: return from_double(floor(tandem_to_number(a0, "Math.floor", 0, 0)));
         case M_MATH_CEIL: return from_double(ceil(tandem_to_number(a0, "Math.ceil", 0, 0)));
@@ -6001,6 +6012,7 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return out;
         }
 
+#ifndef TANDEM_ALLOC_TIER
         // env
         case M_ENV_GET: {
             Value name = tandem_str_from_value(a0);
@@ -6786,5 +6798,8 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_canvas_method(id, argc, a0, a1, a2, a3, a4, a5);
             tandem_panic("Type error: unknown host method", 0, 0);
             return V_UNDEF;
+#else
+        default: return V_UNDEF;
+#endif
     }
 }
