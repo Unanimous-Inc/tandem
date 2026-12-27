@@ -1059,6 +1059,9 @@ int build_wasm(const char *path, const char *out_path, const char *opt, bool kee
         for (int i = 0; i < nobjs && n < 56; i++) argv[n++] = objs[i];
         argv[n++] = (char *)"-o";
         argv[n++] = (char *)out_path;
+        // The unoptimised runtime uses larger frames; the wasm-ld default
+        // stack is 64 KiB, which overflows before a program starts.
+        argv[n++] = (char *)"-Wl,-z,stack-size=1048576";
         argv[n++] = (char *)"-lm";
         argv[n++] = (char *)"-lwasi-emulated-mman";
         argv[n] = NULL;
