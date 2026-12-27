@@ -1,0 +1,13 @@
+// The wasm heap is collected: each pass makes strings the program drops, and
+// a collection brings the live heap back down. With no collector the live
+// heap would match the bytes this loop handed out.
+let live = 0;
+for (let i = 0; i < 2000; i++) {
+  const s = "row-" + i + "-" + "x".repeat(48);
+  live = live + s.length;
+}
+const st = memory.stats() as any;
+println("wrote " + String(live) + " chars; live=" + String(st.live) + " peak=" + String(st.peak) + " gcRuns=" + String(st.gcRuns));
+memory.collect();
+const after = memory.stats() as any;
+println("after collect: live=" + String(after.live));
