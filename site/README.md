@@ -11,6 +11,8 @@ Needs [bun](https://bun.sh) and the compiler built from this tree.
     bun install
     bun run dev        # local preview
     bun run build      # static output in dist/
+    bun run audit      # browser audit of dist/ (see below)
+    bun run check      # build, then audit
 
 ## The docs pages are guarded
 
@@ -36,7 +38,8 @@ beats, the focus trap, the handoff to the hero, localStorage, `?tour=1` replay
 and Escape to skip.
 
     bun run build
-    bun scripts/qa-audit.mjs
+    bun run audit
+    bun run check      # build, then audit
     bun scripts/qa-audit.mjs --base http://127.0.0.1:4630 --json qa-report.json
 
 Before the browser walk, the audit also runs a static SEO pass over every
@@ -50,10 +53,40 @@ and pointing at the sitemap, `noindex` on the 404, and parseable JSON-LD
 `robots.txt` come from `site` in `astro.config.mjs`.
 
 With no `--base` the script serves `dist/` itself on an ephemeral port and
-returns `404.html` for missing paths. It needs `playwright-core` (local or the
-global bun install) and a Chromium binary; set `PLAYWRIGHT_CORE` and
-`CHROME_PATH` to override the defaults. `QA_AUDIT_VERBOSE=1` prints each route
-as it is checked. The exit code is non-zero when any check fails.
+returns `404.html` for missing paths. `playwright` is a devDependency of this
+package (pinned to one version), so `bun install` is all the loader needs: it
+tries `site/node_modules/playwright-core` first and keeps the global bun
+install as a fallback. It still needs a Chromium binary — a system one is
+found automatically, and `bunx playwright install chromium` fetches the one
+pinned to the devDependency; set `PLAYWRIGHT_CORE` and `CHROME_PATH` to
+override the defaults. `QA_AUDIT_VERBOSE=1` prints each route as it is
+checked. The exit code is non-zero when any check fails.
+
+## CI
+
+The `site` job in `.github/workflows/ci.yml` builds the site and runs this
+audit on every pull request and push to main, and `build + test` waits on it.
+It runs the same commands as a local `bun run check`, with bun pinned to
+1.4.5 and Chromium installed from the pinned playwright devDependency:
+
+    bun install --frozen-lockfile
+    bunx playwright install --with-deps chromium
+    CHROME_PATH=$(bun -e 'const { chromium } = require("playwright-core"); process.stdout.write(chromium.executablePath())')
+    bun run build
+    bun run audit
+
+The bun package cache and the Playwright browsers cache (`~/.cache/ms-playwright`,
+keyed on the pinned playwright version) keep a warm run to build plus audit.
+The audit takes minutes; the job timeout is 20.
+
+The job fails on anything the audit prints a `FAIL` line for: a console error
+or broken request on any route, horizontal overflow, a missing or duplicate
+`h1`, a broken internal link or anchor, text on cobalt below WCAG AA, an
+interactive control under 40px at 390, any failed keyboard step of the tour
+smoke at 1440 or 390, or any SEO check listed above. It does not compare
+screenshots or layout across runs, does not judge GPU rendering, video
+playback or scroll animation (those stay a manual check), and views the site
+only at the four audited widths.
 
 ## Open Graph cards
 
