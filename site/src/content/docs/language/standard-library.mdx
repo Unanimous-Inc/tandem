@@ -65,6 +65,7 @@ rather than faked. `Object.isFrozen`, `Object.isSealed` and
 | `yaml` | YAML | `yaml.parse` |
 | `proto` | Protobuf | `proto.encode/decode` (takes a schema) |
 | `md` | Markdown | `md.toHtml` |
+| `TOON` | Token-Oriented Object Notation, the preferred default document format | `TOON.parse/stringify` (see [TOON: compact structured data](/docs/guides/toon)) |
 | `stream` | Byte streams | `reader writer read write flush close` |
 | `image` | Image codecs and resampling | `decode decodeFile format info size width height create fromRGBA toRGBA getPixel setPixel fill resize crop encode save` |
 | `canvas` | 2D drawing surface | `new`, size and pixel calls, transforms, paths, text, `drawImage`, `loadFont`, `fontInfo`, `fonts`, `encode` |
@@ -75,7 +76,8 @@ rather than faked. `Object.isFrozen`, `Object.isSealed` and
 bytes. Both inflate forms verify the trailer and throw on a corrupt or
 truncated stream. One call form per module: `cbor.encode(v)`, `csv.parse(s)`,
 `gzip.compress(s)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`,
-`snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`,
+`snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`,
+`TOON.parse(s)`/`TOON.stringify(v)`, `toml.parse(s)`,
 `unicode.normalize(s, "NFC")`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`,
 `zlib.deflate(s)`, `zstd.compress(s)`.
 
@@ -167,6 +169,7 @@ libraries are Tandem source imported by path from `std/`.
 | `lib/sql/sql.tdm` | One `Connection` interface several drivers implement | `Connection`, `Statement`, `exec`, prepared statements |
 | `lib/sql/bsqlite.tdm` | The SQLite driver behind `sql` | `open` |
 | `lib/sql/pg.tdm` | PostgreSQL over its own wire protocol | `pg.connect({ host, port, user, password, database })` |
+| `lib/db/db.tdm` | Tandem-native table handle over `sql`, with a closed filter shape | `table`, `Table`, `compileCreate/compileCreateMany/compileFind/compileUpdate/compileRemove`, `DbError` (see [Tables over SQLite with lib/db](/docs/guides/db-tables)) |
 | `lib/mongo/mongo.tdm` | MongoDB over its own wire protocol, with `bson` | `mongo.connect({ host, port, database })`, `ping`, commands |
 | `lib/kv/kv.tdm` | One `kv.Store` interface several stores implement | `put get`, … |
 | `lib/kv/file.tdm` | Log-backed file store behind `kv` | `open(path, { durable? })`, `put get sync close` |
@@ -195,3 +198,5 @@ raw mode, the alternate screen, a cell framebuffer and key events.
 - [SQL and databases: sql, sqlite, pg, mongo, kv and the kv file](/docs/guides/sql-and-databases)
 - [User interfaces: lib/ui and the tui grid](/docs/guides/ui-and-tui)
 - [Images, BSON and data formats](/docs/guides/images-and-data-formats)
+- [TOON: compact structured data](/docs/guides/toon)
+- [Tables over SQLite with lib/db](/docs/guides/db-tables)
