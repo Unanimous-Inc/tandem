@@ -129,6 +129,12 @@ static bool md_is_bullet(const char *l) {
     return (l[0] == '-' || l[0] == '*' || l[0] == '+') && l[1] == ' ';
 }
 
+static bool md_is_heading(const char *l, size_t n) {
+    size_t level = 0;
+    while (level < n && l[level] == '#' && level < 6) level++;
+    return level > 0 && level < n && l[level] == ' ';
+}
+
 // md.toHtml(text) -> the document rendered as HTML.
 static Value md_to_html(Value v) {
     if (!is_str(v)) {
@@ -255,7 +261,7 @@ static Value md_to_html(Value v) {
             const char *pl = lines[at].at;
             size_t pll = lines[at].len;
             if (pll == 0) break;
-            if (pl[0] == '#' || pl[0] == '>' || md_is_bullet(pl) || md_is_rule(pl, pll)) break;
+            if (md_is_heading(pl, pll) || pl[0] == '>' || md_is_bullet(pl) || md_is_rule(pl, pll)) break;
             if (pll >= 3 && ((pl[0] == '`' && pl[1] == '`' && pl[2] == '`') ||
                              (pl[0] == '~' && pl[1] == '~' && pl[2] == '~')))
                 break;
