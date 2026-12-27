@@ -91,6 +91,11 @@ test-differential: bin/tandem
 test-leaks: bin/tandem
 	./tests/leaks.sh
 
+# No-std mode: a core-tier program builds with no runtime attached, and a std
+# or alloc call is refused naming the tier it needs.
+test-nostd: bin/tandem
+	./tests/no-std.sh
+
 # The same cases with the collector running after every allocation. Stronger,
 # slower, and the only mode in which a mistake in the collector itself shows up
 # as a leak rather than as a wrong answer.

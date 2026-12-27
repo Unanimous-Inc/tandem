@@ -250,6 +250,70 @@ Module *module_find(Program *prog, const char *canonical_path) {
     return NULL;
 }
 
+static int tier_from_name(const char *name) {
+    if (strcmp(name, "core") == 0) return TIER_CORE;
+    if (strcmp(name, "alloc") == 0) return TIER_ALLOC;
+    if (strcmp(name, "std") == 0) return TIER_STD;
+    return -1;
+}
+
+// A leading `#![no_std]` or `#![tier = "core|alloc|std"]` line declares the
+// runtime tier. The line is blanked before lexing so the line numbers the
+// parser reports stay the ones in the file; the tier is recorded on the module.
+static void scan_tier_attributes(Module *m) {
+    m->tierAttr = -1;
+    char *src = m->source;
+    size_t n = strlen(src), at = 0;
+    int lineno = 1;
+    while (at < n) {
+        size_t end = at;
+        while (end < n && src[end] != '\n') end++;
+        size_t a = at, b = end;
+        while (a < b && (src[a] == ' ' || src[a] == '\t' || src[a] == '\r')) a++;
+        while (b > a && (src[b - 1] == ' ' || src[b - 1] == '\t' || src[b - 1] == '\r')) b--;
+        if (a == b || (b - a >= 2 && src[a] == '/' && src[a + 1] == '/')) {
+            at = end < n ? end + 1 : n;
+            lineno++;
+            continue;
+        }
+        if (!(b - a >= 3 && src[a] == '#' && src[a + 1] == '!' && src[a + 2] == '[')) break;
+        if (src[b - 1] != ']')
+            compile_error(lineno, (int)(a - at) + 1, "malformed attribute: expected ']' at the end of the line");
+        char *body = arena_strndup(src + a + 3, b - a - 4);
+        char *p = body;
+        while (*p == ' ' || *p == '\t') p++;
+        char *e = p + strlen(p);
+        while (e > p && (e[-1] == ' ' || e[-1] == '\t')) *--e = 0;
+        int tier = -1;
+        if (strcmp(p, "no_std") == 0) {
+            tier = TIER_CORE;
+        } else if (strncmp(p, "tier", 4) == 0) {
+            char *q = p + 4;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q != '=') compile_error(lineno, 1, "malformed attribute: expected `tier = \"core|alloc|std\"`");
+            q++;
+            while (*q == ' ' || *q == '\t') q++;
+            if (*q != '"') compile_error(lineno, 1, "malformed attribute: expected a quoted tier name");
+            q++;
+            char *close = strchr(q, '"');
+            if (!close) compile_error(lineno, 1, "malformed attribute: unterminated tier name");
+            *close = 0;
+            tier = tier_from_name(q);
+            if (tier < 0)
+                compile_error(lineno, 1, "unknown tier '%s': use core, alloc or std", q);
+            if (close[1] != 0) compile_error(lineno, 1, "malformed attribute: trailing text after tier name");
+        } else {
+            compile_error(lineno, 1, "unknown attribute '#![%s]'", p);
+        }
+        if (m->tierAttr >= 0 && m->tierAttr != tier)
+            compile_error(lineno, 1, "conflicting tier attributes on this module");
+        m->tierAttr = tier;
+        for (size_t k = at; k < end; k++) src[k] = ' ';
+        at = end < n ? end + 1 : n;
+        lineno++;
+    }
+}
+
 Module *module_load(Program *prog, const char *spec, const char *from, int line,
                     int col) {
     char *canon = resolve_spec(from, spec, line, col, true);
@@ -274,6 +338,7 @@ Module *module_load(Program *prog, const char *spec, const char *from, int line,
         compile_error(line, col,
                       "Cannot read module '%s'; check that the file is readable", spec);
     }
+    scan_tier_attributes(m);
     TokenVec tokens = {NULL, 0, 0};
     lex(m->source, canon, &tokens);
     parse_module(m, &tokens);

@@ -23,6 +23,7 @@ void compile_to_ir(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 void build_add_lib(const char *item);
 void build_add_lib_dir(const char *dir);
+void build_set_tier(int tier);
 int build_library(const char *path, const char *out_path, const char *opt, bool keep);
 int build_wasm(const char *path, const char *out_path, const char *opt, bool keep);
 int emit_assembly(const char *path, const char *opt, Buf *out);
@@ -68,6 +69,8 @@ static const char *USAGE =
     "  --keep        keep the generated .ll next to the binary\n"
     "  --lib <x>     link a library: a bare name is -l<name>, a path is the file\n"
     "  --lib-path <d> add a library search directory, recorded in the rpath\n"
+    "  --no-std      build without the standard library (the core tier)\n"
+    "  --tier <t>    runtime tier: core, alloc or std (default: std)\n"
     "  -h, --help    show this message\n";
 
 static char *strip_extension(const char *file) {
@@ -88,10 +91,11 @@ static struct {
     const char *opt;
     bool keep;
     bool debug;
+    int tier; // -1: not given on the command line
     // The program's own arguments, after the file (or after `--`), for `run`.
     char **prog_argv;
     int prog_argc;
-} opts = {false, NULL, NULL, NULL, "-O3", false, false, NULL, 0};
+} opts = {false, NULL, NULL, NULL, "-O3", false, false, -1, NULL, 0};
 
 // Returns an exit status, or -1 to continue.
 static int parse_args(int argc, char **argv) {
@@ -134,6 +138,21 @@ static int parse_args(int argc, char **argv) {
             opts.shared = true;
         } else if (strcmp(arg, "--keep") == 0) {
             opts.keep = true;
+        } else if (strcmp(arg, "--no-std") == 0) {
+            opts.tier = TIER_CORE;
+        } else if (strcmp(arg, "--tier") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "tandem: --tier needs core, alloc or std\n\n%s", USAGE);
+                return 2;
+            }
+            const char *t = argv[++i];
+            if (strcmp(t, "core") == 0) opts.tier = TIER_CORE;
+            else if (strcmp(t, "alloc") == 0) opts.tier = TIER_ALLOC;
+            else if (strcmp(t, "std") == 0) opts.tier = TIER_STD;
+            else {
+                fprintf(stderr, "tandem: unknown tier '%s': use core, alloc or std\n", t);
+                return 2;
+            }
         } else if (strcmp(arg, "--lib") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "tandem: --lib needs a library name or path\n\n%s",
@@ -250,6 +269,7 @@ int main(int argc, char **argv) {
     if (opts.file && stat(opts.file, &st) == 0 && S_ISDIR(st.st_mode))
         opts.file = pkg_driver(opts.file);
 
+    if (opts.tier >= 0) build_set_tier(opts.tier);
     const char *command = opts.command;
     const char *file = opts.file;
     const char *out = opts.out;
