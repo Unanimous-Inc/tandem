@@ -2138,6 +2138,7 @@ class ExchangeResult {
 export class Client {
   limits: ClientLimits;
   keepAlive: boolean = true;
+  jar: CookieJar = new CookieJar();
   idle: PooledConnection[] = [];
 
   constructor(self: Client, options: any = {}) {
@@ -2251,6 +2252,10 @@ export class Client {
     if (!outHeaders.has("connection")) {
       outHeaders.set("connection", self.keepAlive ? "keep-alive" : "close");
     }
+    if (!outHeaders.has("cookie")) {
+      const cookieHeader = self.jar.header(u.host, u.path);
+      if (cookieHeader.length > 0) outHeaders.set("cookie", cookieHeader);
+    }
     if (hasBody) {
       outHeaders.set("content-length", String(bodyBytes.length));
     } else if (method === "POST" || method === "PUT" || method === "PATCH") {
@@ -2292,6 +2297,9 @@ export class Client {
         reusable = false;
       }
     }
+    for (const field of respHead.fields) {
+      if (field.name === "set-cookie") self.jar.store(u.host, u.path, field.value);
+    }
     const res = new Response(respHead.status);
     res.fields = respHead.fields;
     res.body = body;
@@ -2301,4 +2309,132 @@ export class Client {
 
 export fn client(options: any = {}): Client {
   return new Client(options);
+}
+
+// ---- cookies ------------------------------------------------------------
+
+export class Cookie {
+  name: string = "";
+  value: string = "";
+  domain: string = "";
+  path: string = "/";
+  expires: f64 = 0;
+  secure: boolean = false;
+  httpOnly: boolean = false;
+  hostOnly: boolean = true;
+}
+
+fn cookieDefaultPath(requestPath: string): string {
+  let path = requestPath;
+  const q = path.indexOf("?");
+  if (q >= 0) path = path.slice(0, q);
+  const slash = path.lastIndexOf("/");
+  if (slash <= 0) return "/";
+  return path.slice(0, slash);
+}
+
+fn cookiePathMatches(requestPath: string, prefix: string): boolean {
+  let path = requestPath;
+  const q = path.indexOf("?");
+  if (q >= 0) path = path.slice(0, q);
+  if (path === prefix) return true;
+  if (!path.startsWith(prefix)) return false;
+  if (prefix.endsWith("/")) return true;
+  return path.length > prefix.length && path[prefix.length] === "/";
+}
+
+fn cookieDomainMatches(host: string, domain: string, hostOnly: boolean): boolean {
+  const h = host.toLowerCase();
+  const d = domain.toLowerCase();
+  if (hostOnly) return h === d;
+  return h === d || h.endsWith("." + d);
+}
+
+export class CookieJar {
+  cookies: Cookie[] = [];
+
+  clear(self: CookieJar): void {
+    self.cookies = [];
+  }
+
+  store(self: CookieJar, host: string, requestPath: string, header: string): void {
+    const parts = header.split(";");
+    if (parts.length === 0) return;
+    const first = parts[0];
+    const eq = first.indexOf("=");
+    if (eq <= 0) return;
+    const name = first.slice(0, eq).trim();
+    const value = first.slice(eq + 1).trim();
+    if (name.length === 0) return;
+    let domain = host.toLowerCase();
+    let hostOnly = true;
+    let path = "";
+    let expires = 0;
+    let secure = false;
+    let httpOnly = false;
+    for (let i = 1; i < parts.length; i++) {
+      const attr = parts[i].trim();
+      if (attr.length === 0) continue;
+      const split = attr.indexOf("=");
+      const key = (split < 0 ? attr : attr.slice(0, split)).trim().toLowerCase();
+      const val = split < 0 ? "" : attr.slice(split + 1).trim();
+      if (key === "path") {
+        if (val.startsWith("/")) path = val;
+      } else if (key === "domain") {
+        if (val.length > 0) {
+          let d = val.toLowerCase();
+          while (d.startsWith(".")) d = d.slice(1);
+          if (!cookieDomainMatches(host, d, false)) return;
+          if (d.indexOf(".") < 0 && d !== "localhost") return;
+          domain = d;
+          hostOnly = false;
+        }
+      } else if (key === "max-age") {
+        if (/^-?[0-9]+$/.test(val)) {
+          const seconds = parseInt(val, 10);
+          expires = Date.now() + seconds * 1000;
+        }
+      } else if (key === "expires") {
+        if (expires === 0) {
+          const parsed = Date.parse(val);
+          if (!Number.isNaN(parsed)) expires = parsed;
+        }
+      } else if (key === "secure") {
+        secure = true;
+      } else if (key === "httponly") {
+        httpOnly = true;
+      }
+    }
+    if (path.length === 0) path = cookieDefaultPath(requestPath);
+    const kept: Cookie[] = [];
+    for (const cookie of self.cookies) {
+      if (!(cookie.name === name && cookie.domain === domain && cookie.path === path)) {
+        kept.push(cookie);
+      }
+    }
+    self.cookies = kept;
+    const created = new Cookie();
+    created.name = name;
+    created.value = value;
+    created.domain = domain;
+    created.path = path;
+    created.expires = expires;
+    created.secure = secure;
+    created.httpOnly = httpOnly;
+    created.hostOnly = hostOnly;
+    self.cookies.push(created);
+  }
+
+  header(self: CookieJar, host: string, path: string): string {
+    const now = Date.now();
+    const parts: string[] = [];
+    for (const cookie of self.cookies) {
+      if (cookie.expires !== 0 && cookie.expires <= now) continue;
+      if (cookie.secure) continue;
+      if (!cookieDomainMatches(host, cookie.domain, cookie.hostOnly)) continue;
+      if (!cookiePathMatches(path, cookie.path)) continue;
+      parts.push(cookie.name + "=" + cookie.value);
+    }
+    return parts.join("; ");
+  }
 }
