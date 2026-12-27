@@ -900,3 +900,270 @@ static const char *crush_build(const unsigned char *in, size_t n,
     return NULL;
 }
 
+static const char *crush_extract(const unsigned char *buf, size_t n, CBuf *out) {
+    crush_crc_init();
+    static const unsigned char magic[6] = {'C', 'R', 'U', 'S', 'H', 1};
+    if (n < 12 + 32 || memcmp(buf, magic, 6) != 0) return "not a crush archive";
+    if (crush_crc32c(buf, 8) != store_u32_le(buf + 8))
+        return "header checksum does not match";
+    const unsigned char *t = buf + (n - 32);
+    if (memcmp(t, "CRZE", 4) != 0) return "not a crush archive";
+    uint64_t index_off = load_u64_le(t + 4);
+    uint32_t index_len = store_u32_le(t + 12);
+    uint32_t index_crc = store_u32_le(t + 16);
+    uint64_t content_len = load_u64_le(t + 20);
+    uint32_t content_crc = store_u32_le(t + 28);
+    if (index_off < 12 || index_off > n - 32 || index_len > n - 32 - index_off)
+        return "the index is outside the archive";
+    const unsigned char *idx = buf + index_off;
+    if (crush_crc32c(idx, index_len) != index_crc)
+        return "the index checksum does not match";
+
+    Cur c = {idx, index_len, 0, false};
+    if (cur_u8(&c) != 1) return "unsupported index version";
+    uint64_t nfiles = cur_varint(&c);
+    if (c.bad) return "truncated index";
+    if (nfiles == 0) return "the archive holds no files";
+    if (nfiles > 1) return "the archive holds more than one file";
+
+    uint64_t path_len = cur_varint(&c);
+    if (c.bad || path_len > (uint64_t)(c.len - c.pos)) return "truncated index";
+    c.pos += (size_t)path_len;
+    (void)cur_varint(&c);  // mode
+    (void)cur_varint(&c);  // mtime seconds
+    (void)cur_varint(&c);  // mtime nanoseconds
+    uint64_t file_size = cur_varint(&c);
+    uint64_t nb = cur_varint(&c);
+    if (c.bad) return "truncated index";
+    if (nb > (1ull << 24)) return "truncated index";
+    uint64_t *ids = NULL;
+    if (nb) {
+        ids = (uint64_t *)malloc((size_t)nb * sizeof(uint64_t));
+        if (!ids) return "out of memory decompressing";
+    }
+    int64_t prev = 0;
+    for (uint64_t i = 0; i < nb; i++) {
+        uint64_t v = cur_varint(&c);
+        if (c.bad) {
+            free(ids);
+            return "truncated index";
+        }
+        int64_t id = prev + zigzag_decode(v);
+        if (id < 0) {
+            free(ids);
+            return "block id outside the index";
+        }
+        ids[i] = (uint64_t)id;
+        prev = id;
+    }
+    uint64_t nblocks = cur_varint(&c);
+    if (c.bad || nblocks > (1ull << 24)) {
+        free(ids);
+        return "truncated index";
+    }
+    BlockRec *blocks = NULL;
+    if (nblocks) {
+        blocks = (BlockRec *)calloc((size_t)nblocks, sizeof(BlockRec));
+        if (!blocks) {
+            free(ids);
+            return "out of memory decompressing";
+        }
+    }
+    uint64_t prev_off = 0;
+    for (uint64_t i = 0; i < nblocks; i++) {
+        uint64_t off = prev_off + cur_varint(&c);
+        uint64_t rec_len = cur_varint(&c);
+        uint64_t raw_len = cur_varint(&c);
+        unsigned kind = cur_u8(&c);
+        uint64_t target = 0;
+        if (kind == CRUSH_KIND_REF) target = cur_varint(&c);
+        if (c.bad) {
+            free(ids);
+            free(blocks);
+            return "truncated index";
+        }
+        blocks[i].off = off;
+        blocks[i].rec_len = rec_len;
+        blocks[i].raw_len = raw_len;
+        blocks[i].kind = (uint8_t)kind;
+        blocks[i].target = target;
+        prev_off = off;
+    }
+    uint64_t ndirs = cur_varint(&c);
+    for (uint64_t i = 0; i < ndirs && !c.bad; i++) {
+        uint64_t pl = cur_varint(&c);
+        cur_skip(&c, pl);
+        (void)cur_varint(&c);
+        (void)cur_varint(&c);
+        (void)cur_varint(&c);
+    }
+    uint64_t nlinks = cur_varint(&c);
+    for (uint64_t i = 0; i < nlinks && !c.bad; i++) {
+        uint64_t pl = cur_varint(&c);
+        cur_skip(&c, pl);
+        uint64_t tl = cur_varint(&c);
+        cur_skip(&c, tl);
+        (void)cur_varint(&c);
+        (void)cur_varint(&c);
+    }
+    if (c.bad) {
+        free(ids);
+        free(blocks);
+        return "truncated index";
+    }
+
+    out->ok = true;
+    const char *err = NULL;
+    for (uint64_t i = 0; i < nb && !err; i++) {
+        uint64_t cur_id = ids[i];
+        bool done = false;
+        for (int hop = 0; hop < 8; hop++) {
+            if (cur_id >= nblocks) {
+                err = "block id outside the index";
+                break;
+            }
+            BlockRec *b = &blocks[cur_id];
+            if (b->off + b->rec_len > n - 32 || b->rec_len < 7) {
+                err = "block record is outside the archive";
+                break;
+            }
+            Cur rc = {buf + b->off, (size_t)b->rec_len, 0, false};
+            unsigned rkind = cur_u8(&rc);
+            uint64_t rraw = cur_varint(&rc);
+            uint64_t renc = cur_varint(&rc);
+            uint32_t rcrc = cur_u32(&rc);
+            uint64_t target = 0;
+            if (rkind == CRUSH_KIND_REF) target = cur_varint(&rc);
+            if (rc.bad || renc > (uint64_t)(rc.len - rc.pos)) {
+                err = "truncated block record";
+                break;
+            }
+            if (rraw != b->raw_len || rkind != b->kind) {
+                err = "the index disagrees with the block record";
+                break;
+            }
+            if (rkind == CRUSH_KIND_REF) {
+                cur_id = target;
+                continue;
+            }
+            const unsigned char *payload = rc.p + rc.pos;
+            CBuf raw;
+            memset(&raw, 0, sizeof raw);
+            raw.ok = true;
+            if (rkind == CRUSH_KIND_STORED) {
+                if (renc != rraw) {
+                    err = "stored block length disagrees";
+                    break;
+                }
+                if (!cbuf_put(&raw, payload, (size_t)renc)) err = "out of memory decompressing";
+            } else if (rkind == CRUSH_KIND_LZ) {
+                err = lz_decompress(payload, (size_t)renc, (size_t)rraw, &raw);
+            } else if (rkind == CRUSH_KIND_BWT) {
+                err = "BWT blocks are not supported yet";
+            } else {
+                err = "unknown block engine";
+            }
+            if (err) {
+                free(raw.data);
+                break;
+            }
+            if (raw.len != rraw) {
+                free(raw.data);
+                err = "block decoded to the wrong length";
+                break;
+            }
+            if (crush_crc32c(raw.data, raw.len) != rcrc) {
+                free(raw.data);
+                err = "block checksum does not match";
+                break;
+            }
+            if (raw.len && !cbuf_put(out, raw.data, raw.len)) {
+                free(raw.data);
+                err = "out of memory decompressing";
+                break;
+            }
+            free(raw.data);
+            done = true;
+            break;
+        }
+        if (!err && !done) err = "reference chain runs too deep";
+    }
+    free(ids);
+    free(blocks);
+    if (err) {
+        free(out->data);
+        out->data = NULL;
+        out->len = 0;
+        return err;
+    }
+    if (out->len != file_size) return "file came out the wrong size";
+    if (out->len != content_len) return "file came out the wrong size";
+    if (crush_crc32c(out->data, out->len) != content_crc)
+        return "content checksum does not match";
+    return NULL;
+}
+
+// ------------------------------------------------------------------- public
+
+static Value crush_compress(Value data, Value namev) {
+    if (!is_str(data)) {
+        tandem_throw(tandem_error_new("Type error: crush.compress expects a string"));
+        return V_UNDEF;
+    }
+    Str *s = as_str(data);
+    const unsigned char *name = (const unsigned char *)"data";
+    size_t name_len = 4;
+    if (is_str(namev)) {
+        Str *ns = as_str(namev);
+        name = (const unsigned char *)ns->data;
+        name_len = ns->len;
+    }
+    CBuf out;
+    memset(&out, 0, sizeof out);
+    const char *err = crush_build((const unsigned char *)s->data, s->len, name, name_len, &out);
+    if (err) {
+        free(out.data);
+        char msg[200];
+        snprintf(msg, sizeof msg, "crush.compress: %s", err);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    Value r = tandem_str_new((const char *)out.data, out.len);
+    free(out.data);
+    return r;
+}
+
+static Value crush_decompress(Value blob) {
+    if (!is_str(blob)) {
+        tandem_throw(tandem_error_new("Type error: crush.decompress expects a string"));
+        return V_UNDEF;
+    }
+    Str *s = as_str(blob);
+    CBuf out;
+    memset(&out, 0, sizeof out);
+    const char *err = crush_extract((const unsigned char *)s->data, s->len, &out);
+    if (err) {
+        free(out.data);
+        char msg[200];
+        snprintf(msg, sizeof msg, "crush.decompress: %s", err);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    Value r = tandem_str_new(out.len ? (const char *)out.data : "", out.len);
+    free(out.data);
+    return r;
+}
+
+Value tandem_crush_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
+    (void)argc;
+    (void)a2;
+    switch (id) {
+    case M_CRUSH_COMPRESS:
+        return crush_compress(a0, a1);
+    case M_CRUSH_DECOMPRESS:
+        return crush_decompress(a0);
+    default:
+        tandem_throw(tandem_error_new("crush: unknown method"));
+        return V_UNDEF;
+    }
+}
