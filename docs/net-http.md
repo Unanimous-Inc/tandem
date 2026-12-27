@@ -117,11 +117,11 @@ an upgrade, and `req.isWebSocketUpgrade()` is true when `Upgrade: websocket`
 and `Connection: upgrade` are both present:
 
 ```tandem
-import * as http from "../../std/net/http.tdm";
+import * as web from "../../std/net/http.tdm";
 
-const server = http.create((req) => {
-  if (req.path !== "/chat") return new http.Response(404, "no route");
-  return http.upgradeWebSocket(req, (sock) => {
+const server = web.create((req) => {
+  if (req.path !== "/chat") return new web.Response(404, "no route");
+  return web.upgradeWebSocket(req, (sock) => {
     while (true) {
       const message = ws.recv(sock);
       if (message.length === 0) break;
