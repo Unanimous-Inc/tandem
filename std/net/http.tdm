@@ -595,7 +595,9 @@ export fn parseHead(raw: f64[], limits: Limits): Head {
   const text = bytes.asciiText(raw);
   const lines = text.split("\r\n");
   if (lines.length === 0 || lines[0].length === 0) throw new HttpError(400, "empty request line");
-  if (lines[0].length > limits.requestLine) throw new HttpError(414, "request line is too long");
+  if (lines[0].length > limits.requestLine) {
+    throw new HttpError(431, "request line is larger than " + String(limits.requestLine) + " bytes");
+  }
 
   const head = new Head();
   const first = lines[0];
@@ -612,8 +614,9 @@ export fn parseHead(raw: f64[], limits: Limits): Head {
     const c = ch.codePointAt(0);
     if (!isTokenChar(c)) throw new HttpError(400, "method is not a token");
   }
-  if (head.target.length === 0 || head.target.length > MAX_TARGET) {
-    throw new HttpError(414, "request target is empty or too long");
+  if (head.target.length === 0) throw new HttpError(400, "request target is empty");
+  if (head.target.length > MAX_TARGET) {
+    throw new HttpError(431, "request target is larger than " + String(MAX_TARGET) + " bytes");
   }
   if (head.version !== "HTTP/1.1" && head.version !== "HTTP/1.0") {
     throw new HttpError(505, "only HTTP/1.1 and HTTP/1.0 are served");
