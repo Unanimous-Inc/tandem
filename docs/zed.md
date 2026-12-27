@@ -152,3 +152,12 @@ unsafe {
 }
 println(describe(p), p.length, c);
 ```
+
+## Checks
+
+`make test-tools` runs the `zed` group in `tests/tooling.sh`: it validates
+`.zed/tasks.json` and the task example above with `tests/zed-tasks.mjs` (fields
+and enum values Zed accepts, `$ZED_*` variables, Makefile targets, compiler
+subcommands, the current-file tasks saving first, and every label documented
+here), then runs the current-file commands on a temporary program. `make
+test-docs` compiles the Tandem block above.
