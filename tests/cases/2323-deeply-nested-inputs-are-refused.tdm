@@ -6,6 +6,6 @@ try { JSON.parse("[".repeat(1000) + "]".repeat(1000)); } catch (e) { caught++; }
 try { toml.parse("a = " + "[".repeat(400) + "1" + "]".repeat(400)); } catch (e) { caught++; }
 let doc = "a:\n";
 for (let i = 0; i < 100; i++) doc = doc + "  ".repeat(i + 1) + "a:\n";
-try { toon.parse(doc); } catch (e) { caught++; }
+try { TOON.parse(doc); } catch (e) { caught++; }
 assert(caught === 3);
 println("deep input refused ok");

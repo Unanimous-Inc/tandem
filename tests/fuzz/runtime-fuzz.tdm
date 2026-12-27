@@ -27,14 +27,14 @@ fn exercise(s: string): void {
   try { JSON.parse(s); } catch (e) { }
   try { yaml.parse(s); } catch (e) { }
   try { toml.parse(s); } catch (e) { }
-  try { toon.parse(s); } catch (e) { }
+  try { TOON.parse(s); } catch (e) { }
   try { cbor.decode(s); } catch (e) { }
   try { msgpack.decode(s); } catch (e) { }
   try { csv.parse(s); } catch (e) { }
   try { decodeURIComponent(s); } catch (e) { }
   try { md.toHtml(s); } catch (e) { }
   try { JSON.stringify(JSON.parse(s)); } catch (e) { }
-  try { toon.stringify({ "t": s, "n": s.length }); } catch (e) { }
+  try { TOON.stringify({ "t": s, "n": s.length }); } catch (e) { }
   try { s.split(""); } catch (e) { }
 }
 
