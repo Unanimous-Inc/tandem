@@ -1988,6 +1988,72 @@ SH
     fi
 fi
 
+# ------------------------------------------------------------------- zed
+#
+# The Zed project tasks: .zed/tasks.json is what a person picks from the
+# `task: spawn` action when the checkout is open in Zed. tests/zed-tasks.mjs
+# checks the file against the tree (the fields and enum values Zed accepts,
+# every $ZED_* variable, every make target, every compiler subcommand, the
+# current-file tasks saving first, and every label documented in docs/zed.md),
+# and the commands the file tasks run are exercised here on a temporary
+# program so a task that names a flag the compiler does not have fails.
+
+if wanted zed; then
+    if ! command -v node >/dev/null 2>&1; then
+        skip_group zed "no node here (tests/differential needs one too)"
+    else
+        if out=$(node "$root/tests/zed-tasks.mjs" "$root" 2>&1); then
+            ok zed-tasks
+            printf '      %s\n' "$out"
+        else
+            bad zed-tasks "$(printf '%s' "$out" | tr '\n' '|')"
+        fi
+    fi
+
+    cat > "$work/zed-sample.tdm" <<'TDM'
+println("zed");
+TDM
+
+    if out=$("$tandem" check "$work/zed-sample.tdm" 2>&1); then
+        ok "zed (check current file)"
+    else
+        bad "zed (check current file)" "$(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    if out=$("$tandem" fmt --check "$work/zed-sample.tdm" 2>&1); then
+        ok "zed (format current file: the sample is already canonical)"
+    else
+        bad "zed (format current file)" "$(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    printf 'println( "zed" );\n' > "$work/zed-unformatted.tdm"
+    if out=$("$tandem" fmt "$work/zed-unformatted.tdm" 2>&1) &&
+        cmp -s "$work/zed-unformatted.tdm" "$work/zed-sample.tdm"; then
+        ok "zed (format current file rewrites to the canonical layout)"
+    else
+        bad "zed (format current file rewrites)" "$(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    if out=$("$tandem" lint "$work/zed-sample.tdm" 2>&1); then
+        ok "zed (lint current file)"
+    else
+        bad "zed (lint current file)" "$(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    if out=$("$tandem" run "$work/zed-sample.tdm" 2>&1) && [ "$out" = "zed" ]; then
+        ok "zed (run current file)"
+    else
+        bad "zed (run current file)" "expected zed, got: $(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    if out=$("$tandem" build "$work/zed-sample.tdm" -o "$work/zed-sample" 2>&1) &&
+        [ -x "$work/zed-sample" ] && [ "$("$work/zed-sample" 2>&1)" = "zed" ]; then
+        ok "zed (build current file)"
+    else
+        bad "zed (build current file)" "$(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+fi
+
 # ------------------------------------------------------- conflict markers
 #
 # A conflict marker that reaches a commit is a night of the crew's time: a
