@@ -23,6 +23,33 @@
     "save": "current"
   },
   {
+    "label": "tandem: check current file",
+    "command": "bin/tandem",
+    "args": [
+      "check",
+      "\"$ZED_FILE\""
+    ],
+    "save": "current"
+  },
+  {
+    "label": "tandem: format current file",
+    "command": "bin/tandem",
+    "args": [
+      "fmt",
+      "\"$ZED_FILE\""
+    ],
+    "save": "current"
+  },
+  {
+    "label": "tandem: lint current file",
+    "command": "bin/tandem",
+    "args": [
+      "lint",
+      "\"$ZED_FILE\""
+    ],
+    "save": "current"
+  },
+  {
     "label": "tandem: test cases",
     "command": "bin/tandem",
     "args": [
