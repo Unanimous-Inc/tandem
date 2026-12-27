@@ -159,7 +159,7 @@ static size_t wasm_chunks_released = 0;
 static void wasm_recycle_chunks(void);
 #endif
 
-#define TANDEM_ARENA_LIMIT_DEFAULT (256u << 20)
+#define TANDEM_ARENA_LIMIT_DEFAULT (1u << 30)
 #define TANDEM_ARENA_CHUNK_DEFAULT (64u << 20)
 
 static size_t arena_total = 0;

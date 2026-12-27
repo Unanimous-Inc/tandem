@@ -248,7 +248,7 @@ full runtime.
 The allocator is a conservative mark-sweep collector over an arena of large
 chunks. A chunk is 64 MiB (`TANDEM_ARENA_CHUNK_DEFAULT` in `runtime/core.c`), or
 the remaining budget when that is smaller. The documented total budget is
-256 MiB (`TANDEM_ARENA_LIMIT_DEFAULT`); `TANDEM_ARENA_LIMIT` overrides it in
+1 GiB (`TANDEM_ARENA_LIMIT_DEFAULT`); `TANDEM_ARENA_LIMIT` overrides it in
 bytes for tests and embedders that need a tighter box.
 
 Before this limit the allocator kept adding chunks without an upper bound. When
