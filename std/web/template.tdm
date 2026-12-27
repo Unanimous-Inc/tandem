@@ -435,14 +435,15 @@ fn parseForHeader(inner: string, template: string, line: f64, column: f64): ForH
 fn parseQuotedName(inner: string, keyword: string, template: string, line: f64, column: f64): string {
   const rest = inner.slice(keyword.length).trim();
   const n = rest.length;
+  const hint = rest.length > 0 && rest.indexOf(" ") < 0 ? rest : "name";
   if (n < 2) {
     throw fail(template, line, column,
-      keyword + " needs a quoted template name (got " + rest + "); write {% " + keyword + " \"name\" %}");
+      keyword + " needs a quoted template name (got " + rest + "); write {% " + keyword + " \"" + hint + "\" %}");
   }
   const quote = rest[0];
   if ((quote !== "\"" && quote !== "'") || rest[n - 1] !== quote) {
     throw fail(template, line, column,
-      keyword + " needs a quoted template name (got " + rest + "); write {% " + keyword + " \"name\" %}");
+      keyword + " needs a quoted template name (got " + rest + "); write {% " + keyword + " \"" + hint + "\" %}");
   }
   const name = rest.slice(1, n - 1);
   if (name.length === 0 || name.indexOf(quote) >= 0 || name.trim() !== name) {
