@@ -1876,6 +1876,33 @@ export class Server {
       // A listener already gone needs no waking.
     }
   }
+
+  // Stop accepting, let every in-flight connection finish its current answer,
+  // and only then return. Connections still open after the grace period are
+  // closed so a stalled client cannot hold a shutdown forever.
+  async shutdown(self: Server, graceMs: f64 = -1): any {
+    if (!self.running && self.live === 0) return;
+    self.stop();
+    const grace = graceMs >= 0 ? graceMs : self.limits.shutdownGrace;
+    const deadline = Date.now() + grace;
+    while (self.live > 0 && Date.now() < deadline) {
+      await delay(5);
+    }
+    if (self.live > 0) {
+      for (const fd of self.tasks.keys()) {
+        try {
+          net.close(fd as f64);
+        } catch (e) {
+          // A connection that already closed needs no second close.
+        }
+      }
+      let spins = 0;
+      while (self.live > 0 && spins < 100) {
+        await delay(1);
+        spins++;
+      }
+    }
+  }
 }
 
 export fn create(handler: fn, options: any = {}): Server {
