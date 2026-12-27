@@ -972,6 +972,7 @@ export fn multipartBoundary(contentType: string): string {
     }
   }
   return boundary;
+}
 
 // One part of a multipart form. `name` is the form field it carries, `filename`
 // is set when the part is a file upload, and `contentType` is the part's own
