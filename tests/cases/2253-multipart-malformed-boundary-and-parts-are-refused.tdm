@@ -1,0 +1,83 @@
+//! exit: 0
+// Every malformed boundary and part shape is refused with a 400 naming what
+// was wrong: a missing or invalid boundary parameter, a non-form-data part, a
+// boundary that drifts by a character, no closing boundary, no
+// Content-Disposition, and a filename that tries to name a path.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+
+fn refused(type: string, body: string, fragment: string): boolean {
+  try {
+    web.parseMultipart(type, bytes.fromText(body));
+  } catch (e) {
+    if (!(e is web.HttpError)) return false;
+    const err = e as web.HttpError;
+    if (err.status !== 400) {
+      println("status " + String(err.status) + " for " + fragment);
+      return false;
+    }
+    if (err.message.indexOf(fragment) < 0) {
+      println("message \"" + err.message + "\" lacks \"" + fragment + "\"");
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
+
+const b = "xxxx";
+const type = "multipart/form-data; boundary=" + b;
+const open = "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv";
+const close = "\r\n--" + b + "--\r\n";
+const good = open + close;
+
+// The content-type boundary parameter.
+assert(refused("multipart/form-data", "", "requires a boundary"));
+assert(refused("multipart/form-data; boundary=\"\"", "", "boundary is empty"));
+assert(refused("multipart/form-data; boundary=\"bad@name\"", "", "invalid character"));
+assert(refused("multipart/form-data; boundary=\"trailing \"", "", "ends with a space"));
+const longBoundary = "a".repeat(71);
+assert(refused("multipart/form-data; boundary=\"" + longBoundary + "\"", "", "longer than 70"));
+let wrongType = false;
+try {
+  web.parseMultipart("multipart/mixed; boundary=" + b, bytes.fromText(good));
+} catch (e) {
+  wrongType = e is web.HttpError && (e as web.HttpError).status === 415;
+}
+assert(wrongType);
+
+// The body's boundary framing.
+assert(refused(type, "no boundary here at all", "boundary is not at a line start"));
+assert(refused(type, "--" + b + "junk\r\n", "malformed multipart boundary"));
+assert(refused(type, "--" + b + "\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv\r\n--" + b + "--\r\n",
+               "malformed multipart boundary"));
+assert(refused(type, "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv",
+               "without its closing boundary"));
+assert(refused(type, "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv\r\n--" + b,
+               "without its closing boundary"));
+assert(refused(type, "", "without its closing boundary"));
+
+// A part's headers.
+assert(refused(type, "--" + b + "\r\n\r\nv\r\n--" + b + "--\r\n", "no Content-Disposition"));
+assert(refused(type, "--" + b + "\r\nContent-Disposition: attachment; name=\"a\"\r\n\r\nv\r\n--" + b + "--\r\n",
+               "not form-data"));
+assert(refused(type, "--" + b + "\r\nContent-Disposition: form-data\r\n\r\nv\r\n--" + b + "--\r\n",
+               "no form field name"));
+assert(refused(type, "--" + b + "\r\nContent-Disposition: form-data; name=\"\"\r\n\r\nv\r\n--" + b + "--\r\n",
+               "no form field name"));
+assert(refused(type, "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"\r\n bad-fold\r\n\r\nv\r\n--" + b + "--\r\n",
+               "continuation lines are refused"));
+assert(refused(type, "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"; filename=\"../evil.txt\"\r\n\r\nv\r\n--" + b + "--\r\n",
+               "filename must not contain a path"));
+assert(refused(type, "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"; filename=\"dir/file.txt\"\r\n\r\nv\r\n--" + b + "--\r\n",
+               "filename must not contain a path"));
+assert(refused(type, "--" + b + "\r\nContent-Disposition: form-data; name=\"a\"; filename=\"..\"\r\n\r\nv\r\n--" + b + "--\r\n",
+               "name a file, not a directory"));
+assert(refused("multipart/form-data; boundary=\"unterminated", "", "not closed"));
+assert(refused("multipart/form-data; boundary=\"a\" trailing", "", "followed by text"));
+
+// The good body still parses after all of those refusals.
+const form = web.parseMultipart(type, bytes.fromText(good));
+assert(form.field("a") === "v");
+
+println("multipart malformed boundary ok");
