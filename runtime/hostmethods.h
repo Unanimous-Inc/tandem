@@ -639,6 +639,9 @@
     /* 3320-3339 follows toon's range. */ \
     X(M_CRUSH_COMPRESS, 3320) \
     X(M_CRUSH_DECOMPRESS, 3321) \
+    X(M_CRUSH_COMPRESS_DIR, 3322) \
+    X(M_CRUSH_LIST, 3323) \
+    X(M_CRUSH_EXTRACT, 3324) \
     X(M_CRUSH_MAX, 3339) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \

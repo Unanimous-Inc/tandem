@@ -1,0 +1,72 @@
+// crush: multi-file archives.
+//
+// tree.cr was written by the reference crush CLI from the tree/ directory: four
+// files (two of them identical), a subdirectory and a symlink. The runtime
+// lists it with names and kinds, extracts every file's bytes, and builds an
+// archive of the same tree with crush.compressDir that reads back the same way.
+
+const dir = "tests/cases/lib/crush/multi/";
+
+// ---- the CLI archive: file, directory and symlink entries
+{
+  const blob = fs.readFileSync(dir + "tree.cr");
+  const entries = crush.list(blob);
+  const files = entries.filter((e: any) => e.kind === "file");
+  const dirs = entries.filter((e: any) => e.kind === "dir");
+  const links = entries.filter((e: any) => e.kind === "symlink");
+  assert(files.length === 4, "files: " + files.length);
+  assert(dirs.length === 2, "dirs: " + dirs.length);
+  assert(links.length === 1, "links: " + links.length);
+  assert(links[0].path === "tree/link.txt", "link path: " + links[0].path);
+  assert(links[0].target === "a.txt", "link target: " + links[0].target);
+  assert(files[0].path === "tree/sub/empty.dat" && files[0].size === 0, "empty.dat");
+  assert(files[1].path === "tree/sub/b.md", "b.md: " + files[1].path);
+  assert(files[2].path === "tree/a.txt", "a.txt: " + files[2].path);
+  assert(files[3].path === "tree/copy.txt", "copy.txt: " + files[3].path);
+  assert(dirs[0].path === "tree" && dirs[1].path === "tree/sub", "dirs: " + dirs[0].path + " " + dirs[1].path);
+}
+
+// ---- every file's bytes, and the symlink's target, checked against the tree
+{
+  const blob = fs.readFileSync(dir + "tree.cr");
+  const entries = crush.extract(blob);
+  const files = entries.filter((e: any) => e.kind === "file");
+  assert(files.length === 4, "extracted files: " + files.length);
+  for (const f of files) {
+    assert(f.data === fs.readFileSync(dir + f.path), "extracted bytes differ for " + f.path);
+  }
+  const links = entries.filter((e: any) => e.kind === "symlink");
+  assert(links.length === 1 && links[0].target === "a.txt", "extracted link target");
+  const dirs = entries.filter((e: any) => e.kind === "dir");
+  assert(dirs.length === 2, "extracted dirs: " + dirs.length);
+}
+
+// ---- compressDir writes the tree, and it reads back the same
+{
+  const blob = crush.compressDir(fs.cwd() + "/" + dir + "tree");
+  const entries = crush.list(blob);
+  const files = entries.filter((e: any) => e.kind === "file");
+  const dirs = entries.filter((e: any) => e.kind === "dir");
+  const links = entries.filter((e: any) => e.kind === "symlink");
+  assert(files.length === 4, "round-trip files: " + files.length);
+  assert(dirs.length === 2, "round-trip dirs: " + dirs.length);
+  assert(links.length === 1 && links[0].target === "a.txt", "round-trip symlink");
+  assert(blob.length < 600, "round-trip archive length: " + blob.length);
+  const got = crush.extract(blob).filter((e: any) => e.kind === "file");
+  for (const f of got) {
+    assert(f.data === fs.readFileSync(dir + f.path), "round-trip bytes differ for " + f.path);
+  }
+}
+
+// ---- decompress holds one file, so a multi-file archive is refused by name
+{
+  let caught = "";
+  try {
+    crush.decompress(fs.readFileSync(dir + "tree.cr"));
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("more than one file"), caught);
+}
+
+println("crush multi-file archives");
