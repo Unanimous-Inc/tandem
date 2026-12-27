@@ -1247,6 +1247,7 @@ void generate_ir(Analyzed *a, Buf *out);
 // The no-std core tier: a freestanding module with no runtime calls. Refuses
 // anything that needs a tier above `tier`, naming the tier it needs.
 void generate_core_ir(Analyzed *a, Buf *out, int tier);
+void validate_alloc_tier(Analyzed *a);
 // The same code generation for `tandem build --shared`: every internal symbol
 // hidden, the export wrappers and the manifest visible.
 void generate_library_ir(Analyzed *a, DynSurface *d, Buf *out);

@@ -103,5 +103,7 @@ file tasks into your own project.
 A program can declare the runtime tier it needs with `#![no_std]` (the `core`
 tier) or build with `--no-std`: scalar arithmetic, control flow and functions
 compile to a freestanding binary with no runtime, no collector and no `tandem_`
-symbols. Calls that need the heap (`alloc`) or the full runtime (`std`) are
+symbols. The `alloc` tier (`#![tier = "alloc"]` or `--tier alloc`) links the
+heap, strings, arrays, classes, closures and the collector, but no files,
+sockets, crypto or other std host surface. Calls above the selected tier are
 refused with the tier they need named. See [docs/no-std.md](docs/no-std.md).

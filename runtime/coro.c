@@ -1571,7 +1571,9 @@ void tandem_coro_init(void) {
 
 int main(int argc, char **argv) {
     tandem_install_stack_guard();
+#ifndef TANDEM_ALLOC_TIER
     tandem_os_set_argv(argc, argv);
+#endif
     tandem_init();
     // The arguments after the program name, for the `argv` global. `tandem_init`
     // has already registered this slot as a root, so the array built here is
@@ -1591,7 +1593,9 @@ int main(int argc, char **argv) {
     char stack_top;
     tandem_gc_start(&stack_top);
     tandem_run();
+#ifndef TANDEM_ALLOC_TIER
     tandem_os_run_exit_handlers();
+#endif
     tandem_pool_shutdown();
 
     for (Promise *p = unhandled; p; p = p->unhandled_next) {
@@ -1603,5 +1607,9 @@ int main(int argc, char **argv) {
         }
     }
     fflush(stdout);
+#ifdef TANDEM_ALLOC_TIER
+    return 0;
+#else
     return tandem_os_exit_status();
+#endif
 }
