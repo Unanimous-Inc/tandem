@@ -51,3 +51,4 @@ Tandem also carries the centered favicon at `site/public/favicon.svg` and `brand
 | # | Project | Wordmark | Mark | Mono | Repos | Glyph |
 |---|---|---|---|---|---|---|
 | 01 | tandem | TANDEM | [mark](marks/tandem-mark.svg) | [mono](marks/tandem-mark-mono.svg) | Unanimous-Inc/tandem | Three staggered bars: two lines running in step. |
+| 02 | loki | LOKI | [mark](marks/loki-mark.svg) | [mono](marks/loki-mark-mono.svg) | Unanimous-Inc/loki | Two interlocked square links with an oxide node: the package and version manager linking packages. |
