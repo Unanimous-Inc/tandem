@@ -1,0 +1,30 @@
+//! exit: 0
+// The client asks for gzip, decodes a compressed response, and leaves a
+// server's plain answer alone when gzip is disabled.
+import * as web from "../../std/net/http.tdm";
+
+const payload = "gzip ".repeat(1000);
+const server = web.create((req) => {
+  if (req.path === "/big") return new web.Response(200, payload);
+  return new web.Response(404, "no");
+}, { port: 0, gzip: true });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const client = new web.Client({ timeout: 2000 });
+const packed = client.get(base + "/big");
+assert(packed.status === 200);
+assert(packed.text() === payload);
+assert(packed.get("content-encoding") === "identity");
+assert(packed.get("content-length") === String(packed.body.length));
+
+const plain = new web.Client({ timeout: 2000, gzip: false });
+const raw = plain.get(base + "/big");
+assert(raw.status === 200);
+assert(raw.text() === payload);
+assert(raw.get("content-encoding") === null);
+
+client.close();
+plain.close();
+server.stop();
+println("client gzip ok");
