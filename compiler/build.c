@@ -749,6 +749,30 @@ int build_library(const char *path, const char *out_path, const char *opt, bool 
 // program and what makes a first compile take seconds; `tandem build` keeps it.
 static bool fast_build = false;
 
+// A no-std core build: the program's IR is the whole binary. No runtime object
+// is compiled, merged or linked, and the link line carries no runtime library.
+static int build_core(const char *out_path, const char *opt, bool keep, bool debug,
+                      Analyzed *analyzed, int tier) {
+    Buf ir;
+    buf_init(&ir);
+    generate_core_ir(analyzed, &ir, tier);
+    char *ir_path = str_fmt("%s.ll", out_path);
+    write_file(ir_path, ir.data ? ir.data : "", ir.len);
+    free(ir.data);
+    char *argv[12];
+    int n = 0;
+    argv[n++] = (char *)cc_name();
+    argv[n++] = (char *)opt;
+    if (debug) argv[n++] = (char *)"-g";
+    argv[n++] = ir_path;
+    argv[n++] = (char *)"-o";
+    argv[n++] = (char *)out_path;
+    argv[n] = NULL;
+    int status = run(argv);
+    if (!keep) unlink(ir_path);
+    return status;
+}
+
 // Build `path` into the native binary `out_path`. Returns the clang status.
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     build_set_level(opt);
@@ -761,6 +785,8 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     Analyzed analyzed;
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
+    int tier = effective_tier(main_module);
+    if (tier < TIER_STD) return build_core(out_path, opt, keep, debug, &analyzed, tier);
 
     int max_parts = backend_jobs();
     Buf *irs = (Buf *)calloc((size_t)max_parts, sizeof(Buf));
@@ -1165,8 +1191,11 @@ static bool run_cache_key(const char *path, const char *opt, bool debug, uint64_
     Program prog;
     memset(&prog, 0, sizeof prog);
     g_err_file = path;
-    module_load(&prog, path, NULL, 0, 0);
+    Module *mm = module_load(&prog, path, NULL, 0, 0);
     if (g_parse_errors > 0) return false;
+    int tier = effective_tier(mm);
+    hash_bytes(&h, "tier:", 5);
+    hash_bytes(&h, &tier, sizeof tier);
     for (int i = 0; i < prog.modules.len; i++) {
         Module *m = prog.modules.data[i];
         hash_bytes(&h, "src:", 4);
