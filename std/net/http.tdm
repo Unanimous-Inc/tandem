@@ -118,6 +118,9 @@ export class Request {
   // into `body` before the handler runs: this is the bounded reader over the
   // connection, and the handler pulls chunks from it instead.
   bodyStream: BodyStream | null = null;
+  // The parsed multipart form when the server streamed one, or after
+  // `multipart()` has parsed the buffered body.
+  multipartForm: MultipartForm | null = null;
 
   header(self: Request, name: string): string | null {
     const got = self.headers.get(name.toLowerCase());
@@ -182,6 +185,19 @@ export class Request {
 
   json(self: Request): any {
     return JSON.parse(self.text());
+  }
+
+  // The multipart form on this request. A handler reached through `Server`
+  // already has one when the server streamed the body to its sink or temp
+  // files; otherwise this parses `body` (and a sink may still take the file
+  // parts). The parsed form is remembered, so a second call is free.
+  multipart(self: Request, limits: any = null, sink: any = null): MultipartForm {
+    if (self.multipartForm !== null) return self.multipartForm;
+    const type = self.header("content-type");
+    if (type === null) throw new HttpError(400, "multipart request has no Content-Type");
+    const parsed = parseMultipart(type, self.body, limits, sink);
+    self.multipartForm = parsed;
+    return parsed;
   }
 
   queryParam(self: Request, name: string): string | null {
@@ -794,6 +810,585 @@ export class BodyStream {
   }
 }
 
+// Chunked framing for a body that is consumed as it arrives: the same size
+// line, data and CRLF grammar as `readChunked`, but each chunk is handed to
+// `onChunk` in upload-sized windows instead of being collected into one array.
+// The consumer enforces its own total; the framing errors are the same.
+fn feedChunked(reader: Reader, limits: Limits, onChunk: fn): void {
+  for (;;) {
+    const line = reader.until(bytes.CRLF, MAX_LINE);
+    if (line === null) throw new HttpError(400, "chunked body ended mid-size");
+    let text = bytes.asciiText(line);
+    const semi = text.indexOf(";");
+    if (semi >= 0) text = text.slice(0, semi);
+    text = text.trim();
+    if (text.length === 0 || !/^[0-9a-fA-F]+$/.test(text)) {
+      throw new HttpError(400, "invalid chunk size");
+    }
+    const size = parseInt(text, 16);
+    if (size === 0) {
+      for (;;) {
+        const trailer = reader.until(bytes.CRLF, MAX_LINE);
+        if (trailer === null) throw new HttpError(400, "chunked body ended mid-trailer");
+        if (trailer.length === 0) break;
+      }
+      return;
+    }
+    let left = size;
+    while (left > 0) {
+      const want = left < limits.uploadChunk ? left : limits.uploadChunk;
+      const data = reader.exactly(want);
+      if (data.length !== want) throw new HttpError(400, "truncated chunked body");
+      onChunk(data);
+      left -= want;
+    }
+    const tail = reader.exactly(2);
+    if (tail.length !== 2 || tail[0] !== bytes.CR || tail[1] !== bytes.LF) {
+      throw new HttpError(400, "chunk is not followed by CRLF");
+    }
+  }
+}
+
+// ---- multipart/form-data ------------------------------------------------
+
+// One multipart body is parsed under three numbers: the bytes of the whole
+// body (boundaries and part headers included, because a parser that counted
+// only content would still read an unbounded number of bytes off the socket),
+// the number of parts, and the bytes of one part's header block.
+export class MultipartLimits {
+  body: f64 = 1024 * 1024;
+  parts: f64 = 64;
+  header: f64 = 8192;
+
+  merge(self: MultipartLimits, given: any): MultipartLimits {
+    const out = new MultipartLimits();
+    if (kind given === "object" && given !== null) {
+      if (kind given.body === "number") out.body = given.body as f64;
+      if (kind given.parts === "number") out.parts = given.parts as f64;
+      if (kind given.header === "number") out.header = given.header as f64;
+    }
+    return out;
+  }
+}
+
+// RFC 2046's boundary alphabet without the trailing-space allowance, which is
+// checked separately because a boundary that ends in a space is invisible at
+// the end of a quoted string.
+const BOUNDARY_EXTRA = "'()+_,-./:=?";
+
+fn isBoundaryChar(c: f64): boolean {
+  if (c === 0x20) return true;
+  if ((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)) {
+    return true;
+  }
+  return BOUNDARY_EXTRA.indexOf(String.fromCharCode(c)) >= 0;
+}
+
+// `; name=value` parameters as RFC 7578 writes them, with quoted strings and
+// backslash escapes. A parameter without a value, a quoted value without its
+// closing quote, or a name given twice is refused rather than guessed at.
+fn parseParameters(raw: string): any {
+  const out = new Map<string, string>();
+  let i = 0;
+  const n = raw.length;
+  while (i < n) {
+    while (i < n && (raw[i] === " " || raw[i] === "\t" || raw[i] === ";")) i++;
+    if (i >= n) break;
+    const start = i;
+    while (i < n && raw[i] !== "=" && raw[i] !== ";") i++;
+    if (i >= n || raw[i] !== "=") {
+      throw new HttpError(400, "multipart parameter has no value");
+    }
+    const name = raw.slice(start, i).trim().toLowerCase();
+    if (name.length === 0) throw new HttpError(400, "multipart parameter has no name");
+    i++;
+    while (i < n && (raw[i] === " " || raw[i] === "\t")) i++;
+    if (i >= n) throw new HttpError(400, "multipart parameter \"" + name + "\" has no value");
+    let value = "";
+    if (raw[i] === "\"") {
+      i++;
+      let closed = false;
+      while (i < n) {
+        const ch = raw[i];
+        if (ch === "\\") {
+          if (i + 1 >= n) throw new HttpError(400, "multipart quoted value ends in a backslash");
+          value += raw[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === "\"") {
+          i++;
+          closed = true;
+          break;
+        }
+        value += ch;
+        i++;
+      }
+      if (!closed) throw new HttpError(400, "multipart quoted value is not closed");
+      while (i < n && (raw[i] === " " || raw[i] === "\t")) i++;
+      if (i < n && raw[i] !== ";") {
+        throw new HttpError(400, "multipart quoted value is followed by text");
+      }
+    } else {
+      const from = i;
+      while (i < n && raw[i] !== ";") i++;
+      value = raw.slice(from, i).trim();
+      if (value.length === 0) throw new HttpError(400, "multipart parameter \"" + name + "\" is empty");
+    }
+    if (out.has(name)) throw new HttpError(400, "multipart parameter \"" + name + "\" appears twice");
+    out.set(name, value);
+  }
+  return out;
+}
+
+// The boundary a `multipart/form-data` content type names, validated before a
+// byte of the body is scanned. The parameter is required, at most 70
+// characters (RFC 2046 5.1.1), from its restricted alphabet, and may not end
+// with a space. A missing boundary is a 400, not a guess at a default; a
+// content type that is another multipart subtype is a 415 because RFC 7578
+// parsing (form field names, filenames) is the only shape this parser knows.
+export fn multipartBoundary(contentType: string): string {
+  const semi = contentType.indexOf(";");
+  const media = (semi < 0 ? contentType : contentType.slice(0, semi)).trim().toLowerCase();
+  if (media !== "multipart/form-data") {
+    throw new HttpError(415, "content type \"" + media + "\" is not multipart/form-data");
+  }
+  if (semi < 0) throw new HttpError(400, "multipart/form-data requires a boundary");
+  const params = parseParameters(contentType.slice(semi + 1));
+  const found = params.get("boundary");
+  if (found === undefined) throw new HttpError(400, "multipart/form-data requires a boundary");
+  const boundary: string = found;
+  if (boundary.length === 0) throw new HttpError(400, "multipart boundary is empty");
+  if (boundary.length > 70) {
+    throw new HttpError(400, "multipart boundary is longer than 70 characters");
+  }
+  if (boundary[boundary.length - 1] === " ") {
+    throw new HttpError(400, "multipart boundary ends with a space");
+  }
+  for (const ch of boundary) {
+    const c = ch.codePointAt(0);
+    if (c > 0x7f || !isBoundaryChar(c)) {
+      throw new HttpError(400, "multipart boundary contains an invalid character");
+    }
+  }
+  return boundary;
+}
+
+// One part of a multipart form. `name` is the form field it carries, `filename`
+// is set when the part is a file upload, and `contentType` is the part's own
+// Content-Type when the client sent one. `body` holds the bytes for a field and
+// for any part parsed without a sink; a file streamed to a sink leaves `body`
+// empty and names its temp file in `tempPath`.
+export class MultipartPart {
+  name: string = "";
+  filename: string | null = null;
+  contentType: string | null = null;
+  headers: any = new Map();
+  body: f64[] = [];
+  size: f64 = 0;
+  tempPath: string | null = null;
+
+  get isFile(self: MultipartPart): boolean {
+    return self.filename !== null;
+  }
+
+  header(self: MultipartPart, name: string): string | null {
+    const got = self.headers.get(name.toLowerCase());
+    return got === undefined ? null : got as string;
+  }
+}
+
+class Disposition {
+  name: string = "";
+  filename: string | null = null;
+}
+
+// `form-data; name="field"; filename="photo.png"`. The field name is required;
+// the filename is optional, may be empty (a file input with nothing chosen),
+// and is refused when it carries a path separator, a `.`/`..` name or a control
+// character, because the parser never hands a caller a name that could walk
+// out of the directory it stores uploads under.
+fn parseDisposition(value: string): Disposition {
+  const semi = value.indexOf(";");
+  const type = (semi < 0 ? value : value.slice(0, semi)).trim().toLowerCase();
+  if (type !== "form-data") {
+    throw new HttpError(400, "multipart part Content-Disposition is \"" + type + "\", not form-data");
+  }
+  const params = parseParameters(semi < 0 ? "" : value.slice(semi + 1));
+  const name = params.get("name");
+  if (name === undefined || name.length === 0) {
+    throw new HttpError(400, "multipart part has no form field name");
+  }
+  const out = new Disposition();
+  out.name = name as string;
+  const filename = params.get("filename");
+  if (filename !== undefined) {
+    const given: string = filename;
+    if (given.indexOf("/") >= 0 || given.indexOf("\\") >= 0) {
+      throw new HttpError(400, "multipart filename must not contain a path");
+    }
+    if (given === "." || given === "..") {
+      throw new HttpError(400, "multipart filename must name a file, not a directory");
+    }
+    for (const ch of given) {
+      const c = ch.codePointAt(0);
+      if (c < 0x20 || c === 0x7f) {
+        throw new HttpError(400, "multipart filename contains a control character");
+      }
+    }
+    out.filename = given;
+  }
+  return out;
+}
+
+// A part's header block, without its terminating blank line. Names are
+// lowercased, repeated fields joined with `, `, obs-fold refused and the block
+// size and value characters checked with the request parser's own rules. RFC
+// 7578 requires Content-Disposition: form-data with a field name, so a part
+// without one is refused rather than given a generated name.
+export fn parsePartHeaders(raw: f64[], limits: MultipartLimits): MultipartPart {
+  if (raw.length > limits.header) {
+    throw new HttpError(431, "multipart part headers are larger than " + String(limits.header) + " bytes");
+  }
+  if (!bytes.isAscii(raw)) throw new HttpError(400, "multipart part headers are not ASCII");
+  const text = bytes.asciiText(raw);
+  const part = new MultipartPart();
+  let disposition: Disposition | null = null;
+  for (const line of text.split("\r\n")) {
+    if (line.length === 0) continue;
+    if (line[0] === " " || line[0] === "\t") {
+      throw new HttpError(400, "multipart part header continuation lines are refused");
+    }
+    const colon = line.indexOf(":");
+    if (colon <= 0) throw new HttpError(400, "malformed multipart part header");
+    const name = line.slice(0, colon).toLowerCase();
+    if (!isValidHeaderName(name)) throw new HttpError(400, "invalid multipart part header name");
+    let value = line.slice(colon + 1);
+    while (value.length > 0 && (value[0] === " " || value[0] === "\t")) value = value.slice(1);
+    while (value.length > 0 && (value[value.length - 1] === " " || value[value.length - 1] === "\t")) {
+      value = value.slice(0, value.length - 1);
+    }
+    if (!isValidHeaderValue(value)) throw new HttpError(400, "invalid multipart part header value");
+    if (name === "content-disposition") {
+      if (disposition !== null) {
+        throw new HttpError(400, "multipart part has two Content-Disposition headers");
+      }
+      disposition = parseDisposition(value);
+    } else if (name === "content-type") {
+      part.contentType = value;
+    }
+    const existing = part.headers.get(name);
+    part.headers.set(name, existing === undefined ? value : existing + ", " + value);
+  }
+  if (disposition === null) throw new HttpError(400, "multipart part has no Content-Disposition");
+  part.name = disposition.name;
+  part.filename = disposition.filename;
+  return part;
+}
+
+// The parsed form: every part in order, the text fields by name, and the file
+// parts of a repeated field name in `files`. A field repeated under one name
+// keeps the last value, as HTML form submission does.
+export class MultipartForm {
+  boundary: string = "";
+  parts: MultipartPart[] = [];
+  fields: any = new Map();
+
+  field(self: MultipartForm, name: string): string | null {
+    const got = self.fields.get(name);
+    return got === undefined ? null : got as string;
+  }
+
+  file(self: MultipartForm, name: string): MultipartPart | null {
+    for (const part of self.parts) {
+      if (part.name === name && part.filename !== null) return part;
+    }
+    return null;
+  }
+
+  files(self: MultipartForm, name: string): MultipartPart[] {
+    const out: MultipartPart[] = [];
+    for (const part of self.parts) {
+      if (part.name === name && part.filename !== null) out.push(part);
+    }
+    return out;
+  }
+}
+
+// The streaming parser. Bytes go in through `write` in whatever chunks they
+// arrive, and content is handed to the sink as it passes: a part is never
+// assembled in memory unless the caller asked for that by giving no sink. The
+// scanner keeps only a boundary's length of pending bytes between chunks, so
+// a delimiter split across a socket read is still found and a large file is
+// written once.
+//
+// State: 0 before the first boundary, 1 inside a part's headers, 2 inside its
+// content, 3 just after a boundary token, 4 closed. Only state 4 is a complete
+// body: `finish` refuses anything else, including a missing closing boundary.
+fn multipartTextBytes(text: string): f64[] {
+  return bytes.fromText(text);
+}
+
+fn multipartCrlfBytes(data: f64[]): f64[] {
+  return bytes.concat(bytes.CRLF, data);
+}
+
+export class MultipartParser {
+  boundary: string;
+  limits: MultipartLimits;
+  sink: any;
+  form: MultipartForm;
+  buf: f64[] = [];
+  total: f64 = 0;
+  state: f64 = 0;
+  part: MultipartPart | null = null;
+  first: f64[] = [];
+  delim: f64[] = [];
+
+  constructor(self: MultipartParser, contentType: string, limits: any = null, sink: any = null) {
+    self.boundary = multipartBoundary(contentType);
+    self.limits = new MultipartLimits().merge(limits);
+    self.sink = sink;
+    const marker = "--" + self.boundary;
+    self.first = multipartTextBytes(marker);
+    self.delim = multipartCrlfBytes(self.first);
+    const form = new MultipartForm();
+    form.boundary = self.boundary;
+    self.form = form;
+  }
+
+  write(self: MultipartParser, chunk: f64[]): void {
+    if (chunk.length === 0) return;
+    self.total += chunk.length;
+    if (self.total > self.limits.body) {
+      throw new HttpError(413, "multipart body is larger than " + String(self.limits.body) + " bytes");
+    }
+    if (self.state === 4) return;
+    for (const b of chunk) self.buf.push(b);
+    self.drain();
+  }
+
+  finish(self: MultipartParser): MultipartForm {
+    if (self.state === 0) {
+      throw new HttpError(400, "multipart body has no opening boundary");
+    }
+    if (self.state !== 4) {
+      throw new HttpError(400, "multipart body ended without its closing boundary");
+    }
+    return self.form;
+  }
+
+  private drain(self: MultipartParser): void {
+    for (;;) {
+      if (self.state === 0) {
+        if (!self.findFirst()) return;
+      } else if (self.state === 1) {
+        if (!self.takeHeaders()) return;
+      } else if (self.state === 2) {
+        if (!self.takeContent()) return;
+      } else if (self.state === 3) {
+        if (!self.afterBoundary()) return;
+      } else {
+        self.buf = [];
+        return;
+      }
+    }
+  }
+
+  // The opening boundary may follow a preamble that ends in CRLF; a boundary
+  // token in the middle of a line is refused rather than skipped.
+  private findFirst(self: MultipartParser): boolean {
+    const at = bytes.indexOf(self.buf, self.first, 0);
+    if (at >= 0) {
+      if (at > 0 && !(at >= 2 && self.buf[at - 2] === 13 && self.buf[at - 1] === 10)) {
+        throw new HttpError(400, "malformed multipart body: boundary is not at a line start");
+      }
+      self.buf = bytes.sliceOf(self.buf, at + self.first.length);
+      self.state = 3;
+      return true;
+    }
+    const keep = self.first.length + 2;
+    if (self.buf.length > keep) {
+      self.buf = bytes.sliceOf(self.buf, self.buf.length - keep);
+    }
+    return false;
+  }
+
+  private takeHeaders(self: MultipartParser): boolean {
+    let raw: f64[] = [];
+    let consume = 0;
+    if (bytes.startsWith(self.buf, bytes.CRLF)) {
+      consume = 2;
+    } else {
+      const at = bytes.indexOf(self.buf, bytes.CRLFCRLF, 0);
+      if (at < 0) {
+        if (self.buf.length > self.limits.header + 4) {
+          throw new HttpError(431, "multipart part headers are larger than " +
+                              String(self.limits.header) + " bytes");
+        }
+        return false;
+      }
+      if (at > self.limits.header) {
+        throw new HttpError(431, "multipart part headers are larger than " +
+                            String(self.limits.header) + " bytes");
+      }
+      raw = bytes.sliceOf(self.buf, 0, at);
+      consume = at + 4;
+    }
+    self.buf = bytes.sliceOf(self.buf, consume);
+    const part = parsePartHeaders(raw, self.limits);
+    if (self.form.parts.length >= self.limits.parts) {
+      throw new HttpError(413, "multipart has more than " + String(self.limits.parts) + " parts");
+    }
+    self.part = part;
+    self.form.parts.push(part);
+    if (self.sink !== null && part.filename !== null) {
+      const temp = self.sink.begin(part);
+      if (kind temp === "string") part.tempPath = temp as string;
+    }
+    self.state = 2;
+    return true;
+  }
+
+  private takeContent(self: MultipartParser): boolean {
+    const at = bytes.indexOf(self.buf, self.delim, 0);
+    if (at >= 0) {
+      self.emit(bytes.sliceOf(self.buf, 0, at));
+      self.buf = bytes.sliceOf(self.buf, at + self.delim.length);
+      self.endPart();
+      self.state = 3;
+      return true;
+    }
+    // Hold back one byte less than the delimiter: the start of a delimiter
+    // split across two chunks is at most that long.
+    const hold = self.delim.length - 1;
+    if (self.buf.length > hold) {
+      const cut = self.buf.length - hold;
+      self.emit(bytes.sliceOf(self.buf, 0, cut));
+      self.buf = bytes.sliceOf(self.buf, cut);
+    }
+    return false;
+  }
+
+  // After `--boundary`: optional transport padding, then CRLF (another part
+  // follows) or `--` (the close). Anything else is a malformed delimiter and
+  // refused, so a body that misses its boundary by one character never has
+  // its content silently misread.
+  private afterBoundary(self: MultipartParser): boolean {
+    while (self.buf.length > 0 && (self.buf[0] === 0x20 || self.buf[0] === 0x09)) {
+      self.buf = bytes.sliceOf(self.buf, 1);
+    }
+    if (self.buf.length === 0) return false;
+    if (self.buf[0] === 0x2d) {
+      if (self.buf.length < 2) return false;
+      if (self.buf[1] !== 0x2d) throw new HttpError(400, "malformed multipart boundary");
+      self.buf = bytes.sliceOf(self.buf, 2);
+      self.state = 4;
+      return true;
+    }
+    if (self.buf[0] !== 13) {
+      if (self.buf[0] === 10) throw new HttpError(400, "malformed multipart boundary");
+      throw new HttpError(400, "malformed multipart boundary");
+    }
+    if (self.buf.length < 2) return false;
+    if (self.buf[1] !== 10) throw new HttpError(400, "malformed multipart boundary");
+    self.buf = bytes.sliceOf(self.buf, 2);
+    self.state = 1;
+    return true;
+  }
+
+  private emit(self: MultipartParser, data: f64[]): void {
+    if (data.length === 0) return;
+    const part = self.part;
+    if (part === null) return;
+    part.size += data.length;
+    if (self.sink === null || part.filename === null) {
+      for (const b of data) part.body.push(b);
+    } else {
+      self.sink.write(part, data);
+    }
+  }
+
+  private endPart(self: MultipartParser): void {
+    const part = self.part;
+    if (part === null) return;
+    if (self.sink !== null && part.filename !== null) self.sink.end(part);
+    if (part.filename === null) {
+      const text = bytes.text(part.body);
+      self.form.fields.set(part.name, text);
+    }
+    self.part = null;
+  }
+}
+
+// Parse a buffered body in one call. With no sink, parts stay in memory on
+// `part.body`; with a sink, file parts stream to it. The sink is aborted on
+// failure so a half-written temp file is removed.
+export fn parseMultipart(contentType: string, body: f64[], limits: any = null, sink: any = null): MultipartForm {
+  const parser = new MultipartParser(contentType, limits, sink);
+  try {
+    parser.write(body);
+    return parser.finish();
+  } catch (e) {
+    if (sink !== null) {
+      try { sink.abort(); } catch (ignored) {}
+    }
+    throw e;
+  }
+}
+
+// A sink that writes each file part to its own temp file under `dir` and sets
+// the path on the part. The file is opened on the part's first byte and closed
+// at its end; a field part is ignored. `abort` closes and removes every file
+// this sink created, which is what a failed parse calls when the body ends
+// early or a limit is passed.
+export class FileSink {
+  dir: string;
+  fd: f64 = -1;
+  current: string = "";
+  created: string[] = [];
+
+  constructor(self: FileSink, dir: string = "") {
+    self.dir = dir;
+    if (dir.length > 0) fs.mkdir(dir, { recursive: true });
+  }
+
+  begin(self: FileSink, part: MultipartPart): string | null {
+    let name = "";
+    for (const b of crypto.randomBytes(16)) name += (b as f64).toString(16).padStart(2, "0");
+    const target = (self.dir.length > 0 ? self.dir + "/" : "") + name + ".part";
+    self.current = target;
+    self.created.push(target);
+    self.fd = fs.open(target, fs.O_WRONLY + fs.O_CREAT + fs.O_TRUNC, 0o600);
+    return target;
+  }
+
+  write(self: FileSink, part: MultipartPart, chunk: f64[]): void {
+    if (self.fd < 0) return;
+    fs.write(self.fd, chunk);
+  }
+
+  end(self: FileSink, part: MultipartPart): void {
+    if (self.fd >= 0) {
+      fs.close(self.fd);
+      self.fd = -1;
+    }
+    self.current = "";
+  }
+
+  abort(self: FileSink): void {
+    if (self.fd >= 0) {
+      try { fs.close(self.fd); } catch (e) {}
+      self.fd = -1;
+    }
+    for (const target of self.created) {
+      try { fs.rm(target, { force: true }); } catch (e) {}
+    }
+    self.created = [];
+    self.current = "";
+  }
+}
+
 // ---- writing a connection ----------------------------------------------
 
 export class Writer {
@@ -1001,6 +1596,8 @@ export class Server {
   host: string;
   handler: fn;
   limits: Limits;
+  multipartLimits: MultipartLimits;
+  multipartSink: any = null;
   streaming: boolean = false;
   gzip: boolean = false;
   running: boolean = true;
@@ -1012,11 +1609,14 @@ export class Server {
   // task removes itself when it ends.
   tasks: any = new Map();
 
-  constructor(self: Server, handler: fn, limits: Limits, host: string, port: f64) {
+  constructor(self: Server, handler: fn, limits: Limits, host: string, port: f64,
+              multipartLimits: MultipartLimits, multipartSink: any) {
     self.handler = handler;
     self.limits = limits;
     self.host = host;
     self.port = port;
+    self.multipartLimits = multipartLimits;
+    self.multipartSink = multipartSink;
     self.listenFd = http.listen(port, host);
     self.port = net.localPort(self.listenFd);
   }
@@ -1157,12 +1757,44 @@ export class Server {
     if (expect.indexOf("100-continue") >= 0 && (frame.chunked || frame.length > 0)) {
       net.send(fd, "HTTP/1.1 100 Continue\r\n\r\n");
     }
-    if (self.streaming) {
+    const type = req.header("content-type");
+    if (type !== null && type.toLowerCase().startsWith("multipart/")) {
+      req.multipartForm = self.readMultipart(reader, frame, type);
+    } else if (self.streaming) {
       req.bodyStream = new BodyStream(reader, frame, self.limits);
     } else {
       req.body = readBody(reader, frame, self.limits);
     }
     return req;
+  }
+
+  // A multipart body is parsed off the socket in 64 KiB windows rather than
+  // buffered on `req.body`, so a file upload reaches the configured sink or
+  // temp file without the whole body ever being one value. The parser's own
+  // limits decide how much is accepted; a failure aborts the sink and is
+  // reported with the parser's status.
+  private readMultipart(self: Server, reader: Reader, frame: Framing, contentType: string): MultipartForm {
+    const parser = new MultipartParser(contentType, self.multipartLimits, self.multipartSink);
+    try {
+      if (frame.chunked) {
+        feedChunked(reader, self.limits, (chunk: f64[]) => { parser.write(chunk); });
+      } else if (frame.length > 0) {
+        let left = frame.length;
+        while (left > 0) {
+          const want = left < self.limits.uploadChunk ? left : self.limits.uploadChunk;
+          const chunk = reader.exactly(want);
+          if (chunk.length !== want) throw new HttpError(400, "truncated request body");
+          parser.write(chunk);
+          left -= want;
+        }
+      }
+      return parser.finish();
+    } catch (e) {
+      if (self.multipartSink !== null) {
+        try { self.multipartSink.abort(); } catch (ignored) {}
+      }
+      throw e;
+    }
   }
 
   private report(self: Server, fd: f64, status: f64, message: string): void {
@@ -1209,7 +1841,17 @@ export fn create(handler: fn, options: any = {}): Server {
   }
   const host: string = kind options.host === "string" ? options.host as string : "127.0.0.1";
   const port: f64 = kind options.port === "number" ? options.port as f64 : 0;
-  const server = new Server(handler, limits, host, port);
+  const multipartLimits = new MultipartLimits().merge(options.multipart);
+  let multipartSink: any = null;
+  if (kind options.multipart === "object" && options.multipart !== null) {
+    const mp: any = options.multipart;
+    if (kind mp.dir === "string" && (mp.dir as string).length > 0) {
+      multipartSink = new FileSink(mp.dir as string);
+    } else if (kind mp.sink === "object" && mp.sink !== null) {
+      multipartSink = mp.sink;
+    }
+  }
+  const server = new Server(handler, limits, host, port, multipartLimits, multipartSink);
   if (kind options.streaming === "boolean") server.streaming = options.streaming as boolean;
   if (kind options.gzip === "boolean") server.gzip = options.gzip as boolean;
   return server;

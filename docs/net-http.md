@@ -47,6 +47,7 @@ one-shot server runs on this one unchanged.
 | `text()` | the body decoded as UTF-8, refusing invalid sequences |
 | `form()` | `application/x-www-form-urlencoded` as a map, `+` read as a space |
 | `json()` | `JSON.parse` of the body |
+| `multipart(limits?, sink?)` | the parsed `multipart/form-data` form; the server has already streamed it when the content type is multipart |
 | `peer`, `keepAlive`, `declaredLength` | the client's address, whether the connection stays open, the body size the client claimed |
 
 A body is bytes, not a string. `std/net/bytes` is where the two directions meet,
@@ -118,6 +119,73 @@ that are not needed (204/304/HEAD), range responses (206), streaming responses
 and bodies that are not valid UTF-8 are left as they are; `Accept-Encoding:
 gzip;q=0` and `identity` are not compressed.
 
+## multipart/form-data
+
+`multipartBoundary(contentType)` extracts and validates the boundary from a
+`multipart/form-data` content type: required, at most 70 characters from RFC
+2046's boundary alphabet, no trailing space, quoted parameters unquoted. A
+missing or malformed boundary is a `400`, and another `multipart/*` subtype is
+a `415`.
+
+`parseMultipart(contentType, body, limits?, sink?)` parses a buffered body and
+answers a `MultipartForm`:
+
+| member | answers |
+| --- | --- |
+| `parts` | every `MultipartPart` in order |
+| `field(name)` | one text field, or `null` |
+| `file(name)` | the first file part under that field name, or `null` |
+| `files(name)` | every file part under that field name |
+
+A `MultipartPart` carries `name`, `filename` (nullable), `contentType`
+(nullable), `headers`, `size`, `body` (bytes when buffered) and `tempPath`
+(when streamed to a file). Part headers are parsed with the request header
+rules; `Content-Disposition: form-data` with a non-empty `name` is required,
+and a `filename` carrying `/`, `\`, `.` or `..` is refused.
+
+For a body too large to hold, drive `MultipartParser` with chunks. It scans
+boundaries incrementally, keeps only one delimiter's length of pending bytes,
+and hands each part's bytes to a sink as they arrive:
+
+```tandem
+import * as web from "../../std/net/http.tdm";
+
+const sink = new web.FileSink("/tmp/uploads");
+const parser = new web.MultipartParser(req.header("content-type"), {
+  body: 32 * 1024 * 1024,   // whole body, boundaries included
+  parts: 64,                // number of parts
+  header: 8192,             // one part's header block
+}, sink);
+parser.write(chunk);        // any number of times, any chunk size
+const form = parser.finish();
+const photo = form.file("photo");   // photo.tempPath is a 0600 file under /tmp/uploads
+```
+
+A sink is any object with `begin(part)`, `write(part, bytes)` and `end(part)`,
+called for file parts only (`begin` may return the temp path to record on
+`part.tempPath`); `FileSink` is the temp-file one and also has `abort()`, which
+removes every file it created when a parse fails. With no sink, file parts
+stay in `part.body`. Field parts are always decoded into `form.field(name)`.
+
+The server treats a multipart request specially: the connection loop feeds the
+body to `MultipartParser` in 64 KiB windows (fixed-length or chunked) instead
+of buffering it on `req.body`, and the handler receives the parsed form from
+`req.multipart()`. Configure it with `options.multipart`:
+
+```tandem
+web.create(handler, {
+  port: 8080,
+  multipart: { dir: "uploads", body: 32 * 1024 * 1024, parts: 64, header: 8192 },
+});
+```
+
+`dir` makes the server use a `FileSink`; `sink` accepts a custom sink object.
+With neither, parts are buffered in memory under the same `body` limit, whose
+default is 1 MiB. A multipart body over its limit is answered `413`, part
+headers over `header` are `431`, too many parts are `413`, and every malformed
+boundary or part header is `400`. RFC 2047 and 5987 encoded filenames are not
+decoded.
+
 ## Limits
 
 Every limit is checked before a byte is trusted, and every refusal is named:
@@ -129,6 +197,9 @@ Every limit is checked before a byte is trusted, and every refusal is named:
 | header fields | 100 | 431 |
 | body | 1 MiB | 413 |
 | upload chunk | 65536 bytes | chunk size ceiling in streaming mode |
+| multipart body | 1 MiB | 413 |
+| multipart parts | 64 | 413 |
+| multipart part headers | 8192 bytes | 431 |
 | connections | 256 | 503 |
 | requests per connection | 100 | connection closed |
 

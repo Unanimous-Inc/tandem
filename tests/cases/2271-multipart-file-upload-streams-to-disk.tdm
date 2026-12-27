@@ -1,0 +1,108 @@
+//! exit: 0
+// A file upload: binary content containing CRLFs, a NUL and 0xff reaches a
+// temp file byte for byte through FileSink, a chunk split in the middle of a
+// delimiter does not corrupt it, and a server configured with a temp
+// directory streams a body past the ordinary 1 MiB request limit without
+// ever holding it on req.body.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+
+const dir = "/tmp/tandem-case-2251";
+fs.rm(dir, { recursive: true, force: true });
+
+const boundary = "----tandemFile2251";
+const type = "multipart/form-data; boundary=" + boundary;
+const prefix = bytes.fromText("--" + boundary + "\r\n" +
+  "Content-Disposition: form-data; name=\"label\"\r\n\r\n" +
+  "holiday\r\n" +
+  "--" + boundary + "\r\n" +
+  "Content-Disposition: form-data; name=\"photo\"; filename=\"photo.png\"\r\n" +
+  "Content-Type: image/png\r\n\r\n");
+const payload: f64[] = [
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+  0x00, 0xff, 0x0d, 0x0a, 0x2d, 0x2d, 0x6e, 0x6f, 0x74, 0x2d, 0x74, 0x68, 0x65,
+  0x2d, 0x62, 0x6f, 0x75, 0x6e, 0x64, 0x61, 0x72, 0x79, 0x0d, 0x0a,
+];
+const suffix = bytes.fromText("\r\n--" + boundary + "\r\n" +
+  "Content-Disposition: form-data; name=\"second\"; filename=\"two.txt\"\r\n\r\n" +
+  "two\r\n" +
+  "--" + boundary + "--\r\n");
+const body = bytes.concat(bytes.concat(prefix, payload), suffix);
+
+const sink = new web.FileSink(dir);
+const parser = new web.MultipartParser(type, { body: 1024 * 1024, parts: 8, header: 4096 }, sink);
+// Odd chunk sizes cut the delimiter, the close and the headers.
+let at = 0;
+while (at < body.length) {
+  const end = at + 13 < body.length ? at + 13 : body.length;
+  parser.write(bytes.sliceOf(body, at, end));
+  at = end;
+}
+const form = parser.finish();
+assert(form.field("label") === "holiday", "label field");
+const photo = form.file("photo") as any;
+assert(photo !== null, "photo part");
+assert(photo.filename === "photo.png", "photo filename");
+assert(photo.contentType === "image/png", "photo content type");
+assert(photo.size === payload.length, "photo size");
+assert(photo.body.length === 0, "photo body empty");
+assert(photo.tempPath !== null, "photo temp path");
+assert(fs.exists(photo.tempPath), "photo temp exists");
+const stored = fs.readFileBytes(photo.tempPath);
+assert(stored.length === payload.length, "stored length");
+for (let i = 0; i < payload.length; i++) assert(stored[i] === payload[i], "stored byte " + String(i));
+
+const second = form.file("second") as any;
+assert(second !== null && second.size === 3, "second part");
+assert(form.files("second").length === 1, "files(second)");
+assert(fs.exists(second.tempPath), "second temp exists");
+assert(photo.tempPath !== second.tempPath, "distinct temp paths");
+
+// A parse that fails after opening a temp file removes what it wrote.
+const badDir = dir + "/bad";
+const badSink = new web.FileSink(badDir);
+let failed = false;
+try {
+  web.parseMultipart(type, bytes.concat(prefix, payload), { body: 1024 * 1024 }, badSink);
+} catch (e) {
+  failed = e is web.HttpError && (e as web.HttpError).status === 400;
+}
+assert(failed, "bad parse refused");
+assert(fs.readdir(badDir).length === 0, "bad dir cleaned");
+
+// The live server streams a file larger than the ordinary body limit. The
+// handler sees an empty req.body and a temp file with the whole content.
+const bigDir = dir + "/big";
+const server = web.create((req) => {
+  const got = req.multipart();
+  const part = got.file("blob") as any;
+  const stat = fs.stat(part.tempPath);
+  return web.Response.json({
+    emptyBody: req.body.length,
+    size: part.size,
+    onDisk: stat.size,
+    field: got.field("note"),
+  });
+}, { port: 0, limits: { body: 1024 * 1024 }, multipart: { dir: bigDir, body: 4 * 1024 * 1024 } });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const content = "A".repeat(1300000);
+const bigBody = "--" + boundary + "\r\n" +
+  "Content-Disposition: form-data; name=\"note\"\r\n\r\n" +
+  "large\r\n" +
+  "--" + boundary + "\r\n" +
+  "Content-Disposition: form-data; name=\"blob\"; filename=\"big.bin\"\r\n" +
+  "Content-Type: application/octet-stream\r\n\r\n" +
+  content + "\r\n--" + boundary + "--\r\n";
+const res = http.post(base + "/upload", bigBody, { "content-type": type });
+assert(res.status === 200, "server status " + String(res.status) + " body " + res.body);
+const answer = JSON.parse(res.body);
+assert(answer.emptyBody === 0, "req.body empty");
+assert(answer.size === 1300000, "server part size");
+assert(answer.onDisk === 1300000, "server on-disk size");
+assert(answer.field === "large", "server field");
+
+server.stop();
+fs.rm(dir, { recursive: true, force: true });
+println("multipart file upload ok");
