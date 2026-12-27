@@ -296,6 +296,16 @@ for (const subcommand of FILE_SUBCOMMANDS) {
     fail(`.zed/tasks.json has no bin/tandem ${subcommand} task for the current file`);
   }
 }
+const runTask = validated.find(
+  (task) =>
+    task.command === "bin/tandem" &&
+    Array.isArray(task.args) &&
+    task.args[0] === "run" &&
+    task.args.some((arg) => arg.includes("$ZED_FILE")),
+);
+if (!runTask || !Array.isArray(runTask.tags) || !runTask.tags.includes("tandem-run")) {
+  fail(".zed/tasks.json run task does not carry the tandem-run tag for the gutter run button");
+}
 if (
   !validated.some(
     (task) =>
@@ -316,6 +326,11 @@ try {
 for (const label of labels) {
   if (!docs.includes(label)) {
     fail(`docs/zed.md does not document the task ${JSON.stringify(label)}`);
+  }
+}
+for (const needle of ["tandem-run", "run button", "fn main"]) {
+  if (!docs.includes(needle)) {
+    fail(`docs/zed.md does not describe the gutter run button (${needle})`);
   }
 }
 
@@ -351,6 +366,16 @@ for (const match of docs.matchAll(/```json\n([\s\S]*?)```/g)) {
     if (!found) {
       fail(`docs/zed.md task example has no tandem ${subcommand} task for the current file`);
     }
+  }
+  const exampleRun = example.find(
+    (task) =>
+      task.command === "tandem" &&
+      Array.isArray(task.args) &&
+      task.args[0] === "run" &&
+      task.args.some((arg) => arg.includes("$ZED_FILE")),
+  );
+  if (!exampleRun || !Array.isArray(exampleRun.tags) || !exampleRun.tags.includes("tandem-run")) {
+    fail("docs/zed.md task example run task does not carry the tandem-run tag");
   }
 }
 if (docsTasks === 0) fail("docs/zed.md has no JSON task example");
