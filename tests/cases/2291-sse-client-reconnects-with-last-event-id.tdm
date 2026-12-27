@@ -1,0 +1,50 @@
+//! exit: 0
+// The SSE client reconnects after the server ends a stream and presents the
+// last event id as Last-Event-ID so the next stream resumes at event 3.
+import * as web from "../../std/net/http.tdm";
+
+const seen: string[] = [];
+const server = web.create((req) => {
+  if (req.path !== "/events") return new web.Response(404, "no");
+  const last = req.header("last-event-id");
+  seen.push(last === null ? "" : last);
+  const res = new web.Response(200)
+    .set("content-type", "text/event-stream")
+    .set("cache-control", "no-cache");
+  res.streamWith((out: web.Writer) => {
+    const sse = new web.SseWriter(out, { retry: 10 });
+    sse.start();
+    if (last === null) {
+      sse.event("one", { id: "1" });
+      sse.event("two", { id: "2" });
+    } else if (last === "2") {
+      sse.event("three", { id: "3" });
+      sse.event("four", { id: "4" });
+    } else {
+      sse.event("unexpected", { id: "9" });
+    }
+  });
+  return res;
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const client = new web.Client({ timeout: 2000 });
+const sse = new web.SseClient(client, base + "/events", { retryMs: 10, maxRetries: 2 });
+const a = await sse.next();
+const b = await sse.next();
+const c = await sse.next();
+const d = await sse.next();
+assert(a.data === "one" && a.id === "1");
+assert(b.data === "two" && b.id === "2");
+assert(c.data === "three" && c.id === "3");
+assert(d.data === "four" && d.id === "4");
+assert(seen.length === 2);
+assert(seen[0] === "");
+assert(seen[1] === "2");
+assert(sse.lastEventId() === "4");
+
+sse.close();
+client.close();
+server.stop();
+println("sse reconnect ok");
