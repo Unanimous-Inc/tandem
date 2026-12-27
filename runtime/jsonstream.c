@@ -467,20 +467,27 @@ static int js_scalar(JStream *j, const char **type, Value *val, size_t *after) {
     return -1;
 }
 
-// The next event, or 0 when more input is needed. This first slice handles
-// root scalars; containers are added next.
-static int js_next(JStream *j, Value *out) {
-    if (j->done) return 0;
-    js_skip_ws(j);
-    if (j->root_state == 1) {
-        j->root_state = 2;
-        *out = js_event("document-end", false, V_NULL);
-        return 1;
-    }
+// Starts a value at the current position (a structural byte or a scalar),
+// emitting its begin event or scalar event. The caller has already set the
+// enclosing frame's state to "after value".
+static int js_value(JStream *j, Value *out) {
     if (j->pos >= j->len) {
         if (!j->closed_input) return 0;
-        j->done = true;
-        return 0;
+        js_error(j, "unexpected end of input");
+        return -1;
+    }
+    char c = j->buf[j->pos];
+    if (c == '{' || c == '[') {
+        if (j->depth >= j->maxdepth) {
+            js_error(j, "nesting exceeds the reader depth limit");
+            return -1;
+        }
+        js_advance(j, j->pos + 1);
+        j->stack[j->depth] = c == '{' ? 'o' : 'a';
+        j->state[j->depth] = 0;
+        j->depth++;
+        *out = js_event(c == '{' ? "begin-object" : "begin-array", false, V_NULL);
+        return 1;
     }
     const char *type = NULL;
     Value val = V_UNDEF;
@@ -488,9 +495,167 @@ static int js_next(JStream *j, Value *out) {
     int r = js_scalar(j, &type, &val, &after);
     if (r <= 0) return r;
     js_advance(j, after);
-    j->root_state = 1;
     *out = js_event(type, true, val);
     return 1;
+}
+
+// The next event, or 0 when more input is needed. Containers emit their begin
+// and end events, object member names are `key` events, and every completed
+// top-level value is followed by a `document-end` event.
+static int js_next(JStream *j, Value *out) {
+    if (j->done) return 0;
+    for (;;) {
+        js_skip_ws(j);
+        if (j->root_state == 1) {
+            j->root_state = 2;
+            *out = js_event("document-end", false, V_NULL);
+            return 1;
+        }
+        if (j->depth == 0) {
+            if (j->pos >= j->len) {
+                if (!j->closed_input) return 0;
+                j->done = true;
+                return 0;
+            }
+            int r = js_value(j, out);
+            if (r != 1) return r;
+            if (j->depth == 0) j->root_state = 1;
+            return 1;
+        }
+        int top = j->depth - 1;
+        char kind = j->stack[top];
+        int st = j->state[top];
+        if (kind == 'a') {
+            if (st == 0 || st == 2) {
+                if (j->pos >= j->len) {
+                    if (!j->closed_input) return 0;
+                    js_error(j, "unexpected end of input");
+                    return -1;
+                }
+                char c = j->buf[j->pos];
+                if (c == ']' && st == 0) {
+                    js_advance(j, j->pos + 1);
+                    j->depth--;
+                    if (j->depth == 0) j->root_state = 1;
+                    *out = js_event("end-array", false, V_NULL);
+                    return 1;
+                }
+                if (c == ']' && st == 2) {
+                    js_error(j, "trailing comma in array");
+                    return -1;
+                }
+                if (c == '}' || c == ',' || c == ':') {
+                    js_error(j, "expected a value");
+                    return -1;
+                }
+                j->state[top] = 1;
+                return js_value(j, out);
+            }
+            // st == 1: after a value, expect ',' or ']'
+            if (j->pos >= j->len) {
+                if (!j->closed_input) return 0;
+                js_error(j, "unexpected end of input");
+                return -1;
+            }
+            char c = j->buf[j->pos];
+            if (c == ',') {
+                js_advance(j, j->pos + 1);
+                j->state[top] = 2;
+                continue;
+            }
+            if (c == ']') {
+                js_advance(j, j->pos + 1);
+                j->depth--;
+                if (j->depth == 0) j->root_state = 1;
+                *out = js_event("end-array", false, V_NULL);
+                return 1;
+            }
+            js_error(j, "expected ',' or ']'");
+            return -1;
+        }
+        // object frame
+        if (st == 0 || st == 4) {
+            if (j->pos >= j->len) {
+                if (!j->closed_input) return 0;
+                js_error(j, "unexpected end of input");
+                return -1;
+            }
+            char c = j->buf[j->pos];
+            if (c == '}' && st == 0) {
+                js_advance(j, j->pos + 1);
+                j->depth--;
+                if (j->depth == 0) j->root_state = 1;
+                *out = js_event("end-object", false, V_NULL);
+                return 1;
+            }
+            if (c == '}' && st == 4) {
+                js_error(j, "trailing comma in object");
+                return -1;
+            }
+            if (c != '"') {
+                js_error(j, "expected a string key");
+                return -1;
+            }
+            char *text = NULL;
+            size_t len = 0, after = j->pos;
+            int r = js_string(j, j->pos, &text, &len, &after);
+            if (r <= 0) return r;
+            js_advance(j, after);
+            j->state[top] = 1;
+            *out = js_event("key", true, tandem_str_new(text, len));
+            free(text);
+            return 1;
+        }
+        if (st == 1) {
+            if (j->pos >= j->len) {
+                if (!j->closed_input) return 0;
+                js_error(j, "unexpected end of input");
+                return -1;
+            }
+            if (j->buf[j->pos] != ':') {
+                js_error(j, "expected ':' after an object key");
+                return -1;
+            }
+            js_advance(j, j->pos + 1);
+            j->state[top] = 2;
+            continue;
+        }
+        if (st == 2) {
+            if (j->pos >= j->len) {
+                if (!j->closed_input) return 0;
+                js_error(j, "unexpected end of input");
+                return -1;
+            }
+            char c = j->buf[j->pos];
+            if (c == '}' || c == ',' || c == ']') {
+                js_error(j, "expected a value");
+                return -1;
+            }
+            j->state[top] = 3;
+            return js_value(j, out);
+        }
+        // st == 3: after a value, expect ',' or '}'
+        if (j->pos >= j->len) {
+            if (!j->closed_input) return 0;
+            js_error(j, "unexpected end of input");
+            return -1;
+        }
+        char c = j->buf[j->pos];
+        if (c == ',') {
+            js_advance(j, j->pos + 1);
+            j->state[top] = 4;
+            continue;
+        }
+        if (c == '}') {
+            js_advance(j, j->pos + 1);
+            j->depth--;
+            if (j->depth == 0) j->root_state = 1;
+            *out = js_event("end-object", false, V_NULL);
+            return 1;
+        }
+        js_error(j, "expected ',' or '}'");
+        return -1;
+    }
 }
 
 Value tandem_jstream_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
