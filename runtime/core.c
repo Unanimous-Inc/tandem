@@ -3474,7 +3474,8 @@ static const MethodName http_methods[] = {
 };
 
 static const MethodName ws_methods[] = {
-    {"connect", M_WS_CONNECT}, {"accept", M_WS_ACCEPT}, {"send", M_WS_SEND},
+    {"connect", M_WS_CONNECT}, {"accept", M_WS_ACCEPT},
+    {"acceptRequest", M_WS_ACCEPT_REQUEST}, {"send", M_WS_SEND},
     {"sendBinary", M_WS_SEND_BINARY}, {"recv", M_WS_RECV},
     {"ping", M_WS_PING}, {"close", M_WS_CLOSE}, {"isOpen", M_WS_IS_OPEN},
     {NULL, 0},
