@@ -1285,3 +1285,67 @@ different states.
   replaced: they are the pre-fix measurement of a quadratic the runtime no
   longer has, and they are kept as the record of why the fix was worth making.
   Their current numbers are in "Why Tandem loses on Levenshtein".
+
+## Paired measurement: integer loop arithmetic and branchless select (27 December 2026)
+
+This pass measures the codegen pair — a guard-proved loop counter carried as
+`i64` through condition, step and subscripts, and a numeric ternary or
+min/max conditional assignment lowered to a bit-select of the two doubles —
+against clean main at `46e0933e9ef1018bf1fb50fb4495bd533af2d3d8345fabf9b898eb8c6a1fd0bb`,
+never against the branch it was written on. Candidate head measured:
+`f7389a4b7b18d00c605427cbe9b76737a0090458b92cc13a5315a61f1bfdb914`
+(the later commits add tests and documentation only).
+
+Method: beasted (x86-64, 4 threads), 27 December 2026 09:30-09:39Z, 1-minute
+load 3.13-9.48 beside each round, 15 rounds per row with the arm order rotated
+every round, one core (`taskset -c 0`), each binary built by its own tree's
+compiler with `TANDEM_CC=/usr/bin/clang-23` and the `benchmarks/` harness
+untouched. `repeat` multiplies the workload's own loop argument, or passes
+`BENCH_REPEAT` where the program reads it, so each timed region is about
+150 ms; the figures are the measured region divided by that repeat. C is the
+`benchmarks/<row>.c` twin at `clang-23 -O2 -lm`, median of three runs at the
+same size and repeat. `base ms` and `candidate ms` are the medians of the 15
+paired arm samples; the paired median is the median of the 15 per-round
+`(candidate/base - 1)` values, with its quartiles. Retired instructions are the
+median of three one-run `perf stat -e instructions:u` counts. The load was
+high enough that the wall-clock medians carry the stated spread; the
+instruction column is the exact diagnostic beneath them.
+
+GATE.md row readings: the two passing rows, `bintree` 14 x2 and 16 x4, came
+out at -3.70% (IQR -14.20% to +0.42%) and -7.67% (IQR -14.63% to +10.29%),
+neither more than 2% slower. The target rows did not all improve: the
+`levenshtein-rows` 32 x300, 128 x20 and 512 rows are 84.73%, 81.08% and 25.47%
+slower on the paired median, while the `levenshtein-matrix` 512 and 2048 rows
+are faster (-32.84% and -17.03%). Retired instructions rose on every touched
+row (+0.91% to +6.20%) and are flat on every row the change does not touch.
+On `levenshtein-rows` 2048, branch misses fell from 1,258,332 to 1,093,629
+(median of three) while instructions rose from 67,698,025 to 71,898,396: the
+branchless select removes the mispredicted min-of-three branches but the
+widened loop arithmetic costs more instructions than it saves. This is a
+mixed result, not a claim that the target row is faster.
+
+| workload | size | repeat | base ms | candidate ms | C ms | paired median delta | IQR | retired instructions base | candidate | delta |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| levenshtein-matrix | 8 4000 | 54 | 7.316 | 6.686 | 0.995 | -1.14% | -11.73% / +9.68% | 21,839,760 | 22,039,347 | +0.91% |
+| levenshtein-matrix | 32 300 | 63 | 6.778 | 6.428 | 1.489 | -5.74% | -16.53% / +2.26% | 10,787,728 | 11,076,964 | +2.68% |
+| levenshtein-matrix | 128 20 | 75 | 2.856 | 2.856 | 0.975 | -5.34% | -17.34% / +14.61% | 7,720,094 | 8,047,762 | +4.24% |
+| levenshtein-matrix | 512 1 | 126 | 2.390 | 1.558 | 0.868 | -32.84% | -39.34% / -26.57% | 5,873,258 | 6,142,488 | +4.58% |
+| levenshtein-matrix | 2048 1 | 9 | 46.586 | 38.508 | 17.550 | -17.03% | -25.27% / -8.63% | 68,916,629 | 73,111,775 | +6.09% |
+| levenshtein-rows | 8 4000 | 87 | 2.698 | 2.754 | 1.109 | +9.53% | -10.43% / +13.37% | 10,183,260 | 10,467,216 | +2.79% |
+| levenshtein-rows | 32 300 | 99 | 1.489 | 2.773 | 1.013 | +84.73% | +62.01% / +94.84% | 6,926,405 | 7,236,198 | +4.47% |
+| levenshtein-rows | 128 20 | 165 | 1.419 | 2.624 | 1.152 | +81.08% | +63.83% / +101.84% | 6,546,446 | 6,879,237 | +5.08% |
+| levenshtein-rows | 512 1 | 183 | 1.679 | 2.055 | 1.014 | +25.47% | +16.43% / +34.96% | 5,622,951 | 5,892,372 | +4.79% |
+| levenshtein-rows | 2048 1 | 9 | 29.301 | 30.653 | 15.593 | +7.66% | -14.44% / +23.25% | 67,698,025 | 71,898,396 | +6.20% |
+| levenshtein-batch | one run | 108 | 3.578 | 3.602 | 2.519 | +12.09% | -8.62% / +38.46% | 12,253,338 | 12,778,669 | +4.29% |
+| nbody | 200000 | 9 | 44.905 | 46.018 | 42.012 | +2.65% | -6.52% / +9.98% | 129,948,371 | 129,948,978 | +0.00% |
+| nbody | 1000000 | 3 | 225.240 | 232.652 | 173.755 | +7.25% | -3.69% / +10.13% | 645,949,723 | 645,948,896 | -0.00% |
+| bintree | 14 2 | 72 | 5.903 | 5.652 | 9.436 | -3.70% | -14.20% / +0.42% | 21,725,732 | 21,725,703 | -0.00% |
+| bintree | 16 4 | 9 | 58.780 | 56.049 | 76.106 | -7.67% | -14.63% / +10.29% | 167,151,925 | 167,153,231 | +0.00% |
+| collection | 20000 | 441 | 0.892 | 0.819 | 0.508 | -12.41% | -25.63% / +15.53% | 5,801,745 | 5,801,810 | +0.00% |
+| collection | 50000 | 195 | 1.907 | 2.015 | 1.831 | +0.01% | -8.48% / +16.13% | 13,177,436 | 13,178,881 | +0.01% |
+| collection | 100000 | 84 | 4.245 | 4.029 | 2.680 | -9.00% | -22.94% / -2.30% | 25,300,527 | 25,302,885 | +0.01% |
+| collection | 200000 | 48 | 7.758 | 7.967 | 6.285 | +7.19% | -3.13% / +32.59% | 49,779,433 | 49,779,333 | -0.00% |
+| collection | 1000000 | 9 | 46.385 | 46.436 | 26.875 | -0.87% | -12.28% / +10.19% | 244,442,655 | 244,442,029 | -0.00% |
+| string-parts | one run | 576 | 0.393 | 0.390 | 0.070 | +3.30% | -4.02% / +8.83% | 38,742,657 | 38,741,400 | -0.00% |
+| map-set | one run | 1 | 1281.453 | 1296.876 | 806.261 | +1.08% | -11.96% / +10.17% | 1,968,827,099 | 1,968,827,458 | +0.00% |
+

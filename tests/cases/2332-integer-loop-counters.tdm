@@ -1,0 +1,147 @@
+// A loop counter whose start, step and limit the guard proved whole and in
+// range stays an i64 inside the guarded fast copy: the condition, the step and
+// the indices built from it are integer arithmetic. The double the language
+// binds is written back at the exit, and every shape the proof refuses keeps
+// the original double loop.
+
+fn sumIndices(n: f64): f64 {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    total += i;
+  }
+  return total;
+}
+
+assert(sumIndices(0) === 0, "no iterations stays zero");
+assert(sumIndices(1) === 0, "one iteration adds zero");
+assert(sumIndices(5) === 10, "integer counter sum");
+assert(sumIndices(10) === 45, "integer counter sum, longer");
+assert(sumIndices(5.5) === 15, "a fractional limit stops after the last whole counter");
+assert(sumIndices(0.5) === 0, "a limit below the start runs no iterations");
+assert(sumIndices(-3) === 0, "a negative limit runs no iterations");
+
+// Counter arithmetic in expressions and subscripts, of the shape the
+// Levenshtein cell uses.
+fn distanceRows(a: string, b: string): f64 {
+  const m = a.length;
+  const n = b.length;
+  let prev: f64[] = [];
+  let cur: f64[] = [];
+  for (let j = 0; j <= n; j++) {
+    prev.push(j);
+    cur.push(0);
+  }
+  let best: f64;
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      best = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      if (prev[j] + 1 < best) {
+        best = prev[j] + 1;
+      }
+      if (cur[j - 1] + 1 < best) {
+        best = cur[j - 1] + 1;
+      }
+      cur[j] = best;
+    }
+    const swap = prev;
+    prev = cur;
+    cur = swap;
+  }
+  return prev[n];
+}
+
+assert(distanceRows("kitten", "sitting") === 3, "kitten/sitting");
+assert(distanceRows("book", "back") === 2, "book/back");
+assert(distanceRows("", "abc") === 3, "empty against three");
+assert(distanceRows("abcdef", "abcdef") === 0, "identical strings");
+assert(distanceRows("éé", "ée") === 1, "non-ASCII code points");
+
+// A loop that breaks and one that continues still see the integer counter.
+fn breakAt(n: f64): f64 {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    if (i === 4) {
+      break;
+    }
+    total += i;
+  }
+  return total;
+}
+assert(breakAt(10) === 6, "break leaves the loop with the counter's value written back");
+assert(breakAt(3) === 3, "a loop ending before the break is the same");
+
+fn oddSum(n: f64): f64 {
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    if (i % 2 === 0) {
+      continue;
+    }
+    total += i;
+  }
+  return total;
+}
+assert(oddSum(6) === 9, "continue skips even counters and keeps the odd ones");
+
+// Counter arithmetic with literals on either side, and a counter used as a
+// double in arithmetic that cannot stay integer.
+fn around(n: f64): f64 {
+  let total = 0;
+  for (let i = 1; i < n; i++) {
+    total += i - 1;
+    total += i + 2;
+    total += i / 2;
+  }
+  return total;
+}
+assert(around(4) === 18, "integer counter arithmetic agrees with double arithmetic");
+
+// Shapes that must keep the double counter and still answer the same:
+// a counter the body assigns, a fractional start, and a huge limit cut short
+// by break.
+fn assignedCounter(): f64 {
+  let total = 0;
+  for (let i = 0; i < 5; i++) {
+    total += i;
+    if (i === 1) {
+      i = 3;
+    }
+  }
+  return total;
+}
+assert(assignedCounter() === 5, "a counter the body assigns keeps its double value");
+
+fn fractionalStart(): f64 {
+  let total = 0;
+  for (let i = 0.5; i < 3; i += 1) {
+    total += i;
+  }
+  return total;
+}
+assert(fractionalStart() === 4.5, "a fractional start stays fractional");
+
+fn hugeLimit(): f64 {
+  let total = 0;
+  for (let i = 0; i < 1e12; i++) {
+    if (i === 5) {
+      break;
+    }
+    total += i;
+  }
+  return total;
+}
+assert(hugeLimit() === 10, "a limit past the safe range takes the double loop");
+
+// Nested guarded loops with indices into arrays both ways.
+fn neighbours(xs: f64[], n: f64): f64 {
+  let total = 0;
+  for (let i = 1; i < n; i++) {
+    for (let j = 1; j < n; j++) {
+      total += xs[j - 1] + xs[i];
+    }
+  }
+  return total;
+}
+assert(neighbours([1, 2, 3, 4], 4) === 45, "nested integer counters index both arrays");
+
+println("integer loop counters ok");

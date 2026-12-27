@@ -23,6 +23,9 @@
 bool g_wasm_target = false;
 
 #define MASK48 0x0000FFFFFFFFFFFFULL
+// The bound the integer loop guard proves every loop counter and its limit
+// inside, wide enough for any real loop length and far from overflow.
+#define INT_LOOP_SAFE 1073741824LL /* 2^30 */
 // Field slots named to the optimiser as non-overlapping (see MK_FIELD).
 #define TBAA_FIELDS 256
 #define TAG_IMM 0x7FF9000000000000ULL
@@ -55,7 +58,7 @@ bool g_wasm_target = false;
 #define OFF_FN_FLAGS 12
 #define OFF_FN_CODE 16
 
-enum { REP_I64, REP_DOUBLE };
+enum { REP_I64, REP_DOUBLE, REP_INT };
 
 typedef struct {
     char *reg;
@@ -245,6 +248,18 @@ typedef struct {
     } shadows[8];
     int nshadows;
     int shadowCount;
+    // A guarded loop counter carried as an i64 in the fast copy: the loop's
+    // guard proved the counter whole and its limit whole inside the safe range,
+    // so the condition, the step and the indices built from it are integer
+    // arithmetic instead of double arithmetic with conversions. The language's
+    // double binding is written back once at the loop's exit.
+    struct {
+        Sym *sym;
+        char *slot;
+    } intvars[8];
+    int nintvars;
+    int intvarCount;
+    Sym *guard_int_sym;
     // The arrays a counted loop's preheader reserved room for: every `push`
     // into them in the body stores straight past the capacity test. See
     // try_push_loop.
@@ -693,6 +708,12 @@ static char *string_value(IRGen *g, FnEmitter *f, const char *text, size_t len) 
 
 static void emit_function(IRGen *g, FnNode *fn, const char *name);
 static Val emit_expr(IRGen *g, FnEmitter *f, Node *e);
+static char *select_double(FnEmitter *f, char *cond, char *a, char *b);
+static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line,
+                       int col);
+static const char *int_cmp_pred(BinOp op, bool *ordered);
+static bool cmp_operand_node(Node *e);
+static bool same_number_node(Node *a, Node *b);
 
 static char *box(FnEmitter *f, Val v);
 
@@ -1203,6 +1224,8 @@ static void freeze_owned_string(FnEmitter *f, const char *boxed) {
 // owned flag and the next append grows in place. It defaults to true everywhere
 // else, because a wrong "cannot capture" is a use-after-free and a wrong
 // "captures" is only a copy.
+static int int_var_find(FnEmitter *f, Sym *sym);
+
 static Val read_sym_maybe(IRGen *g, FnEmitter *f, Sym *sym, bool may_capture) {
     // A native class's object is made at start-up by the runtime, so the
     // symbol reads that global instead of a cell generated code fills in.
@@ -1217,6 +1240,13 @@ static Val read_sym_maybe(IRGen *g, FnEmitter *f, Sym *sym, bool may_capture) {
     if (!st) {
         declare_storage(g, f, sym);
         st = (Storage *)imap_get(&f->storages, sym->id);
+    }
+    int iv = int_var_find(f, sym);
+    if (iv >= 0) {
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", v, f->intvars[iv].slot);
+        Val out = {v, REP_INT};
+        return out;
     }
     if (st->kind == ST_ALLOCA) {
         char *v = tmp(f);
@@ -1237,6 +1267,7 @@ static Val read_sym_maybe(IRGen *g, FnEmitter *f, Sym *sym, bool may_capture) {
 
 static char *box(FnEmitter *f, Val v);
 static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col);
+static int int_var_find(FnEmitter *f, Sym *sym);
 static void push_loop(FnEmitter *f, char *exit, char *cont);
 static void pop_loop(FnEmitter *f);
 static int labelled_loop(FnEmitter *f, const char *name, bool cont);
@@ -1278,6 +1309,17 @@ static void store_sym(IRGen *g, FnEmitter *f, Sym *sym, Val value, int line, int
         declare_storage(g, f, sym);
         st = (Storage *)imap_get(&f->storages, sym->id);
     }
+    int iv = int_var_find(f, sym);
+    if (iv >= 0) {
+        char *i64 = value.rep == REP_INT ? value.reg : NULL;
+        if (!i64) {
+            char *d = unbox(g, f, value, sym->ty, line, col);
+            i64 = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", i64, d);
+        }
+        emit(f, "store i64 %s, ptr %s, align 8", i64, f->intvars[iv].slot);
+        return;
+    }
     if (st->kind == ST_ALLOCA) {
         char *v = st->ty == REP_DOUBLE ? unbox(g, f, value, sym->ty, line, col)
                                        : box(f, value);
@@ -1303,8 +1345,22 @@ static void new_cell(IRGen *g, FnEmitter *f, Sym *sym, Val value) {
 
 // ---- boxing --------------------------------------------------------------
 
+static int int_var_find(FnEmitter *f, Sym *sym) {
+    if (!sym) return -1;
+    for (int i = f->nintvars - 1; i >= 0; i--)
+        if (f->intvars[i].sym == sym) return i;
+    return -1;
+}
+
 static char *box(FnEmitter *f, Val v) {
     if (v.rep == REP_I64) return v.reg;
+    if (v.rep == REP_INT) {
+        char *d = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", d, v.reg);
+        char *out = tmp(f);
+        emit(f, "%s = bitcast double %s to i64", out, d);
+        return out;
+    }
     char *out = tmp(f);
     emit(f, "%s = bitcast double %s to i64", out, v.reg);
     return out;
@@ -1312,6 +1368,11 @@ static char *box(FnEmitter *f, Val v) {
 
 static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col) {
     if (v.rep == REP_DOUBLE) return v.reg;
+    if (v.rep == REP_INT) {
+        char *out = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", out, v.reg);
+        return out;
+    }
     bool trusted = ty && ty->k == TY_NUMBER;
     char *boxed = v.reg;
     if (!trusted) {
@@ -2584,6 +2645,68 @@ static bool try_builder_loop(IRGen *g, FnEmitter *f, Node *st) {
     return true;
 }
 
+// `if (x < best) best = x;` and its mirror are how the min-of-three in an
+// edit-distance cell is written. Lowered as a branch the comparison mispredicts
+// on the data; the same comparison turned into a bit-select of the two operand
+// doubles is one conditional move. The two sides are evaluated once, in the
+// order the comparison always evaluated them; the store writes the selected
+// operand. Any change in the operands' meaning -- a side effect, a differing
+// tree, a non-number binding -- keeps the branch.
+static bool branchless_conditional_assign(IRGen *g, FnEmitter *f, Node *st) {
+    if (st->as.ifs.els) return false;
+    Node *then = st->as.ifs.then;
+    if (then && then->kind == N_BLOCK) {
+        if (then->as.block.items.len != 1) return false;
+        then = then->as.block.items.data[0];
+    }
+    if (then && then->kind == N_EXPR_STMT) then = then->as.exprStmt.expr;
+    if (!then || then->kind != N_ASSIGN || then->as.assign.compound ||
+        then->as.assign.target->kind != N_NAME ||
+        !then->as.assign.target->as.name.sym)
+        return false;
+    Sym *sym = then->as.assign.target->as.name.sym;
+    if (sym->captured || sym->needsGlobal) return false;
+    if (!sym->ty || sym->ty->k != TY_NUMBER) return false;
+    Storage *tst = (Storage *)imap_get(&f->storages, sym->id);
+    if (!tst || tst->kind != ST_ALLOCA || tst->ty != REP_DOUBLE) return false;
+    Node *cond = st->as.ifs.cond;
+    if (!cond || cond->kind != N_BINARY) return false;
+    BinOp op = cond->as.binary.op;
+    if (op != OP_LT && op != OP_GT && op != OP_LE && op != OP_GE) return false;
+    Node *left = cond->as.binary.left;
+    Node *right = cond->as.binary.right;
+    if (!left || !right || !left->t || !right->t ||
+        left->t->k != TY_NUMBER || right->t->k != TY_NUMBER)
+        return false;
+    if (!cmp_operand_node(left) || !cmp_operand_node(right)) return false;
+    Node *value = then->as.assign.value;
+    if (!value || !value->t || value->t->k != TY_NUMBER) return false;
+    bool value_is_left = same_number_node(value, left);
+    bool value_is_right = !value_is_left && same_number_node(value, right);
+    if (!value_is_left && !value_is_right) return false;
+    Node *target_node = value_is_left ? right : left;
+    if (target_node->kind != N_NAME ||
+        target_node->as.name.sym != sym)
+        return false;
+
+    Val lv = emit_expr(g, f, left);
+    char *ld = unbox(g, f, lv, left->t, left->line, left->col);
+    Val rv = emit_expr(g, f, right);
+    char *rd = unbox(g, f, rv, right->t, right->line, right->col);
+    char *cmp = tmp(f);
+    const char *pred = op == OP_LT   ? "olt"
+                       : op == OP_GT ? "ogt"
+                       : op == OP_LE ? "ole"
+                                     : "oge";
+    emit(f, "%s = fcmp %s double %s, %s", cmp, pred, ld, rd);
+    char *res = select_double(f, cmp, value_is_left ? ld : rd,
+                              value_is_left ? rd : ld);
+    Val out = {res, REP_DOUBLE};
+    Node *target = then->as.assign.target;
+    emit_store(g, f, target, out, st->line, st->col);
+    return true;
+}
+
 static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
     if (f->terminated) return;
     switch (st->kind) {
@@ -2620,6 +2743,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             emit_stmts(g, f, &st->as.block.items);
             return;
         case N_IF: {
+            if (branchless_conditional_assign(g, f, st)) return;
             char *then = label(f, "then");
             char *els = label(f, "else");
             char *end = label(f, "endif");
@@ -2715,9 +2839,12 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             // One test of the whole loop's range in place of one per element,
             // with the untested body behind it and the original body on the
             // other branch. See loop_guard.
+            f->guard_int_sym = NULL;
             char *guard = f->versionDepth ? NULL
                                       : loop_guard(g, f, st, headers_before,
                                                     strsubs_before);
+            Sym *guard_int = f->guard_int_sym;
+            f->guard_int_sym = NULL;
             char *fast = guard ? label(f, "forfast") : NULL;
             char *slow = guard ? label(f, "forslow") : NULL;
             if (guard) cond_br(f, guard, fast, slow);
@@ -2742,13 +2869,43 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
                 }
             }
             f->npendbytes = pendbytes_before;
-            emit_for_body(g, f, st, loop_sym, exit);
+            char *fast_exit = exit;
+            char *int_slot = NULL;
+            char *int_orig = NULL;
+            if (guard && guard_int && guard_int == loop_sym && loop_sym &&
+                f->nintvars < (int)(sizeof f->intvars / sizeof f->intvars[0])) {
+                Storage *lst = (Storage *)imap_get(&f->storages, loop_sym->id);
+                if (lst && lst->kind == ST_ALLOCA && lst->ty == REP_DOUBLE) {
+                    int_slot = alloca_(f, "i64", str_fmt("iv%d", f->intvarCount++));
+                    int_orig = lst->ptr;
+                    char *dv = tmp(f);
+                    emit(f, "%s = load double, ptr %s, align 8", dv, int_orig);
+                    char *iv = tmp(f);
+                    emit(f, "%s = fptosi double %s to i64", iv, dv);
+                    emit(f, "store i64 %s, ptr %s, align 8", iv, int_slot);
+                    f->intvars[f->nintvars].sym = loop_sym;
+                    f->intvars[f->nintvars].slot = int_slot;
+                    f->nintvars++;
+                    fast_exit = label(f, "forintexit");
+                }
+            }
+            emit_for_body(g, f, st, loop_sym, fast_exit);
             f->nunchecked = unchecked_before;
             f->nstrunchecked = strunchecked_before;
             f->nstrascii = strascii_before;
             f->nstrbytes = strbytes_before;
             if (guard) {
                 f->versionDepth--;
+                if (int_slot) {
+                    label_line(f, fast_exit);
+                    char *fv = tmp(f);
+                    emit(f, "%s = load i64, ptr %s, align 8", fv, int_slot);
+                    char *fd = tmp(f);
+                    emit(f, "%s = sitofp i64 %s to double", fd, fv);
+                    emit(f, "store double %s, ptr %s, align 8", fd, int_orig);
+                    f->nintvars--;
+                    br(f, exit);
+                }
                 label_line(f, slow);
                 emit_for_body(g, f, st, loop_sym, exit);
             }
@@ -3246,10 +3403,42 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
     char *step = label(f, "forstep");
     int strlens_before = f->nstrlens;
     hoist_string_lengths(g, f, st);
+    // A loop counter carried as i64 compares against its bound as an i64. The
+    // bound is converted once here, in the preheader of the guarded copy; the
+    // guard proved it whole and in range.
+    int iv = loop_sym ? int_var_find(f, loop_sym) : -1;
+    char *int_bound = NULL;
+    const char *int_pred = NULL;
+    if (iv >= 0 && st->as.forLoop.cond &&
+        st->as.forLoop.cond->kind == N_BINARY &&
+        st->as.forLoop.cond->as.binary.left &&
+        st->as.forLoop.cond->as.binary.left->kind == N_NAME &&
+        st->as.forLoop.cond->as.binary.left->as.name.sym == loop_sym) {
+        Node *cn = st->as.forLoop.cond;
+        bool ordered = false;
+        const char *pred = int_cmp_pred(cn->as.binary.op, &ordered);
+        if (pred && ordered) {
+            Node *rhs = cn->as.binary.right;
+            Val bv = emit_expr(g, f, rhs);
+            char *bd = unbox(g, f, bv, rhs->t ? rhs->t : T_f64, rhs->line,
+                             rhs->col);
+            int_bound = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", int_bound, bd);
+            int_pred = pred;
+        }
+    }
     br(f, cond);
     label_line(f, cond);
     if (st->as.forLoop.cond) {
-        char *c = emit_cond(g, f, st->as.forLoop.cond);
+        char *c;
+        if (int_pred) {
+            char *jv = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", jv, f->intvars[iv].slot);
+            c = tmp(f);
+            emit(f, "%s = icmp %s i64 %s, %s", c, int_pred, jv, int_bound);
+        } else {
+            c = emit_cond(g, f, st->as.forLoop.cond);
+        }
         cond_br(f, c, body, exit);
     } else {
         br(f, body);
@@ -5704,6 +5893,18 @@ static bool shadow_index(FnEmitter *f, Node *e, char **out) {
     }
     if (!base || base->kind != N_NAME || !base->as.name.sym) return false;
     Sym *sym = base->as.name.sym;
+    int iv = int_var_find(f, sym);
+    if (iv >= 0) {
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", v, f->intvars[iv].slot);
+        if (off) {
+            char *w = tmp(f);
+            emit(f, "%s = add i64 %s, %ld", w, v, off);
+            v = w;
+        }
+        *out = v;
+        return true;
+    }
     for (int i = f->nshadows - 1; i >= 0; i--) {
         if (f->shadows[i].sym != sym) continue;
         f->shadows[i].used = 1;
@@ -5792,6 +5993,30 @@ static bool body_has_loop(Node *n) {
 // The slow copy is what makes this safe -- an array that turns out to be
 // shorter runs the original code and panics on the same element, at the same
 // line, as it always did.
+// The condition that a double a loop counter may be compared against is a
+// whole number inside the safe range. Written without a branch and without
+// converting an out-of-range double: the conversion is applied to zero instead,
+// which is always in range, and the comparison against NaN is false.
+static char *emit_int_range_check(FnEmitter *f, char *d) {
+    char *lo = tmp(f);
+    emit(f, "%s = fcmp oge double %s, %s", lo, d, double_lit(-(double)INT_LOOP_SAFE));
+    char *hi = tmp(f);
+    emit(f, "%s = fcmp ole double %s, %s", hi, d, double_lit((double)INT_LOOP_SAFE));
+    char *in = tmp(f);
+    emit(f, "%s = and i1 %s, %s", in, lo, hi);
+    char *safe = tmp(f);
+    emit(f, "%s = select i1 %s, double %s, double %s", safe, in, d, double_lit(0.0));
+    char *ti = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", ti, safe);
+    char *back = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", back, ti);
+    char *whole = tmp(f);
+    emit(f, "%s = fcmp oeq double %s, %s", whole, back, d);
+    char *ok = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ok, in, whole);
+    return ok;
+}
+
 static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from,
                         int strsubs_from) {
     Node *cond = st->as.forLoop.cond;
@@ -5835,7 +6060,8 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from,
     if (!eligible || hits < 4) return NULL;
 
     Val lv = emit_expr(g, f, limit);
-    char *hi = unbox(g, f, lv, limit->t, limit->line, limit->col);
+    char *limit_d = unbox(g, f, lv, limit->t, limit->line, limit->col);
+    char *hi = limit_d;
     if (op == OP_LT) {
         char *below = tmp(f);
         emit(f, "%s = fsub double %s, %s", below, hi, double_lit(1));
@@ -5949,6 +6175,28 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from,
         }
         if (f->nstrascii < (int)(sizeof f->strascii / sizeof f->strascii[0]))
             f->strascii[f->nstrascii++] = f->strsubs[i].sym;
+    }
+    // The counter and its bound become i64 in the fast copy only when both are
+    // whole numbers inside the safe range: then the condition, the step and the
+    // indices built from the counter are integer arithmetic, and no double
+    // comparison or conversion remains in the loop's control. The slow copy
+    // keeps the original double loop for a fractional or huge limit.
+    if (var && start && index_is_whole(f, left)) {
+        char *lck = emit_int_range_check(f, limit_d);
+        Val sv = emit_expr(g, f, start);
+        char *sd = unbox(g, f, sv, start->t ? start->t : T_f64, start->line,
+                         start->col);
+        char *sck = emit_int_range_check(f, sd);
+        char *both = tmp(f);
+        emit(f, "%s = and i1 %s, %s", both, lck, sck);
+        if (!acc) {
+            acc = both;
+        } else {
+            char *all = tmp(f);
+            emit(f, "%s = and i1 %s, %s", all, acc, both);
+            acc = all;
+        }
+        f->guard_int_sym = var;
     }
     return acc;
 }
@@ -7050,6 +7298,14 @@ static Val emit_unary(IRGen *g, FnEmitter *f, Node *e) {
 static Val emit_update(IRGen *g, FnEmitter *f, Node *target, UnOp op, bool postfix,
                        int line, int col) {
     Val current = emit_expr(g, f, target);
+    if (current.rep == REP_INT) {
+        char *next = tmp(f);
+        emit(f, "%s = %s i64 %s, 1", next, op == OP_INC ? "add" : "sub", current.reg);
+        Val next_val = {next, REP_INT};
+        emit_store(g, f, target, next_val, line, col);
+        Val out = {postfix ? current.reg : next, REP_INT};
+        return out;
+    }
     char *d = unbox(g, f, current, target->t, line, col);
     char *next = tmp(f);
     emit(f, "%s = %s double %s, %s", next, op == OP_INC ? "fadd" : "fsub", d,
@@ -7161,16 +7417,161 @@ static Val emit_logical(IRGen *g, FnEmitter *f, Node *e) {    Val left = emit_ex
     return out;
 }
 
+// A select on two doubles written as a select of their bit patterns. The
+// backend lowers an i64 select to a conditional move; an f64 select it may
+// lower to a data-dependent branch, which is the mispredict the Levenshtein
+// inner loop paid on every cell.
+static char *select_double(FnEmitter *f, char *cond, char *a, char *b) {
+    char *ab = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", ab, a);
+    char *bb = tmp(f);
+    emit(f, "%s = bitcast double %s to i64", bb, b);
+    char *bits = tmp(f);
+    emit(f, "%s = select i1 %s, i64 %s, i64 %s", bits, cond, ab, bb);
+    char *out = tmp(f);
+    emit(f, "%s = bitcast i64 %s to double", out, bits);
+    return out;
+}
+
+// A numeric expression whose evaluation has no side effect and cannot panic:
+// names, literals, unary minus and arithmetic or comparisons over those. Reads
+// that can panic or allocate (an index) are not here, because a select may
+// evaluate both arms where a branch test would have evaluated one.
+static bool pure_number_node(Node *e) {
+    if (!e) return false;
+    switch (e->kind) {
+        case N_NUM: return true;
+        case N_NAME: return e->as.name.sym != NULL;
+        case N_UNARY:
+            return e->as.unary.op == OP_NEG && pure_number_node(e->as.unary.arg);
+        case N_BINARY: {
+            BinOp op = e->as.binary.op;
+            if (op == OP_MOD || op == OP_AND || op == OP_OR || op == OP_NULLISH)
+                return false;
+            return pure_number_node(e->as.binary.left) &&
+                   pure_number_node(e->as.binary.right);
+        }
+        case N_TERNARY:
+            return pure_number_node(e->as.ternary.cond) &&
+                   pure_number_node(e->as.ternary.then) &&
+                   pure_number_node(e->as.ternary.els);
+        default: return false;
+    }
+}
+
+// The operand of a comparison whose two sides are read once and selected
+// between. A numeric read is allowed here because the comparison itself
+// evaluates it on every path anyway; it is never evaluated a second time.
+static bool cmp_operand_node(Node *e) {
+    if (!e) return false;
+    if (e->kind == N_INDEX) {
+        return !e->as.index.optional &&
+               cmp_operand_node(e->as.index.index) &&
+               e->as.index.object && e->as.index.object->kind == N_NAME &&
+               e->as.index.object->as.name.sym != NULL;
+    }
+    if (e->kind == N_UNARY)
+        return e->as.unary.op == OP_NEG &&
+               cmp_operand_node(e->as.unary.arg);
+    if (e->kind == N_BINARY) {
+        BinOp op = e->as.binary.op;
+        if (op == OP_MOD || op == OP_AND || op == OP_OR || op == OP_NULLISH)
+            return false;
+        return cmp_operand_node(e->as.binary.left) &&
+               cmp_operand_node(e->as.binary.right);
+    }
+    if (e->kind == N_TERNARY)
+        return cmp_operand_node(e->as.ternary.cond) &&
+               cmp_operand_node(e->as.ternary.then) &&
+               cmp_operand_node(e->as.ternary.els);
+    return pure_number_node(e);
+}
+
+static bool same_number_node(Node *a, Node *b) {
+    if (a == b) return true;
+    if (!a || !b || a->kind != b->kind) return false;
+    switch (a->kind) {
+        case N_NUM: return a->as.num.value == b->as.num.value;
+        case N_NAME:
+            return a->as.name.sym && a->as.name.sym == b->as.name.sym;
+        case N_UNARY:
+            return a->as.unary.op == b->as.unary.op &&
+                   same_number_node(a->as.unary.arg, b->as.unary.arg);
+        case N_BINARY:
+            return a->as.binary.op == b->as.binary.op &&
+                   same_number_node(a->as.binary.left, b->as.binary.left) &&
+                   same_number_node(a->as.binary.right, b->as.binary.right);
+        case N_INDEX:
+            return !a->as.index.optional && !b->as.index.optional &&
+                   same_number_node(a->as.index.object, b->as.index.object) &&
+                   same_number_node(a->as.index.index, b->as.index.index);
+        case N_TERNARY:
+            return same_number_node(a->as.ternary.cond, b->as.ternary.cond) &&
+                   same_number_node(a->as.ternary.then, b->as.ternary.then) &&
+                   same_number_node(a->as.ternary.els, b->as.ternary.els);
+        default: return false;
+    }
+}
+
+// Whether `sym` is read anywhere in `e`. Used to keep an eagerly evaluated
+// ternary arm to leaves the condition has already read, so no binding is read
+// on a path that did not read it before.
+static bool node_has_sym(Node *e, Sym *sym) {
+    if (!e) return false;
+    if (e->kind == N_NAME) return e->as.name.sym == sym;
+    if (e->kind == N_INDEX)
+        return node_has_sym(e->as.index.object, sym) ||
+               node_has_sym(e->as.index.index, sym);
+    if (e->kind == N_UNARY) return node_has_sym(e->as.unary.arg, sym);
+    if (e->kind == N_BINARY)
+        return node_has_sym(e->as.binary.left, sym) ||
+               node_has_sym(e->as.binary.right, sym);
+    if (e->kind == N_TERNARY)
+        return node_has_sym(e->as.ternary.cond, sym) ||
+               node_has_sym(e->as.ternary.then, sym) ||
+               node_has_sym(e->as.ternary.els, sym);
+    return false;
+}
+
+static bool arm_backed_by_cond(Node *arm, Node *cond) {
+    if (!arm) return false;
+    if (arm->kind == N_NUM) return true;
+    if (arm->kind == N_NAME)
+        return arm->as.name.sym && node_has_sym(cond, arm->as.name.sym);
+    if (arm->kind == N_UNARY)
+        return arm_backed_by_cond(arm->as.unary.arg, cond);
+    if (arm->kind == N_BINARY)
+        return arm_backed_by_cond(arm->as.binary.left, cond) &&
+               arm_backed_by_cond(arm->as.binary.right, cond);
+    return false;
+}
+
 static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
-    if (e->t && e->t->k == TY_NUMBER && e->as.ternary.then &&
-        e->as.ternary.els && e->as.ternary.then->kind == N_NUM &&
-        e->as.ternary.els->kind == N_NUM) {
-        Val cv = emit_expr(g, f, e->as.ternary.cond);
-        char *cnd = to_cond(g, f, e->as.ternary.cond, cv);
+    Node *tnode = e->as.ternary.then;
+    Node *enode = e->as.ternary.els;
+    Node *tcond = e->as.ternary.cond;
+    Ty *ty = e->t ? e->t : T_unknown;
+    if (ty->k == TY_NUMBER && tnode && enode && tnode->kind == N_NUM &&
+        enode->kind == N_NUM) {
+        Val cv = emit_expr(g, f, tcond);
+        char *cnd = to_cond(g, f, tcond, cv);
         char *out = tmp(f);
         emit(f, "%s = select i1 %s, double %s, double %s", out, cnd,
-             double_lit(e->as.ternary.then->as.num.value),
-             double_lit(e->as.ternary.els->as.num.value));
+             double_lit(tnode->as.num.value), double_lit(enode->as.num.value));
+        Val v = {out, REP_DOUBLE};
+        return v;
+    }
+    if (ty->k == TY_NUMBER && pure_number_node(tnode) && pure_number_node(enode) &&
+        arm_backed_by_cond(tnode, tcond) && arm_backed_by_cond(enode, tcond)) {
+        Val cv = emit_expr(g, f, e->as.ternary.cond);
+        char *cnd = to_cond(g, f, e->as.ternary.cond, cv);
+        Val av = emit_expr(g, f, tnode);
+        char *ad = unbox(g, f, av, tnode->t ? tnode->t : T_f64, tnode->line,
+                         tnode->col);
+        Val bv = emit_expr(g, f, enode);
+        char *bd = unbox(g, f, bv, enode->t ? enode->t : T_f64, enode->line,
+                         enode->col);
+        char *out = select_double(f, cnd, ad, bd);
         Val v = {out, REP_DOUBLE};
         return v;
     }
@@ -7537,6 +7938,119 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     return eq;
 }
 
+// The static range of a numeric expression built from loop counters the guard
+// proved whole and integer literals. A false return is not "not an integer";
+// it is "not proved safe to carry in an i64".
+static bool int_expr_range(FnEmitter *f, Node *e, long long *lo, long long *hi) {
+    if (!e) return false;
+    if (e->kind == N_NUM) {
+        double v = e->as.num.value;
+        if (v != (double)(long long)v) return false;
+        long long n = (long long)v;
+        if (n < -INT_LOOP_SAFE || n > INT_LOOP_SAFE) return false;
+        *lo = *hi = n;
+        return true;
+    }
+    if (e->kind == N_NAME) {
+        if (int_var_find(f, e->as.name.sym) < 0) return false;
+        *lo = -INT_LOOP_SAFE;
+        *hi = INT_LOOP_SAFE;
+        return true;
+    }
+    if (e->kind == N_UNARY && e->as.unary.op == OP_NEG) {
+        long long al, ah;
+        if (!int_expr_range(f, e->as.unary.arg, &al, &ah)) return false;
+        if (al == -INT_LOOP_SAFE * 4 || ah == INT_LOOP_SAFE * 4) return false;
+        *lo = -ah;
+        *hi = -al;
+        return true;
+    }
+    if (e->kind == N_BINARY &&
+        (e->as.binary.op == OP_ADD || e->as.binary.op == OP_SUB ||
+         e->as.binary.op == OP_MUL)) {
+        long long al, ah, bl, bh;
+        if (!int_expr_range(f, e->as.binary.left, &al, &ah)) return false;
+        if (!int_expr_range(f, e->as.binary.right, &bl, &bh)) return false;
+        long long rl, rh;
+        if (e->as.binary.op == OP_ADD) {
+            rl = al + bl;
+            rh = ah + bh;
+        } else if (e->as.binary.op == OP_SUB) {
+            rl = al - bh;
+            rh = ah - bl;
+        } else {
+            __int128 p0 = (__int128)al * bl;
+            __int128 p1 = (__int128)al * bh;
+            __int128 p2 = (__int128)ah * bl;
+            __int128 p3 = (__int128)ah * bh;
+            __int128 mn = p0, mx = p0;
+            __int128 all[4] = {p0, p1, p2, p3};
+            for (int i = 1; i < 4; i++) {
+                if (all[i] < mn) mn = all[i];
+                if (all[i] > mx) mx = all[i];
+            }
+            if (mn < -(INT_LOOP_SAFE * 4LL) || mx > INT_LOOP_SAFE * 4LL) return false;
+            rl = (long long)mn;
+            rh = (long long)mx;
+        }
+        if (rl < -INT_LOOP_SAFE * 4 || rh > INT_LOOP_SAFE * 4) return false;
+        *lo = rl;
+        *hi = rh;
+        return true;
+    }
+    return false;
+}
+
+// Emit a proven-range integer expression as an i64 and return its register.
+static char *emit_int_expr(IRGen *g, FnEmitter *f, Node *e) {
+    if (e->kind == N_NUM)
+        return str_fmt("%lld", (long long)e->as.num.value);
+    if (e->kind == N_NAME) {
+        int iv = int_var_find(f, e->as.name.sym);
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", v, f->intvars[iv].slot);
+        return v;
+    }
+    if (e->kind == N_UNARY && e->as.unary.op == OP_NEG) {
+        char *a = emit_int_expr(g, f, e->as.unary.arg);
+        char *o = tmp(f);
+        emit(f, "%s = sub i64 0, %s", o, a);
+        return o;
+    }
+    if (e->kind == N_BINARY) {
+        char *a = emit_int_expr(g, f, e->as.binary.left);
+        char *b = emit_int_expr(g, f, e->as.binary.right);
+        const char *inst = e->as.binary.op == OP_ADD   ? "add"
+                           : e->as.binary.op == OP_SUB ? "sub"
+                                                       : "mul";
+        char *o = tmp(f);
+        emit(f, "%s = %s i64 %s, %s", o, inst, a, b);
+        return o;
+    }
+    // A caller only reaches this after int_expr_range accepted the shape.
+    Val v = emit_expr(g, f, e);
+    char *d = unbox(g, f, v, e->t, e->line, e->col);
+    char *o = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", o, d);
+    return o;
+}
+
+// The predicate an ordered comparison keeps, for the integer arm.
+static const char *int_cmp_pred(BinOp op, bool *ordered) {
+    *ordered = true;
+    switch (op) {
+        case OP_LT: return "slt";
+        case OP_LE: return "sle";
+        case OP_GT: return "sgt";
+        case OP_GE: return "sge";
+        case OP_EQ:
+        case OP_SEQ: return "eq";
+        case OP_NE:
+        case OP_SNE: return "ne";
+        default: *ordered = false; return NULL;
+    }
+}
+
 static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right,
                        int line, int col) {
     // `a[i] === b[j]` on strings compares two code points. Emitting that
@@ -7568,10 +8082,49 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         return v;
     }
 
-    Val lv = emit_expr(g, f, left);
-    Val rv = emit_expr(g, f, right);
     Ty *lt = left->t ? left->t : T_unknown;
     Ty *rt = right->t ? right->t : T_unknown;
+    bool arithmetic = op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV ||
+                      op == OP_MOD;
+    bool comparison = op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE;
+    // Arithmetic on proven-range integers stays in i64: the guard's bound on
+    // the loop counter is what makes the result provably in range, and the
+    // conversions to and from the language's double happen only where a value
+    // leaves the loop's integer world.
+    if ((arithmetic || comparison) && lt->k == TY_NUMBER && rt->k == TY_NUMBER) {
+        long long llo, lhi, rlo, rhi;
+        bool lint = int_expr_range(f, left, &llo, &lhi);
+        bool rint = int_expr_range(f, right, &rlo, &rhi);
+        if (lint && rint && (op == OP_ADD || op == OP_SUB || op == OP_MUL)) {
+            char *a = emit_int_expr(g, f, left);
+            char *b = emit_int_expr(g, f, right);
+            const char *inst = op == OP_ADD   ? "add"
+                               : op == OP_SUB ? "sub"
+                                              : "mul";
+            char *out = tmp(f);
+            emit(f, "%s = %s i64 %s, %s", out, inst, a, b);
+            Val v = {out, REP_INT};
+            return v;
+        }
+        if (lint && rint && comparison) {
+            char *a = emit_int_expr(g, f, left);
+            char *b = emit_int_expr(g, f, right);
+            const char *pred = op == OP_LT   ? "slt"
+                               : op == OP_GT ? "sgt"
+                               : op == OP_LE ? "sle"
+                                             : "sge";
+            char *cmp = tmp(f);
+            emit(f, "%s = icmp %s i64 %s, %s", cmp, pred, a, b);
+            char *boxed = tmp(f);
+            emit(f, "%s = select i1 %s, i64 %s, i64 %s", boxed, cmp,
+                 u64s(V_TRUE), u64s(V_FALSE));
+            Val v = {boxed, REP_I64};
+            return v;
+        }
+    }
+
+    Val lv = emit_expr(g, f, left);
+    Val rv = emit_expr(g, f, right);
 
     if (op == OP_ADD && (lt->k == TY_STRING || rt->k == TY_STRING)) {
         char *out = tmp(f);
@@ -7632,10 +8185,6 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         Val v = {out, REP_I64};
         return v;
     }
-
-    bool arithmetic = op == OP_ADD || op == OP_SUB || op == OP_MUL || op == OP_DIV ||
-                      op == OP_MOD;
-    bool comparison = op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE;
 
     if ((arithmetic || comparison) && lt->k == TY_NUMBER && rt->k == TY_NUMBER) {
         char *a = unbox(g, f, lv, lt, line, col);
@@ -7815,6 +8364,11 @@ static char *to_cond(IRGen *g, FnEmitter *f, Node *e, Val v) {
             return out;
         }
         case TY_NUMBER: {
+            if (v.rep == REP_INT) {
+                char *out = tmp(f);
+                emit(f, "%s = icmp ne i64 %s, 0", out, v.reg);
+                return out;
+            }
             char *d = unbox(g, f, v, t, e->line, e->col);
             char *out = tmp(f);
             emit(f, "%s = fcmp une double %s, %s", out, d, double_lit(0));

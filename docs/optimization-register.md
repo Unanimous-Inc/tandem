@@ -399,6 +399,34 @@ first appears in; the release note follows the tag.
   final size in one step without a join of long pieces asking for the terabyte
   behind it. Cases 1804 and 1805.
 
+
+- **Integer loop counters and branchless select** — 27 December 2026 (open PR).
+  The Levenshtein inner loop writes `best = prev[j-1] + (a[i-1] === b[j-1] ? 0 : 1)`
+  and tests the min-of-three with `if`s on `f64` counters. This pass proves a
+  whole, in-range loop start and bound, carries the counter as `i64` through
+  condition, step and subscripts, and lowers numeric ternaries and the min/max
+  conditional assignment to a bit-select of the two doubles (so LLVM emits a
+  conditional move instead of a data-dependent branch). Semantics are unchanged:
+  the proofs fall back to the previous `f64` path for a fractional start or
+  bound, an assigned counter, a huge limit, a side-effecting arm or a
+  non-number operand. Cases 2331 and 2332 pin the select (NaN, signed zero,
+  side effects) and the counter (fallbacks, write-back).
+
+  **Measured** against clean main at `46e0933` (beasted, 27 December
+  09:30-09:39Z, 15 alternating rounds on `taskset -c 0`, load 3.13-9.48;
+  candidate head `f7389a4`). The two passing rows are not slower: `bintree`
+  14x2 -3.70% (IQR -14.20% to +0.42%) and 16x4 -7.67% (IQR -14.63% to
+  +10.29%). The target rows are mixed: `levenshtein-matrix` 512 -32.84% and
+  2048 -17.03%, `levenshtein-rows` 512 +25.47%, 128x20 +81.08% and 32x300
+  +84.73%. Retired instructions rose on every touched row (+0.91% to +6.20%)
+  and are flat on every row the change does not touch. On `levenshtein-rows`
+  2048 branch misses fell from 1,258,332 to 1,093,629 (median of three) while
+  instructions rose 6.20%: the branchless min-of-three removes mispredicts but
+  the widened loop arithmetic costs more instructions than it saves. The full
+  22-row table is in `docs/benchmark-results.md`. **Not merged as a win**; the
+  gate passes on the two passing rows, and the numbers above are the verdict
+  on the rest.
+
 ## Measured and not shipped
 
 Work that was built, measured, and left out because the number did not earn its
