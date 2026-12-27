@@ -1,0 +1,49 @@
+//! stdout: ^template smoke ok$
+// A template parses once and renders many times: text, escaped and raw
+// interpolation, comments, dotted paths, subscripts, lengths, and a context
+// that is either a Map or a plain object.
+
+import * as tpl from "../../std/web/template.tdm";
+
+const page = tpl.compile(
+  "<h1>{{ title }}</h1><p>{{ user.name }}</p>{{{ trusted }}}{# hidden #}",
+  "home.tdm");
+
+const first = page.render({ title: "A <B>", user: { name: "Ada" }, trusted: "<b>bold</b>" });
+assert(first === "<h1>A &lt;B&gt;</h1><p>Ada</p><b>bold</b>", first);
+
+// The same parsed template renders a different context on the next call.
+const second = page.render(new Map<string, any>([
+  ["title", "Two"],
+  ["user", { name: "Grace" }],
+  ["trusted", ""],
+]));
+assert(second === "<h1>Two</h1><p>Grace</p>", second);
+
+// A missing key prints nothing instead of raising.
+assert(tpl.compile("[{{ nope }}]").render({}) === "[]");
+assert(tpl.compile("[{{ user.missing.deeper }}]").render({ user: {} }) === "[]");
+
+// Dots, subscripts, strings and Map values all resolve; length is built in.
+const ctx = new Map<string, any>();
+ctx.set("items", [{ title: "One" }, { title: "Two" }]);
+ctx.set("label", "abc");
+ctx.set("meta", new Map<string, any>([["count", 3]]));
+const deep = tpl.compile(
+  "{{ items[0].title }}|{{ items.length }}|{{ label[1] }}|{{ label.length }}|{{ meta.count }}|{{ items[9].title }}",
+  "deep.tdm");
+assert(deep.render(ctx) === "One|2|b|abc|3|", deep.render(ctx));
+
+// A comment emits nothing and the surrounding text stays byte-exact.
+assert(tpl.compile("a{# this is ignored #}b").render({}) === "ab");
+
+// A template with no name is called <template> in its errors.
+let unnamed = "";
+try {
+  tpl.compile("{{ nope");
+} catch (err) {
+  if (err is Error) unnamed = (err as Error).message;
+}
+assert(unnamed.includes("<template>:1:1:"), unnamed);
+
+println("template smoke ok");
