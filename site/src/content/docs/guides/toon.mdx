@@ -52,3 +52,30 @@ canonical decimal form (`-0` becomes `0`, `1e6` becomes `1000000`); booleans and
 null are lowercase. Host values outside the data model normalize to `null`, and
 an out-of-range numeric token decodes to the nearest IEEE double.
 
+## Example: stringify
+
+```tandem
+const text = TOON.stringify({
+  users: [
+    { id: 1, name: "Ada", role: "admin" },
+    { id: 2, name: "Bob", role: "user" },
+  ],
+});
+println(text);
+
+const doc = TOON.parse(text);
+println(doc.users[1].name, doc.users.length);
+```
+
+Output:
+
+```text
+users[2]{id,name,role}:
+  1,Ada,admin
+  2,Bob,user
+Bob 2
+```
+
+A uniform array of objects becomes one header line and one row per object, and
+parsing that text gives the original values back.
+
