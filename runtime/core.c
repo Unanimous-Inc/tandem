@@ -41,6 +41,10 @@ typedef struct Chunk {
     // pointer without walking every block in front of it.
     uint64_t *starts;
     size_t start_words;
+    // Payload bytes a sweep found live in this chunk, and (on wasm) the chunk
+    // list's reuse link. A chunk with none live is detached and reused for the
+    // next bump allocation instead of growing linear memory again.
+    size_t live;
 } Chunk;
 
 // Every allocation starts with one of these; the payload follows.
@@ -144,6 +148,16 @@ static void free_push(Block *b) {
 static Chunk *chunks = NULL;
 static char *arena_ptr = NULL;
 static char *arena_end = NULL;
+#if defined(__wasm__)
+// Chunks whose blocks were all swept: detached from the arena so the next
+// bump allocation reuses their memory instead of growing linear memory.
+static Chunk *spare_chunks = NULL;
+static size_t spare_count = 0;
+static size_t wasm_chunks_mapped = 0;
+static size_t wasm_chunks_released = 0;
+#define WASM_MAX_SPARES 4
+static void wasm_recycle_chunks(void);
+#endif
 
 static bool gc_enabled = false;
 static bool gc_running = false;
@@ -455,6 +469,7 @@ static void drain_marks(void) {
 static void sweep(void) {
     gc_live = 0;
     for (Chunk *c = chunks; c; c = c->next) {
+        c->live = 0;
         size_t used = chunk_used(c);
         char *p = c->base;
         while ((size_t)(p - c->base) < used) {
@@ -475,6 +490,7 @@ static void sweep(void) {
             if (b->mark) {
                 b->mark = 0;
                 gc_live += b->size;
+                c->live += b->size;
             } else {
                 stat_gc_freed_bytes += b->size;
                 // Invalidate the magic so stale pointers cannot mark it later.
@@ -548,6 +564,9 @@ static void gc_collect(void) {
 
     drain_marks();
     sweep();
+#if defined(__wasm__)
+    wasm_recycle_chunks();
+#endif
 
     gc_allocated = 0;
     gc_threshold = gc_live * 2 > GC_MIN_THRESHOLD ? gc_live * 2 : GC_MIN_THRESHOLD;
@@ -595,15 +614,98 @@ Value tandem_mem_stats(void) {
 
 // ---- allocation ----------------------------------------------------------
 
+#if defined(__wasm__)
+// Removes every free-list node that points into [base, end). A recycled chunk
+// starts empty, so none of its freed blocks may remain reachable from the
+// free lists.
+static void wasm_scrub_free_lists(char *base, char *end) {
+    for (int i = 0; i < GC_EXACT_BINS; i++) {
+        FreeBlock **pp = &free_exact[i];
+        while (*pp) {
+            FreeBlock *fb = *pp;
+            char *p = (char *)fb;
+            if (p >= base && p < end) *pp = fb->next;
+            else pp = &fb->next;
+        }
+    }
+    for (int k = 0; k < GC_SIZE_CLASSES; k++) {
+        FreeBlock **pp = &free_lists[k];
+        while (*pp) {
+            FreeBlock *fb = *pp;
+            char *p = (char *)fb;
+            if (p >= base && p < end) *pp = fb->next;
+            else pp = &fb->next;
+        }
+        if (!free_lists[k]) free_class_mask &= ~((uint32_t)1 << k);
+    }
+}
+
+// Called after a sweep on wasm. A chunk other than the active bump chunk that
+// has no live payload is detached and remembered as a spare: the next chunk
+// request reuses it, so the number of chunks mapped stops at the peak live
+// set rounded up to a chunk (the wasm heap itself never shrinks).
+static void wasm_recycle_chunks(void) {
+    Chunk **pp = &chunks;
+    while (*pp) {
+        Chunk *c = *pp;
+        if (c != chunks && c->live == 0) {
+            *pp = c->next;
+            wasm_scrub_free_lists(c->base, c->base + c->size);
+            c->used = 0;
+            c->next = spare_chunks;
+            spare_chunks = c;
+            spare_count++;
+            // Keep a bounded spare list: a program that frees several chunks
+            // at once returns the extras to the C allocator instead of
+            // holding them for the life of the page.
+            while (spare_count > WASM_MAX_SPARES) {
+                Chunk **tail = &spare_chunks;
+                while ((*tail)->next && (*tail)->next->next) tail = &(*tail)->next;
+                Chunk *drop = (*tail)->next ? (*tail)->next : *tail;
+                if ((*tail)->next) (*tail)->next = NULL;
+                else { *tail = NULL; }
+                free(drop->base);
+                free(drop->starts);
+                free(drop);
+                spare_count--;
+                wasm_chunks_released++;
+            }
+        } else {
+            pp = &c->next;
+        }
+    }
+}
+#endif
+
 static void arena_new_chunk(size_t want) {
 #if defined(__wasm__)
     // A wasm page pays for any memory it reserves, so the arena grows one
     // small chunk at a time and the collector makes the heap reuse it.
-    size_t size = 1u << 20;
+    size_t size = 256u << 10;
 #else
     size_t size = 64u << 20;
 #endif
     while (size < want) size *= 2;
+#if defined(__wasm__)
+    // Reuse a spare chunk that fits before asking the engine for more memory.
+    for (Chunk **pp = &spare_chunks; *pp;) {
+        Chunk *c = *pp;
+        if (c->size >= size) {
+            *pp = c->next;
+            spare_count--;
+            memset(c->base, 0, c->size);
+            memset(c->starts, 0, c->start_words * sizeof(uint64_t));
+            c->used = 0;
+            c->live = 0;
+            c->next = chunks;
+            chunks = c;
+            arena_ptr = c->base;
+            arena_end = c->base + c->size;
+            return;
+        }
+        pp = &c->next;
+    }
+#endif
 #if defined(__wasm__)
     // wasm32 has one linear memory and no mmap: calloc grows it and hands
     // back zeroed pages, which is what the mmap path below asked for.
@@ -636,6 +738,10 @@ static void arena_new_chunk(size_t want) {
     if ((uintptr_t)c->base + size > arena_high) arena_high = (uintptr_t)c->base + size;
     arena_span = arena_high - arena_low;
     c->used = 0;
+    c->live = 0;
+#if defined(__wasm__)
+    wasm_chunks_mapped++;
+#endif
     c->start_words = (size / 8u + 63u) / 64u;
     c->starts = (uint64_t *)calloc(c->start_words, sizeof(uint64_t));
     if (!c->starts) {
