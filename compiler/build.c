@@ -19,6 +19,16 @@ static const char *const RUNTIME_SOURCES[] = {
 // One slot per runtime file: the source list, object paths, IR paths, and
 // the linker argv built from them all live in arrays of this length.
 #define RUNTIME_MAX_FILES 96
+
+// The alloc tier links only the part of the runtime a program without the
+// standard library may use: the collector, strings, arrays, objects, classes,
+// closures, exceptions and the string regex engine. The std host surfaces
+// (files, sockets, crypto, formats, processes, timers) are compiled out with
+// TANDEM_ALLOC_TIER and the unreferenced sections are dropped at link time.
+static const char *const ALLOC_RUNTIME_SOURCES[] = {
+    "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "guard.c",
+    "unicode.c", "builder.c", "regex.c", NULL,
+};
 // `version.h` is generated from VERSION by the Makefile and carries the version
 // string os.c reports, so it belongs in the content hash: a version bump has to
 // recompile the runtime rather than reuse objects that answer the old one.
@@ -496,6 +506,79 @@ static char *runtime_objects(bool debug) {
     return joined[slot];
 }
 
+static char *alloc_runtime_objects(bool debug) {
+    static char *joined[2] = {NULL, NULL};
+    bool want_debug = false;
+#ifdef __APPLE__
+    want_debug = debug;
+#endif
+    int slot = want_debug ? 1 : 0;
+    if (joined[slot]) return joined[slot];
+
+    const char *dir = runtime_dir();
+    uint64_t h = 1469598103934665603ULL;
+    const char *files[RUNTIME_MAX_FILES];
+    int nfiles = 0;
+    for (int i = 0; ALLOC_RUNTIME_SOURCES[i]; i++) files[nfiles++] = ALLOC_RUNTIME_SOURCES[i];
+    for (int i = 0; RUNTIME_HEADERS[i]; i++) files[nfiles++] = RUNTIME_HEADERS[i];
+    for (int i = 0; i < nfiles; i++) {
+        size_t len = 0;
+        char *text = read_whole(str_fmt("%s/%s", dir, files[i]), &len);
+        if (!text) fatal_error("cannot read runtime/%s", files[i]);
+        hash_bytes(&h, files[i], strlen(files[i]));
+        hash_bytes(&h, text, len);
+        free(text);
+    }
+    hash_bytes(&h, "alloc-runtime-v1", 16);
+    if (want_debug) hash_bytes(&h, "-g", 2);
+    hash_bytes(&h, runtime_level, strlen(runtime_level));
+
+    char *root = cache_root();
+    mkdir_p(root);
+    char *out_dir = str_fmt("%s/runtime-alloc-%016" PRIx64, root, h);
+    mkdir(out_dir, 0755);
+
+    Buf paths;
+    buf_init(&paths);
+    for (int i = 0; ALLOC_RUNTIME_SOURCES[i]; i++) {
+        const char *name = ALLOC_RUNTIME_SOURCES[i];
+        char *obj = str_fmt("%s/%.*s.o", out_dir, (int)(strlen(name) - 2), name);
+        if (i) buf_char(&paths, ' ');
+        buf_str(&paths, obj);
+        if (access(obj, F_OK) == 0) continue;
+        char *tmp = str_fmt("%s.%d", obj, (int)getpid());
+        char *src = str_fmt("%s/%s", dir, name);
+        char *argv[20];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)runtime_level;
+        if (want_debug) argv[n++] = (char *)"-g";
+        argv[n++] = (char *)"-c";
+        argv[n++] = (char *)"-fno-strict-aliasing";
+        argv[n++] = (char *)"-ffunction-sections";
+        argv[n++] = (char *)"-fdata-sections";
+        argv[n++] = (char *)"-DTANDEM_ALLOC_TIER";
+        argv[n++] = (char *)"-pthread";
+        argv[n++] = (char *)"-I";
+        argv[n++] = (char *)dir;
+        argv[n++] = src;
+        argv[n++] = (char *)"-o";
+        argv[n++] = tmp;
+        argv[n] = NULL;
+        if (run(argv) != 0) {
+            unlink(tmp);
+            fatal_error("failed to compile alloc runtime/%s", name);
+        }
+        if (rename(tmp, obj) != 0) {
+            unlink(tmp);
+            fatal_error("cannot cache alloc runtime/%s: %s", name, strerror(errno));
+        }
+    }
+    joined[slot] = arena_strdup(paths.data ? paths.data : "");
+    free(paths.data);
+    return joined[slot];
+}
+
 // The runtime in LLVM IR, one file per source, cached next to the objects.
 // Returns NULL when the runtime cannot be compiled to IR, in which case the
 // build falls back to linking the objects.
@@ -606,11 +689,13 @@ int check_source(const char *path) {
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
     int tier = effective_tier(main_module);
-    if (tier < TIER_STD) {
+    if (tier == TIER_CORE) {
         Buf check;
         buf_init(&check);
         generate_core_ir(&analyzed, &check, tier);
         free(check.data);
+    } else if (tier == TIER_ALLOC) {
+        validate_alloc_tier(&analyzed);
     }
     return 0;
 }
@@ -626,8 +711,11 @@ void compile_to_ir(const char *path, Buf *out) {
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
     int tier = effective_tier(main_module);
-    if (tier < TIER_STD) generate_core_ir(&analyzed, out, tier);
-    else generate_ir(&analyzed, out);
+    if (tier == TIER_CORE) generate_core_ir(&analyzed, out, tier);
+    else {
+        if (tier == TIER_ALLOC) validate_alloc_tier(&analyzed);
+        generate_ir(&analyzed, out);
+    }
 }
 
 // Starts `argv` and returns its pid, or -1.
@@ -773,6 +861,57 @@ static int build_core(const char *out_path, const char *opt, bool keep, bool deb
     return status;
 }
 
+// An alloc tier build: the ordinary IR generator, linked against only the
+// alloc runtime subset with dead section elimination.
+static int build_alloc(const char *out_path, const char *opt, bool keep, bool debug,
+                       Analyzed *analyzed) {
+    Buf ir;
+    buf_init(&ir);
+    generate_ir(analyzed, &ir);
+    char *ir_path = str_fmt("%s.ll", out_path);
+    write_file(ir_path, ir.data ? ir.data : "", ir.len);
+    free(ir.data);
+    char *obj_path = str_fmt("%s.o", out_path);
+    char *cargv[12];
+    int n = 0;
+    cargv[n++] = (char *)cc_name();
+    cargv[n++] = (char *)opt;
+    if (debug) cargv[n++] = (char *)"-g";
+    cargv[n++] = (char *)"-c";
+    cargv[n++] = ir_path;
+    cargv[n++] = (char *)"-o";
+    cargv[n++] = obj_path;
+    cargv[n] = NULL;
+    int status = run(cargv);
+    if (status == 0) {
+        char *objects = arena_strdup(alloc_runtime_objects(debug));
+        char *objs[RUNTIME_MAX_FILES];
+        split_paths(objects, objs, RUNTIME_MAX_FILES - 1);
+        char *argv[64];
+        n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)opt;
+        const char *ld = ld_flag();
+        if (ld) argv[n++] = (char *)ld;
+        argv[n++] = obj_path;
+        for (int i = 0; objs[i] && n < 58; i++) argv[n++] = objs[i];
+#ifdef __APPLE__
+        argv[n++] = (char *)"-Wl,-dead_strip";
+#else
+        argv[n++] = (char *)"-Wl,--gc-sections";
+#endif
+        argv[n++] = (char *)"-o";
+        argv[n++] = (char *)out_path;
+        if (debug) argv[n++] = (char *)"-g";
+        argv[n++] = (char *)"-pthread";
+        argv[n++] = (char *)"-lm";
+        argv[n] = NULL;
+        status = run(argv);
+    }
+    if (!keep) { unlink(ir_path); unlink(obj_path); }
+    return status;
+}
+
 // Build `path` into the native binary `out_path`. Returns the clang status.
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     build_set_level(opt);
@@ -786,7 +925,11 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
     int tier = effective_tier(main_module);
-    if (tier < TIER_STD) return build_core(out_path, opt, keep, debug, &analyzed, tier);
+    if (tier == TIER_CORE) return build_core(out_path, opt, keep, debug, &analyzed, tier);
+    if (tier == TIER_ALLOC) {
+        validate_alloc_tier(&analyzed);
+        return build_alloc(out_path, opt, keep, debug, &analyzed);
+    }
 
     int max_parts = backend_jobs();
     Buf *irs = (Buf *)calloc((size_t)max_parts, sizeof(Buf));
