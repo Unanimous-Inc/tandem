@@ -405,6 +405,13 @@ Work that was built, measured, and left out because the number did not earn its
 place. Each entry keeps the numbers so the next attempt does not have to
 rediscover them.
 
+- **Where `levenshtein-matrix 8 x4000`'s gap goes: per-round matrix construction, and no narrow fix reaches parity** (27 December 2026). At `838b800d` the row reads 6.36x C in the timed table. Profiling the same binary at 8 x40000 rounds (`perf stat -e instructions:u,branch-misses:u`, then `perf record` on the same shapes, `perf report --sort symbol`; beasted, load ~50) gives **208.7M instructions against C's 51.8M (4.03x)** and **574,087 branch misses against 87,715 (6.55x)**. Per function:
+  - Tandem: `t_fn_2` (distance) 43.5% of instructions; `tandem_alloc` 18.8%; `gc_collect` 12.8%; `tandem_array_fill_loop` 12.0%; `tandem_array_push` 2.4%; `floorf32x` 2.1%; `array_check_strings` 1.8%; `tandem_str_cp_length_at` 1.1%.
+  - C: `distance` 98.8%; `malloc` 0.9%.
+  - Branch misses: Tandem 25.5% in `libm floorf32x`, 23.4% in `t_fn_2`, 20.2% in `libc` (malloc/free), 4.7% in `tandem_array_fill_loop`, 4.2% in `tandem_array_push`; C 87,715 total.
+
+  The DP function is only 43.5% of Tandem's retired instructions and is itself **90.7M against C's 51.2M (1.77x)**; the other **57%** is outside it: constructing ten arrays per round (nine rows plus the outer array), filling each with zeros and collecting them. C allocates one block per round (0.9% malloc) and does not initialise the interior cells. Removing all of that cell work still leaves 1.77x, so no emitter change reaches parity on this row; a first fix would have to make a 2-D numeric matrix contiguous or make the per-row array objects and their GC cheap, which are representation changes. `levenshtein-matrix 2048`, where construction is amortised, reads 2.33x here. **Decision:** no timed tax landed; leave the row excepted and re-open only with a flattened-array or small-array-allocation proposal.
+
 - **Contiguous numeric array storage with a run-time kind, and why it did not
   ship** (25 December 2026). The arrays were given a kind in the header
   (`boxed`, `i32`, `i64`, `f64`), numeric payloads became contiguous slots of 4
