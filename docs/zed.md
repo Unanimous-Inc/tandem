@@ -258,6 +258,8 @@ println(describe(p), p.length, c);
 `make test-tools` runs the `zed` group in `tests/tooling.sh`: it validates
 `.zed/tasks.json` and the task example above with `tests/zed-tasks.mjs` (fields
 and enum values Zed accepts, `$ZED_*` variables, Makefile targets, compiler
-subcommands, the current-file tasks saving first, and every label documented
-here), then runs the current-file commands on a temporary program. `make
-test-docs` compiles the Tandem block above.
+subcommands, the current-file tasks saving first, the `tandem-run` tag on the
+run task and in the example, every label documented here, the extension's
+features and settings named here, and the run button named in the README),
+then runs the current-file commands on a temporary program. `make test-docs`
+compiles the Tandem block above.
