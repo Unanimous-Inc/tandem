@@ -680,7 +680,7 @@ const initThree = () => {
         void boot();
       }
     },
-    { rootMargin: '240px 0px' },
+    { rootMargin: '80px 0px' },
   );
   waiter.observe(host);
 };
