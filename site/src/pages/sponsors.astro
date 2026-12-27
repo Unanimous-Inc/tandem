@@ -1,10 +1,13 @@
 ---
 import BaseLayout from '../layouts/Base.astro';
+import { OG_IMAGES } from '../lib/seo';
 ---
 
 <BaseLayout
   title="Sponsors"
   description="Tandem's supporters: Sentry supports Tandem with error and performance monitoring, and OSS Club · Winter ’27."
+  image={OG_IMAGES.sponsors}
+  canonical="/sponsors"
 >
   <section class="cy-page-head">
     <div class="cy-container">

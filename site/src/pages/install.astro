@@ -2,6 +2,7 @@
 import BaseLayout from '../layouts/Base.astro';
 import CodeSample from '../components/CodeSample.astro';
 import AgentInstall from '../components/AgentInstall.astro';
+import { OG_IMAGES } from '../lib/seo';
 
 const installSh = 'curl -fsSL https://tandem.artificialx.dev/install.sh | sh';
 const release = 'https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0';
@@ -17,6 +18,8 @@ const assets = [
 <BaseLayout
   title="Install"
   description="Install Tandem with one command on Linux x86-64, macOS arm64 or macOS x86_64, build it from source, and update it with tandem update."
+  image={OG_IMAGES.install}
+  canonical="/install"
 >
   <section class="cy-page-head">
     <div class="cy-container">

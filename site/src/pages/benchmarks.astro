@@ -1,6 +1,7 @@
 ---
 import BaseLayout from '../layouts/Base.astro';
 import { benchmarkRows, benchmarkMeta, exceptionGroups } from '../data/benchmarks';
+import { OG_IMAGES } from '../lib/seo';
 
 const over = benchmarkRows.filter((row) => row.verdict === 'fail');
 const groups = exceptionGroups.map((group) => ({
@@ -14,6 +15,8 @@ const fmtRatio = (value: number) => `${value.toFixed(2)}x`;
 <BaseLayout
   title="Benchmarks"
   description="Tandem against C on 22 rows: 2 rows at or under 1.00x C (bintree 14 x2 0.79x, bintree 16 x4 0.71x), geomean tandem/C 2.08x."
+  image={OG_IMAGES.benchmarks}
+  canonical="/benchmarks"
 >
   <section class="cy-page-head">
     <div class="cy-container">

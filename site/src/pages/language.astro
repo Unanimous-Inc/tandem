@@ -18,6 +18,7 @@ import {
   moduleLib,
   moduleImport,
 } from '../lib/samples';
+import { OG_IMAGES } from '../lib/seo';
 
 const widths = [
   ['i8', 'u8', '8-bit'],
@@ -68,6 +69,8 @@ const sampleNav = [
 <BaseLayout
   title="Language"
   description="Tandem language highlights: nine numeric widths (eight integers and f64), strings and Builder, arrays, Map and Set, classes, coroutines and async, memory, modules and the standard library index."
+  image={OG_IMAGES.language}
+  canonical="/language"
 >
   <section class="cy-page-head">
     <div class="cy-container">
