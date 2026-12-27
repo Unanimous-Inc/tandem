@@ -54,7 +54,7 @@ default) and pick a task; **`task: rerun`** (`alt-t`) repeats the last one.
 | Task | Runs | What it does |
 | --- | --- | --- |
 | `tandem: build compiler` | `make` | builds `bin/tandem` from this checkout |
-| `tandem: run current file` | `bin/tandem run "$ZED_FILE"` | compiles and runs the open `.tdm` file |
+| `tandem: run current file` | `bin/tandem run "$ZED_FILE"` | compiles and runs the open `.tdm` file; the gutter run button next to `fn main` runs this task |
 | `tandem: build current file` | `bin/tandem build "$ZED_FILE"` | compiles the open file to a native binary beside it |
 | `tandem: check current file` | `bin/tandem check "$ZED_FILE"` | typechecks the open file and reports diagnostics |
 | `tandem: format current file` | `bin/tandem fmt "$ZED_FILE"` | rewrites the open file in the canonical layout |
@@ -70,6 +70,13 @@ The current-file tasks save the buffer first (`"save": "current"`), so the
 compiler reads what is on screen. The tasks call `bin/tandem`, the compiler
 built from this checkout; run `tandem: build compiler` first.
 
+The `tandem: run current file` task carries the `tandem-run` tag. The
+[zed-tandem](https://github.com/Unanimous-Inc/zed-tandem) extension ships
+`languages/tdm/runnables.scm`, which marks `fn main` as runnable, so Zed shows
+a run button in the gutter next to `fn main` in a `.tdm` file; clicking it runs
+the task tagged `tandem-run` on the open file. Only a function named `main` is
+marked.
+
 ### Using the tasks in your own project
 
 A project outside this checkout has no `bin/tandem`; copy the file tasks into
@@ -83,7 +90,8 @@ path to the compiler):
     "command": "tandem",
     "args": ["run", "\"$ZED_FILE\""],
     "save": "current",
-    "allow_concurrent_runs": true
+    "allow_concurrent_runs": true,
+    "tags": ["tandem-run"]
   },
   {
     "label": "tandem: build current file",
