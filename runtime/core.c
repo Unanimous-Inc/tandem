@@ -2403,20 +2403,31 @@ static void array_reserve(Arr *a, size_t want) {
     tandem_census_add(SITE_ARRAY_GROW, want * sizeof(Value));
     size_t cap = a->cap ? a->cap : 4;
     while (cap < want) cap *= 2;
-    // A loop that fills one array allocates nothing else, so its buffer is the
-    // most recent block and can be extended where it lies: the doubling copy
-    // disappears for the array a program is building.
-    Value *grown = (Value *)tandem_alloc_extend_tail(
-        a->data, (size_t)a->cap * sizeof(Value), cap * sizeof(Value));
-    if (grown) {
-        a->data = grown;
-        a->cap = (uint32_t)cap;
-        return;
+    uint32_t kind = array_block(a)->kind;
+    bool packed = array_packed(a);
+    if (!packed) {
+        // A loop that fills one array allocates nothing else, so its buffer is
+        // the most recent block and can be extended where it lies: the doubling
+        // copy disappears for the array a program is building.
+        Value *grown = (Value *)tandem_alloc_extend_tail(
+            a->data, (size_t)a->cap * sizeof(Value), cap * sizeof(Value));
+        if (grown) {
+            a->data = grown;
+            a->cap = (uint32_t)cap;
+            return;
+        }
     }
-    uint32_t kind = block_before(a->data)->kind;
     Value *data = (Value *)tandem_alloc(cap * sizeof(Value));
     memcpy(data, a->data, (size_t)a->len * sizeof(Value));
     block_before(data)->kind = kind;
+    if (packed) {
+        // The packed payload is no longer used; clear its pointer words so the
+        // collector does not keep old strings alive through this header.
+        if (kind != BLOCK_KIND_NUMBERS)
+            memset(a->data, 0, (size_t)a->cap * sizeof(Value));
+        a->flags &= ~ARR_PACKED;
+        block_before(a)->kind = BLOCK_KIND_BYTES;
+    }
     a->data = data;
     a->cap = (uint32_t)cap;
 }
