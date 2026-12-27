@@ -229,6 +229,8 @@ export fn urlDecodeComponent(s: string): string {
 export class Response {
   status: f64 = 200;
   fields: Field[] = [];
+  // Set by the client to the URL whose response this is, after redirects.
+  url: string = "";
   body: f64[] = [];
   // A handler that streams sets this and the server writes chunked; the writer
   // it hands over is the only way to add bytes afterwards. When the length is
@@ -2071,4 +2073,232 @@ export fn parseClientHead(raw: f64[], limits: ClientLimits): Head {
   head.reason = sp2 < 0 ? "" : rest.slice(sp2 + 1);
   head.fields = parseHeaderFields(lines, 1, limits.headers);
   return head;
+}
+
+fn normalizeClientHeaders(given: any): any {
+  const out: any = new Map();
+  if (given === null || given === undefined) return out;
+  if (kind given !== "object") {
+    throw new HttpError(400, "request headers must be an object or Map");
+  }
+  if (kind given.keys === "function" && kind given.get === "function") {
+    for (const key of given.keys()) {
+      const name = String(key).toLowerCase();
+      const value = String(given.get(key));
+      if (!isValidHeaderName(name)) throw new HttpError(400, "invalid request header name");
+      if (!isValidHeaderValue(value)) throw new HttpError(400, "invalid request header value");
+      out.set(name, value);
+    }
+    return out;
+  }
+  for (const key of Object.keys(given)) {
+    const name = key.toLowerCase();
+    const value = String(given[key]);
+    if (!isValidHeaderName(name)) throw new HttpError(400, "invalid request header name");
+    if (!isValidHeaderValue(value)) throw new HttpError(400, "invalid request header value");
+    out.set(name, value);
+  }
+  return out;
+}
+
+fn clientBodyBytes(body: any): f64[] {
+  if (body === null || body === undefined) return [];
+  if (kind body === "string") return bytes.fromText(body as string);
+  if (Array.isArray(body)) return body as f64[];
+  return bytes.fromText(String(body));
+}
+
+class PooledConnection {
+  origin: string;
+  fd: f64;
+
+  constructor(self: PooledConnection, origin: string, fd: f64) {
+    self.origin = origin;
+    self.fd = fd;
+  }
+
+  close(self: PooledConnection): void {
+    if (self.fd >= 0) {
+      net.close(self.fd);
+      self.fd = -1;
+    }
+  }
+}
+
+class ExchangeResult {
+  response: Response;
+  reusable: boolean;
+
+  constructor(self: ExchangeResult, response: Response, reusable: boolean) {
+    self.response = response;
+    self.reusable = reusable;
+  }
+}
+
+export class Client {
+  limits: ClientLimits;
+  keepAlive: boolean = true;
+  idle: PooledConnection[] = [];
+
+  constructor(self: Client, options: any = {}) {
+    self.limits = new ClientLimits().merge(options);
+    if (kind options.keepAlive === "boolean") self.keepAlive = options.keepAlive as boolean;
+  }
+
+  request(self: Client, method: string, url: string, options: any = {}): Response {
+    const name = method.toUpperCase();
+    if (name.length === 0) throw new HttpError(400, "request method is empty");
+    for (const ch of name) {
+      if (!isTokenChar(ch.codePointAt(0))) throw new HttpError(400, "request method is not a token");
+    }
+    const u = parseClientUrl(url);
+    const headers = normalizeClientHeaders(options.headers);
+    const bodyBytes = clientBodyBytes(options.body);
+    const hasBody = options.body !== null && options.body !== undefined;
+    const res = self.exchange(name, u, headers, bodyBytes, hasBody);
+    res.url = u.text();
+    return res;
+  }
+
+  get(self: Client, url: string, options: any = {}): Response {
+    return self.request("GET", url, options);
+  }
+
+  post(self: Client, url: string, body: any, options: any = {}): Response {
+    const opts: any = {};
+    if (kind options === "object" && options !== null) {
+      for (const key of Object.keys(options)) opts[key] = options[key];
+    }
+    opts.body = body;
+    return self.request("POST", url, opts);
+  }
+
+  close(self: Client): void {
+    for (const conn of self.idle) conn.close();
+    self.idle = [];
+  }
+
+  private take(self: Client, origin: string): PooledConnection | null {
+    for (let i = 0; i < self.idle.length; i++) {
+      const conn = self.idle[i];
+      if (conn.origin === origin && conn.fd >= 0) {
+        self.idle.splice(i, 1);
+        return conn;
+      }
+    }
+    return null;
+  }
+
+  private exchange(self: Client, method: string, u: ParsedUrl, headers: any,
+                   bodyBytes: f64[], hasBody: boolean): Response {
+    let pooled: PooledConnection | null = self.keepAlive ? self.take(u.origin()) : null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const fromPool = pooled !== null;
+      let conn: PooledConnection;
+      if (pooled !== null) {
+        conn = pooled;
+      } else {
+        let fd = -1;
+        try {
+          fd = net.connect(u.host, u.port);
+        } catch (e) {
+          throw new HttpError(502, "could not connect to " + u.hostHeader() + ": " + String(e));
+        }
+        conn = new PooledConnection(u.origin(), fd);
+      }
+      try {
+        const result = self.sendRequest(conn, method, u, headers, bodyBytes, hasBody);
+        if (result.reusable && self.keepAlive && self.idle.length < self.limits.pool) {
+          self.idle.push(conn);
+        } else {
+          conn.close();
+        }
+        return result.response;
+      } catch (e) {
+        conn.close();
+        if (fromPool && attempt === 0) {
+          pooled = null;
+          continue;
+        }
+        throw e;
+      }
+    }
+    throw new HttpError(502, "could not complete the request");
+  }
+
+  private responseReusable(self: Client, head: Head, method: string): boolean {
+    if (!self.keepAlive) return false;
+    let connection = "";
+    for (const field of head.fields) {
+      if (field.name === "connection") {
+        if (connection.length > 0) connection += ",";
+        connection += field.value;
+      }
+    }
+    connection = connection.toLowerCase();
+    if (connection.indexOf("close") >= 0) return false;
+    if (connection.indexOf("keep-alive") >= 0) return true;
+    return head.version === "HTTP/1.1";
+  }
+
+  private sendRequest(self: Client, conn: PooledConnection, method: string, u: ParsedUrl,
+                      headers: any, bodyBytes: f64[], hasBody: boolean): ExchangeResult {
+    const outHeaders: any = new Map();
+    for (const [key, value] of headers) outHeaders.set(key, value);
+    if (!outHeaders.has("host")) outHeaders.set("host", u.hostHeader());
+    if (!outHeaders.has("user-agent")) outHeaders.set("user-agent", "tandem");
+    if (!outHeaders.has("accept")) outHeaders.set("accept", "*/*");
+    if (!outHeaders.has("connection")) {
+      outHeaders.set("connection", self.keepAlive ? "keep-alive" : "close");
+    }
+    if (hasBody) {
+      outHeaders.set("content-length", String(bodyBytes.length));
+    } else if (method === "POST" || method === "PUT" || method === "PATCH") {
+      outHeaders.set("content-length", "0");
+    }
+    let head = method + " " + u.path + " HTTP/1.1\r\n";
+    for (const [key, value] of outHeaders) head += key + ": " + value + "\r\n";
+    head += "\r\n";
+    try {
+      net.send(conn.fd, head);
+      if (bodyBytes.length > 0) net.sendBytes(conn.fd, bodyBytes);
+    } catch (e) {
+      throw new HttpError(502, "could not send the request: " + String(e));
+    }
+    const reader = new Reader(conn.fd);
+    let raw = reader.until(bytes.CRLFCRLF, self.limits.head);
+    if (raw === null) throw new HttpError(502, "connection closed before the response head");
+    let respHead = parseClientHead(raw, self.limits);
+    while (respHead.status >= 100 && respHead.status < 200) {
+      raw = reader.until(bytes.CRLFCRLF, self.limits.head);
+      if (raw === null) throw new HttpError(502, "connection closed before the response head");
+      respHead = parseClientHead(raw, self.limits);
+    }
+    let reusable = self.responseReusable(respHead, method);
+    const noBody = method === "HEAD" || respHead.status === 204 || respHead.status === 304;
+    let body: f64[] = [];
+    if (!noBody) {
+      const hasTE = respHead.all("transfer-encoding").length > 0;
+      const hasCL = respHead.all("content-length").length > 0;
+      if (hasTE || hasCL) {
+        const frame = framing(respHead);
+        const lim = new Limits();
+        lim.body = self.limits.body;
+        body = readBody(reader, frame, lim);
+      } else {
+        while (reader.fill()) {}
+        body = reader.buf;
+        reader.buf = [];
+        reusable = false;
+      }
+    }
+    const res = new Response(respHead.status);
+    res.fields = respHead.fields;
+    res.body = body;
+    return new ExchangeResult(res, reusable);
+  }
+}
+
+export fn client(options: any = {}): Client {
+  return new Client(options);
 }
