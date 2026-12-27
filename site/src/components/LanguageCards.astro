@@ -1,15 +1,20 @@
 ---
 const cards = [
-  { id: 'python', name: 'Python', sub: 'imports, a runtime', depth: 0.55 },
-  { id: 'rust', name: 'Rust', sub: 'lifetimes, traits', depth: 0.85 },
-  { id: 'cpp', name: 'C++', sub: 'headers, build flags', depth: 0.7 },
-  { id: 'ts', name: 'TypeScript', sub: 'a runtime to run it', depth: 1 },
+  { id: 'python', name: 'Python', sub: 'imports, a runtime', depth: 0.55, dir: -1 },
+  { id: 'rust', name: 'Rust', sub: 'lifetimes, traits', depth: 0.85, dir: 1 },
+  { id: 'cpp', name: 'C++', sub: 'headers, build flags', depth: 0.7, dir: -1 },
+  { id: 'ts', name: 'TypeScript', sub: 'a runtime to run it', depth: 1, dir: 1 },
 ];
 ---
 
 <div class="site-float" data-float-layer aria-hidden="true">
   {cards.map((card, index) => (
-    <div class={`site-float__slot site-float__slot--${index + 1}`} data-float data-float-depth={card.depth}>
+    <div
+      class={`site-float__slot site-float__slot--${index + 1}`}
+      data-float
+      data-float-depth={card.depth}
+      style={`--float-depth: ${card.depth}; --float-dir: ${card.dir}`}
+    >
       <div class="float-card">
         <span class="float-card__mark">
           {card.id === 'python' && (
