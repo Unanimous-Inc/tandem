@@ -76,6 +76,59 @@ wins. A file that says `#![no_std]` is still a `core` build when someone runs
 `tandem build --tier std` on it, so a build script cannot silently put the
 runtime back into a freestanding program.
 
+## Module tiers
+
+Every file under `lib/` and `std/` starts with the tier it needs on its first
+line, either `#![no_std]` (core) or `#![tier = "alloc"]` / `#![tier = "std"]`.
+A module may import only a module at its own tier or below. A core or alloc
+program importing a module above its own tier is refused at the import, naming
+the module and the tier it needs:
+
+```text
+x.tdm:2:1: 'lib/kv/file.tdm' needs the std tier, and this program links only the alloc tier (no-std); add #![tier = "std"] or build without --no-std
+```
+
+The table is generated from those declarations by `tools/module-tiers.sh`, and
+`tests/docs.sh tiers` fails if this copy drifts:
+
+<!-- module-tiers:start -->
+| module | tier |
+| --- | --- |
+| lib/db/db.tdm | std |
+| lib/kv/file.tdm | std |
+| lib/kv/kv.tdm | alloc |
+| lib/mongo/bson.tdm | std |
+| lib/mongo/mongo.tdm | std |
+| lib/opentui/app.tdm | std |
+| lib/opentui/input.tdm | std |
+| lib/opentui/layout.tdm | alloc |
+| lib/opentui/markdown.tdm | std |
+| lib/opentui/progress.tdm | std |
+| lib/opentui/renderer.tdm | std |
+| lib/opentui/scrollbox.tdm | std |
+| lib/opentui/select.tdm | std |
+| lib/opentui/spinner.tdm | std |
+| lib/opentui/table.tdm | std |
+| lib/opentui/tabs.tdm | std |
+| lib/opentui/textarea.tdm | std |
+| lib/sql/bsqlite.tdm | std |
+| lib/sql/pg.tdm | std |
+| lib/sql/sql.tdm | alloc |
+| lib/sql/wire.tdm | std |
+| lib/ui/bytes.tdm | alloc |
+| lib/ui/font.tdm | alloc |
+| lib/ui/raster.tdm | std |
+| lib/ui/ui.tdm | std |
+| lib/ui/x11.tdm | std |
+| std/net/bytes.tdm | alloc |
+| std/net/http.tdm | std |
+| std/net/oauth.tdm | std |
+| std/web/assets.tdm | std |
+| std/web/router.tdm | std |
+| std/web/session.tdm | std |
+| std/web/template.tdm | std |
+<!-- module-tiers:end -->
+
 ## What a core program can still do
 
 A core program computes and returns. Top-level statements run first, in order;
