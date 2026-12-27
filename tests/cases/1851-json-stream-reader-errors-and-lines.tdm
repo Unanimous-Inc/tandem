@@ -1,0 +1,190 @@
+// json-stream: sequences of documents, the reader's refusals, and the reader
+// protocol at end of input.
+
+function streamRoots(text: string): any[] {
+  const r = JSON.reader();
+  let docEnds = 0;
+  const stack: any[] = [];
+  const roots: any[] = [];
+  let i = 0;
+  while (i < text.length) {
+    JSON.push(r, text.slice(i, i + 1));
+    i++;
+    let ev = JSON.next(r);
+    while (ev !== null) {
+      const t = ev.type;
+      if (t === "begin-object") {
+        stack.push({ kind: "object", obj: {}, pending: null });
+      } else if (t === "begin-array") {
+        stack.push({ kind: "array", arr: [] });
+      } else if (t === "key") {
+        stack[stack.length - 1].pending = ev.value;
+      } else if (t === "end-object" || t === "end-array") {
+        const frame = stack.pop();
+        const val = frame.kind === "object" ? frame.obj : frame.arr;
+        if (stack.length === 0) {
+          roots.push(val);
+        } else {
+          const parent = stack[stack.length - 1];
+          if (parent.kind === "object") parent.obj[parent.pending] = val;
+          else parent.arr.push(val);
+        }
+      } else if (t === "document-end") {
+        docEnds++;
+      } else {
+        const val = ev.value;
+        if (stack.length === 0) {
+          roots.push(val);
+        } else {
+          const parent = stack[stack.length - 1];
+          if (parent.kind === "object") parent.obj[parent.pending] = val;
+          else parent.arr.push(val);
+        }
+      }
+      ev = JSON.next(r);
+    }
+  }
+  JSON.end(r);
+  let ev = JSON.next(r);
+  while (ev !== null) {
+    if (ev.type === "document-end") docEnds++;
+    ev = JSON.next(r);
+  }
+  JSON.close(r);
+  return [roots, docEnds];
+}
+
+// ---- a JSON Lines / NDJSON fixture (Python's json, one document per line) ----
+{
+  const lines = fs.readFileSync("tests/cases/lib/jsonstream/lines.ndjson");
+  const res = streamRoots(lines);
+  const roots = res[0];
+  assert(res[1] === 5, "document-end count: " + res[1]);
+  assert(roots.length === 5, "root count: " + roots.length);
+  assert(roots[0].kind === "object" && roots[0].n === 1, "first document");
+  assert(Array.isArray(roots[1]) && roots[1][2] === 3, "second document");
+  assert(roots[2] === 'a string with "quotes" and \n newline', "third document: " + roots[2]);
+  assert(roots[3] === null, "fourth document");
+  assert(roots[4] === 4.5, "fifth document");
+}
+
+// ---- two adjacent documents need only whitespace between them ----
+{
+  const res = streamRoots('{"a":1} [2] true');
+  assert(res[1] === 3, "three documents: " + res[1]);
+  assert(res[0][0].a === 1 && res[0][1][0] === 2 && res[0][2] === true, "roots differ");
+}
+
+// ---- the strict grammar and the closed-input error ----
+function caughtFor(text: string): string {
+  const r = JSON.reader();
+  let caught = "";
+  try {
+    JSON.push(r, text);
+    JSON.end(r);
+    let ev = JSON.next(r);
+    while (ev !== null) ev = JSON.next(r);
+  } catch (e) {
+    caught = String(e);
+  }
+  JSON.close(r);
+  return caught;
+}
+
+{
+  let caught = caughtFor('{"a":1,}');
+  assert(caught.includes("trailing comma in object"), caught);
+  caught = caughtFor("[1,]");
+  assert(caught.includes("trailing comma in array"), caught);
+  caught = caughtFor('{"a" 1}');
+  assert(caught.includes("expected ':'"), caught);
+  caught = caughtFor('"abc');
+  assert(caught.includes("unterminated string"), caught);
+  caught = caughtFor('{"a": "bad\\x"}');
+  assert(caught.includes("invalid escape sequence"), caught);
+  caught = caughtFor("[1.]");
+  assert(caught.includes("invalid number"), caught);
+  caught = caughtFor("01");
+  assert(caught.includes("invalid number"), caught);
+  caught = caughtFor('{"a":1} x');
+  assert(caught.includes("unexpected character"), caught);
+  caught = caughtFor('{"a":');
+  assert(caught.includes("unexpected end of input"), caught);
+  caught = caughtFor('"\\uD800"');
+  assert(caught.includes("unpaired surrogate"), caught);
+  caught = caughtFor("[1 2]");
+  assert(caught.includes("expected ',' or ']'"), caught);
+  caught = caughtFor('{"a":1 "b":2}');
+  assert(caught.includes("expected ',' or '}'"), caught);
+  caught = caughtFor('[:]');
+  assert(caught.includes("expected a value"), caught);
+}
+
+// ---- a valid surrogate pair becomes one scalar ----
+{
+  const r = JSON.reader();
+  JSON.push(r, '"\\uD83D\\uDE00"');
+  JSON.end(r);
+  const ev = JSON.next(r);
+  assert(ev.type === "string" && ev.value === "😀", "surrogate pair: " + ev.value);
+  assert(JSON.next(r).type === "document-end", "document end");
+  JSON.close(r);
+}
+
+// ---- the nesting limit names its number ----
+{
+  const r = JSON.reader({ depth: 2 });
+  JSON.push(r, "[[[1]]]");
+  JSON.end(r);
+  let caught = "";
+  try {
+    let ev = JSON.next(r);
+    while (ev !== null) ev = JSON.next(r);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("depth limit of 2"), caught);
+  JSON.close(r);
+}
+
+// ---- protocol refusals ----
+{
+  let caught = "";
+  try {
+    JSON.reader({ depth: 0 });
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("depth must be a number from 1 to 256"), caught);
+
+  caught = "";
+  try {
+    JSON.next(99);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("unknown reader handle"), caught);
+
+  const r = JSON.reader();
+  JSON.push(r, "true");
+  JSON.end(r);
+  caught = "";
+  try {
+    JSON.push(r, "false");
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("cannot push after JSON.end"), caught);
+
+  const ev = JSON.next(r);
+  assert(ev.type === "boolean" && ev.value === true, "boolean event");
+  assert(JSON.next(r).type === "document-end", "document end");
+  JSON.close(r);
+  caught = "";
+  try {
+    JSON.next(r);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("unknown reader handle"), caught);
+}
