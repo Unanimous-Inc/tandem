@@ -168,6 +168,15 @@ and the shim refuses with a plain message naming JSPI. The GC runs in wasm
 Chrome with JSPI enabled run the playground; Firefox and Safari have not
 shipped JSPI yet.
 
+## Running a benchmark or a program with arguments
+
+`run-wasm.mjs` forwards extra command-line arguments to the program (the
+shim's WASI `args_get`), and the wasm `os` object provides `os.hrtime` and
+`os.getenv` so the benchmark programs can time themselves. The four-row wasm
+measurement (wall time and whole-node instruction counts beside native) is in
+`docs/benchmark-results.md`; reproduce the median times with
+`benchmarks/bench-wasm.sh`.
+
 ## The fetch bridge
 
 `http.get`, `http.post` and `http.request` work on wasm through one
