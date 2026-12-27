@@ -74,7 +74,8 @@ against the compiler.
   [filesystem](docs/filesystem.md), [tooling](docs/tooling.md) and
   [formats](docs/formats.md) (TOON, the preferred default, beside JSON and
   the rest of the document family), the [db table API](docs/db-api.md) over
-  SQLite and PostgreSQL, and
+  SQLite and PostgreSQL, [HTML templates](docs/web-template.md) for
+  server-rendered pages, and
   [reference divergences](docs/reference-divergences.md).
 - Benchmarks: against `clang -O2` C over 22 workloads, 2 of 22 rows are at or
   under 1.00x and the geomean is 2.08x — see
