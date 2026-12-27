@@ -1,0 +1,16 @@
+// Time crush.compress and crush.decompress on the corpus (milliseconds via
+// Date.now); prints: name in_chars out_chars compress_ms decompress_ms.
+const dir = "bench/crush/corpus/";
+for (const name of ["mixed.bin", "repo.tar"]) {
+  const data = fs.readFileSync(dir + name);
+  const t0 = Date.now();
+  const blob = crush.compress(data, name);
+  const t1 = Date.now();
+  const back = crush.decompress(blob);
+  const t2 = Date.now();
+  assert(back === data, "round trip differs for " + name);
+  println(
+    "crush-runtime " + name + " " + String(data.length) + " " + String(blob.length) +
+      " " + String(t1 - t0) + " " + String(t2 - t1)
+  );
+}
