@@ -97,6 +97,9 @@ test-leaks: bin/tandem
 test-leaks-stress: bin/tandem
 	TANDEM_LEAK_STRESS=1 ./tests/leaks.sh
 
+test-fuzz: bin/tandem
+	./tests/fuzz.sh
+
 # Dynamic libraries: a host loading compiled plugins at run time. Builds its own
 # libraries with `--shared`, so it runs clang several times.
 test-plugins: bin/tandem
@@ -146,4 +149,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean
+.PHONY: all test test-tools test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean

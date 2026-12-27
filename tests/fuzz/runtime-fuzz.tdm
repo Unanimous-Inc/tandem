@@ -1,0 +1,64 @@
+// Deterministic fuzz pass over the runtime's text and byte parsers. Every
+// malformed input must answer a value or a catchable error; an unchecked read,
+// an overflow or a stack blow-up ends the process and fails this program.
+// Run through tests/fuzz.sh (TANDEM_GC_STRESS=1 adds a collection per
+// allocation).
+
+fn lcg(s: i64): i64 {
+  return (s * 48271) % 2147483647;
+}
+
+fn make_input(seed: i64, salt: i64): string {
+  let st = lcg(lcg(seed + salt * 13 + 1) + 7);
+  const len = st % 48;
+  let out = "";
+  const alpha = "{}[]\":,\\ \n\t|#*()?^$.abcXYZ0123456789-+'_/<>=";
+  for (let i: i64 = 0; i < len; i++) {
+    st = lcg(st);
+    const k = st % 13;
+    if (k === 0) out = out + String.fromCharCode(st % 256);
+    else if (k === 1) out = out + String.fromCharCode(0xD800);
+    else out = out + alpha.charAt(st % alpha.length);
+  }
+  return out;
+}
+
+fn exercise(s: string): void {
+  try { JSON.parse(s); } catch (e) { }
+  try { yaml.parse(s); } catch (e) { }
+  try { toml.parse(s); } catch (e) { }
+  try { toon.parse(s); } catch (e) { }
+  try { cbor.decode(s); } catch (e) { }
+  try { msgpack.decode(s); } catch (e) { }
+  try { csv.parse(s); } catch (e) { }
+  try { decodeURIComponent(s); } catch (e) { }
+  try { md.toHtml(s); } catch (e) { }
+  try { JSON.stringify(JSON.parse(s)); } catch (e) { }
+  try { toon.stringify({ "t": s, "n": s.length }); } catch (e) { }
+  try { s.split(""); } catch (e) { }
+}
+
+const seeds = [
+  "{\"a\":[1,2,3],\"b\":{\"c\":\"d\"},\"e\":null}",
+  "a: 1\nb:\n  - x\n  - y\nc: |\n  text\n",
+  "a = 1\nb = [1, 2, \"x\"]\n[t]\nk = 'v'\n",
+  "name: test\nitems[2]{id,name}:\n  1,a\n  2,b\n",
+  "[1, 2, 3]\n",
+  "a=1&b=2&c=%E2%98%83",
+];
+
+let rounds = 200;
+const rv = env.get("TANDEM_FUZZ_ROUNDS");
+if (rv !== undefined) rounds = parseInt(rv, 10);
+for (let r: i64 = 0; r < rounds; r++) {
+  for (const s of seeds) {
+    exercise(s);
+    if (s.length > 0) {
+      const cut = r % s.length;
+      exercise(s.slice(0, cut) + String.fromCharCode(32 + (r % 90)) + s.slice(cut + 1));
+    }
+  }
+  exercise(make_input(r + 1, 1));
+  exercise(make_input(r + 1, 2));
+}
+println("fuzz ok");
