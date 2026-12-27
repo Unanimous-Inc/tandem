@@ -17,7 +17,7 @@ async fn value(id: f64, ms: f64): string {
 const c = counter(3);
 const a = c.next();
 const b = c.next();
-assert(a === 0 && b === 1, "generator yielded " + a + "," + b);
+assert(a.value === 0 && b.value === 1, "generator yielded " + a.value + "," + b.value);
 const got = await value(7, 1);
 assert(got === "value-7", "await gave " + got);
 const all = await Promise.all([value(1, 2), value(2, 1)]);
