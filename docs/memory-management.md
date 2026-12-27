@@ -148,13 +148,19 @@ bytes.
 ## The wasm target
 
 The same mark/sweep collector runs on wasm32. There is no `mmap`: the arena is
-a series of 1 MiB `calloc` chunks, and the first collection threshold is
+a series of 256 KiB `calloc` chunks, and the first collection threshold is
 256 KiB. The stack scan walks the linear-memory stack of the running flow from
 the current frame up to the top its start frame recorded, plus the saved range
 of each suspended JSPI flow and the scheduler flow; the wasm runtime and the
 generated program are compiled `-O0` so every live `Value` is in a
 linear-memory stack slot rather than a wasm local, and the module is linked
-with a 1 MiB stack. A loop that builds 4000 strings (1,548,968 bytes handed
-out) stays at 10,056 bytes live after 5 collections, as the `wasm-gc` tooling
-case checks. A browser with JSPI is still required; descriptor waits and the
-worker pool still have no wasm equivalent.
+with a 1 MiB stack. A chunk whose blocks are all freed by a sweep is detached
+and reused by the next allocation (up to four spare chunks; extras are freed
+back to the C allocator), so the arena stops mapping chunks at the peak live
+set. In the `wasm-gc` tooling case a loop that builds 4000 strings
+(1,549,064 bytes handed out) stays at about 10 KB live after 5 collections and
+3,342,336 bytes of linear memory with 2 chunks mapped; a 40,000-string run
+allocates 15.4 MB over 58 collections at the same 3,342,336 bytes. Linear
+memory itself never shrinks in wasm, so the plateau is peak live rounded up to
+chunks plus the stack. A browser with JSPI is still required; descriptor waits
+and the worker pool still have no wasm equivalent.

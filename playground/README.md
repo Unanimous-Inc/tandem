@@ -24,8 +24,8 @@ Files:
 - `index.html` — editor, example picker and output pane
 - `wasi-shim.js` — the `wasi_snapshot_preview1` imports the browser provides
 - `server.mjs` — static server + `/compile` endpoint
-- `examples/` — starter programs (language core, TOON, async and the collected
-  heap in `05-memory.tdm`; no files or network)
+- `examples/` — starter programs (language core, TOON, async and
+  `05-memory.tdm`, the collected heap with linear-memory numbers; no files or network)
 
 The same build is checked by `tests/tooling.sh wasm` (compiles
 `tests/tooling/fixtures/wasm-toon.tdm`, runs it through `run-wasm.mjs` and

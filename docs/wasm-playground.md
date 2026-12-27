@@ -83,12 +83,20 @@ Known differences from the native target:
   sits in a stack slot in linear memory instead of a wasm local the scan
   cannot see; for the same reason a module gets a 1 MiB stack. The arena
   grows in 1 MiB `calloc` chunks (no `mmap`), and the collection threshold
-  starts at 256 KiB. Measured on the GC tooling case (4000 strings in a
-  loop): 1,548,968 bytes allocated, 5 collections, live and peak both
-  10,056 bytes. What still cannot work: a wasm local held across an
-  allocation inside an imported/builtin leaf not compiled from this runtime,
-  and the wasm32 GC cannot free arena chunks back to the engine (blocks are
-  reused, chunks stay).
+  starts at 256 KiB. A sweep that leaves a chunk with no live payload
+  detaches it: the next bump allocation reuses that chunk, and only four
+  spare chunks are kept (extras go back to the C allocator). Measured on the
+  GC tooling case (4000 strings): 1,549,064 bytes allocated, 5 collections,
+  live and peak about 10 KB (9,960–10,072 bytes across runs), linear memory 3,342,336 bytes with 2 chunks
+  mapped (before this change, 1 MiB chunks without recycle gave 3,932,160
+  bytes); a 40,000-string run allocates 15,373,928 bytes over 58 collections
+  with the same 3,342,336 bytes of linear memory. `memory.stats()` exposes
+  `wasmBytes`, `wasmChunks` (chunks ever mapped) and `wasmReleased` on wasm.
+  The limit is honest: wasm linear memory never shrinks, so the plateau is
+  the peak live set rounded up to 256 KiB chunks plus the 1 MiB module stack;
+  the allocator reuses chunks and cannot return pages to the engine. A live
+  `Value` held only in a wasm local across an allocation inside imported leaf
+  code outside this build's `-O0` runtime would also be invisible.
 - memory is capped at 4 GiB; strings still cap at 1 GiB by the capacity word
 
 ## Probe: can the compiler itself build for wasm32?

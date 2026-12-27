@@ -1,13 +1,19 @@
-// The wasm heap is collected: each pass makes strings the program drops, and
-// a collection brings the live heap back down. With no collector the live
-// heap would match the bytes this loop handed out.
+// The wasm heap is collected and its arena chunks are reused: each pass makes
+// strings the program drops, a collection brings the live heap back down, and
+// linear memory stays at the peak instead of growing with every pass.
 let live = 0;
 for (let i = 0; i < 2000; i++) {
   const s = "row-" + i + "-" + "x".repeat(48);
   live = live + s.length;
 }
 const st = memory.stats() as any;
-println("wrote " + String(live) + " chars; live=" + String(st.live) + " peak=" + String(st.peak) + " gcRuns=" + String(st.gcRuns));
+println("wrote " + String(live) + " chars; live=" + String(st.live) + " peak=" + String(st.peak) + " gcRuns=" + String(st.gcRuns) + " wasm=" + String(st.wasmBytes));
 memory.collect();
 const after = memory.stats() as any;
-println("after collect: live=" + String(after.live));
+println("after collect: live=" + String(after.live) + " wasm=" + String(after.wasmBytes));
+for (let i = 0; i < 2000; i++) {
+  const s = "row-" + i + "-" + "x".repeat(48);
+  live = live + s.length;
+}
+const end = memory.stats() as any;
+println("second pass: live=" + String(end.live) + " wasm=" + String(end.wasmBytes) + " chunks=" + String(end.wasmChunks));
