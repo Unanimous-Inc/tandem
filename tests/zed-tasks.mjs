@@ -335,7 +335,7 @@ for (const needle of ["tandem-run", "run button", "fn main"]) {
 }
 
 const readme = readFileSync(path.join(root, "README.md"), "utf8");
-for (const needle of [".zed/tasks.json", "docs/zed.md"]) {
+for (const needle of [".zed/tasks.json", "docs/zed.md", "tandem-run", "run button", "fn main"]) {
   if (!readme.includes(needle)) fail(`README.md does not mention ${needle}`);
 }
 
