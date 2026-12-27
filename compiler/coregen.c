@@ -674,7 +674,7 @@ static bool emit_if(CG *g, Node *n) {
         if (!eterm) line(g, "  br label %%%s", lend);
     }
     if (tterm && eterm) return true;
-    if (n->as.ifs.els) line(g, "%s:", lend);
+    line(g, "%s:", lend);
     return false;
 }
 

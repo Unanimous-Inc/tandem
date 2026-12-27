@@ -72,6 +72,34 @@ else
     fi
 fi
 
+cat > "$work/loop.tdm" <<'TDM'
+#![no_std]
+
+let total: i64 = 0;
+
+fn sum_to(n: i64): i64 {
+  let s: i64 = 0;
+  for (let i: i64 = 1; i <= n; i++) {
+    if (i == 13) { continue; }
+    s = s + i;
+  }
+  return s;
+}
+
+fn main(): i64 {
+  total = sum_to(10);
+  if (total > 50) { return total - 50; }
+  return 1;
+}
+TDM
+if "$tandem" build --no-std "$work/loop.tdm" -o "$work/loop" >"$work/loop.out" 2>&1; then
+    "$work/loop"
+    rc=$?
+    if [ "$rc" -eq 5 ]; then ok "for/if/continue and a global work in a core program"; else bad "core loop program returns 5" "exit status was $rc"; fi
+else
+    bad "core loop program builds" "$(tail -3 "$work/loop.out")"
+fi
+
 # The same program with no attribute: the flag alone declares the tier.
 sed '/#!\[no_std\]/d' "$work/core.tdm" > "$work/core-flag.tdm"
 if "$tandem" build --no-std "$work/core-flag.tdm" -o "$work/core-flag" >"$work/flag.out" 2>&1; then
