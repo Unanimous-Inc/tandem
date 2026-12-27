@@ -249,3 +249,19 @@ still fails the program, still prints a similar message, and still passes. The
 negative suite asserts what the functional suite cannot — that the program never
 compiles, that no binary is produced, that the message names the thing that is
 wrong, and that the corrected program is accepted.
+
+## The wasm groups
+
+Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
+
+- `wasm-audit` needs nothing but the tree. Every `tandem_<name>_method` the
+  host dispatch in `runtime/builtins.c` names must be defined by a file in
+  `WASM_RUNTIME_SOURCES` (`compiler/build.c`) or by a stub in
+  `runtime/wasm.c`. A host added to the native runtime without a wasm decision
+  otherwise only fails a wasm link; this catches it in `tooling` instead.
+- `wasm` compiles `tests/tooling/fixtures/wasm-toon.tdm` with `tandem wasm`,
+  runs it through `playground/run-wasm.mjs` (the same WASI shim the page uses)
+  and checks for `toon ok`; then compiles `wasm-no-fs.tdm` and checks the stub
+  message names the missing filesystem. It needs `node` and a wasi-sysroot
+  (`TANDEM_WASI_SYSROOT`, or `~/.local/opt/wasi/wasi-sysroot-35.0+m`) and
+  skips cleanly when either is absent.

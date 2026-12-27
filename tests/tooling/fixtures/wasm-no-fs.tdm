@@ -1,0 +1,4 @@
+// Filesystem calls are not carried by the wasm runtime: the stub must say
+// "filesystem is not available in the wasm build" rather than fail obscurely.
+const d = fs.mkdtemp("/tmp/tandem-wasm-no-fs-");
+println(d);
