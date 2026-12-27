@@ -1113,8 +1113,11 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         int n = 0;
         argv[n++] = (char *)cc_name();
         argv[n++] = (char *)opt;
-        argv[n++] = (char *)"-march=native";
-        argv[n++] = (char *)"-ffp-contract=off";
+        const char *portable = getenv("TANDEM_NO_NATIVE");
+        if (!portable || !*portable || *portable == '0') {
+            argv[n++] = (char *)"-march=native";
+            argv[n++] = (char *)"-ffp-contract=off";
+        }
         if (debug) argv[n++] = (char *)"-g";
         argv[n++] = (char *)"-c";
         argv[n++] = ir_paths[i];
