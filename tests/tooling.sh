@@ -890,6 +890,30 @@ TDM
             bad pkg-bare-dep "$(tr '\n' '|' <"$work/barepkg.err")"
         fi
 
+        # A bare dependency resolves through the loader path too: a package
+        # installed in the project's vendor/ directory, with no loki prefix.
+        mkdir -p "$work/vendorpkg/app/vendor/greeter/src"
+        printf 'name = "greeter"\nentry = "src/lib.tdm"\ndeps = []\n' \
+            >"$work/vendorpkg/app/vendor/greeter/package.tdm"
+        printf 'export fn hello(): string { return "vendored"; }\n' \
+            >"$work/vendorpkg/app/vendor/greeter/src/lib.tdm"
+        printf 'name = "app"\nentry = "main.tdm"\ndeps = ["greeter"]\n' \
+            >"$work/vendorpkg/app/package.tdm"
+        cat >"$work/vendorpkg/app/main.tdm" <<'TDM'
+import { hello } from "greeter";
+println(hello());
+TDM
+        if LOKI_PREFIX="$work/vendorpkg/nope" "$tandem" pkg "$work/vendorpkg/app" \
+                >"$work/vendorpkg.pkg" 2>"$work/vendorpkg.err"; then
+            if grep -q "greeter	$work/vendorpkg/app/vendor/greeter/src/lib.tdm" "$work/vendorpkg.pkg"; then
+                ok pkg-bare-dep-vendor
+            else
+                bad pkg-bare-dep-vendor "load order: $(tr '\n' '|' <"$work/vendorpkg.pkg")"
+            fi
+        else
+            bad pkg-bare-dep-vendor "$(tr '\n' '|' <"$work/vendorpkg.err")"
+        fi
+
         # Building a package directory builds its entry, with dependencies
         # initialised first.
         cat >"$work/pkgs/app/main.tdm" <<'TDM'
