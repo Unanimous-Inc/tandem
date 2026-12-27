@@ -2328,7 +2328,7 @@ static bool check_strings_on(void) {
 static void array_check_strings(Arr *a, const char *site) {
     if (check_strings_mode == 0) return;
     if (!check_strings_on()) return;
-    if (block_before(a->data)->kind != BLOCK_KIND_STRINGS) return;
+    if (array_block(a)->kind != BLOCK_KIND_STRINGS) return;
     for (uint32_t i = 0; i < a->len; i++) {
         if (!is_str(a->data[i])) {
             fprintf(stderr,
@@ -2351,7 +2351,7 @@ bool tandem_array_all_strings(Value arr) {
     // place that had to say what it wrote, and now does. TANDEM_CHECK_STRINGS=1
     // recounts the payload at every write and at this read; a stale true is a
     // wrong answer, not a slow join, so it is checked rather than assumed.
-    return block_before(as_arr(arr)->data)->kind == BLOCK_KIND_STRINGS;
+    return array_block(as_arr(arr))->kind == BLOCK_KIND_STRINGS;
 }
 
 // What a reserved-append loop is about to write, said before it starts: 1 when
@@ -2365,7 +2365,7 @@ bool tandem_array_all_strings(Value arr) {
 // A write the compiler knows is not a string. It clears the flag rather than
 // asking again, because the store it is about to make bypasses the helper.
 void tandem_array_forget_strings(Value arr) {
-    Block *b = block_before(as_arr(arr)->data);
+    Block *b = array_block(as_arr(arr));
     if (b->kind != BLOCK_KIND_STRINGS) return;
     b->kind = BLOCK_KIND_BYTES;
     array_check_strings(as_arr(arr), "forget-strings");
@@ -2382,7 +2382,7 @@ void tandem_array_note_loop_strings(Value arr, int strings) {
 }
 
 void tandem_array_set_all_strings(Value arr, bool all) {
-    Block *b = block_before(as_arr(arr)->data);
+    Block *b = array_block(as_arr(arr));
     if (all) {
         b->kind = BLOCK_KIND_STRINGS;
     } else if (b->kind == BLOCK_KIND_STRINGS) {
@@ -2395,7 +2395,7 @@ void tandem_array_set_all_strings(Value arr, bool all) {
 // is then scanned like any other.
 void tandem_array_forget_numbers(Value arr) {
     Arr *a = as_arr(arr);
-    block_before(a->data)->kind = BLOCK_KIND_BYTES;
+    array_block(a)->kind = BLOCK_KIND_BYTES;
 }
 
 static void array_reserve(Arr *a, size_t want) {
@@ -3244,8 +3244,8 @@ Value tandem_delete_index(Value obj, Value index, int line, int col) {
         double d = to_double(index);
         if (d >= 0 && d < (double)a->len) {
             // A hole is not a string, so the buffer stops being one.
-            if (block_before(a->data)->kind == BLOCK_KIND_STRINGS)
-                block_before(a->data)->kind = BLOCK_KIND_BYTES;
+            if (array_block(a)->kind == BLOCK_KIND_STRINGS)
+                array_block(a)->kind = BLOCK_KIND_BYTES;
             a->data[(size_t)d] = V_UNDEF;
         }
         return V_TRUE;
@@ -4821,7 +4821,7 @@ Value tandem_array_from_range(Value *argv, int from, int argc) {
     Arr *a = as_arr(arr);
     // Written straight into the buffer, so the all-strings flag is not
     // maintained here and the buffer says it does not know.
-    if (n > 0) block_before(a->data)->kind = BLOCK_KIND_BYTES;
+    if (n > 0) array_block(a)->kind = BLOCK_KIND_BYTES;
     for (int i = 0; i < n; i++) a->data[a->len++] = argv[from + i];
     return arr;
 }
