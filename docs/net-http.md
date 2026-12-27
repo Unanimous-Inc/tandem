@@ -161,10 +161,11 @@ const form = parser.finish();
 const photo = form.file("photo");   // photo.tempPath is a 0600 file under /tmp/uploads
 ```
 
-A sink is any object with `begin(part)`, `write(part, bytes)` and `end(part)`;
-`FileSink` is the temp-file one and also has `abort()`, which removes every
-file it created when a parse fails. With no sink, parts stay in `part.body`.
-Field parts are always decoded into `form.field(name)`.
+A sink is any object with `begin(part)`, `write(part, bytes)` and `end(part)`,
+called for file parts only (`begin` may return the temp path to record on
+`part.tempPath`); `FileSink` is the temp-file one and also has `abort()`, which
+removes every file it created when a parse fails. With no sink, file parts
+stay in `part.body`. Field parts are always decoded into `form.field(name)`.
 
 The server treats a multipart request specially: the connection loop feeds the
 body to `MultipartParser` in 64 KiB windows (fixed-length or chunked) instead

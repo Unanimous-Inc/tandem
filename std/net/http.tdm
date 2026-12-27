@@ -1241,7 +1241,10 @@ export class MultipartParser {
     }
     self.part = part;
     self.form.parts.push(part);
-    if (self.sink !== null) self.sink.begin(part);
+    if (self.sink !== null && part.filename !== null) {
+      const temp = self.sink.begin(part);
+      if (kind temp === "string") part.tempPath = temp as string;
+    }
     self.state = 2;
     return true;
   }
@@ -1300,14 +1303,15 @@ export class MultipartParser {
     part.size += data.length;
     if (self.sink === null || part.filename === null) {
       for (const b of data) part.body.push(b);
+    } else {
+      self.sink.write(part, data);
     }
-    if (self.sink !== null) self.sink.write(part, data);
   }
 
   private endPart(self: MultipartParser): void {
     const part = self.part;
     if (part === null) return;
-    if (self.sink !== null) self.sink.end(part);
+    if (self.sink !== null && part.filename !== null) self.sink.end(part);
     if (part.filename === null) {
       const text = bytes.text(part.body);
       self.form.fields.set(part.name, text);
@@ -1348,19 +1352,18 @@ export class FileSink {
     if (dir.length > 0) fs.mkdir(dir, { recursive: true });
   }
 
-  begin(self: FileSink, part: MultipartPart): void {
-    if (part.filename === null) return;
+  begin(self: FileSink, part: MultipartPart): string | null {
     let name = "";
     for (const b of crypto.randomBytes(16)) name += (b as f64).toString(16).padStart(2, "0");
     const target = (self.dir.length > 0 ? self.dir + "/" : "") + name + ".part";
     self.current = target;
     self.created.push(target);
-    part.tempPath = target;
     self.fd = fs.open(target, fs.O_WRONLY + fs.O_CREAT + fs.O_TRUNC, 0o600);
+    return target;
   }
 
   write(self: FileSink, part: MultipartPart, chunk: f64[]): void {
-    if (part.filename === null || self.fd < 0) return;
+    if (self.fd < 0) return;
     fs.write(self.fd, chunk);
   }
 
