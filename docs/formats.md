@@ -130,3 +130,22 @@ Single-threaded runs (`crush -j 1`). Runtime times are `Date.now()` around
 rounds). CLI, gzip and zstd times are the wall clock of one process including
 read/write; gzip -d and zstd -d write to `/dev/null`. Times are ms.
 `bench/crush/run.sh` regenerates the corpus and prints the numbers.
+
+| corpus | tool | archive bytes | ratio | compress | decompress |
+| --- | --- | ---: | ---: | ---: | ---: |
+| mixed.bin | gzip -6 | 1,581,143 | 0.377 | 336 | 21 |
+| mixed.bin | zstd -3 | 1,622,270 | 0.387 | 36 | 22 |
+| mixed.bin | crush CLI | 1,495,569 | 0.357 | 15,557 | 457 |
+| mixed.bin | crush runtime | 1,484,230 | 0.354 | 7,251 | 178 |
+| repo.tar | gzip -6 | 9,627,569 | 0.508 | 1,196 | 123 |
+| repo.tar | zstd -3 | 9,529,292 | 0.503 | 271 | 62 |
+| repo.tar | crush CLI | 9,013,518 | 0.476 | 73,895 | 1,613 |
+| repo.tar | crush runtime | 9,273,603 | 0.489 | 20,905 | 658 |
+
+crush sits near gzip on ratio and is much slower; the BWT attempt on every
+block was the biggest avoidable cost. In 15 paired, alternating rounds of the
+same corpus, the printable gate took repo.tar compression from a 24.7 s
+median to 20.9 s (paired median delta -5.3 s, range -14.1 s to +2.4 s) while
+the archive grew 0.16% (8,910,397 to 8,924,673 code points); mixed.bin was
+unchanged within the noise (paired median delta -0.46 s, range -2.4 s to
++2.6 s) because its text half still takes the BWT path.
