@@ -1,0 +1,77 @@
+//! exit: 0
+// A wrong WebSocket handshake gets an HTTP refusal, not a 101 and not a
+// half-open socket: a missing Upgrade or Connection token is a 400, a wrong
+// Sec-WebSocket-Version is a 426 that names version 13, a malformed key is a
+// 400, a non-GET method is a 405, and a subprotocol the handler does not
+// accept is refused rather than silently dropped.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => {
+  if (req.path !== "/chat") return new web.Response(404, "no route");
+  return web.upgradeWebSocket(req, (sock) => {
+    ws.close(sock);
+  }, { protocols: ["chat"] });
+}, { port: 0 });
+const port = server.port;
+const running = server.start();
+
+fn answer(request: string): string {
+  const fd = net.connect("127.0.0.1", port);
+  net.send(fd, request);
+  let head = "";
+  while (head.indexOf("\r\n\r\n") < 0) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    head += chunk;
+  }
+  net.close(fd);
+  return head;
+}
+
+fn statusOf(head: string): f64 {
+  return Number(head.split(" ")[1]);
+}
+
+const good =
+  "Host: 127.0.0.1\r\n" +
+  "Upgrade: websocket\r\n" +
+  "Connection: Upgrade\r\n" +
+  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+  "Sec-WebSocket-Version: 13\r\n" +
+  "Sec-WebSocket-Protocol: chat\r\n";
+
+// Missing Upgrade header.
+const noUpgrade = answer("GET /chat HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\n" +
+  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+assert(statusOf(noUpgrade) === 400);
+
+// Upgrade is websocket, but Connection does not name upgrade.
+const noConnection = answer("GET /chat HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n" +
+  "Connection: keep-alive\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+  "Sec-WebSocket-Version: 13\r\n\r\n");
+assert(statusOf(noConnection) === 400);
+
+// A version other than 13 is a 426 telling the client what is supported.
+const oldVersion = answer("GET /chat HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n" +
+  "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+  "Sec-WebSocket-Version: 8\r\n\r\n");
+assert(statusOf(oldVersion) === 426);
+assert(oldVersion.toLowerCase().indexOf("sec-websocket-version: 13\r\n") >= 0);
+
+// A key that is not sixteen base64 bytes is refused before any 101.
+const badKey = answer("GET /chat HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n" +
+  "Connection: Upgrade\r\nSec-WebSocket-Key: nope\r\nSec-WebSocket-Version: 13\r\n\r\n");
+assert(statusOf(badKey) === 400);
+
+// The upgrade is a GET request.
+const wrongMethod = answer("POST /chat HTTP/1.1\r\n" + good + "\r\n");
+assert(statusOf(wrongMethod) === 405);
+assert(wrongMethod.indexOf("Allow: GET\r\n") >= 0);
+
+// The handler only speaks "chat"; the client asked for "other".
+const wrongProtocol = answer("GET /chat HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\n" +
+  "Connection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+  "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: other\r\n\r\n");
+assert(statusOf(wrongProtocol) === 400);
+
+server.stop();

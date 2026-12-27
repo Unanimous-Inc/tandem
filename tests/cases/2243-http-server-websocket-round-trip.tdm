@@ -1,0 +1,81 @@
+//! exit: 0
+// Messages over a WebSocket upgraded through the std server and the router:
+// the router dispatches the upgrade as an ordinary GET route, the session
+// echoes text through ws.recv/ws.send, and a frame that arrived in the same
+// write as the handshake is preserved for the session instead of lost.
+import * as web from "../../std/net/http.tdm";
+import * as routing from "../../std/web/router.tdm";
+
+const app = new routing.Router();
+const seen: string[] = [];
+app.use((req, next) => {
+  seen.push(req.path);
+  return next();
+});
+app.get("/echo", (req) => {
+  return web.upgradeWebSocket(req, (sock) => {
+    while (true) {
+      const message = ws.recv(sock);
+      if (message.length === 0) break;
+      ws.send(sock, "echo:" + message);
+    }
+  }, { protocol: "chat" });
+});
+
+const server = web.create(app.handler(), { port: 0 });
+const port = server.port;
+const running = server.start();
+
+// The normal client: the handshake, the selected subprotocol and two
+// round-trips through the session.
+const client = ws.connect("ws://127.0.0.1:" + String(port) + "/echo", {
+  "Sec-WebSocket-Protocol": "chat",
+});
+assert(ws.isOpen(client));
+ws.send(client, "hello");
+assert(ws.recv(client) === "echo:hello");
+ws.send(client, "again");
+assert(ws.recv(client) === "echo:again");
+ws.close(client);
+assert(seen[0] === "/echo");
+
+// A raw client writes the handshake and the first masked frame together: the
+// server's reader has already buffered those frame bytes when the handler
+// answers, and ws.acceptRequest must seed them into the WebSocket reader.
+const raw = net.connect("127.0.0.1", port);
+net.send(raw,
+  "GET /echo HTTP/1.1\r\n" +
+  "Host: 127.0.0.1:" + String(port) + "\r\n" +
+  "Upgrade: websocket\r\n" +
+  "Connection: Upgrade\r\n" +
+  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+  "Sec-WebSocket-Version: 13\r\n" +
+  "Sec-WebSocket-Protocol: chat\r\n\r\n" +
+  "\x81\x82\x01\x02\x03\x04\x69\x6b");
+
+let reply = "";
+while (reply.indexOf("\r\n\r\n") < 0) {
+  const chunk = net.recv(raw, 4096);
+  if (chunk.length === 0) break;
+  reply += chunk;
+}
+assert(reply.startsWith("HTTP/1.1 101 Switching Protocols\r\n"));
+assert(reply.indexOf("Sec-WebSocket-Protocol: chat\r\n") >= 0);
+let frame = reply.slice(reply.indexOf("\r\n\r\n") + 4);
+while (frame.length < 2) frame += net.recv(raw, 4096);
+assert((frame.charCodeAt(0) & 0x0f) === 1);
+let length = frame.charCodeAt(1) & 0x7f;
+if (length === 126) {
+  while (frame.length < 4) frame += net.recv(raw, 4096);
+  length = (frame.charCodeAt(2) << 8) | frame.charCodeAt(3);
+  while (frame.length < 4 + length) frame += net.recv(raw, 4096);
+  frame = frame.slice(4, 4 + length);
+} else {
+  while (frame.length < 2 + length) frame += net.recv(raw, 4096);
+  frame = frame.slice(2, 2 + length);
+}
+assert(frame === "echo:hi");
+net.close(raw);
+
+assert(seen[1] === "/echo");
+server.stop();

@@ -24,4 +24,9 @@ Files:
 - `index.html` — editor, example picker and output pane
 - `wasi-shim.js` — the `wasi_snapshot_preview1` imports the browser provides
 - `server.mjs` — static server + `/compile` endpoint
-- `examples/` — starter programs (language core only)
+- `examples/` — starter programs (language core + TOON; no files or network)
+
+The same build is checked by `tests/tooling.sh wasm` (compiles
+`tests/tooling/fixtures/wasm-toon.tdm`, runs it through `run-wasm.mjs` and
+expects `toon ok`), and `tests/tooling.sh wasm-audit` checks that every host
+dispatch symbol has a wasm source or stub.

@@ -890,6 +890,76 @@ TDM
             bad pkg-bare-dep "$(tr '\n' '|' <"$work/barepkg.err")"
         fi
 
+        # A bare dependency resolves through the loader path too: a package
+        # installed in the project's vendor/ directory, with no loki prefix.
+        mkdir -p "$work/vendorpkg/app/vendor/greeter/src"
+        printf 'name = "greeter"\nentry = "src/lib.tdm"\ndeps = []\n' \
+            >"$work/vendorpkg/app/vendor/greeter/package.tdm"
+        printf 'export fn hello(): string { return "vendored"; }\n' \
+            >"$work/vendorpkg/app/vendor/greeter/src/lib.tdm"
+        printf 'name = "app"\nentry = "main.tdm"\ndeps = ["greeter"]\n' \
+            >"$work/vendorpkg/app/package.tdm"
+        cat >"$work/vendorpkg/app/main.tdm" <<'TDM'
+import { hello } from "greeter";
+println(hello());
+TDM
+        if LOKI_PREFIX="$work/vendorpkg/nope" "$tandem" pkg "$work/vendorpkg/app" \
+                >"$work/vendorpkg.pkg" 2>"$work/vendorpkg.err"; then
+            if grep -q "greeter	$work/vendorpkg/app/vendor/greeter/src/lib.tdm" "$work/vendorpkg.pkg"; then
+                ok pkg-bare-dep-vendor
+            else
+                bad pkg-bare-dep-vendor "load order: $(tr '\n' '|' <"$work/vendorpkg.pkg")"
+            fi
+        else
+            bad pkg-bare-dep-vendor "$(tr '\n' '|' <"$work/vendorpkg.err")"
+        fi
+
+        if LOKI_PREFIX="$work/vendorpkg/nope" "$tandem" run "$work/vendorpkg/app" \
+                >"$work/vendorpkg.out" 2>"$work/vendorpkg.runerr"; then
+            if grep -q "^vendored$" "$work/vendorpkg.out"; then
+                ok pkg-bare-dep-vendor-run
+            else
+                bad pkg-bare-dep-vendor-run "output: $(tr '\n' '|' <"$work/vendorpkg.out")"
+            fi
+        else
+            bad pkg-bare-dep-vendor-run "$(tr '\n' '|' <"$work/vendorpkg.runerr")"
+        fi
+
+        # A bare dependency that is nowhere names the command that installs it.
+        mkdir -p "$work/nodep/app"
+        printf 'name = "app"\nentry = "main.tdm"\ndeps = ["notinstalled"]\n' \
+            >"$work/nodep/app/package.tdm"
+        printf 'println("x");\n' >"$work/nodep/app/main.tdm"
+        if LOKI_PREFIX="$work/nodep/nope" "$tandem" pkg "$work/nodep/app" \
+                >/dev/null 2>"$work/nodep.err"; then
+            bad pkg-bare-dep-missing "an uninstalled bare dependency was accepted"
+        elif grep -q "loki add notinstalled" "$work/nodep.err"; then
+            ok pkg-bare-dep-missing
+        else
+            bad pkg-bare-dep-missing "$(tr '\n' '|' <"$work/nodep.err")"
+        fi
+
+        # A bare dependency checked out beside the package walks upward like
+        # the compiler's loader does, and a .tdm suffix names the same package.
+        mkdir -p "$work/besidepkg/app" "$work/besidepkg/units"
+        printf 'name = "units"\nentry = "main.tdm"\ndeps = []\n' \
+            >"$work/besidepkg/units/package.tdm"
+        printf 'export fn two(): f64 { return 2; }\n' >"$work/besidepkg/units/main.tdm"
+        printf 'name = "app"\nentry = "main.tdm"\ndeps = ["units.tdm"]\n' \
+            >"$work/besidepkg/app/package.tdm"
+        printf 'import { two } from "units";\nprintln(two());\n' \
+            >"$work/besidepkg/app/main.tdm"
+        if LOKI_PREFIX="$work/besidepkg/nope" "$tandem" run "$work/besidepkg/app" \
+                >"$work/besidepkg.out" 2>"$work/besidepkg.err"; then
+            if grep -q "^2$" "$work/besidepkg.out"; then
+                ok pkg-bare-dep-beside
+            else
+                bad pkg-bare-dep-beside "output: $(tr '\n' '|' <"$work/besidepkg.out")"
+            fi
+        else
+            bad pkg-bare-dep-beside "$(tr '\n' '|' <"$work/besidepkg.err")"
+        fi
+
         # Building a package directory builds its entry, with dependencies
         # initialised first.
         cat >"$work/pkgs/app/main.tdm" <<'TDM'
@@ -1047,6 +1117,93 @@ STUB
         else
             bad toolchain-native "$(tr '\n' '|' <"$tc/native.err")"
         fi
+    fi
+fi
+
+# ------------------------------------------------------------------------ wasm
+#
+# `tandem wasm` builds a wasm32-wasip1 module and the playground's WASI shim
+# runs it in node, exactly as the page does. This group needs a wasi-sysroot
+# (TANDEM_WASI_SYSROOT, or the default ~/.local/opt/wasi path) and node; it
+# skips cleanly elsewhere rather than failing for a missing toolchain. The
+# wasm-audit group beside it needs neither and always runs.
+
+if wanted wasm; then
+    wasm_sysroot=${TANDEM_WASI_SYSROOT:-}
+    if [ -z "$wasm_sysroot" ] && [ -d "$HOME/.local/opt/wasi/wasi-sysroot-35.0+m" ]; then
+        wasm_sysroot="$HOME/.local/opt/wasi/wasi-sysroot-35.0+m"
+    fi
+    if ! command -v node >/dev/null 2>&1; then
+        skip_group wasm "needs node"
+    elif [ -z "$wasm_sysroot" ] || [ ! -d "$wasm_sysroot" ]; then
+        skip_group wasm "needs TANDEM_WASI_SYSROOT (wasi-sysroot 35)"
+    else
+        wasm_dir="$work/wasm"
+        mkdir -p "$wasm_dir"
+        wasm_env=(TANDEM_WASI_SYSROOT="$wasm_sysroot")
+        if [ -z "${TANDEM_WASI_RESOURCE_DIR:-}" ] && [ -d "$HOME/.local/opt/wasi/clang-res" ]; then
+            wasm_env+=(TANDEM_WASI_RESOURCE_DIR="$HOME/.local/opt/wasi/clang-res")
+        fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-toon.tdm" -o "$wasm_dir/toon.wasm" \
+                >"$wasm_dir/build.out" 2>&1; then
+            bad wasm-link "$(tr '\n' '|' <"$wasm_dir/build.out")"
+        else
+            ok wasm-link
+            out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/toon.wasm" 2>&1 || true)
+            if [ "$out" = "toon ok" ]; then
+                ok wasm-toon
+            else
+                bad wasm-toon "the wasm TOON program printed: $(printf '%s' "$out" | tr '\n' '|')"
+            fi
+        fi
+        if ! env "${wasm_env[@]}" "$tandem" wasm \
+                "$here/tooling/fixtures/wasm-no-fs.tdm" -o "$wasm_dir/no-fs.wasm" \
+                >"$wasm_dir/no-fs.build" 2>&1; then
+            bad wasm-no-fs-build "$(tr '\n' '|' <"$wasm_dir/no-fs.build")"
+        else
+            nofs_out=$(node "$root/playground/run-wasm.mjs" "$wasm_dir/no-fs.wasm" 2>&1 || true)
+            case "$nofs_out" in
+                *"filesystem is not available in the wasm build"*)
+                    ok wasm-no-fs ;;
+                *)
+                    bad wasm-no-fs "stub message missing: $(printf '%s' "$nofs_out" | tr '\n' '|')" ;;
+            esac
+        fi
+    fi
+fi
+
+# ----------------------------------------------------------------- wasm audit
+#
+# The wasm build compiles a fixed source subset (WASM_RUNTIME_SOURCES in
+# compiler/build.c) and stubs the rest in runtime/wasm.c. builtins.c dispatches
+# every host object by a `tandem_<name>_method` symbol, so a host added to the
+# native runtime without a decision for wasm only fails when someone tries a
+# wasm build, at the link step. This check makes that decision visible here:
+# every dispatch symbol builtins.c names must be defined by a file in the wasm
+# source list or in runtime/wasm.c.
+
+if wanted wasm-audit; then
+    audit_dir="$work/wasm-audit"
+    mkdir -p "$audit_dir"
+    awk '
+        /WASM_RUNTIME_SOURCES\[\] = \{/ { inside = 1 }
+        inside { print }
+        inside && /};/ { exit }
+    ' "$root/compiler/build.c" | grep -oE '"[A-Za-z0-9_]+\.c"' | tr -d '"' >"$audit_dir/sources"
+    grep -oE 'tandem_[a-z0-9_]+_method\b' "$root/runtime/builtins.c" | sort -u >"$audit_dir/referenced"
+    : >"$audit_dir/defined"
+    while IFS= read -r src; do
+        [ -f "$root/runtime/$src" ] || continue
+        grep -oE '^[A-Za-z_][A-Za-z0-9_ *]*tandem_[a-z0-9_]+_method\(' "$root/runtime/$src" |
+            grep -oE 'tandem_[a-z0-9_]+_method\b' >>"$audit_dir/defined"
+    done <"$audit_dir/sources"
+    sort -u -o "$audit_dir/defined" "$audit_dir/defined"
+    missing=$(comm -23 "$audit_dir/referenced" "$audit_dir/defined" | tr '\n' ' ')
+    if [ -z "$missing" ]; then
+        ok wasm-host-methods
+    else
+        bad wasm-host-methods "not in WASM_RUNTIME_SOURCES or runtime/wasm.c: $missing"
     fi
 fi
 

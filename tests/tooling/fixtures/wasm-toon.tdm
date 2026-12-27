@@ -1,0 +1,13 @@
+// Wasm tooling case: TOON.stringify and TOON.parse round-trip in the wasm
+// build. The wasm runtime must carry toon.c (or a stub would have to be named
+// here instead); this program links the real thing and checks its answer.
+const rows = [
+  { sku: "A1", qty: 2, price: 9.99 },
+  { sku: "B2", qty: 1, price: 14.5 },
+];
+const text = TOON.stringify(rows);
+assert(text === "[2]{sku,qty,price}:\n  A1,2,9.99\n  B2,1,14.5", "[" + text + "]");
+const back = TOON.parse(text);
+assert(back[1].sku === "B2" && back[1].qty === 1 && back[0].price === 9.99,
+  "round trip differs");
+println("toon ok");

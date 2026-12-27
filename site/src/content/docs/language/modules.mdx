@@ -158,8 +158,15 @@ A package is a directory with a `package.tdm` manifest:
 ```text
 name  = "geometry"
 entry = "src/main.tdm"
-deps  = ["./vendor/units", "../shared"]
+deps  = ["./vendor/units", "../shared", "redis"]
 ```
+
+A dependency with no `/` and no leading dot is an installed package, resolved
+by the same rule as a bare import: `$LOKI_PREFIX/lib/<name>`, else
+`$HOME/.loki/lib/<name>`, then `vendor/<name>` or `<name>` beside the package.
+A dependency that is a path stays relative to the package. So
+`deps = ["redis"]` and `import { connect } from "redis"` name the same package,
+and a package installed under `vendor/redis/` needs no path in `deps`.
 
 `tandem pkg <dir>` resolves a local package and prints the load order:
 dependencies first, in a depth-first post-order over the `deps` list, then the

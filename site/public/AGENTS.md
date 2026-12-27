@@ -850,4 +850,4 @@ println(counts.get("the"), counts.get("cat"), counts.size);   // 2 1 4
 - [`SPEC.md`](https://github.com/Unanimous-Inc/tandem/blob/main/SPEC.md) — the language specification every table in §3 mirrors; `make test-docs` compiles each block.
 - [`README.md`](https://github.com/Unanimous-Inc/tandem/blob/main/README.md) — install and build.
 - [`docs/`](https://github.com/Unanimous-Inc/tandem/tree/main/docs) — reference and design notes: `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `reference-divergences.md` and more.
-- This guide: <https://tandem.artificialx.dev/Tandem.md>.
+- This guide: <https://tandem.artificialx.dev/AGENTS.md>.

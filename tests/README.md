@@ -14,6 +14,40 @@ are slower or noisier.
 | differential | `tests/differential.sh` | Tandem and a reference language agree, or differ on the record |
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
 | pool | `tests/pool-tests.sh` | the worker pool's C interface (`make test-pool`) |
+| site docs | `tests/site-docs.sh` | the website's MDX: the frontmatter contract and every Tandem sample (`make test-site-docs`) |
+
+## The website's MDX documents
+
+`site/src/content/docs/**/*.mdx` are the pages a reader sees on the site, and
+`tests/docs.sh` never reads them. `tests/site-docs.sh` does, with the compiler
+this tree built, and runs in the same `docs` CI job.
+
+- **frontmatter** — every page opens with a `---` block carrying `title`,
+  `description`, `section` and `order`; none of the first three may be empty;
+  `order` is a whole number; and `(section, order)` is unique across the tree,
+  so every page has one place in the sidebar. A duplicate names both files and
+  lines.
+- **blocks** — every ```` ```tandem ```` fence is compiled with
+  `bin/tandem check` on a temp `.tdm`. A sample that imports a module the
+  reader supplies (`lib/sql/sql.tdm` beside a project) is counted, the way
+  `tests/docs.sh` counts a schematic block. Every ```` ```tandem-refused ````
+  fence must be refused, and when the sample states the expected diagnostic in
+  a `//` comment the compiler's answer must contain that text. A fence that is
+  never closed is a failure.
+
+A failure names the page and line and prints what the compiler answered.
+`SITE_DOCS_DIR` points the checker at another tree (the self-test does) and
+`DOCS_QUIET=1` prints only failures and the tally; a missing
+`site/src/content/docs` skips cleanly.
+
+`tests/site-docs-selftest.sh` builds fixture trees: one good page tree that
+must pass, a missing directory that must skip, and pages that must fail for a
+missing key, non-integer order, empty title, absent frontmatter, duplicate
+`(section, order)`, a broken sample, a refused fence that compiles, a refused
+fence with the wrong stated message, and an unclosed fence.
+
+`make test-docs` runs `tests/docs.sh`, then `tests/site-docs.sh` and its
+self-test; `make test-site-docs` runs the site guard on its own.
 
 ## Numbering
 
@@ -62,7 +96,7 @@ Blocks in use:
 | 1810-1819 | `tests/cases`, the interface annotation at the door: a parameter of a method, an arrow or a constructor is checked at entry, where the checker had no call site to prove the argument with, and the door answered an interface by class membership alone — so a literal an annotated `fn` accepted was refused one frame in. 1810 the five positions answered in one program, 1811 what a shape may carry (a method member as a function field, an optional member absent and present, an undeclared member ignored, and a class that names the interface still passing nominally), 1812-1814 the refusals — a member missing, a member of the wrong type, and a method member that cannot be called — each through `any` so the sentence is the door's own (claimed for case 1810, cases 1810-1814 used); 1815-1819 are the pattern's slots: a pattern may name more slots than its source holds and a missing slot binds undefined -- every reference answer in one program in 1815, the same read in a parameter, nested, `any`-typed and string sources in 1816, the indexing read still bounds-checked in 1817, and the two refusals a rest element needs -- it must be last, and it cannot have a default -- in 1818-1819 |
 | 1930-1969 | `tests/cases`, the image and canvas surface: 1930 every PNG colour type, bit depth, tRNS form, scanline filter and Adam7 pass decoded to the fixture generator's SHA-256, the five JPEG shapes and the EXIF orientation, the three GIFs, and a PNG round trip; 1931 the canvas — solid fill, linear and radial gradients, a rounded rectangle, an arc, a clip, `toImage` and the PNG encode agreeing, save/restore, and text where the box has fonts; 1932 the WebP refusal naming itself (claimed for case 1930, cases 1930-1932 used) |
 | 1780-1789 | `tests/cases`, the `http` surface's validity predicates: `isValidHeaderName` and `isValidHeaderValue` answer where the `validate*` pair raises, and the case asserts the two spellings agree input by input (claimed for case 1780, case 1780 used) |
-| 2200-2249 | `tests/cases`, the web stack: the HTTP/1.1 server under `std/net/http` (2200-2203), the OAuth client under `std/net/oauth` (2210-2214), sessions under `std/web/session` (2220-2224), assets under `std/web/assets` (2230-2234), and the router and middleware under `std/web/router` (2240-2244) (claimed for case 2200, cases 2200-2203, 2210-2214, 2220-2224, 2230-2234 and 2240 used) |
+| 2200-2249 | `tests/cases`, the web stack: the HTTP/1.1 server under `std/net/http` (2200-2203), the OAuth client under `std/net/oauth` (2210-2214), sessions under `std/web/session` (2220-2224), assets under `std/web/assets` (2230-2234), the router and middleware under `std/web/router` (2240-2244), and the WebSocket upgrade hook under `std/net/http` (2241-2243) (claimed for case 2200, cases 2200-2203, 2210-2214, 2220-2224, 2230-2234, 2240 and 2241-2243 used) |
 | 2260-2269 | `tests/cases`, the HTML template engine `std/web/template`: 2260 smoke render and compile-once caching, 2261 escaping by default and the raw escape, 2262 loops and conditionals over a Map or plain-object context, 2263 includes, layouts and chained blocks, 2264 malformed tags and every refusal with its location and fix (claimed for case 2260, cases 2260-2264 used) |
 | 1800-1809 | `tests/cases`, the number-to-text writer's digit pairs and the two concatenation entries the emitter names: every power of ten on both sides of it in 1800, a built key round-tripping through a map in 1801, `String`, a template and an empty text half agreeing with `"k" + n` in 1802, and a character read at a boxed index on both of the arms the emitter chooses between in 1803, and every path of `Array#join` -- converted and nullish pieces, a separator, a non-ASCII separator, a result past the first capacity, pieces longer than a word and an empty array -- in 1804 (claimed for case 1800, cases 1800-1804 used) |
 | 1800-1809 | `tests/cases`, the number-to-text writer's digit pairs and the two concatenation entries the emitter names: every power of ten on both sides of it in 1800, a built key round-tripping through a map in 1801, `String`, a template and an empty text half agreeing with `"k" + n` in 1802, and a character read at a boxed index on both of the arms the emitter chooses between in 1803, and every path of `Array#join` -- converted and nullish pieces, a separator, a non-ASCII separator, a result past the first capacity, pieces longer than a word and an empty array -- in 1804, and the paths that stop an array being all strings -- a push through an alias, a splice, an index assignment, a delete, a map of numbers -- in 1805 (claimed for case 1800, cases 1800-1805 used) |
@@ -216,3 +250,19 @@ still fails the program, still prints a similar message, and still passes. The
 negative suite asserts what the functional suite cannot — that the program never
 compiles, that no binary is produced, that the message names the thing that is
 wrong, and that the corrected program is accepted.
+
+## The wasm groups
+
+Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
+
+- `wasm-audit` needs nothing but the tree. Every `tandem_<name>_method` the
+  host dispatch in `runtime/builtins.c` names must be defined by a file in
+  `WASM_RUNTIME_SOURCES` (`compiler/build.c`) or by a stub in
+  `runtime/wasm.c`. A host added to the native runtime without a wasm decision
+  otherwise only fails a wasm link; this catches it in `tooling` instead.
+- `wasm` compiles `tests/tooling/fixtures/wasm-toon.tdm` with `tandem wasm`,
+  runs it through `playground/run-wasm.mjs` (the same WASI shim the page uses)
+  and checks for `toon ok`; then compiles `wasm-no-fs.tdm` and checks the stub
+  message names the missing filesystem. It needs `node` and a wasi-sysroot
+  (`TANDEM_WASI_SYSROOT`, or `~/.local/opt/wasi/wasi-sysroot-35.0+m`) and
+  skips cleanly when either is absent.

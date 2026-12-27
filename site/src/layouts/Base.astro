@@ -2,8 +2,10 @@
 import '../../../brand/design-system/tokens.css';
 import '../../../brand/design-system/components.css';
 import '../styles/site.css';
+import '../styles/v3.css';
 import Navbar from '../components/Navbar.astro';
 import Footer from '../components/Footer.astro';
+import LanguageCards from '../components/LanguageCards.astro';
 
 interface Props {
   title: string;
@@ -12,7 +14,7 @@ interface Props {
 }
 
 const { title, description, bodyClass = '' } = Astro.props;
-const fullTitle = title === 'Tandem' ? title : `${title} — Tandem`;
+const fullTitle = title === 'Tandem' ? title : `${title} · Tandem`;
 ---
 
 <!doctype html>
@@ -26,30 +28,63 @@ const fullTitle = title === 'Tandem' ? title : `${title} — Tandem`;
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>{fullTitle}</title>
     <script is:inline>
-      if (
-        window.matchMedia &&
-        window.matchMedia('(prefers-reduced-motion: no-preference)').matches &&
-        'IntersectionObserver' in window
-      ) {
-        document.documentElement.classList.add('has-motion');
-      }
+      (function () {
+        var root = document.documentElement;
+        var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (!reduce && 'IntersectionObserver' in window) root.classList.add('has-motion');
+        if (!reduce && window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
+          root.classList.add('has-cursor');
+        }
+      })();
     </script>
   </head>
-  <body class={bodyClass}>
+  <body class={bodyClass} data-page={Astro.url.pathname}>
     <a class="cy-skip-link" href="#main">Skip to content</a>
+    <div class="site-sheet" aria-hidden="true">
+      <span class="site-sheet__edge site-sheet__edge--l"></span>
+      <span class="site-sheet__edge site-sheet__edge--r"></span>
+      <span class="site-sheet__edge site-sheet__edge--t"></span>
+      <span class="site-sheet__edge site-sheet__edge--b"></span>
+      <span class="site-sheet__code site-sheet__code--l">TANDEM · SHEET 01 · SCALE 1:1</span>
+      <span class="site-sheet__code site-sheet__code--r">REV 4.13.0 · UNANIMOUS-INC · MIT</span>
+      <span class="site-sheet__reg site-sheet__reg--tl" aria-hidden="true"></span>
+      <span class="site-sheet__reg site-sheet__reg--br" aria-hidden="true"></span>
+    </div>
+    <div class="site-cursor" data-cursor aria-hidden="true">
+      <span class="site-cursor__cross site-cursor__cross--h"></span>
+      <span class="site-cursor__cross site-cursor__cross--v"></span>
+      <span class="site-cursor__ring"></span>
+      <span class="site-cursor__label" data-cursor-label></span>
+    </div>
     <Navbar />
-    <main id="main">
+    <main id="main" class="site-main">
       <slot />
     </main>
     <Footer />
+    <LanguageCards />
     <script>
       const toggle = document.querySelector<HTMLButtonElement>('[data-nav-toggle]');
       const panel = document.querySelector<HTMLElement>('[data-mobile-nav]');
       if (toggle && panel) {
-        toggle.addEventListener('click', () => {
-          const open = toggle.getAttribute('aria-expanded') === 'true';
-          toggle.setAttribute('aria-expanded', String(!open));
-          panel.hidden = open;
+        const setOpen = (open: boolean) => {
+          toggle.setAttribute('aria-expanded', String(open));
+          toggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
+          panel.hidden = !open;
+          document.documentElement.classList.toggle('site-nav-open', open);
+          if (open) panel.querySelector<HTMLElement>('a')?.focus({ preventScroll: true });
+        };
+        toggle.addEventListener('click', () => setOpen(toggle.getAttribute('aria-expanded') !== 'true'));
+        document.addEventListener('keydown', (event) => {
+          if (event.key === 'Escape' && toggle.getAttribute('aria-expanded') === 'true') {
+            setOpen(false);
+            toggle.focus({ preventScroll: true });
+          }
+        });
+        panel.addEventListener('click', (event) => {
+          if ((event.target as Element | null)?.closest('a')) setOpen(false);
+        });
+        window.addEventListener('resize', () => {
+          if (window.innerWidth > 760 && toggle.getAttribute('aria-expanded') === 'true') setOpen(false);
         });
       }
 

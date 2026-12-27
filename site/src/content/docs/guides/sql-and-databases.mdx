@@ -57,6 +57,22 @@ A typed read refuses a value of the wrong kind rather than converting it;
 `Connection` and `Statement` classes and `open(...)`/`connect(...)`; helpers are
 `bindValues`, `runTransaction`, `placeholders`, `numberedPlaceholders`.
 
+## Keywords are upper case
+
+A SQL keyword is written in upper case in every statement Tandem sends, through
+a driver or through the `sqlite.*` doors. A lower-case or mixed-case keyword is
+refused before the engine parses the text, and the sentence names the spelling
+to write:
+
+```text
+select name from users
+SqlError: KEYWORD_CASE SQL keywords are upper case: write 'select' as 'SELECT'
+```
+
+A string literal, a quoted identifier and a comment are free text, so the
+words inside them keep whatever case they need. `SELECT` runs, `select` does
+not; `SELECT 'select'` runs.
+
 ## SQLite
 
 `sqlite` exposes the system SQLite behind handle numbers. The build links
