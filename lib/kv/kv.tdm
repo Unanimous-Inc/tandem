@@ -1,3 +1,4 @@
+#![tier = "alloc"]
 // One key-value interface, several drivers.
 //
 // A key-value store is smaller than SQL and easier to get wrong in the same

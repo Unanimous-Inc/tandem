@@ -1,3 +1,4 @@
+#![tier = "alloc"]
 // Flex layout over integer terminal cells.
 //
 // This is the piece OpenTUI gets from Yoga: a tree of boxes with CSS-ish flex

@@ -1,3 +1,4 @@
+#![tier = "alloc"]
 // The bundled bitmap font: DejaVu Sans Mono, 13 px, rasterised to an
 // 8x16 cell of 8-bit coverage values. Glyph 0 is the space (U+0020).
 //
