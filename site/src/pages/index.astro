@@ -4,6 +4,10 @@ import CodeSample from '../components/CodeSample.astro';
 import AgentInstall from '../components/AgentInstall.astro';
 import Pipeline from '../components/Pipeline.astro';
 import ThreeScene from '../components/ThreeScene.astro';
+import HeroInstrument from '../components/HeroInstrument.astro';
+import TheMerge from '../components/TheMerge.astro';
+import Tape from '../components/Tape.astro';
+import Onboarding from '../components/Onboarding.astro';
 import { orderClass, generator } from '../lib/samples';
 import { benchmarkMeta } from '../data/benchmarks';
 
@@ -39,6 +43,29 @@ const features = [
     body: 'A program with enough functions is split into modules that are compiled concurrently and the results are linked. Code generation is most of the compile cost; the front end is a few percent.',
   },
 ];
+
+const steps = [
+  {
+    kicker: 'Step 01',
+    title: 'Source',
+    body: 'Tandem source with static types, classes, closures, coroutines and async.',
+  },
+  {
+    kicker: 'Step 02',
+    title: 'Analysis',
+    body: 'Types, scopes, class hierarchies, constant folding and check elimination run to a fixpoint.',
+  },
+  {
+    kicker: 'Step 03',
+    title: 'Native code',
+    body: 'The compiler generates native code for every function and module initialiser.',
+  },
+  {
+    kicker: 'Step 04',
+    title: 'Native binary',
+    body: 'The native code is linked with the C runtime into one executable. No VM, no interpreter.',
+  },
+];
 ---
 
 <BaseLayout
@@ -46,20 +73,29 @@ const features = [
   description="Tandem is a small, TypeScript-flavoured language that compiles to native code: one binary, no VM. The compiler and runtime are written in C."
 >
   <section class="site-hero">
-    <div class="cy-container">
-      <div class="site-hero__inner cy-on-field">
-        <div class="site-hero__copy">
-          <span class="cy-eyebrow" data-hero-item>Tandem · v4.13.0 · MIT</span>
-          <h1 class="cy-display-1 site-hero__title" data-hero-item>TypeScript-flavoured.<br />Native code.</h1>
+    <div class="site-hero__grid" aria-hidden="true"></div>
+    <div class="site-hero__regmark cy-regmark cy-regmark--on-field" aria-hidden="true"><span>T</span></div>
+    <div class="cy-container site-hero__wrap">
+      <div class="site-hero__sheet">
+        <span class="site-hero__sheet-a">SHEET 01 / OVERVIEW</span>
+        <span class="site-hero__sheet-b">REV 4.13.0 · SCALE 1:1</span>
+      </div>
+      <div class="site-hero__inner">
+        <div class="site-hero__copy cy-on-field">
+          <span class="cy-eyebrow site-hero__eyebrow" data-hero-item>Tandem · v4.13.0 · MIT</span>
+          <h1 class="site-hero__title" data-hero-title tabindex="-1">
+            <span class="hero-line"><span class="hero-line__inner" data-hero-word>TypeScript</span></span>
+            <span class="hero-line"><span class="hero-line__inner" data-hero-word>shapes.</span></span>
+            <span class="hero-line hero-line--last"><span class="hero-line__inner" data-hero-word>Native code.</span></span>
+          </h1>
           <p class="site-hero__lead" data-hero-item>
-            A small, TypeScript-flavoured language that compiles to native code. The compiler and the runtime are both
-            written in C, and the runtime — values, strings, arrays, closures, classes, coroutines, promises and the
-            event loop — is linked into every program. One binary, no VM.
+            A small, TypeScript-flavoured language that compiles ahead of time to native code. The compiler and the
+            runtime are written in C, and every program links the runtime in: <strong>one binary, no VM.</strong>
           </p>
           <div class="cy-btn-group site-hero__actions" data-hero-item>
-            <a class="cy-btn cy-btn--primary cy-btn--lg" href="/install">Install Tandem</a>
-            <a class="cy-btn cy-btn--secondary cy-btn--lg" href="/docs">Read the docs</a>
-            <a class="cy-btn cy-btn--ghost cy-btn--lg" href="https://github.com/Unanimous-Inc/tandem">GitHub</a>
+            <a class="cy-btn cy-btn--primary cy-btn--lg" href="/install" data-magnetic data-cursor="INSTALL">Install Tandem</a>
+            <a class="cy-btn cy-btn--secondary cy-btn--lg" href="/docs" data-magnetic data-cursor="READ">Read the docs</a>
+            <a class="cy-btn cy-btn--ghost cy-btn--lg" href="https://github.com/Unanimous-Inc/tandem" data-cursor="REPO">GitHub</a>
           </div>
           <dl class="site-hero__meta" data-hero-item>
             <div>
@@ -81,21 +117,44 @@ const features = [
             <code>9a51f9a</code>.
           </p>
         </div>
-        <div class="cy-regmark cy-regmark--on-field site-hero__reg" aria-hidden="true"><span>T</span></div>
+        <div class="site-hero__instrument" data-hero-item>
+          <HeroInstrument />
+        </div>
       </div>
-      <figure class="site-hero__film cy-cropmarks">
-        <video
-          controls
-          playsinline
-          preload="metadata"
-          poster="/media/tandem-launch-poster.png"
-          width="1920"
-          height="1080"
-        >
-          <source src="/media/tandem-launch-16x9-1080p.mp4" type="video/mp4" />
-          <a href="/media/tandem-launch-16x9-1080p.mp4">Download the launch film</a>
-        </video>
-        <figcaption class="site-hero__caption">
+      <div class="site-hero__ruler cy-ruler" aria-hidden="true"></div>
+    </div>
+  </section>
+
+  <Tape />
+
+  <section class="cy-section site-sec site-sec--film">
+    <div class="cy-container">
+      <header class="site-sec-head" data-reveal>
+        <div class="site-sec-head__meta">
+          <span class="cy-eyebrow">FIG. 02 / Launch film</span>
+          <span class="site-sec-head__rule" aria-hidden="true"></span>
+          <span class="site-sec-head__idx">02 / 09</span>
+        </div>
+        <h2 class="cy-display-2 site-sec-title">See Tandem run.</h2>
+        <p class="site-sec-lead">The launch film, 16:9 at 1080p. Watch source become one native binary.</p>
+      </header>
+      <figure class="site-film cy-cropmarks" data-reveal>
+        <div class="site-film__frame">
+          <video
+            controls
+            playsinline
+            preload="metadata"
+            poster="/media/tandem-launch-poster.png"
+            width="1920"
+            height="1080"
+          >
+            <source src="/media/tandem-launch-16x9-1080p.mp4" type="video/mp4" />
+            <a href="/media/tandem-launch-16x9-1080p.mp4">Download the launch film</a>
+          </video>
+          <span class="site-film__tag site-film__tag--tl" aria-hidden="true">FIG. 02</span>
+          <span class="site-film__tag site-film__tag--br" aria-hidden="true">16:9 · 1080p · MP4</span>
+        </div>
+        <figcaption class="site-film__caption">
           <span>Launch film</span>
           <span>16:9 · 1080p · mp4</span>
         </figcaption>
@@ -103,55 +162,55 @@ const features = [
     </div>
   </section>
 
-  <section class="cy-section">
+  <TheMerge />
+
+  <section class="cy-section site-sec site-sec--rule">
     <div class="cy-container">
-      <div class="cy-section-head" data-reveal>
-        <span class="cy-eyebrow">01 / What Tandem is</span>
-        <h2 class="cy-display-3">Source to native, one binary.</h2>
-        <p class="cy-section-lead">
+      <header class="site-sec-head" data-reveal>
+        <div class="site-sec-head__meta">
+          <span class="cy-eyebrow">FIG. 04 / How it compiles</span>
+          <span class="site-sec-head__rule" aria-hidden="true"></span>
+          <span class="site-sec-head__idx">04 / 09</span>
+        </div>
+        <h2 class="cy-display-2 site-sec-title">Source in. Native binary out.</h2>
+        <p class="site-sec-lead">
           One file is one module. Annotations are enforced statically where provable and at run time where not. There is
           no interpreter, no JIT and no VM: the compiler produces native code and links the C runtime in.
         </p>
-      </div>
+      </header>
       <div class="site-build-grid">
         <Pipeline />
         <ThreeScene />
       </div>
       <ol class="site-flow">
-        <li class="cy-card" data-reveal>
-          <span class="cy-card__kicker">Step 01</span>
-          <span class="cy-card__title">Source</span>
-          <p class="cy-card__body">Tandem source with static types, classes, closures, coroutines and async.</p>
-        </li>
-        <li class="cy-card" data-reveal>
-          <span class="cy-card__kicker">Step 02</span>
-          <span class="cy-card__title">Analysis</span>
-          <p class="cy-card__body">Types, scopes, class hierarchies, constant folding and check elimination run to a fixpoint.</p>
-        </li>
-        <li class="cy-card" data-reveal>
-          <span class="cy-card__kicker">Step 03</span>
-          <span class="cy-card__title">Native code</span>
-          <p class="cy-card__body">The compiler generates native code for every function and module initialiser.</p>
-        </li>
-        <li class="cy-card" data-reveal>
-          <span class="cy-card__kicker">Step 04</span>
-          <span class="cy-card__title">Native binary</span>
-          <p class="cy-card__body">The native code is linked with the C runtime into one executable. No VM, no interpreter.</p>
-        </li>
+        {steps.map((step) => (
+          <li class="cy-card site-step" data-reveal>
+            <span class="cy-card__kicker">{step.kicker}</span>
+            <span class="cy-card__title">{step.title}</span>
+            <p class="cy-card__body">{step.body}</p>
+          </li>
+        ))}
       </ol>
     </div>
   </section>
 
-  <section class="cy-section cy-section--rule">
+  <section class="cy-section site-sec site-sec--rule">
     <div class="cy-container">
-      <div class="cy-section-head" data-reveal>
-        <span class="cy-eyebrow">02 / Features</span>
-        <h2 class="cy-display-3">What the compiler optimises.</h2>
-      </div>
-      <div class="site-grid-3">
-        {features.map((feature) => (
-          <article class="cy-card" data-reveal>
-            <span class="cy-card__kicker">{feature.kicker}</span>
+      <header class="site-sec-head" data-reveal>
+        <div class="site-sec-head__meta">
+          <span class="cy-eyebrow">FIG. 05 / Compiler passes</span>
+          <span class="site-sec-head__rule" aria-hidden="true"></span>
+          <span class="site-sec-head__idx">05 / 09</span>
+        </div>
+        <h2 class="cy-display-2 site-sec-title">What the compiler optimises.</h2>
+      </header>
+      <div class="site-grid-3 site-features">
+        {features.map((feature, index) => (
+          <article class="cy-card site-feature" data-reveal data-tilt>
+            <span class="site-feature__top">
+              <span class="cy-card__kicker">{feature.kicker}</span>
+              <span class="site-feature__num" aria-hidden="true">{String(index + 1).padStart(2, '0')}</span>
+            </span>
             <h3 class="cy-card__title">{feature.title}</h3>
             <p class="cy-card__body">{feature.body}</p>
           </article>
@@ -160,26 +219,30 @@ const features = [
     </div>
   </section>
 
-  <section class="cy-section cy-section--rule">
+  <section class="cy-section site-sec site-sec--rule">
     <div class="cy-container">
       <div class="site-bench-strip">
-        <div class="cy-section-head" data-reveal>
-          <span class="cy-eyebrow">03 / Benchmarks</span>
-          <h2 class="cy-display-3">The honest table.</h2>
-          <p class="cy-section-lead">
+        <header class="site-sec-head" data-reveal>
+          <div class="site-sec-head__meta">
+            <span class="cy-eyebrow">FIG. 06 / Benchmarks</span>
+            <span class="site-sec-head__rule" aria-hidden="true"></span>
+            <span class="site-sec-head__idx">06 / 09</span>
+          </div>
+          <h2 class="cy-display-2 site-sec-title">The honest table.</h2>
+          <p class="site-sec-lead">
             One fresh pass at commit <code>9a51f9a</code> on beasted (Intel Core i7-7600U). The timed table is the
             verdict; instruction counts underneath are diagnostic only.
           </p>
-        </div>
+        </header>
         <div class="site-bench-strip__stats" data-reveal>
           <div class="cy-stat">
             <span class="cy-stat__label">Rows at or under 1.00x C</span>
-            <span class="cy-stat__value cy-stat__value--oxide">2 / 22</span>
+            <span class="cy-stat__value cy-stat__value--oxide">{benchmarkMeta.passing} / {benchmarkMeta.rows}</span>
             <span class="cy-stat__meta">bintree 14 x2 (0.79x), bintree 16 x4 (0.71x)</span>
           </div>
           <div class="cy-stat">
             <span class="cy-stat__label">Geomean tandem/C</span>
-            <span class="cy-stat__value">2.08x</span>
+            <span class="cy-stat__value">{benchmarkMeta.geomean.toFixed(2)}x</span>
             <span class="cy-stat__meta">the other 20 rows are above 1.00x</span>
           </div>
           <div class="cy-stat">
@@ -189,7 +252,7 @@ const features = [
           </div>
         </div>
         <div class="cy-btn-group">
-          <a class="cy-btn cy-btn--secondary" href="/benchmarks">All 22 rows and the method</a>
+          <a class="cy-btn cy-btn--secondary" href="/benchmarks" data-magnetic>All 22 rows and the method</a>
           <a
             class="cy-btn cy-btn--ghost"
             href="https://github.com/Unanimous-Inc/tandem/blob/main/benchmarks/README-bench.md">benchmarks/README-bench.md</a
@@ -199,17 +262,21 @@ const features = [
     </div>
   </section>
 
-  <section class="cy-section cy-section--rule">
+  <section class="cy-section site-sec site-sec--rule">
     <div class="cy-container">
-      <div class="cy-section-head" data-reveal>
-        <span class="cy-eyebrow">04 / Language</span>
-        <h2 class="cy-display-3">Familiar shapes, compiled ahead of time.</h2>
-        <p class="cy-section-lead">
+      <header class="site-sec-head" data-reveal>
+        <div class="site-sec-head__meta">
+          <span class="cy-eyebrow">FIG. 07 / Language</span>
+          <span class="site-sec-head__rule" aria-hidden="true"></span>
+          <span class="site-sec-head__idx">07 / 09</span>
+        </div>
+        <h2 class="cy-display-2 site-sec-title">Familiar shapes, compiled ahead of time.</h2>
+        <p class="site-sec-lead">
           Classes with an explicit receiver, erased generics, generators, async/await, Map and Set, and a growable
           Builder. Every sample here is copied from the specification and compiles with the compiler in the tree.
         </p>
-      </div>
-      <div class="cy-callout cy-callout--warn site-sample-note">
+      </header>
+      <div class="cy-callout cy-callout--warn site-sample-note" data-reveal>
         <span class="cy-callout__icon" aria-hidden="true">!</span>
         <div>
           <span class="cy-callout__title">Unreleased type names</span>
@@ -232,26 +299,30 @@ const features = [
         </div>
       </div>
       <div class="cy-btn-group site-section-actions">
-        <a class="cy-btn cy-btn--secondary" href="/language">Explore the language</a>
+        <a class="cy-btn cy-btn--secondary" href="/language" data-magnetic>Explore the language</a>
         <a class="cy-btn cy-btn--ghost" href="https://github.com/Unanimous-Inc/tandem/blob/main/SPEC.md">Read SPEC.md</a>
       </div>
     </div>
   </section>
 
-  <section class="cy-section cy-section--rule">
+  <section class="cy-section site-sec site-sec--rule" id="install">
     <div class="cy-container">
       <div class="site-install-strip">
-        <div class="cy-section-head" data-reveal>
-          <span class="cy-eyebrow">05 / Install</span>
-          <h2 class="cy-display-3">Ask your AI agent to install Tandem.</h2>
-          <p class="cy-section-lead">
-            Paste this prompt into your coding agent. It reads <code>/Tandem.md</code> and installs Tandem on this
+        <header class="site-sec-head" data-reveal>
+          <div class="site-sec-head__meta">
+            <span class="cy-eyebrow">FIG. 08 / Install</span>
+            <span class="site-sec-head__rule" aria-hidden="true"></span>
+            <span class="site-sec-head__idx">08 / 09</span>
+          </div>
+          <h2 class="cy-display-2 site-sec-title">Ask your AI agent to install Tandem.</h2>
+          <p class="site-sec-lead">
+            Paste this prompt into your coding agent. It reads <code>/AGENTS.md</code> and installs Tandem on this
             machine.
           </p>
           <p class="cy-hint site-rolling-note">
-            Rolling release: the latest version is the supported version — there is no LTS.
+            Rolling release: the latest version is the supported version. There is no LTS.
           </p>
-        </div>
+        </header>
         <AgentInstall />
         <div class="site-install-manual">
           <span class="cy-eyebrow">Or install it yourself</span>
@@ -265,85 +336,112 @@ const features = [
           </p>
         </div>
         <div class="cy-btn-group">
-          <a class="cy-btn cy-btn--primary" href="/install">All platforms</a>
+          <a class="cy-btn cy-btn--primary" href="/install" data-magnetic>All platforms</a>
           <a class="cy-btn cy-btn--ghost" href="https://github.com/Unanimous-Inc/tandem/releases">Releases</a>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="cy-section cy-section--rule">
+  <section class="cy-section site-sec site-sec--rule">
     <div class="cy-container">
       <div class="site-sponsors-strip">
-        <div class="cy-section-head" data-reveal>
-          <span class="cy-eyebrow">06 / Supporters</span>
-          <h2 class="cy-display-3">Supported by.</h2>
-        </div>
-        <div class="site-sponsor-logos">
+        <header class="site-sec-head" data-reveal>
+          <div class="site-sec-head__meta">
+            <span class="cy-eyebrow">FIG. 09 / Supporters</span>
+            <span class="site-sec-head__rule" aria-hidden="true"></span>
+            <span class="site-sec-head__idx">09 / 09</span>
+          </div>
+          <h2 class="cy-display-2 site-sec-title">Supported by.</h2>
+        </header>
+        <div class="site-sponsor-logos" data-reveal>
           <a class="site-sponsor" href="https://sentry.io">
-            <img src="/media/sentry-wordmark-light.png" width="200" height="44" alt="Sentry" />
+            <img src="/media/sentry-wordmark-light.png" width="200" height="44" alt="Sentry" loading="lazy" />
           </a>
           <span class="site-sponsor">
-            <img src="/media/oss-club-dark.svg" width="159" height="24" alt="OSS Club · Winter ’27" />
+            <img src="/media/oss-club-dark.svg" width="159" height="24" alt="OSS Club · Winter ’27" loading="lazy" />
           </span>
         </div>
         <div class="cy-btn-group">
-          <a class="cy-btn cy-btn--secondary" href="/sponsors">Sponsors</a>
+          <a class="cy-btn cy-btn--secondary" href="/sponsors" data-magnetic>Sponsors</a>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="cy-section cy-section--rule">
+  <section class="cy-section site-sec site-sec--rule">
     <div class="cy-container">
-      <div class="cy-section-head" data-reveal>
-        <span class="cy-eyebrow">07 / Links</span>
-        <h2 class="cy-display-3">Source and specification.</h2>
-      </div>
+      <header class="site-sec-head" data-reveal>
+        <div class="site-sec-head__meta">
+          <span class="cy-eyebrow">Links</span>
+          <span class="site-sec-head__rule" aria-hidden="true"></span>
+        </div>
+        <h2 class="cy-display-2 site-sec-title">Source and specification.</h2>
+      </header>
       <ul class="site-link-grid">
-        <li>
-          <a class="cy-card cy-card--interactive" href="https://github.com/Unanimous-Inc/tandem">
+        <li data-reveal>
+          <a class="cy-card cy-card--interactive site-link-card" href="https://github.com/Unanimous-Inc/tandem">
             <span class="cy-card__kicker">Repo</span>
             <span class="cy-card__title">GitHub</span>
             <span class="cy-card__body">Unanimous-Inc/tandem · MIT</span>
+            <span class="site-link-card__arrow" aria-hidden="true"></span>
           </a>
         </li>
-        <li>
-          <a class="cy-card cy-card--interactive" href="https://github.com/Unanimous-Inc/tandem/blob/main/SPEC.md">
+        <li data-reveal>
+          <a class="cy-card cy-card--interactive site-link-card" href="https://github.com/Unanimous-Inc/tandem/blob/main/SPEC.md">
             <span class="cy-card__kicker">Spec</span>
             <span class="cy-card__title">SPEC.md</span>
             <span class="cy-card__body">Keywords, types, CLI and the standard library index.</span>
+            <span class="site-link-card__arrow" aria-hidden="true"></span>
           </a>
         </li>
-        <li>
-          <a class="cy-card cy-card--interactive" href="https://github.com/Unanimous-Inc/tandem/blob/main/MANIFESTO.md">
+        <li data-reveal>
+          <a class="cy-card cy-card--interactive site-link-card" href="https://github.com/Unanimous-Inc/tandem/blob/main/MANIFESTO.md">
             <span class="cy-card__kicker">Essay</span>
             <span class="cy-card__title">MANIFESTO.md</span>
             <span class="cy-card__body">Why Tandem is built this way.</span>
+            <span class="site-link-card__arrow" aria-hidden="true"></span>
           </a>
         </li>
-        <li>
-          <a class="cy-card cy-card--interactive" href="/docs">
+        <li data-reveal>
+          <a class="cy-card cy-card--interactive site-link-card" href="/docs">
             <span class="cy-card__kicker">Reference</span>
             <span class="cy-card__title">Docs</span>
             <span class="cy-card__body">Guides and reference pages, searchable.</span>
+            <span class="site-link-card__arrow" aria-hidden="true"></span>
           </a>
         </li>
-        <li>
-          <a class="cy-card cy-card--interactive" href="https://github.com/Unanimous-Inc/tandem/releases">
+        <li data-reveal>
+          <a class="cy-card cy-card--interactive site-link-card" href="https://github.com/Unanimous-Inc/tandem/releases">
             <span class="cy-card__kicker">Downloads</span>
             <span class="cy-card__title">Releases</span>
             <span class="cy-card__body">v4.13.0 archives, install.sh and SHA256SUMS.</span>
+            <span class="site-link-card__arrow" aria-hidden="true"></span>
           </a>
         </li>
-        <li>
-          <a class="cy-card cy-card--interactive" href="https://github.com/Unanimous-Inc/homebrew-tandem">
+        <li data-reveal>
+          <a class="cy-card cy-card--interactive site-link-card" href="https://github.com/Unanimous-Inc/homebrew-tandem">
             <span class="cy-card__kicker">macOS</span>
             <span class="cy-card__title">Homebrew tap</span>
             <span class="cy-card__body">unanimous-inc/tandem/tandem</span>
+            <span class="site-link-card__arrow" aria-hidden="true"></span>
           </a>
         </li>
       </ul>
     </div>
   </section>
+
+  <section class="site-cta">
+    <div class="site-cta__grid" aria-hidden="true"></div>
+    <div class="cy-container site-cta__inner cy-on-field">
+      <span class="site-cta__mark cy-regmark cy-regmark--on-field" aria-hidden="true"><span>T</span></span>
+      <h2 class="cy-display-1 site-cta__title" data-reveal>One file.<br />One binary.<br />No VM.</h2>
+      <div class="cy-btn-group site-cta__actions" data-reveal>
+        <a class="cy-btn cy-btn--primary cy-btn--lg" href="/install" data-magnetic data-cursor="INSTALL">Install Tandem</a>
+        <a class="cy-btn cy-btn--secondary cy-btn--lg" href="/docs" data-magnetic data-cursor="READ">Read the docs</a>
+      </div>
+    </div>
+  </section>
+
+  <Onboarding />
 </BaseLayout>
