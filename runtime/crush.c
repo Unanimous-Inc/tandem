@@ -506,6 +506,79 @@ static size_t finder_match_len(const unsigned char *d, size_t a, size_t b, size_
     return l;
 }
 
+typedef struct {
+    uint16_t len;
+    uint32_t dist;
+} LzStep;
+
+static int lz_encode_steps(const unsigned char *data, const LzStep *steps, size_t nsteps, CBuf *out) {
+    RangeEnc e;
+    memset(&e, 0, sizeof e);
+    e.range = 0xFFFFFFFFu;
+    e.cache_size = 1;
+    e.out.ok = true;
+    LzModels *m = (LzModels *)malloc(sizeof(LzModels));
+    if (!m) return 0;
+    models_init(m);
+    uint32_t reps[4] = {1, 1, 1, 1};
+    int state = 0;
+    size_t p = 0;
+    for (size_t si = 0; si < nsteps; si++) {
+        uint32_t len = steps[si].len;
+        uint32_t dist = steps[si].dist;
+        int pos_state = (int)(p & 3u);
+        if (len == 1 && dist == 0) {
+            rc_enc_bit(&e, &m->is_match[state * CRUSH_POS_STATES + pos_state], 0);
+            int ctx = lit_ctx(data, p);
+            enc_tree(&e, m->lit + ctx * 256, data[p], 8);
+            state = state_lit(state);
+            p++;
+            continue;
+        }
+        rc_enc_bit(&e, &m->is_match[state * CRUSH_POS_STATES + pos_state], 1);
+        int rep_idx = -1;
+        for (int i = 0; i < 4; i++)
+            if (reps[i] == dist) rep_idx = i;
+        if (rep_idx >= 0) {
+            rc_enc_bit(&e, &m->is_rep[state], 1);
+            if (rep_idx == 0) {
+                rc_enc_bit(&e, &m->is_rep0[state], 0);
+            } else {
+                rc_enc_bit(&e, &m->is_rep0[state], 1);
+                if (rep_idx == 1) {
+                    rc_enc_bit(&e, &m->is_rep1[state], 0);
+                } else {
+                    rc_enc_bit(&e, &m->is_rep1[state], 1);
+                    rc_enc_bit(&e, &m->is_rep2[state], rep_idx == 2 ? 0 : 1);
+                }
+            }
+            enc_len(&e, &m->rlen, 0, len);
+            uint32_t v = reps[rep_idx];
+            for (int j = rep_idx; j > 0; j--) reps[j] = reps[j - 1];
+            reps[0] = v;
+            state = state_rep(state);
+        } else {
+            rc_enc_bit(&e, &m->is_rep[state], 0);
+            enc_len(&e, &m->len, pos_state, len);
+            enc_dist(&e, m, dist, len);
+            reps[3] = reps[2];
+            reps[2] = reps[1];
+            reps[1] = reps[0];
+            reps[0] = dist;
+            state = state_match(state);
+        }
+        p += len;
+    }
+    for (int i = 0; i < 5; i++) rc_shift_low(&e);
+    free(m);
+    if (!e.out.ok) {
+        free(e.out.data);
+        return 0;
+    }
+    *out = e.out;
+    return 1;
+}
+
 static int lz_compress(const unsigned char *data, size_t n, CBuf *out) {
     int32_t *head = (int32_t *)malloc(CRUSH_HASH_SIZE * sizeof(int32_t));
     int32_t *head3 = (int32_t *)malloc(CRUSH_HASH3_SIZE * sizeof(int32_t));
