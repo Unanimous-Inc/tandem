@@ -579,6 +579,31 @@ static int lz_encode_steps(const unsigned char *data, const LzStep *steps, size_
     return 1;
 }
 
+static void opt_relax(uint32_t *cost, uint16_t *from_len, uint32_t *from_dist,
+                      size_t at, uint32_t c, uint32_t len, uint32_t dist) {
+    if (c < cost[at]) {
+        cost[at] = c;
+        from_len[at] = (uint16_t)len;
+        from_dist[at] = dist;
+    }
+}
+
+static void opt_relax_match(uint32_t *cost, uint16_t *from_len, uint32_t *from_dist,
+                            uint32_t base, size_t p, uint32_t len, uint32_t dist) {
+    uint32_t slot = pos_slot_of(dist);
+    uint32_t price = base + 3 * 16 + slot * 6 + 3 * 16;
+    uint32_t l = 3;
+    while (l <= len) {
+        opt_relax(cost, from_len, from_dist, p + l, price + l, l, dist);
+        if (l < 12) l += 1; else l += 8;
+    }
+    opt_relax(cost, from_len, from_dist, p + len, price + len, len, dist);
+}
+
+// Price-driven optimal parse: every position relaxes a literal, the four
+// repeat distances and the chain's matches with the static price model the
+// Rust reference uses; the cheapest path back from the end becomes the token
+// stream the same encoder writes. Prices are in 1/16th of a bit.
 static int lz_compress(const unsigned char *data, size_t n, CBuf *out) {
     int32_t *head = (int32_t *)malloc(CRUSH_HASH_SIZE * sizeof(int32_t));
     int32_t *head3 = (int32_t *)malloc(CRUSH_HASH3_SIZE * sizeof(int32_t));
