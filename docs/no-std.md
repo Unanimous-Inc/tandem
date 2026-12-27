@@ -227,3 +227,18 @@ x.tdm:4:14: fs needs the std tier, and this program links only the alloc tier (n
 `print`, `println`, timers, promises, `env`, `argv`, `URLSearchParams`,
 `RegExp` and the std host namespaces are all refused the same way. `std`
 remains the default and is unchanged.
+
+## Measured cost
+
+Measured on beasted with `TANDEM_CC=/usr/bin/clang-23` at `-O2` (27 Dec 2026);
+`tools/measure-nostd.sh` reproduces the table:
+
+| tier | program | binary bytes | `tandem_` symbols |
+| --- | --- | ---: | ---: |
+| `core` | `#![no_std] fn main(): i64 { return 0; }` | 15,808 | 0 |
+| `alloc` | `#![tier = "alloc"] const s: string = "hello"; assert(s.length == 5);` | 900,936 | 191 |
+| `std` | `println("hello");` | 2,071,544 | 525 |
+
+The core binary is the program plus libc start-up glue; alloc adds the collector,
+strings, arrays, classes and exceptions without the host families; std adds the
+full runtime.
