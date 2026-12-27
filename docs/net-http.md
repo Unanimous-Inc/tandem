@@ -243,6 +243,55 @@ reads at most `head` bytes of response head (32768), `headers` response fields
 `413`. A response with neither `Content-Length` nor chunked framing is refused
 with `502`.
 
+## Server-sent events
+
+`SseWriter` writes a `text/event-stream` response over a `Response.streamWith`
+producer. `event(data, options?)` writes the `id`, `event` and `retry` fields
+and one `data:` line per newline-separated line of `data`; `start()` sends the
+configured `retry` and the opening `: resync 0` comment. After an event
+changes the id, the writer automatically sends a `: resync <id>` comment, and
+`ping()` sends a `: ping <id>` keepalive comment. The `pingEvery` option makes
+an idle gap trigger a ping before the next event. The producer's `event()` call
+returns only when the runtime has written the bytes to the socket, so a slow
+reader applies backpressure instead of building an unbounded queue.
+
+```tandem
+const res = new web.Response(200)
+  .set("content-type", "text/event-stream")
+  .set("cache-control", "no-cache");
+res.streamWith((out: web.Writer) => {
+  const sse = new web.SseWriter(out, { retry: 5000, pingEvery: 15000 });
+  sse.start();
+  sse.event("hello\nworld", { id: "1", event: "greeting" });
+  sse.ping();
+});
+```
+
+`SseClient` is the matching reader over the async client. Its `next()` method
+resolves to one `SseEvent` (`id`, `event`, `data`, `retry`, `lastEventId`) in
+stream order. It parses the SSE line grammar, ignores ordinary comments, and
+treats a `: resync <id>` comment as a cursor update. When a stream ends or a
+read fails, it closes the socket, waits for the server's `retry` value (default
+1 s, overridden by `options.retryMs`), reconnects, and sends the last event id
+as `Last-Event-ID`. `options.maxRetries` bounds consecutive failed reconnects
+(default 5; `0` waits forever). `close()` stops the reader and closes its
+stream; `lastEventId()` reports the current cursor.
+
+```tandem
+const client = new web.Client({ timeout: 10000 });
+const sse = new web.SseClient(client, "http://127.0.0.1:8080/events");
+const first = await sse.next();
+if (first !== null) println(first.id + ": " + first.data);
+sse.close();
+```
+
+The underlying `client.openStream(method, url, options)` sends one request and
+returns a `ClientStream` with `status`, `fields`, `get(name)`, `read()` and
+`close()`; `read()` answers the next chunk or an empty array at the end. Streams
+do not follow redirects and require an explicit `Content-Length` or chunked
+framing. The client's plain-HTTP limits still apply: no TLS, no HTTP/2, and a
+502 for a response with no framing.
+
 ## Limits
 
 Every limit is checked before a byte is trusted, and every refusal is named:
