@@ -1,0 +1,133 @@
+---
+const items = [
+  'NATIVE CODE',
+  'ONE BINARY',
+  'NO VM',
+  'COMPILER AND RUNTIME IN C',
+  'MIT',
+  'LINUX x86-64',
+  'MACOS ARM64',
+  'MACOS x86-64',
+  '2 OF 22 ROWS AT OR UNDER 1.00x C',
+  'GEOMEAN TANDEM / C 2.08x',
+];
+---
+
+<div class="site-tape" data-tape role="presentation" aria-hidden="true">
+  <div class="site-tape__track" data-tape-track>
+    {[0, 1].map(() => (
+      <div class="site-tape__group">
+        {items.map((item) => (
+          <span class="site-tape__item">
+            <span class="site-tape__cross"></span>
+            <span>{item}</span>
+          </span>
+        ))}
+      </div>
+    ))}
+  </div>
+  <span class="site-tape__readout" data-tape-readout>OFFSET 000</span>
+</div>
+
+<script>
+  const tape = document.querySelector<HTMLElement>('[data-tape]');
+  const track = tape?.querySelector<HTMLElement>('[data-tape-track]');
+  if (tape && track) {
+    const readout = tape.querySelector<HTMLElement>('[data-tape-readout]');
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let offset = 0;
+    let velocity = 0;
+    let half = track.scrollWidth / 2;
+    let inView = true;
+    let raf = 0;
+    let last = 0;
+    let hover = false;
+    let dragging = false;
+    let dragX = 0;
+    let moved = 0;
+
+    const measure = () => {
+      half = track.scrollWidth / 2 || 1;
+    };
+
+    const paint = () => {
+      const x = ((offset % half) + half) % half;
+      track.style.transform = `translate3d(${-x}px, 0, 0)`;
+      if (readout) readout.textContent = `OFFSET ${String(Math.round(Math.abs(x)) % 1000).padStart(3, '0')}`;
+    };
+
+    const frame = (time: number) => {
+      raf = requestAnimationFrame(frame);
+      if (!inView || document.hidden) {
+        last = time;
+        return;
+      }
+      const dt = last ? Math.min(0.05, (time - last) / 1000) : 0.016;
+      last = time;
+      if (reduce.matches) return;
+      if (!dragging) {
+        const base = hover ? 26 : 58;
+        velocity += (base - velocity) * 0.06;
+        offset += velocity * dt;
+      } else {
+        velocity *= 0.9;
+      }
+      paint();
+    };
+
+    tape.addEventListener('pointerenter', () => {
+      hover = true;
+    });
+    tape.addEventListener('pointerleave', () => {
+      hover = false;
+    });
+
+    tape.addEventListener('pointerdown', (event) => {
+      dragging = true;
+      moved = 0;
+      dragX = event.clientX;
+      tape.classList.add('is-dragging');
+      tape.setPointerCapture?.(event.pointerId);
+    });
+    tape.addEventListener('pointermove', (event) => {
+      if (!dragging) return;
+      const dx = dragX - event.clientX;
+      dragX = event.clientX;
+      moved += Math.abs(dx);
+      offset += dx;
+      velocity = Math.max(-900, Math.min(900, dx * 14));
+      paint();
+    });
+    const stopDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      tape.classList.remove('is-dragging');
+    };
+    tape.addEventListener('pointerup', stopDrag);
+    tape.addEventListener('pointercancel', stopDrag);
+    tape.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowRight') offset += 120;
+      if (event.key === 'ArrowLeft') offset -= 120;
+      paint();
+    });
+
+    measure();
+    paint();
+    if (reduce.matches) {
+      paint();
+    } else {
+      const io = new IntersectionObserver(
+        (entries) => {
+          inView = entries.some((entry) => entry.isIntersecting);
+        },
+        { threshold: 0.01 },
+      );
+      io.observe(tape);
+      raf = requestAnimationFrame(frame);
+      window.addEventListener('resize', measure);
+    }
+    reduce.addEventListener?.('change', () => {
+      if (reduce.matches) paint();
+    });
+  }
+</script>
