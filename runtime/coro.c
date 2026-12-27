@@ -1040,6 +1040,10 @@ static Coro *coro_alloc(Value fn, int argc, Value *argv, size_t stack_size,
     c->stack = NULL;
     c->stack_size = 0;
     c->sp = NULL;
+#if defined(__wasm__)
+    c->wasm_top = NULL;
+    c->wasm_sp = NULL;
+#endif
     c->state = 0;
     c->fn = fn;
     c->self = self;
