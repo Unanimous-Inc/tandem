@@ -262,6 +262,9 @@ Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
 - `wasm` compiles `tests/tooling/fixtures/wasm-toon.tdm` with `tandem wasm`,
   runs it through `playground/run-wasm.mjs` (the same WASI shim the page uses)
   and checks for `toon ok`; then compiles `wasm-no-fs.tdm` and checks the stub
-  message names the missing filesystem. It needs `node` and a wasi-sysroot
-  (`TANDEM_WASI_SYSROOT`, or `~/.local/opt/wasi/wasi-sysroot-35.0+m`) and
-  skips cleanly when either is absent.
+  message names the missing filesystem; then compiles and runs
+  `wasm-async.tdm` (a generator, `await delay(ms)` and `Promise.all`) through
+  the shim's JSPI flow scheduler and checks for `async ok`. It needs `node`
+  with JSPI and a wasi-sysroot (`TANDEM_WASI_SYSROOT`, or
+  `~/.local/opt/wasi/wasi-sysroot-35.0+m`) and skips cleanly when either is
+  absent.
