@@ -1,0 +1,9 @@
+// A line of spaces is a blank line, not a line with a negative length. The
+// fuzz pass found that yaml.parse(" ") wrote a NUL before a zero-sized line
+// buffer and corrupted the heap.
+//! stdout: ^yaml space lines ok$
+assert(yaml.parse(" ") === null, "a space-only document is null");
+assert(yaml.parse("   \n \n") === null, "a whitespace-only document is null");
+const doc = yaml.parse("a: 1\n   \nb: 2\n");
+assert(doc.a === 1 && doc.b === 2, "blank space lines split the mapping");
+println("yaml space lines ok");

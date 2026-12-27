@@ -50,6 +50,8 @@ const seeds = [
   "name: test\nitems[2]{id,name}:\n  1,a\n  2,b\n",
   "[1, 2, 3]\n",
   "a=1&b=2&c=%E2%98%83",
+  " ",
+  "a: 1\n   \n  b: 2\n",
 ];
 
 let rounds = 200;
