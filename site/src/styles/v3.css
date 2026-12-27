@@ -494,6 +494,8 @@ html.site-nav-open { overflow: hidden; }
   border-top: 1px solid var(--cy-line);
   border-bottom: 1px solid var(--cy-line);
   background: var(--cy-ink);
+  view-timeline-name: --merge;
+  view-timeline-axis: block;
 }
 .site-merge__sticky {
   position: sticky;
@@ -507,7 +509,7 @@ html.site-nav-open { overflow: hidden; }
 .site-merge__head { display: grid; gap: 0.6rem; }
 .site-merge__title { font-size: clamp(2.4rem, 5.4vw, 4.6rem); line-height: 0.88; }
 .site-merge__lead { max-width: 62ch; color: var(--cy-steel); font-size: var(--cy-text-body); line-height: 1.55; }
-.merge-stage { position: relative; height: min(46vh, 420px); min-height: 280px; }
+.merge-stage { position: relative; --stage-h: clamp(280px, 46vh, 420px); height: var(--stage-h); }
 .merge-axis {
   position: absolute;
   left: 0;
@@ -586,7 +588,7 @@ html.site-nav-open { overflow: hidden; }
   width: min(100%, 880px);
   height: 2px;
   background: var(--cy-chalk);
-  transform: translate(-50%, -50%) scaleX(var(--fuse, 0));
+  transform: translate(-50%, -50%) scaleX(0);
   transform-origin: center;
 }
 .merge-fused__line::before,
@@ -611,8 +613,8 @@ html.site-nav-open { overflow: hidden; }
   background: var(--cy-surface-1);
   border: 1px solid var(--cy-line-strong);
   box-shadow: var(--cy-elevation-plate);
-  opacity: var(--card, 0);
-  transform: translate3d(0, calc((1 - var(--card, 0)) * 16px), 0) scale(calc(0.88 + 0.12 * var(--card, 0)));
+  opacity: 0;
+  transform: translate3d(0, 16px, 0) scale(0.88);
   will-change: transform, opacity;
 }
 .merge-tandem__tag {
@@ -651,13 +653,69 @@ html.site-nav-open { overflow: hidden; }
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--cy-steel-dim);
-  display: flex;
-  gap: 1rem;
+  display: grid;
   min-height: 1.4em;
 }
-.site-merge__hint-b { display: none; }
-.site-merge[data-phase="tandem"] .site-merge__hint-a { display: none; }
-.site-merge[data-phase="tandem"] .site-merge__hint-b { display: inline; color: var(--cy-cobalt-text); }
+.site-merge__hint > span { grid-area: 1 / 1; transition: opacity 200ms var(--cy-ease-snap); }
+.site-merge__hint-b { opacity: 0; color: var(--cy-cobalt-text); }
+.site-merge.is-tandem .site-merge__hint-a { opacity: 0; }
+.site-merge.is-tandem .site-merge__hint-b { opacity: 1; }
+
+/* Scroll-driven merge: where the browser supports view() timelines the whole
+   sequence is a compositor animation (transform and opacity only), so the
+   scroll thread does no style work at all. The rAF path in TheMerge.astro is
+   the fallback for browsers without scroll-driven animations. */
+@keyframes merge-row-move-0 {
+  0% { transform: translate3d(0, 0, 0) scale(1); animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+  56%, 100% { transform: translate3d(6%, calc((0.5 - 0) * var(--stage-h) - 29px), 0) scale(0.9); }
+}
+@keyframes merge-row-move-1 {
+  0% { transform: translate3d(0, 0, 0) scale(1); animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+  56%, 100% { transform: translate3d(6%, calc((0.5 - 0.26) * var(--stage-h) - 29px), 0) scale(0.9); }
+}
+@keyframes merge-row-move-2 {
+  0% { transform: translate3d(0, 0, 0) scale(1); animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+  56%, 100% { transform: translate3d(6%, calc((0.5 - 0.52) * var(--stage-h) - 29px), 0) scale(0.9); }
+}
+@keyframes merge-row-move-3 {
+  0% { transform: translate3d(0, 0, 0) scale(1); animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+  56%, 100% { transform: translate3d(6%, calc((0.5 - 0.78) * var(--stage-h) - 29px), 0) scale(0.9); }
+}
+@keyframes merge-row-fade { 0%, 30% { opacity: 1; } 46%, 100% { opacity: 0; } }
+@keyframes merge-line-scale {
+  0% { transform: scaleX(1); animation-timing-function: cubic-bezier(0.65, 0, 0.35, 1); }
+  56%, 100% { transform: scaleX(0.78); }
+}
+@keyframes merge-line-fade { 0%, 24% { opacity: 1; } 40%, 100% { opacity: 0; } }
+@keyframes merge-fuse {
+  0%, 50% { transform: translate(-50%, -50%) scaleX(0); animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+  72%, 100% { transform: translate(-50%, -50%) scaleX(1); }
+}
+@keyframes merge-card {
+  0%, 66% { opacity: 0; transform: translate3d(0, 16px, 0) scale(0.88); animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1); }
+  92%, 100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes merge-hint-a { 0%, 58% { opacity: 1; } 68%, 100% { opacity: 0; } }
+@keyframes merge-hint-b { 0%, 66% { opacity: 0; } 74%, 100% { opacity: 1; } }
+@supports (animation-timeline: view()) {
+  .merge-row[data-row="0"] { animation: merge-row-move-0 linear both, merge-row-fade linear both; }
+  .merge-row[data-row="1"] { animation: merge-row-move-1 linear both, merge-row-fade linear both; }
+  .merge-row[data-row="2"] { animation: merge-row-move-2 linear both, merge-row-fade linear both; }
+  .merge-row[data-row="3"] { animation: merge-row-move-3 linear both, merge-row-fade linear both; }
+  .merge-row__line { animation: merge-line-scale linear both, merge-line-fade linear both; }
+  .merge-fused__line { animation: merge-fuse linear both; }
+  .merge-tandem { animation: merge-card linear both; }
+  .site-merge__hint-a { animation: merge-hint-a linear both; }
+  .site-merge__hint-b { animation: merge-hint-b linear both; }
+  .site-merge .merge-row,
+  .site-merge .merge-row__line,
+  .site-merge .merge-fused__line,
+  .site-merge .merge-tandem,
+  .site-merge .site-merge__hint > span {
+    animation-timeline: --merge;
+    animation-range: contain 0% contain 100%;
+  }
+}
 
 /* ==========================================================================
    PIPELINE / THREE / STEPS / FEATURES
