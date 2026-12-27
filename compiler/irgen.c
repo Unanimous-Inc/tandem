@@ -23,6 +23,9 @@
 bool g_wasm_target = false;
 
 #define MASK48 0x0000FFFFFFFFFFFFULL
+// The bound the integer loop guard proves every loop counter and its limit
+// inside, wide enough for any real loop length and far from overflow.
+#define INT_LOOP_SAFE 1073741824LL /* 2^30 */
 // Field slots named to the optimiser as non-overlapping (see MK_FIELD).
 #define TBAA_FIELDS 256
 #define TAG_IMM 0x7FF9000000000000ULL
@@ -55,7 +58,7 @@ bool g_wasm_target = false;
 #define OFF_FN_FLAGS 12
 #define OFF_FN_CODE 16
 
-enum { REP_I64, REP_DOUBLE };
+enum { REP_I64, REP_DOUBLE, REP_INT };
 
 typedef struct {
     char *reg;
@@ -245,6 +248,18 @@ typedef struct {
     } shadows[8];
     int nshadows;
     int shadowCount;
+    // A guarded loop counter carried as an i64 in the fast copy: the loop's
+    // guard proved the counter whole and its limit whole inside the safe range,
+    // so the condition, the step and the indices built from it are integer
+    // arithmetic instead of double arithmetic with conversions. The language's
+    // double binding is written back once at the loop's exit.
+    struct {
+        Sym *sym;
+        char *slot;
+    } intvars[8];
+    int nintvars;
+    int intvarCount;
+    Sym *guard_int_sym;
     // The arrays a counted loop's preheader reserved room for: every `push`
     // into them in the body stores straight past the capacity test. See
     // try_push_loop.
@@ -677,6 +692,12 @@ static char *string_value(IRGen *g, FnEmitter *f, const char *text, size_t len) 
 
 static void emit_function(IRGen *g, FnNode *fn, const char *name);
 static Val emit_expr(IRGen *g, FnEmitter *f, Node *e);
+static char *select_double(FnEmitter *f, char *cond, char *a, char *b);
+static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line,
+                       int col);
+static const char *int_cmp_pred(BinOp op, bool *ordered);
+static bool cmp_operand_node(Node *e);
+static bool same_number_node(Node *a, Node *b);
 
 static char *box(FnEmitter *f, Val v);
 
@@ -1172,6 +1193,8 @@ static void freeze_owned_string(FnEmitter *f, const char *boxed) {
 // owned flag and the next append grows in place. It defaults to true everywhere
 // else, because a wrong "cannot capture" is a use-after-free and a wrong
 // "captures" is only a copy.
+static int int_var_find(FnEmitter *f, Sym *sym);
+
 static Val read_sym_maybe(IRGen *g, FnEmitter *f, Sym *sym, bool may_capture) {
     // A native class's object is made at start-up by the runtime, so the
     // symbol reads that global instead of a cell generated code fills in.
@@ -1186,6 +1209,13 @@ static Val read_sym_maybe(IRGen *g, FnEmitter *f, Sym *sym, bool may_capture) {
     if (!st) {
         declare_storage(g, f, sym);
         st = (Storage *)imap_get(&f->storages, sym->id);
+    }
+    int iv = int_var_find(f, sym);
+    if (iv >= 0) {
+        char *v = tmp(f);
+        emit(f, "%s = load i64, ptr %s, align 8", v, f->intvars[iv].slot);
+        Val out = {v, REP_INT};
+        return out;
     }
     if (st->kind == ST_ALLOCA) {
         char *v = tmp(f);
@@ -1206,6 +1236,7 @@ static Val read_sym_maybe(IRGen *g, FnEmitter *f, Sym *sym, bool may_capture) {
 
 static char *box(FnEmitter *f, Val v);
 static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col);
+static int int_var_find(FnEmitter *f, Sym *sym);
 static void push_loop(FnEmitter *f, char *exit, char *cont);
 static void pop_loop(FnEmitter *f);
 static int labelled_loop(FnEmitter *f, const char *name, bool cont);
@@ -1247,6 +1278,17 @@ static void store_sym(IRGen *g, FnEmitter *f, Sym *sym, Val value, int line, int
         declare_storage(g, f, sym);
         st = (Storage *)imap_get(&f->storages, sym->id);
     }
+    int iv = int_var_find(f, sym);
+    if (iv >= 0) {
+        char *i64 = value.rep == REP_INT ? value.reg : NULL;
+        if (!i64) {
+            char *d = unbox(g, f, value, sym->ty, line, col);
+            i64 = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", i64, d);
+        }
+        emit(f, "store i64 %s, ptr %s, align 8", i64, f->intvars[iv].slot);
+        return;
+    }
     if (st->kind == ST_ALLOCA) {
         char *v = st->ty == REP_DOUBLE ? unbox(g, f, value, sym->ty, line, col)
                                        : box(f, value);
@@ -1272,8 +1314,22 @@ static void new_cell(IRGen *g, FnEmitter *f, Sym *sym, Val value) {
 
 // ---- boxing --------------------------------------------------------------
 
+static int int_var_find(FnEmitter *f, Sym *sym) {
+    if (!sym) return -1;
+    for (int i = f->nintvars - 1; i >= 0; i--)
+        if (f->intvars[i].sym == sym) return i;
+    return -1;
+}
+
 static char *box(FnEmitter *f, Val v) {
     if (v.rep == REP_I64) return v.reg;
+    if (v.rep == REP_INT) {
+        char *d = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", d, v.reg);
+        char *out = tmp(f);
+        emit(f, "%s = bitcast double %s to i64", out, d);
+        return out;
+    }
     char *out = tmp(f);
     emit(f, "%s = bitcast double %s to i64", out, v.reg);
     return out;
@@ -1281,6 +1337,11 @@ static char *box(FnEmitter *f, Val v) {
 
 static char *unbox(IRGen *g, FnEmitter *f, Val v, Ty *ty, int line, int col) {
     if (v.rep == REP_DOUBLE) return v.reg;
+    if (v.rep == REP_INT) {
+        char *out = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", out, v.reg);
+        return out;
+    }
     bool trusted = ty && ty->k == TY_NUMBER;
     char *boxed = v.reg;
     if (!trusted) {
@@ -6982,6 +7043,14 @@ static Val emit_unary(IRGen *g, FnEmitter *f, Node *e) {
 static Val emit_update(IRGen *g, FnEmitter *f, Node *target, UnOp op, bool postfix,
                        int line, int col) {
     Val current = emit_expr(g, f, target);
+    if (current.rep == REP_INT) {
+        char *next = tmp(f);
+        emit(f, "%s = %s i64 %s, 1", next, op == OP_INC ? "add" : "sub", current.reg);
+        Val next_val = {next, REP_INT};
+        emit_store(g, f, target, next_val, line, col);
+        Val out = {postfix ? current.reg : next, REP_INT};
+        return out;
+    }
     char *d = unbox(g, f, current, target->t, line, col);
     char *next = tmp(f);
     emit(f, "%s = %s double %s, %s", next, op == OP_INC ? "fadd" : "fsub", d,
@@ -7716,6 +7785,11 @@ static char *to_cond(IRGen *g, FnEmitter *f, Node *e, Val v) {
             return out;
         }
         case TY_NUMBER: {
+            if (v.rep == REP_INT) {
+                char *out = tmp(f);
+                emit(f, "%s = icmp ne i64 %s, 0", out, v.reg);
+                return out;
+            }
             char *d = unbox(g, f, v, t, e->line, e->col);
             char *out = tmp(f);
             emit(f, "%s = fcmp une double %s, %s", out, d, double_lit(0));
