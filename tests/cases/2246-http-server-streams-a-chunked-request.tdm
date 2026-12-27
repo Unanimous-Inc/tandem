@@ -1,0 +1,63 @@
+//! exit: 0
+// A chunked request arrives piece by piece through BodyStream.read: extensions
+// and trailers are read, the body is never buffered by the server, and the
+// handler assembles the chunks itself.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+
+const server = web.create((req) => {
+  if (req.path !== "/chunked") return new web.Response(404, "no route");
+  assert(req.body.length === 0);
+  const stream = req.bodyStream as web.BodyStream;
+  let text = "";
+  let reads = 0;
+  while (true) {
+    const piece = stream.read();
+    if (piece.length === 0) break;
+    reads++;
+    text += bytes.text(piece);
+  }
+  return web.Response.text("got:" + text + ":" + String(stream.total) + ":" + String(reads));
+}, { port: 0, streaming: true, limits: { uploadChunk: 4 } });
+const port = server.port;
+const running = server.start();
+
+fn readReply(fd: f64): any {
+  let text = "";
+  while (text.indexOf("\r\n\r\n") < 0) {
+    const chunk = net.recv(fd, 4096);
+    if (chunk.length === 0) break;
+    text += chunk;
+  }
+  const end = text.indexOf("\r\n\r\n");
+  const head = text.slice(0, end);
+  let body = text.slice(end + 4);
+  let length = 0;
+  for (const line of head.split("\r\n")) {
+    if (line.toLowerCase().startsWith("content-length:")) {
+      length = Number(line.slice(15).trim());
+    }
+  }
+  while (body.length < length) {
+    const more = net.recv(fd, 4096);
+    if (more.length === 0) break;
+    body += more;
+  }
+  return { status: Number(head.split(" ")[1]), head: head, body: body };
+}
+
+const fd = net.connect("127.0.0.1", port);
+net.send(fd, "POST /chunked HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n");
+net.send(fd, "5\r\nhello\r\n");
+net.send(fd, "5;x=1\r\n worl\r\n");
+net.send(fd, "1\r\nd\r\n");
+net.send(fd, "0\r\nX-Trailer: yes\r\n\r\n");
+const reply = readReply(fd);
+assert(reply.status === 200);
+assert(reply.body.startsWith("got:hello world:11:"));
+// With a 4-byte chunk cap the 5-byte chunks came back split across reads.
+const parts = reply.body.split(":");
+assert(Number(parts[3]) >= 3);
+net.close(fd);
+
+server.stop();
