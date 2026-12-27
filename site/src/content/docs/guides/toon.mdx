@@ -122,3 +122,34 @@ Output:
   B2|1
 ```
 
+## When to pick TOON over JSON
+
+- **Inside Tandem, reach for TOON first.** It is the preferred default document
+  format for prompts, configs and fixtures, and its counts and field list make
+  repeated rows cheaper to read than JSON.
+- **Keep JSON at the JavaScript boundary.** `JSON` remains the
+  ECMAScript-shaped host object: `JSON.stringify(value, replacer?, space?)` and
+  `JSON.parse(text, reviver?)`.
+- **Pick the delimiter to fit the data.** Pipe or tab arrays avoid quoting
+  values that carry commas; a value containing the active delimiter is quoted.
+
+When a parse fails, catch the error and read its message:
+
+```tandem
+try {
+  TOON.parse("a[3]: 1,2");
+} catch (err) {
+  if (err is Error) println(err.message);
+}
+```
+
+Output:
+
+```text
+toon: inline array declares 3 values, found 2
+```
+
+`docs/formats.md` holds the full format notes and the rest of the document
+family. See [Standard library](/docs/language/standard-library) for the host
+object index and [Images, BSON and data formats](/docs/guides/images-and-data-formats)
+for the neighbouring codecs.
