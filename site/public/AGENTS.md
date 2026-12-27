@@ -187,6 +187,8 @@ tandem <command> [options] <file.tdm>
 | `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
 | `--lib-path <d>` | add a library search directory, recorded in the rpath |
 | `--shared` | `build` writes a loadable library instead of an executable |
+| `--no-std` | build without the standard library (the core tier) |
+| `--tier <t>` | runtime tier: `core`, `alloc` or `std` (default: `std`) |
 | `-h`, `--help` | the help message |
 
 Run flags are the driver's own: options after the source path belong to the program (`tandem run app.tdm --verbose in.txt` gives `argv = ["--verbose", "in.txt"]`; `--` separates explicitly).
