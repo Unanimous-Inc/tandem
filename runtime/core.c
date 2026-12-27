@@ -2383,10 +2383,26 @@ void tandem_array_push(Value arr, Value v) {
 // the trip count is too large to be a sane single allocation; every other case
 // is done here. `inclusive` is `<=` rather than `<`, and `from` is whole, so
 // the count is exact for fractional bounds too: `i <= 2.5` appends three times.
+static inline double fill_floor(double x) {
+    if (x > -4.5e15 && x < 4.5e15) {
+        double t = (double)(long long)x;
+        return t > x ? t - 1.0 : t;
+    }
+    return floor(x);
+}
+
+static inline double fill_ceil(double x) {
+    if (x > -4.5e15 && x < 4.5e15) {
+        double t = (double)(long long)x;
+        return t < x ? t + 1.0 : t;
+    }
+    return ceil(x);
+}
+
 int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
                            int inclusive) {
     double from = to_double(from_v), to = to_double(to_v);
-    double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
+    double count = inclusive ? fill_floor(to - from) + 1.0 : fill_ceil(to - from);
     if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
     if (count > 16777216.0) return 0;
     Arr *a = as_arr(arr);
@@ -2420,7 +2436,7 @@ int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
 // the only caller is the compiler, which emits both.
 int tandem_array_reserve_loop(Value arr, Value from_v, Value to_v, int inclusive) {
     double from = to_double(from_v), to = to_double(to_v);
-    double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
+    double count = inclusive ? fill_floor(to - from) + 1.0 : fill_ceil(to - from);
     if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
     if (count > 16777216.0) return 0;
     Arr *a = as_arr(arr);
