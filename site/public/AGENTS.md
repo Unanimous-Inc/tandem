@@ -159,6 +159,7 @@ tandem <command> [options] <file.tdm>
 | `tandem run file.tdm [-- args]` | compile to a native binary and run it; everything after the file goes to the program as `argv` |
 | `tandem build file.tdm [-o out]` | compile to a native binary (default name: the input without `.tdm`); `--shared` writes a loadable library instead |
 | `tandem ir file.tdm` | print the LLVM IR |
+| `tandem wasm file.tdm [-o out.wasm]` | compile to a `wasm32-wasip1` module (default: the input without `.tdm` plus `.wasm`) |
 | `tandem asm file.tdm` | print the assembly |
 | `tandem fmt [--check] [--strict] [paths]` | rewrite sources into the canonical layout; `--check` writes nothing and exits 1 if any file would change; `--strict` makes an unparseable file an error, not a skip |
 | `tandem lint [paths]` | warnings for unused bindings, unreachable code, self-assignment, empty `catch`, shadowed parameter/module names; exit 0 unless `--deny` is given |
@@ -190,7 +191,11 @@ tandem <command> [options] <file.tdm>
 
 Run flags are the driver's own: options after the source path belong to the program (`tandem run app.tdm --verbose in.txt` gives `argv = ["--verbose", "in.txt"]`; `--` separates explicitly).
 
-Environment overrides: `TANDEM_CC` (compiler for generated code), `TANDEM_RUNTIME` (runtime sources directory), `TANDEM_JOBS` (backend processes), `TANDEM_LD` (`lld`, `bfd`, `gold`, a path, or `native`), `TANDEM_WORKERS` / `TANDEM_WORKERS_MAX` (runtime worker pool), `TANDEM_GC_OFF` / `TANDEM_GC_STRESS` (collection), `TANDEM_UPDATE_SITE` (mirror for `tandem update`).
+### wasm32 target
+
+`tandem wasm` retargets the same IR to **WASI preview 1 (`wasm32-wasip1`)** and links the ported runtime subset with clang and a WASI sysroot. What runs there: numbers, strings, arrays, maps, sets, objects, classes, functions, closures, errors, `TOON.parse/stringify`, generators, `async`/`await`/promises, timers and `print`/`println`. Not in v1: sockets and streaming HTTP (a host fetch bridge covers `http.get`/`http.post`/`http.request`), files, processes, threads, signals, `dlopen`/FFI, sqlite, image, tui, crypto and compression — the call raises a Tandem error naming the missing subsystem. The browser playground (`playground/`) hosts compilation and runs the module with its WASI shim; `node playground/run-wasm.mjs out.wasm` runs one locally (see `docs/wasm-playground.md`). The build needs a WASI sysroot 35 and `libclang_rt.builtins.a` for wasm32: set `TANDEM_WASI_SYSROOT` (default `~/.local/opt/wasi/wasi-sysroot-35.0+m`, else `/usr/share/wasi-sysroot`) and `TANDEM_WASI_RESOURCE_DIR` (a clang resource dir carrying the wasm32 builtins), or the link fails.
+
+Environment overrides: `TANDEM_CC` (compiler for generated code), `TANDEM_RUNTIME` (runtime sources directory), `TANDEM_JOBS` (backend processes), `TANDEM_LD` (`lld`, `bfd`, `gold`, a path, or `native`), `TANDEM_WORKERS` / `TANDEM_WORKERS_MAX` (runtime worker pool), `TANDEM_GC_OFF` / `TANDEM_GC_STRESS` (collection), `TANDEM_WASI_SYSROOT` / `TANDEM_WASI_RESOURCE_DIR` (`tandem wasm`), `TANDEM_UPDATE_SITE` (mirror for `tandem update`).
 
 ## 3. The language in one file
 
