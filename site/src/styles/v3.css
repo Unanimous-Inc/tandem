@@ -938,7 +938,7 @@ html.tour-pending .tour,
   opacity: 0;
   visibility: hidden;
   transform: translateY(16px);
-  transition: opacity 380ms var(--cy-ease-out), transform 480ms var(--cy-ease-out), visibility 380ms;
+  transition: opacity 380ms var(--cy-ease-out), transform 480ms var(--cy-ease-out), visibility 0s linear 380ms;
 }
 .tour[data-step="1"] [data-beat="1"],
 .tour[data-step="2"] [data-beat="2"],
@@ -947,6 +947,7 @@ html.tour-pending .tour,
   opacity: 1;
   visibility: visible;
   transform: none;
+  transition-delay: 0s;
 }
 .tour-beat__inner { max-width: 1120px; margin: 0 auto; display: grid; gap: clamp(12px, 2vh, 22px); align-content: start; min-height: 100%; }
 .tour-beat__inner--center { place-content: center; justify-items: center; text-align: center; }
