@@ -118,6 +118,7 @@ static int in_family_range(int id) {
            (id >= M_HTTP2_MIN && id <= M_HTTP2_MAX) ||
            (id >= M_HTTP3_MIN && id <= M_HTTP3_MAX) ||
            (id >= M_WS_MIN && id <= M_WS_MAX) ||
+           (id >= M_WS2_MIN && id <= M_WS2_MAX) ||
            (id >= M_H2_MIN && id <= M_H2_MAX) ||
            (id >= M_FS_MIN && id <= M_FS_MAX) ||
            (id >= M_FS2_MIN && id <= M_FS2_MAX) ||
