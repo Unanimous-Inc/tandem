@@ -1,0 +1,49 @@
+//! exit: 0
+// Redirect chains follow with the right method rules, resolve relative
+// locations, report the final URL, and refuse past the hop limit.
+import * as web from "../../std/net/http.tdm";
+
+const server = web.create((req) => {
+  if (req.path === "/start") return web.Response.redirect("/step", 302);
+  if (req.path === "/step") return web.Response.redirect("/final", 307);
+  if (req.path === "/final") return new web.Response(200, "finished");
+  if (req.path === "/submit") return web.Response.redirect("echo", 307);
+  if (req.path === "/see") return web.Response.redirect("/echo", 303);
+  if (req.path === "/echo") return web.Response.json({ method: req.method, body: req.text() });
+  if (req.path === "/loop") return web.Response.redirect("/loop", 302);
+  return new web.Response(404, "no");
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const client = new web.Client({ timeout: 2000 });
+const first = client.get(base + "/start");
+assert(first.status === 200);
+assert(first.text() === "finished");
+assert(first.url === base + "/final");
+
+// 307 preserves both method and body; a relative Location resolves against the
+// current URL's directory.
+const kept = client.post(base + "/submit", "payload");
+const keptDoc = kept.json();
+assert(keptDoc.method === "POST");
+assert(keptDoc.body === "payload");
+assert(kept.url === base + "/echo");
+
+// 303 turns the request into a bodyless GET.
+const changed = client.post(base + "/see", "dropped");
+const changedDoc = changed.json();
+assert(changedDoc.method === "GET");
+assert(changedDoc.body === "");
+
+let capped = false;
+try {
+  client.get(base + "/loop", { redirects: 2 });
+} catch (e) {
+  capped = e is web.HttpError && (e as web.HttpError).status === 508;
+}
+assert(capped);
+
+client.close();
+server.stop();
+println("client redirects ok");
