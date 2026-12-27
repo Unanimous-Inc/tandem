@@ -15,6 +15,8 @@ inside the browser.
 - classes, fields, methods, `new`
 - functions, closures, recursion
 - errors (`throw`, `try`/`catch`, typed runtime errors)
+- `TOON.stringify` / `TOON.parse` (pure C over the value model, built into
+  the wasm runtime with no extra deps)
 - `print` / `println` to the page's output pane
 
 **Not in v1**
@@ -136,8 +138,10 @@ runtime/core.c, tandem.h ...   wasm32 portability edits
 ```
 
 The runtime subset linked into every wasm module is `core.c`, `builtins.c`,
-`objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (no-op on wasm) and
-`wasm.c`.
+`objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (no-op on wasm),
+`toon.c` and `wasm.c`. Every host object `builtins.c` dispatches to must either
+be in that list or have a stub in `wasm.c`; `tests/tooling.sh` checks the list
+against the dispatch table so a newly added host cannot break the wasm link.
 
 ## Building and running the playground
 
