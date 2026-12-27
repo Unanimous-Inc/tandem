@@ -7,9 +7,12 @@
 // values are ones Zed accepts, every $ZED_* variable is one Zed sets, every
 // `make` target exists in the Makefile, every `bin/tandem` subcommand exists in
 // the compiler's help, the current-file tasks read $ZED_FILE and save the
-// buffer first, the build/run/test tasks are present, and every task label is
-// documented in docs/zed.md. The JSON task example in docs/zed.md is checked by
-// the same rules, so the copy-paste path cannot drift from the real file.
+// buffer first, the build/run/test tasks are present, the run task carries the
+// `tandem-run` tag the zed-tandem gutter run button uses, and every task label
+// is documented in docs/zed.md. The JSON task example in docs/zed.md is checked
+// by the same rules, so the copy-paste path cannot drift from the real file.
+// docs/zed.md must also name the extension's features and settings, and
+// README.md must name the run button and its tag.
 //
 // Usage: node tests/zed-tasks.mjs [root]
 
