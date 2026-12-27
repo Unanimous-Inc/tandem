@@ -1,6 +1,6 @@
 # Tandem specification
 
-**Docs status:** documents `main` — the tree after the Tandem 4.13.0 release, not the 4.13.0 tag — checked against the compiler built at `f0b211a`. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring`, `ptr`, `word` and `buffer` are unreleased: the 4.13.0 binary accepts only `number`. `make test-docs` compiles every `tandem` block below (a `tandem-refused` block must fail) and compares the keyword, primitive-type and flag lists with the binary.
+**Docs status:** documents Tandem 4.14.0, checked against the compiler built at `f0b211a`. `make test-docs` compiles every `tandem` block below (a `tandem-refused` block must fail) and compares the keyword, primitive-type and flag lists with the binary.
 
 Tandem is a TypeScript-flavoured language compiled ahead of time to native code — one binary, no VM — with a C runtime (GC, strings, arrays, classes, coroutines, promises, event loop, sockets, HTTP, crypto) linked in. One file is one module. Annotations are enforced statically where provable and at run time where not.
 
@@ -68,8 +68,6 @@ void       word
 | `Record<K, V>` | index signature: any key reads/writes `V`; a missing key reads `undefined`. |
 | class, interface, enum, `type` alias | nominal class, structural contract, enum, alias. |
 | `cstring`, `ptr` | C interop: NUL-terminated buffer, opaque address. |
-
-The width names, `char`, `cstring` and `ptr` are unreleased (on `main`, after the 4.13.0 tag): a program using them needs a compiler built from this tree.
 
 Annotations are checked at every boundary: `let`/`const`, parameters, returns, assignments, typed array elements, fields, and calls through a function-typed variable. `as T` asserts a type: trusted for a class or interface, enforced for the numeric types, `string` and `boolean`.
 
