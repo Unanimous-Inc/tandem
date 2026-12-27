@@ -1,0 +1,26 @@
+// Deep template nesting is refused at compile time instead of exhausting the
+// compiler stack; nesting at the limit still compiles.
+//! stdout: ^template depth ok$
+import * as tpl from "../../std/web/template.tdm";
+
+const ok = "{% if a %}".repeat(128) + "x" + "{% endif %}".repeat(128);
+const page = tpl.compile(ok, "deep-ok.tdm");
+assert(page.render({ a: true }) === "x", "the allowed depth did not render");
+
+const deep = "{% if a %}".repeat(129) + "x" + "{% endif %}".repeat(129);
+let message = "";
+try {
+  tpl.compile(deep, "deep-bad.tdm");
+} catch (e) {
+  message = String(e);
+}
+assert(message.includes("nests blocks more than 128 deep"), message);
+
+let truncated = "";
+try {
+  tpl.compile("{% if a %}x", "cut.tdm");
+} catch (e) {
+  truncated = String(e);
+}
+assert(truncated.includes("unclosed 'if'"), truncated);
+println("template depth ok");
