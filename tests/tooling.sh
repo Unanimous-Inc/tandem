@@ -925,6 +925,20 @@ TDM
             bad pkg-bare-dep-vendor-run "$(tr '\n' '|' <"$work/vendorpkg.runerr")"
         fi
 
+        # A bare dependency that is nowhere names the command that installs it.
+        mkdir -p "$work/nodep/app"
+        printf 'name = "app"\nentry = "main.tdm"\ndeps = ["notinstalled"]\n' \
+            >"$work/nodep/app/package.tdm"
+        printf 'println("x");\n' >"$work/nodep/app/main.tdm"
+        if LOKI_PREFIX="$work/nodep/nope" "$tandem" pkg "$work/nodep/app" \
+                >/dev/null 2>"$work/nodep.err"; then
+            bad pkg-bare-dep-missing "an uninstalled bare dependency was accepted"
+        elif grep -q "loki add notinstalled" "$work/nodep.err"; then
+            ok pkg-bare-dep-missing
+        else
+            bad pkg-bare-dep-missing "$(tr '\n' '|' <"$work/nodep.err")"
+        fi
+
         # Building a package directory builds its entry, with dependencies
         # initialised first.
         cat >"$work/pkgs/app/main.tdm" <<'TDM'
