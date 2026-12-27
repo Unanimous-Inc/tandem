@@ -126,6 +126,7 @@ check_frontmatter() {
     wanted "$name" || return
 
     files=0
+    : > "$work/orders.tsv"
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         files=$((files + 1))
@@ -205,9 +206,20 @@ check_frontmatter() {
         fi
 
         if [ "$file_bad" -eq 0 ]; then
-            ok "$name: $rel"
+            printf '%s\t%s\t%s\t%s\n' "$section_val" "$order_val" "$rel" "$order_line" >> "$work/orders.tsv"
+            ok "$name: $rel ($section_val, order $order_val)"
         fi
     done < "$work/files.txt"
+
+    cut -f1,2 "$work/orders.tsv" | LC_ALL=C sort | uniq -d > "$work/dup-orders.txt"
+    while IFS=$'\t' read -r section order; do
+        [ -n "$section" ] || continue
+        where=$(awk -F'\t' -v s="$section" -v o="$order" \
+            '$1 == s && $2 == o { printf "%s%s:%s", sep, $3, $4; sep = ", " }' \
+            "$work/orders.tsv")
+        bad "$name: section \"$section\" order $order is used more than once" \
+            "$where -- (section, order) must be unique so every page has one place in the sidebar"
+    done < "$work/dup-orders.txt"
 }
 
 for g in $known_groups; do
