@@ -164,21 +164,18 @@ class Box {
   }
 }
 
-fn main(): i64 {
-  let a: i64[] = [1, 2, 3];
-  let s: string = "hello";
-  let twice = (x: i64): i64 => x * 2;
-  let total: i64 = 0;
-  for (let i: i64 = 0; i < a.length; i++) {
-    total = total + twice(a[i]);
-  }
-  const box = new Box();
-  total = box.bump(total + s.length);
-  const parts: string[] = s.split("l");
-  if (parts.length != 3) { return 1; }
-  if (total != 17) { return 2; }
-  return 0;
+const a: i64[] = [1, 2, 3];
+const s: string = "hello";
+const twice = (x: i64): i64 => x * 2;
+let total: i64 = 0;
+for (let i: i64 = 0; i < a.length; i++) {
+  total = total + twice(a[i]);
 }
+const box = new Box();
+total = box.bump(total + s.length);
+const parts: string[] = s.split("l");
+assert(parts.length == 3);
+assert(total == 17);
 TDM
 if "$tandem" build --tier alloc "$work/alloc.tdm" -o "$work/alloc" >"$work/alloc.out" 2>&1; then
     "$work/alloc"
@@ -218,6 +215,28 @@ else
     bad "an alloc program refuses a std host call naming the std tier" "$out"
 fi
 
+# When the arena budget is exhausted the process reports it on stderr and exits 1.
+cat > "$work/arena-limit.tdm" <<'TDM'
+#![tier = "alloc"]
+const keep: i64[][] = [];
+for (let i: i64 = 0; i < 1000; i++) {
+  const row: i64[] = [];
+  for (let j: i64 = 0; j < 100000; j++) { row.push(j); }
+  keep.push(row);
+}
+TDM
+if "$tandem" build --tier alloc "$work/arena-limit.tdm" -o "$work/arena-limit" >"$work/arena-limit.out" 2>&1; then
+    TANDEM_ARENA_LIMIT=4194304 "$work/arena-limit" >"$work/arena-limit.run" 2>"$work/arena-limit.err"
+    rc=$?
+    if [ "$rc" -eq 1 ] && grep -q 'arena limit reached' "$work/arena-limit.err"; then
+        ok "an exhausted arena reports the limit and exits 1"
+    else
+        bad "an exhausted arena reports the limit and exits 1" "exit status $rc, stderr: $(cat "$work/arena-limit.err")"
+    fi
+else
+    bad "the arena-limit program builds" "$(tail -3 "$work/arena-limit.out")"
+fi
+
 # Module-tier boundary: imports allowed at core and alloc, refused above.
 cat > "$work/core-mod.tdm" <<'TDM'
 #![tier = "core"]
@@ -239,13 +258,10 @@ fi
 cat > "$work/alloc-import.tdm" <<TDM
 #![tier = "alloc"]
 import { Bytes } from "$root/lib/ui/bytes.tdm";
-fn main(): i64 {
-  const b = new Bytes();
-  b.u32(258);
-  if (b.data.length != 4) { return 1; }
-  if (b.data[0] != 2 || b.data[1] != 1) { return 2; }
-  return 0;
-}
+const b = new Bytes();
+b.u32(258);
+assert(b.data.length == 4);
+assert(b.data[0] == 2 && b.data[1] == 1);
 TDM
 if "$tandem" build --tier alloc "$work/alloc-import.tdm" -o "$work/alloc-import" >"$work/alloc-import.out" 2>&1; then
     "$work/alloc-import"
@@ -258,11 +274,9 @@ fi
 cat > "$work/std-import.tdm" <<TDM
 #![tier = "std"]
 import { Bytes } from "$root/lib/ui/bytes.tdm";
-fn main(): i64 {
-  const b = new Bytes();
-  b.u8(7);
-  return b.data[0] == 7 ? 0 : 1;
-}
+const b = new Bytes();
+b.u8(7);
+assert(b.data[0] == 7);
 TDM
 if "$tandem" build "$work/std-import.tdm" -o "$work/std-import" >"$work/std-import.out" 2>&1; then
     "$work/std-import"

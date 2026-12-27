@@ -153,8 +153,9 @@ In a core program:
   arithmetic trap is the program's own problem; a future core `panic()` is a bare
   trap instruction with no text. Today a core program reports failure through
   its exit status;
-- no `throw`/`try`, no `for ... of`, no destructuring, no classes, no imports
-  (those are `alloc` or `std`).
+- no `throw`/`try`, no `for ... of`, no destructuring, no classes; imports are
+  limited to modules declared `core`, and anything above that is refused with
+  the tier it needs.
 
 ## Refusals
 
@@ -226,3 +227,39 @@ x.tdm:4:14: fs needs the std tier, and this program links only the alloc tier (n
 `print`, `println`, timers, promises, `env`, `argv`, `URLSearchParams`,
 `RegExp` and the std host namespaces are all refused the same way. `std`
 remains the default and is unchanged.
+
+## Measured cost
+
+Measured on beasted with `TANDEM_CC=/usr/bin/clang-23` at `-O2` (27 Dec 2026);
+`tools/measure-nostd.sh` reproduces the table:
+
+| tier | program | binary bytes | `tandem_` symbols |
+| --- | --- | ---: | ---: |
+| `core` | `#![no_std] fn main(): i64 { return 0; }` | 15,808 | 0 |
+| `alloc` | `#![tier = "alloc"] const s: string = "hello"; assert(s.length == 5);` | 900,936 | 191 |
+| `std` | `println("hello");` | 2,071,544 | 525 |
+
+The core binary is the program plus libc start-up glue; alloc adds the collector,
+strings, arrays, classes and exceptions without the host families; std adds the
+full runtime.
+
+## The alloc heap
+
+The allocator is a conservative mark-sweep collector over an arena of large
+chunks. A chunk is 64 MiB (`TANDEM_ARENA_CHUNK_DEFAULT` in `runtime/core.c`), or
+the remaining budget when that is smaller. The documented total budget is
+1 GiB (`TANDEM_ARENA_LIMIT_DEFAULT`); `TANDEM_ARENA_LIMIT` overrides it in
+bytes for tests and embedders that need a tighter box.
+
+Before this limit the allocator kept adding chunks without an upper bound. When
+the budget is reached the allocator first runs a collection and retries the
+free list; if no reusable block can hold the request, the process writes
+
+```text
+Tandem: out of memory: arena limit reached (4194304 bytes)
+```
+
+to stderr and exits with status 1. A program cannot catch this as a Tandem
+exception because building an exception itself needs the arena; the failure is
+the process ending, not a value. `tests/no-std.sh` exercises this path with a
+4 MiB limit and a program that holds onto its arrays.

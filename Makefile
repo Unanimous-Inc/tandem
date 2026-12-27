@@ -96,6 +96,10 @@ test-leaks: bin/tandem
 test-nostd: bin/tandem
 	./tests/no-std.sh
 
+# Rebuild the three tier hello-world binaries and print their sizes.
+measure-nostd: bin/tandem
+	./tools/measure-nostd.sh
+
 # The same cases with the collector running after every allocation. Stronger,
 # slower, and the only mode in which a mistake in the collector itself shows up
 # as a leak rather than as a wrong answer.
