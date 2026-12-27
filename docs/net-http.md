@@ -107,13 +107,67 @@ is dropped by `Connection: close`, by a framing error, or by the runtime's
 a closed descriptor. The loop then closes the listener and returns `server.port`
 when its promise settles.
 
+## WebSocket upgrades
+
+A route answers a WebSocket handshake with `upgradeWebSocket(req, session,
+options?)`. The router sees the request as an ordinary `GET` on its path:
+middleware runs, the route table dispatches, and the handler returns the
+upgrade answer like any other response. The handshake headers are what make it
+an upgrade, and `req.isWebSocketUpgrade()` is true when `Upgrade: websocket`
+and `Connection: upgrade` are both present:
+
+```tandem
+import * as http from "../../std/net/http.tdm";
+
+const server = http.create((req) => {
+  if (req.path !== "/chat") return new http.Response(404, "no route");
+  return http.upgradeWebSocket(req, (sock) => {
+    while (true) {
+      const message = ws.recv(sock);
+      if (message.length === 0) break;
+      ws.send(sock, message);
+    }
+  }, { protocols: ["chat"] });
+}, { port: 8080 });
+```
+
+The std connection loop has already read the request head when the handler
+answers, so the socket cannot be handed to `ws.accept`: that reads the
+handshake itself and would wait for bytes already consumed. Instead the server
+calls the runtime's `ws.acceptRequest(fd, key, { protocol, buffered })`:
+
+- the 101 response, `Sec-WebSocket-Accept` and the selected
+  `Sec-WebSocket-Protocol` are written by the runtime from the parsed request;
+- bytes the connection reader buffered after the head (a first frame that
+  arrived in the same packet as the handshake) are seeded into the WebSocket
+  reader, so the first message is not lost;
+- the descriptor is registered as a WebSocket connection, and the session
+  receives it; `ws.send`, `ws.sendBinary`, `ws.recv`, `ws.ping` and `ws.close`
+  work on it until the session returns;
+- after the session returns or throws, the server closes the WebSocket and the
+  connection — an upgraded connection never re-enters the HTTP keep-alive loop.
+
+The handshake is validated before anything switches protocols. A wrong request
+gets a plain HTTP refusal, not a 101: a non-GET method is a 405 with
+`Allow: GET`; a missing `Upgrade: websocket` or `Connection: upgrade` token is
+a 400; a `Sec-WebSocket-Version` other than `13` is a 426 naming version 13; a
+key that is not the base64 of sixteen bytes is a 400.
+
+`Sec-WebSocket-Protocol` is negotiated from the server's preference:
+`protocol: "chat"` or `protocols: ["chat", "superchat"]` lists what the handler
+accepts, and the first one the client offered is selected and echoed. If the
+handler names a subprotocol and the client offered none of them, the handshake
+is refused with 400 rather than answered without the protocol the session
+expects. With no list, any client offer is ignored and no protocol field is
+sent.
+
 ## What it does not do
 
 - **No HTTP/2 and no TLS.** The runtime has both on `http.serveOnce`
   (`alpn`, `cert`, `key`); this server is HTTP/1.1 over a plain socket. A
-  deployment puts TLS in front of it, which is what a reverse proxy is for.
-- **No WebSocket upgrade.** `ws.accept` needs the descriptor mid-handshake;
-  that is a later unit.
+  deployment puts TLS in front of it, which is what a reverse proxy is for, so
+  a `wss://` WebSocket terminates at that proxy and reaches this server as a
+  plain `ws://` upgrade.
 - **No automatic gzip of handler output.** The runtime's one-shot server does
   that; here the asset module compresses what it serves, and a handler that wants
   a compressed body sets `content-encoding` itself.
