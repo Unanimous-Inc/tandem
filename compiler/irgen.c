@@ -2614,6 +2614,68 @@ static bool try_builder_loop(IRGen *g, FnEmitter *f, Node *st) {
     return true;
 }
 
+// `if (x < best) best = x;` and its mirror are how the min-of-three in an
+// edit-distance cell is written. Lowered as a branch the comparison mispredicts
+// on the data; the same comparison turned into a bit-select of the two operand
+// doubles is one conditional move. The two sides are evaluated once, in the
+// order the comparison always evaluated them; the store writes the selected
+// operand. Any change in the operands' meaning -- a side effect, a differing
+// tree, a non-number binding -- keeps the branch.
+static bool branchless_conditional_assign(IRGen *g, FnEmitter *f, Node *st) {
+    if (st->as.ifs.els) return false;
+    Node *then = st->as.ifs.then;
+    if (then && then->kind == N_BLOCK) {
+        if (then->as.block.items.len != 1) return false;
+        then = then->as.block.items.data[0];
+    }
+    if (then && then->kind == N_EXPR_STMT) then = then->as.exprStmt.expr;
+    if (!then || then->kind != N_ASSIGN || then->as.assign.compound ||
+        then->as.assign.target->kind != N_NAME ||
+        !then->as.assign.target->as.name.sym)
+        return false;
+    Sym *sym = then->as.assign.target->as.name.sym;
+    if (sym->captured || sym->needsGlobal) return false;
+    if (!sym->ty || sym->ty->k != TY_NUMBER) return false;
+    Storage *tst = (Storage *)imap_get(&f->storages, sym->id);
+    if (!tst || tst->kind != ST_ALLOCA || tst->ty != REP_DOUBLE) return false;
+    Node *cond = st->as.ifs.cond;
+    if (!cond || cond->kind != N_BINARY) return false;
+    BinOp op = cond->as.binary.op;
+    if (op != OP_LT && op != OP_GT && op != OP_LE && op != OP_GE) return false;
+    Node *left = cond->as.binary.left;
+    Node *right = cond->as.binary.right;
+    if (!left || !right || !left->t || !right->t ||
+        left->t->k != TY_NUMBER || right->t->k != TY_NUMBER)
+        return false;
+    if (!cmp_operand_node(left) || !cmp_operand_node(right)) return false;
+    Node *value = then->as.assign.value;
+    if (!value || !value->t || value->t->k != TY_NUMBER) return false;
+    bool value_is_left = same_number_node(value, left);
+    bool value_is_right = !value_is_left && same_number_node(value, right);
+    if (!value_is_left && !value_is_right) return false;
+    Node *target_node = value_is_left ? right : left;
+    if (target_node->kind != N_NAME ||
+        target_node->as.name.sym != sym)
+        return false;
+
+    Val lv = emit_expr(g, f, left);
+    char *ld = unbox(g, f, lv, left->t, left->line, left->col);
+    Val rv = emit_expr(g, f, right);
+    char *rd = unbox(g, f, rv, right->t, right->line, right->col);
+    char *cmp = tmp(f);
+    const char *pred = op == OP_LT   ? "olt"
+                       : op == OP_GT ? "ogt"
+                       : op == OP_LE ? "ole"
+                                     : "oge";
+    emit(f, "%s = fcmp %s double %s, %s", cmp, pred, ld, rd);
+    char *res = select_double(f, cmp, value_is_left ? ld : rd,
+                              value_is_left ? rd : ld);
+    Val out = {res, REP_DOUBLE};
+    Node *target = then->as.assign.target;
+    emit_store(g, f, target, out, st->line, st->col);
+    return true;
+}
+
 static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
     if (f->terminated) return;
     switch (st->kind) {
@@ -2650,6 +2712,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             emit_stmts(g, f, &st->as.block.items);
             return;
         case N_IF: {
+            if (branchless_conditional_assign(g, f, st)) return;
             char *then = label(f, "then");
             char *els = label(f, "else");
             char *end = label(f, "endif");
