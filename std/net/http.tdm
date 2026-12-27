@@ -794,6 +794,130 @@ export class BodyStream {
   }
 }
 
+// ---- multipart/form-data ------------------------------------------------
+
+// One multipart body is parsed under three numbers: the bytes of the whole
+// body (boundaries and part headers included, because a parser that counted
+// only content would still read an unbounded number of bytes off the socket),
+// the number of parts, and the bytes of one part's header block.
+export class MultipartLimits {
+  body: f64 = 1024 * 1024;
+  parts: f64 = 64;
+  header: f64 = 8192;
+
+  merge(self: MultipartLimits, given: any): MultipartLimits {
+    const out = new MultipartLimits();
+    if (kind given === "object" && given !== null) {
+      if (kind given.body === "number") out.body = given.body as f64;
+      if (kind given.parts === "number") out.parts = given.parts as f64;
+      if (kind given.header === "number") out.header = given.header as f64;
+    }
+    return out;
+  }
+}
+
+// RFC 2046's boundary alphabet without the trailing-space allowance, which is
+// checked separately because a boundary that ends in a space is invisible at
+// the end of a quoted string.
+const BOUNDARY_EXTRA = "'()+_,-./:=?";
+
+fn isBoundaryChar(c: f64): boolean {
+  if (c === 0x20) return true;
+  if ((c >= 0x30 && c <= 0x39) || (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a)) {
+    return true;
+  }
+  return BOUNDARY_EXTRA.indexOf(String.fromCharCode(c)) >= 0;
+}
+
+// `; name=value` parameters as RFC 7578 writes them, with quoted strings and
+// backslash escapes. A parameter without a value, a quoted value without its
+// closing quote, or a name given twice is refused rather than guessed at.
+fn parseParameters(raw: string): any {
+  const out = new Map<string, string>();
+  let i = 0;
+  const n = raw.length;
+  while (i < n) {
+    while (i < n && (raw[i] === " " || raw[i] === "\t" || raw[i] === ";")) i++;
+    if (i >= n) break;
+    const start = i;
+    while (i < n && raw[i] !== "=" && raw[i] !== ";") i++;
+    if (i >= n || raw[i] !== "=") {
+      throw new HttpError(400, "multipart parameter has no value");
+    }
+    const name = raw.slice(start, i).trim().toLowerCase();
+    if (name.length === 0) throw new HttpError(400, "multipart parameter has no name");
+    i++;
+    while (i < n && (raw[i] === " " || raw[i] === "\t")) i++;
+    if (i >= n) throw new HttpError(400, "multipart parameter \"" + name + "\" has no value");
+    let value = "";
+    if (raw[i] === "\"") {
+      i++;
+      let closed = false;
+      while (i < n) {
+        const ch = raw[i];
+        if (ch === "\\") {
+          if (i + 1 >= n) throw new HttpError(400, "multipart quoted value ends in a backslash");
+          value += raw[i + 1];
+          i += 2;
+          continue;
+        }
+        if (ch === "\"") {
+          i++;
+          closed = true;
+          break;
+        }
+        value += ch;
+        i++;
+      }
+      if (!closed) throw new HttpError(400, "multipart quoted value is not closed");
+      while (i < n && (raw[i] === " " || raw[i] === "\t")) i++;
+      if (i < n && raw[i] !== ";") {
+        throw new HttpError(400, "multipart quoted value is followed by text");
+      }
+    } else {
+      const from = i;
+      while (i < n && raw[i] !== ";") i++;
+      value = raw.slice(from, i).trim();
+      if (value.length === 0) throw new HttpError(400, "multipart parameter \"" + name + "\" is empty");
+    }
+    if (out.has(name)) throw new HttpError(400, "multipart parameter \"" + name + "\" appears twice");
+    out.set(name, value);
+  }
+  return out;
+}
+
+// The boundary a `multipart/form-data` content type names, validated before a
+// byte of the body is scanned. The parameter is required, at most 70
+// characters (RFC 2046 5.1.1), from its restricted alphabet, and may not end
+// with a space. A missing boundary is a 400, not a guess at a default; a
+// content type that is another multipart subtype is a 415 because RFC 7578
+// parsing (form field names, filenames) is the only shape this parser knows.
+export fn multipartBoundary(contentType: string): string {
+  const semi = contentType.indexOf(";");
+  const media = (semi < 0 ? contentType : contentType.slice(0, semi)).trim().toLowerCase();
+  if (media !== "multipart/form-data") {
+    throw new HttpError(415, "content type \"" + media + "\" is not multipart/form-data");
+  }
+  if (semi < 0) throw new HttpError(400, "multipart/form-data requires a boundary");
+  const params = parseParameters(contentType.slice(semi + 1));
+  const found = params.get("boundary");
+  if (found === undefined) throw new HttpError(400, "multipart/form-data requires a boundary");
+  const boundary: string = found;
+  if (boundary.length === 0) throw new HttpError(400, "multipart boundary is empty");
+  if (boundary.length > 70) {
+    throw new HttpError(400, "multipart boundary is longer than 70 characters");
+  }
+  if (boundary[boundary.length - 1] === " ") {
+    throw new HttpError(400, "multipart boundary ends with a space");
+  }
+  for (const ch of boundary) {
+    const c = ch.codePointAt(0);
+    if (c > 0x7f || !isBoundaryChar(c)) {
+      throw new HttpError(400, "multipart boundary contains an invalid character");
+    }
+  }
+  return boundary;
+
 // ---- writing a connection ----------------------------------------------
 
 export class Writer {
