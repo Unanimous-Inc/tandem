@@ -1700,8 +1700,16 @@ export class Server {
     let upgraded = false;
     try {
       while (self.running && count < self.limits.requestsPerConnection) {
-        const raw = reader.until(bytes.CRLFCRLF, self.limits.head);
-        if (raw === null) break;
+        const raw = reader.until(bytes.CRLFCRLF, self.limits.head,
+          self.limits.idleTimeout, self.limits.headerTimeout);
+        if (raw === null) {
+          // An idle keep-alive wait closes silently. A head that started and
+          // then stalled is a refusal the client can understand.
+          if (reader.timedOut && reader.buf.length > 0) {
+            self.report(fd, 408, "request headers timed out");
+          }
+          break;
+        }
         if (raw.length === 0) {
           // A bare CRLF before the request line is tolerated once by the
           // grammar; a stream of them is a client sending nothing.
@@ -1837,6 +1845,9 @@ export class Server {
   }
 
   private report(self: Server, fd: f64, status: f64, message: string): void {
+    // The read that failed may have left a tiny deadline on the socket; give
+    // the refusal itself a normal window to leave.
+    net.setTimeout(fd, 5000, false);
     let text = message;
     if (text.length > 512) text = text.slice(0, 512);
     const body = bytes.fromText(text + "\n");
