@@ -4,7 +4,7 @@ One file: install Tandem, know its CLI, and write correct Tandem. Source of reco
 
 Tandem is a small TypeScript-flavoured language compiled ahead of time to native code: source → LLVM IR → `clang -O3` → one native binary, with a C runtime (GC, strings, arrays, classes, coroutines, promises, event loop, sockets, HTTP, crypto) linked in. No VM. One file is one module. Annotations are enforced statically where provable and at run time where not.
 
-**Docs status:** describes `main` — the tree after the Tandem 4.13.0 release, not the 4.13.0 tag. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are **unreleased**: the installed 4.13.0 release accepts only `number`. Every `tandem` block in this file uses the widths, so it needs a compiler built from `main`. Verified against the compiler built at `main` `739b03f`: all 36 fenced blocks (`tandem` and `tandem-refused`) were run through `tandem check` — 32 compiled, 4 refused with the diagnostic shown — and the worked examples were built and run with their printed output as the comment beside them. A `tandem-refused` block is one the compiler must reject with the diagnostic shown.
+**Docs status:** describes `main` — the tree after the Tandem 4.13.0 release, not the 4.13.0 tag. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are **unreleased**: the installed 4.13.0 release accepts only `number`. Every `tandem` block in this file uses the widths, so it needs a compiler built from `main`. Verified against the compiler built at `main` `d2f9356`: all 39 fenced blocks (`tandem` and `tandem-refused`) were run through `tandem check` — 35 compiled, 4 refused with the diagnostic shown — and the worked examples were built and run with their printed output as the comment beside them. A `tandem-refused` block is one the compiler must reject with the diagnostic shown.
 
 ## 1. Install via agent
 
@@ -136,7 +136,7 @@ prints `hello, Tandem`. `tandem build hello.tdm -o hello && ./hello` writes and 
 
 ### 1.7 Version policy
 
-Tandem is rolling release like Arch: there is no LTS, and the latest release is the supported version. An older release may be installed (for example with `--version`), but it is unsupported — `tandem update` or `brew upgrade tandem` moves the install to current.
+Tandem is rolling release like Arch: there is no LTS, and the latest release is the supported version. An older release may be installed (for example with `--version`), but it is unsupported — `tandem update` or `brew upgrade tandem` moves the install to current. The number scheme is in `docs/versioning.md`.
 
 ### 1.8 Requirements
 
@@ -159,6 +159,7 @@ tandem <command> [options] <file.tdm>
 | `tandem run file.tdm [-- args]` | compile to a native binary and run it; everything after the file goes to the program as `argv` |
 | `tandem build file.tdm [-o out]` | compile to a native binary (default name: the input without `.tdm`); `--shared` writes a loadable library instead |
 | `tandem ir file.tdm` | print the LLVM IR |
+| `tandem wasm file.tdm [-o out.wasm]` | compile to a `wasm32-wasip1` module (default: the input without `.tdm` plus `.wasm`) |
 | `tandem asm file.tdm` | print the assembly |
 | `tandem fmt [--check] [--strict] [paths]` | rewrite sources into the canonical layout; `--check` writes nothing and exits 1 if any file would change; `--strict` makes an unparseable file an error, not a skip |
 | `tandem lint [paths]` | warnings for unused bindings, unreachable code, self-assignment, empty `catch`, shadowed parameter/module names; exit 0 unless `--deny` is given |
@@ -186,11 +187,17 @@ tandem <command> [options] <file.tdm>
 | `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
 | `--lib-path <d>` | add a library search directory, recorded in the rpath |
 | `--shared` | `build` writes a loadable library instead of an executable |
+| `--no-std` | build without the standard library (the core tier) |
+| `--tier <t>` | runtime tier: `core`, `alloc` or `std` (default: `std`) |
 | `-h`, `--help` | the help message |
 
 Run flags are the driver's own: options after the source path belong to the program (`tandem run app.tdm --verbose in.txt` gives `argv = ["--verbose", "in.txt"]`; `--` separates explicitly).
 
-Environment overrides: `TANDEM_CC` (compiler for generated code), `TANDEM_RUNTIME` (runtime sources directory), `TANDEM_JOBS` (backend processes), `TANDEM_LD` (`lld`, `bfd`, `gold`, a path, or `native`), `TANDEM_WORKERS` / `TANDEM_WORKERS_MAX` (runtime worker pool), `TANDEM_GC_OFF` / `TANDEM_GC_STRESS` (collection), `TANDEM_UPDATE_SITE` (mirror for `tandem update`).
+### wasm32 target
+
+`tandem wasm` retargets the same IR to **WASI preview 1 (`wasm32-wasip1`)** and links the ported runtime subset with clang and a WASI sysroot. What runs there: numbers, strings, arrays, maps, sets, objects, classes, functions, closures, errors, `TOON.parse/stringify`, generators, `async`/`await`/promises, timers and `print`/`println`. Not in v1: sockets and streaming HTTP (a host fetch bridge covers `http.get`/`http.post`/`http.request`), files, processes, threads, signals, `dlopen`/FFI, sqlite, image, tui, crypto and compression — the call raises a Tandem error naming the missing subsystem. The browser playground (`playground/`) hosts compilation and runs the module with its WASI shim; `node playground/run-wasm.mjs out.wasm` runs one locally (see `docs/wasm-playground.md`). The build needs a WASI sysroot 35 and `libclang_rt.builtins.a` for wasm32: set `TANDEM_WASI_SYSROOT` (default `~/.local/opt/wasi/wasi-sysroot-35.0+m`, else `/usr/share/wasi-sysroot`) and `TANDEM_WASI_RESOURCE_DIR` (a clang resource dir carrying the wasm32 builtins), or the link fails.
+
+Environment overrides: `TANDEM_CC` (compiler for generated code), `TANDEM_RUNTIME` (runtime sources directory), `TANDEM_JOBS` (backend processes), `TANDEM_LD` (`lld`, `bfd`, `gold`, a path, or `native`), `TANDEM_WORKERS` / `TANDEM_WORKERS_MAX` (runtime worker pool), `TANDEM_GC_OFF` / `TANDEM_GC_STRESS` (collection), `TANDEM_WASI_SYSROOT` / `TANDEM_WASI_RESOURCE_DIR` (`tandem wasm`), `TANDEM_UPDATE_SITE` (mirror for `tandem update`).
 
 ## 3. The language in one file
 
@@ -609,6 +616,20 @@ const text = b.take();
 println(text, b.len());
 ```
 
+`TOON` is the preferred default document format: `TOON.stringify(value, options?)` and `TOON.parse(text, options?)` round-trip the JSON data model in line-oriented TOON text (indent, tabular arrays) for prompts, configs, fixtures and anything an LLM reads; malformed text throws a `toon:` error. Use `JSON` at a JavaScript boundary; inside Tandem, reach for TOON first (docs/formats.md).
+
+```tandem
+const text = TOON.stringify({
+  users: [
+    { id: 1, name: "Ada", role: "admin" },
+    { id: 2, name: "Bob", role: "user" },
+  ],
+});
+println(text);
+const doc = TOON.parse(text);
+println(doc.users[1].name);   // Bob
+```
+
 Numbers have `toFixed digits`/`toString(radix?)`/`toPrecision`/`toExponential`/`valueOf`; booleans have `toString`/`valueOf`.
 
 ```tandem
@@ -647,12 +668,21 @@ const mod = await import("./lib/geometry.tdm"); // dynamic: a promise of the nam
 - An imported name and a declared name share one scope, so importing a duplicate is an error; `as` keeps both. Private names never cross modules.
 - Dynamic `import(expr)` resolves a literal at compile time and any expression against modules in the program; an unknown path rejects with `Cannot find module '…'`.
 - Packages: a directory with `package.tdm` (`name = "…"`, `entry = "…"`, `deps = […]`); `tandem pkg <dir>` prints the load order, and `tandem run/build/check <dir>` use the entry. There is no registry, no network and no version solving.
+- A **bare** specifier (no `/`, not starting with `.`) names an installed package: its `entry` from `package.tdm` under `$LOKI_PREFIX/lib/<name>` (`$HOME/.loki` when unset), else `vendor/<name>/` or `<name>/` beside the importer walking upward. A bare `deps` entry resolves by the same rule, so `import { connect } from "redis"` and `deps = ["redis"]` name the same package; a path specifier or `deps` entry stays relative to the importer or package. A missing package error lists the places searched and the install command (`docs/modules.md`).
+
+```
+project/
+  vendor/redis/package.tdm    name = "redis"
+                              entry = "src/lib.tdm"
+  app/package.tdm             deps = ["redis"]
+  app/src/main.tdm            import { connect } from "redis";
+```
 
 ### 3.11 Memory and ownership
 
 Values are collected automatically (conservative mark-and-sweep); `memory.collect()` forces a collection, `memory.liveBytes()` and `memory.stats()` report. Manual buffers are separate: `memory.alloc(size)`, `memory.free(buf)`, `memory.read`, `memory.write`, `memory.readString`, `memory.writeString`, `memory.size`, plus `memory.collect`, `memory.liveBytes`, `memory.stats` (fields `allocs bytes gcRuns gcFreed live peak blockLookups blockLookupScan`). Manual buffer accesses are checked: `Use after free`, `Double free`, out-of-bounds offsets.
 
-A manual buffer has one owner: storing it in another variable, passing it to a Tandem function or returning it **moves** it and the source cannot be used again (`Use after move`). Builtins and host methods borrow. `&buf` is a shared borrow (caller keeps ownership), `&mut buf` an exclusive borrow; moving or freeing while borrowed is an error. Lifetimes are lexical.
+A manual buffer has one owner: storing it in another variable, passing it to a Tandem function or returning it **moves** it and the source cannot be used again (`Use after move`). Builtins and host methods borrow. `&buf` is a shared borrow (caller keeps ownership), `&mut buf` an exclusive borrow; moving or freeing while borrowed is an error. Lifetimes are lexical. The collector's design, accounting and alternatives are in `docs/memory-management.md`; buffer ownership in `docs/borrow-checking.md`.
 
 ```tandem
 const buf = memory.alloc(64);
@@ -708,7 +738,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `stream` | `reader writer read write flush close` |
 | `tar`, `zip` | `read write count entry data find close` |
 | `lz4`, `snappy`, `zstd`, `xz`, `crush` | `compress decompress` |
-| `csv`, `toml`, `cbor`, `msgpack`, `yaml`, `proto`, `md` | `csv.parse/stringify`, `toml.parse`, `cbor.encode/decode`, `msgpack.encode/decode`, `yaml.parse`, `proto.encode/decode`, `md.toHtml` |
+| `TOON`, `csv`, `toml`, `cbor`, `msgpack`, `yaml`, `proto`, `md` | `TOON.parse/stringify` (preferred default document format, `indent` 1–16, `delimiter` `,` `\t` `\|`), `csv.parse/stringify`, `toml.parse`, `cbor.encode/decode`, `msgpack.encode/decode`, `yaml.parse`, `proto.encode/decode`, `md.toHtml` |
 | `fs` | sync calls with `*Sync` aliases and promise forms (`fs.promises.*` / `*Async`): `readFile readFileBytes writeFile appendFile exists stat lstat access mkdir mkdtemp mkstemp readdir rmdir rm unlink rename copyFile cp realpath readlink symlink link chmod chown lchown utimes lutimes truncate`; descriptors: `open close read readBytes write fstat fsync fdatasync ftruncate fchmod fchown futimes lseek`; plus `fchmodSync futimesSync lutimesSync statfs readv writev glob constants watch watchRead watchClose`; constants `fs.O_RDONLY O_WRONLY O_RDWR O_CREAT O_TRUNC O_NOFOLLOW S_IRWXU R_OK COPYFILE_EXCL` etc. Node-style errors (`ENOENT: …`) |
 | `path` | `join resolve basename dirname extname normalize relative isAbsolute sep delimiter` |
 | `url` | `parse format encode decode encodeComponent decodeComponent searchParams pathToFileURL fileURLToPath` |
@@ -718,7 +748,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `ws` | `connect accept send sendBinary recv ping close isOpen` |
 | `h2` | `connect request read close` |
 | `dns` | `lookup lookupAsync reverse reverseAsync getServers getDefaultResultOrder setDefaultResultOrder lookupService` |
-| `os` | POSIX/host surface: `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv environ homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid` (109 names; full list in `docs/os.md`) |
+| `os` | POSIX/host surface: `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv clearenv environ loadEnvFile homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid` (full list in `docs/os.md`) |
 | `process` | `exit cwd chdir kill spawn wait poll exec signalName signalNumber` |
 | `log` | `debug info warn error setLevel level setFormat setOutput` |
 | `unicode` | `normalize lower upper fold equalFold width truncate` |
@@ -732,7 +762,16 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 
 One call form per host object: `cbor.encode(v)`, `crush.compress(s, name?)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `crush.compress(s, name?)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
 
-Notes on SQL, Postgres, Mongo, KV and the SQLite driver live in `docs/` (`sql.md`, `sqlite.md`, `pg.md`, `mongo.md`, `kv.md`); `sqlite` is the built-in object listed above.
+Start-up `.env`: a program loads `<cwd>/.env`, then the project root's `.env` (nearest ancestor holding `package.tdm`, else `.git`), before its first statement; `env.get(name)`, `env.has(name)`, `env.all()` and `env.NAME` read those values. A real environment variable wins over the file, the values are never `setenv`'d into children, `.env.example` and other `.env.*` files are not loaded, and a malformed line is skipped silently. `os.loadEnvFile(path?)` loads a file on demand (`docs/os.md`).
+
+Notes on SQL, Postgres, Mongo, KV and the SQLite driver live in `docs/` (`sql.md`, `sqlite.md`, `pg.md`, `mongo.md`, `kv.md`); `sqlite` is the built-in object listed above. SQL keywords are upper case in every statement Tandem sends through `lib/sql` or `sqlite.*`: `select name from users` is refused before the engine parses it (`SqlError: KEYWORD_CASE SQL keywords are upper case: write 'select' as 'SELECT'`); string literals, quoted identifiers and comments are free text (`docs/sql.md`).
+
+Tandem-source libraries live in the repo and are imported by relative path:
+
+| Module | Surface |
+| --- | --- |
+| `lib/db/db.tdm` | `db.table(conn, name)` → `create createMany find findOne update remove` over a closed filter (`eq ne lt lte gt gte atLeast atMost in like not`, `or`, `not`); compiled to quoted upper-case SQL with bound placeholders, no joins/aggregates/migrations/raw fragments; pure `compileFind` etc. answer `{ sql, params }` (`docs/db-api.md`) |
+| `std/web/router.tdm` | `new Router()` with `get post put patch delete head options add(method, pattern, handler)`; patterns are literal segments, `:name` (one segment) and trailing `*rest`; handler `(req, ctx) => answer` with `ctx.params` Map, `ctx.route method path`; `use((req, next) => answer)` middleware wraps every route and the 404/405/OPTIONS answers; 405 carries `Allow`, `OPTIONS` answers 204, `notFound(handler)`; sits on `std/net/http.tdm` (`docs/web-router.md`) |
 
 ## 4. Worked examples
 
@@ -845,9 +884,47 @@ for (const word of "the cat and the hat".split(" ")) {
 println(counts.get("the"), counts.get("cat"), counts.size);   // 2 1 4
 ```
 
+### Database query builder
+
+```sh
+tandem run query.tdm
+```
+
+```tandem
+import * as db from "./lib/db/db.tdm";
+const q = db.compileFind("bsqlite", "users", {
+  where: { age: { atLeast: 18 }, name: { like: "A%" } },
+  columns: ["id", "name"],
+  limit: 10,
+});
+println(q.sql);      // SELECT "id", "name" FROM "users" WHERE "age" >= ? AND "name" LIKE ? LIMIT ?
+println(q.params);   // [ 18, 'A%', 10 ]
+```
+
+### A router
+
+```sh
+tandem run router.tdm
+```
+
+```tandem
+import * as web from "./std/net/http.tdm";
+import * as routing from "./std/web/router.tdm";
+const app = new routing.Router();
+app.get("/users/:id", (req, ctx) => "user " + ctx.params.get("id"));
+app.get("/files/*rest", (req, ctx) => "file " + ctx.params.get("rest"));
+const req = new web.Request();
+req.method = "GET";
+req.path = "/users/42";
+println(app.handle(req));                        // user 42
+req.method = "POST";
+const refused = app.handle(req) as web.Response;
+println(refused.status, refused.get("allow"));   // 405 GET, HEAD
+```
+
 ## 5. Repository docs (for humans)
 
 - [`SPEC.md`](https://github.com/Unanimous-Inc/tandem/blob/main/SPEC.md) — the language specification every table in §3 mirrors; `make test-docs` compiles each block.
 - [`README.md`](https://github.com/Unanimous-Inc/tandem/blob/main/README.md) — install and build.
-- [`docs/`](https://github.com/Unanimous-Inc/tandem/tree/main/docs) — reference and design notes: `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `reference-divergences.md` and more.
+- [`docs/`](https://github.com/Unanimous-Inc/tandem/tree/main/docs) — reference and design notes: `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `formats.md`, `sql.md`, `db-api.md`, `web-router.md`, `wasm-playground.md`, `modules.md`, `reference-divergences.md` and more.
 - This guide: <https://tandem.artificialx.dev/AGENTS.md>.
