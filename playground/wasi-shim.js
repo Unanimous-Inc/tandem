@@ -49,9 +49,13 @@ async function load(wasmBytes) {
     }
     if (key === 0 || state.started.has(key)) return;
     state.started.add(key);
-    const start = new WebAssembly.promising(state.instance.exports.tandem_wasm_coro_start);
-    start(key).catch((e) => state.fail(e));
+    const start = WebAssembly.promising(state.instance.exports.tandem_wasm_coro_start);
+    start(key).catch((e) => {
+      state.fail(e);
+      state.rejectMain(e);
+    });
   };
+  state.rejectMain = () => {};
   const tandem = {
     tandem_wasm_switch: new WebAssembly.Suspending((from, to) => new Promise((resolve) => {
       state.flows.set(from, resolve);
@@ -170,9 +174,12 @@ export async function runWasm(wasmBytes, { onOutput = () => {} } = {}) {
   const state = await load(wasmBytes);
   state.onOutput = onOutput;
   let exitCode = 0;
+  let rejectMain;
+  const failed = new Promise((_, reject) => { rejectMain = reject; });
+  state.rejectMain = rejectMain;
   try {
-    const start = new WebAssembly.promising(state.instance.exports._start);
-    await start();
+    const start = WebAssembly.promising(state.instance.exports._start);
+    await Promise.race([start(), failed]);
     if (state.flowError) throw state.flowError;
   } catch (e) {
     const error = state.flowError || e;
