@@ -753,6 +753,7 @@ Tandem-source libraries live in the repo and are imported by relative path:
 | Module | Surface |
 | --- | --- |
 | `lib/db/db.tdm` | `db.table(conn, name)` → `create createMany find findOne update remove` over a closed filter (`eq ne lt lte gt gte atLeast atMost in like not`, `or`, `not`); compiled to quoted upper-case SQL with bound placeholders, no joins/aggregates/migrations/raw fragments; pure `compileFind` etc. answer `{ sql, params }` (`docs/db-api.md`) |
+| `std/web/router.tdm` | `new Router()` with `get post put patch delete head options add(method, pattern, handler)`; patterns are literal segments, `:name` (one segment) and trailing `*rest`; handler `(req, ctx) => answer` with `ctx.params` Map, `ctx.route method path`; `use((req, next) => answer)` middleware wraps every route and the 404/405/OPTIONS answers; 405 carries `Allow`, `OPTIONS` answers 204, `notFound(handler)`; sits on `std/net/http.tdm` (`docs/web-router.md`) |
 
 ## 4. Worked examples
 
