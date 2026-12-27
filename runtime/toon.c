@@ -31,6 +31,7 @@ typedef struct {
     char *data;
     size_t len, cap;
     bool ok;
+    bool too_deep;
 } ToonOut;
 
 static void toon_put(ToonOut *o, const char *p, size_t n) {
@@ -400,6 +401,11 @@ static void toon_emit_inline_values(ToonOut *o, Arr *a, char delim) {
 static void toon_emit_list_items(ToonOut *o, Arr *a, int depth, int indent, char delim);
 
 static void toon_emit_item(ToonOut *o, Value v, int depth, int indent, char delim) {
+    if (depth > TOON_MAX_DEPTH) {
+        o->ok = false;
+        o->too_deep = true;
+        return;
+    }
     toon_spaces(o, depth * indent);
     if (is_arr(v)) {
         Arr *a = as_arr(v);
@@ -485,6 +491,11 @@ static void toon_emit_header(ToonOut *o, const char *key, size_t klen, bool keye
 
 static void toon_emit_field(ToonOut *o, const char *key, size_t klen, Value v,
                             int depth, int indent, char delim, bool on_hyphen) {
+    if (depth > TOON_MAX_DEPTH) {
+        o->ok = false;
+        o->too_deep = true;
+        return;
+    }
     if (!on_hyphen) toon_spaces(o, depth * indent);
     if (is_arr(v)) {
         Arr *a = as_arr(v);
@@ -605,7 +616,7 @@ static Value toon_stringify(Value v, Value opts) {
             }
         }
     }
-    ToonOut o = {NULL, 0, 0, true};
+    ToonOut o = {NULL, 0, 0, true, false};
     if (is_arr(v)) {
         Arr *a = as_arr(v);
         if (a->len == 0) {
@@ -683,7 +694,9 @@ static Value toon_stringify(Value v, Value opts) {
     }
     if (!o.ok) {
         free(o.data);
-        tandem_throw(tandem_error_new("toon: out of memory writing"));
+        tandem_throw(tandem_error_new(
+            o.too_deep ? "toon: value nests too deeply (or is circular)"
+                       : "toon: out of memory writing"));
         return V_UNDEF;
     }
     if (o.len > 0 && o.data[o.len - 1] == '\n') o.len--;
@@ -1440,6 +1453,10 @@ static Value toon_build_row(ToonField *fields, uint32_t nf, char **cells, size_t
 }
 
 static Value toon_parse_keyed(Parser *p, THeader *h, int header_depth) {
+    if (header_depth > TOON_MAX_DEPTH) {
+        toon_fail("the document nests too deeply");
+        return V_UNDEF;
+    }
     Value obj = tandem_objmap_new();
     uint32_t leafs = toon_leaf_count(h->fields, h->nfields);
     uint32_t rows = 0;
@@ -1512,6 +1529,10 @@ static Value toon_parse_keyed(Parser *p, THeader *h, int header_depth) {
 }
 
 static Value toon_parse_list_item(Parser *p, int depth, const char *s, size_t n, int lineno) {
+    if (depth > TOON_MAX_DEPTH) {
+        toon_fail("the document nests too deeply");
+        return V_UNDEF;
+    }
     size_t i = 1;
     while (i < n && s[i] == ' ') i++;
     const char *rest = s + i;
@@ -1548,6 +1569,10 @@ static Value toon_parse_list_item(Parser *p, int depth, const char *s, size_t n,
 }
 
 static Value toon_parse_array(Parser *p, THeader *h, int header_depth, bool root) {
+    if (header_depth > TOON_MAX_DEPTH) {
+        toon_fail("the document nests too deeply");
+        return V_UNDEF;
+    }
     if (h->keyed) return toon_parse_keyed(p, h, header_depth);
     if (h->has_fields) {
         uint32_t leafs = toon_leaf_count(h->fields, h->nfields);
@@ -1725,6 +1750,10 @@ static void toon_parse_field(Parser *p, Value obj, int depth, const char *s, siz
 }
 
 static Value toon_parse_object(Parser *p, int depth, const char *first, int first_line) {
+    if (depth > TOON_MAX_DEPTH) {
+        toon_fail("the document nests too deeply");
+        return V_UNDEF;
+    }
     Value obj = tandem_objmap_new();
     if (first) {
         toon_parse_field(p, obj, depth, first, strlen(first), first_line);
