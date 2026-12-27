@@ -666,6 +666,7 @@ const mod = await import("./lib/geometry.tdm"); // dynamic: a promise of the nam
 - An imported name and a declared name share one scope, so importing a duplicate is an error; `as` keeps both. Private names never cross modules.
 - Dynamic `import(expr)` resolves a literal at compile time and any expression against modules in the program; an unknown path rejects with `Cannot find module '…'`.
 - Packages: a directory with `package.tdm` (`name = "…"`, `entry = "…"`, `deps = […]`); `tandem pkg <dir>` prints the load order, and `tandem run/build/check <dir>` use the entry. There is no registry, no network and no version solving.
+- A **bare** specifier (no `/`, not starting with `.`) names an installed package: its `entry` from `package.tdm` under `$LOKI_PREFIX/lib/<name>` (`$HOME/.loki` when unset), else `vendor/<name>/` or `<name>/` beside the importer walking upward. A bare `deps` entry resolves by the same rule, so `import { connect } from "redis"` and `deps = ["redis"]` name the same package; a path specifier or `deps` entry stays relative to the importer or package. A missing package error lists the places searched and the install command (`docs/modules.md`).
 
 ### 3.11 Memory and ownership
 
