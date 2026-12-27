@@ -645,6 +645,13 @@ export class BsqliteConnection implements sql.Connection {
     }
   }
 
+  // SQLite's own integrity check: `ok` on a consistent database file, or the
+  // first problem it found.
+  integrityCheck(self: BsqliteConnection): string {
+    self.refuseWhenClosed("integrityCheck");
+    return pragmaText(self.db, "PRAGMA integrity_check");
+  }
+
   private refuseWhenClosed(self: BsqliteConnection, what: string): void {
     if (self.shut) {
       throw refused("the connection to " + self.source + " is closed (" + what + ")",
