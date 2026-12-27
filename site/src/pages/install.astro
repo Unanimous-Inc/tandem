@@ -28,10 +28,7 @@ const assets = [
         refuses to install on a mismatch.
       </p>
       <p class="cy-hint site-rolling-note">
-        Rolling release: the latest version is the supported version — there is no LTS.
-      </p>
-      <p class="cy-hint site-rolling-note">
-        Rolling release: the latest version is the supported version — there is no LTS.
+        Rolling release: the latest version is the supported version. There is no LTS.
       </p>
     </div>
   </section>
@@ -43,7 +40,7 @@ const assets = [
           <span class="cy-eyebrow">Agent install</span>
           <h2 class="cy-display-3">Ask your AI agent to install Tandem.</h2>
           <p class="cy-section-lead">
-            Paste this prompt into your coding agent. It reads <a href="/Tandem.md"><code>/Tandem.md</code></a> and
+            Paste this prompt into your coding agent. It reads <a href="/AGENTS.md"><code>/AGENTS.md</code></a> and
             installs Tandem on this machine.
           </p>
         </div>
@@ -63,10 +60,10 @@ const assets = [
         <CodeSample code={installSh} lang="bash" label="shell" />
         <ul class="site-req-list">
           <li>
-            <strong>Linux</strong> — x86-64.
+            <strong>Linux</strong>, x86-64.
           </li>
           <li>
-            <strong>macOS</strong> — Apple silicon (arm64) and Intel (x86-64).
+            <strong>macOS</strong>, Apple silicon (arm64) and Intel (x86-64).
           </li>
         </ul>
         <p class="cy-card__body">
@@ -91,7 +88,7 @@ const assets = [
           ))}
         </ul>
         <p class="cy-hint">
-          Downloading a tarball by hand is the same install — <code>install.sh</code> untars it, writes{' '}
+          Downloading a tarball by hand is the same install, <code>install.sh</code> untars it, writes{' '}
           <code>lib/tandem/tandem</code> beside <code>lib/tandem/runtime</code>, and leaves a launcher in{' '}
           <code>bin/tandem</code>.
         </p>

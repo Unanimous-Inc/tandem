@@ -1,0 +1,301 @@
+---
+const data = {
+  programs: {
+    python: {
+      name: 'Python',
+      file: 'wordcount.py',
+      lang: 'python',
+      code: `import sys
+from collections import Counter
+
+text = open("words.txt").read().lower()
+counts = Counter(text.split())
+
+for word, n in counts.most_common(10):
+    print(f"{word} {n}")
+`,
+    },
+    rust: {
+      name: 'Rust',
+      file: 'main.rs',
+      lang: 'rust',
+      code: `use std::collections::HashMap;
+use std::fs;
+
+fn top<'a>(counts: &'a HashMap<String, usize>) -> Vec<(&'a String, &'a usize)> {
+    let mut ranked: Vec<(&String, &usize)> = counts.iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(a.1));
+    ranked.into_iter().take(10).collect()
+}
+
+fn main() -> std::io::Result<()> {
+    let text = fs::read_to_string("words.txt")?;
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    for word in text.split_whitespace() {
+        *counts.entry(word.to_lowercase()).or_insert(0) += 1;
+    }
+    for (word, n) in top(&counts) {
+        println!("{} {}", word, n);
+    }
+    Ok(())
+}
+`,
+    },
+    cpp: {
+      name: 'C++',
+      file: 'wordcount.cpp',
+      lang: 'cpp',
+      code: `#include <algorithm>
+#include <cctype>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+int main() {
+    std::ifstream in("words.txt");
+    std::map<std::string, int> counts;
+    std::string word;
+    while (in >> word) {
+        for (char& c : word) c = std::tolower(c);
+        counts[word]++;
+    }
+    std::vector<std::pair<int, std::string>> ranked;
+    for (auto& [w, n] : counts) ranked.push_back({n, w});
+    std::sort(ranked.rbegin(), ranked.rend());
+    for (size_t i = 0; i < 10 && i < ranked.size(); i++) {
+        std::cout << ranked[i].second << " " << ranked[i].first << "\\n";
+    }
+}
+`,
+    },
+    agent: {
+      name: 'Your agent',
+      file: 'wordcount.ts',
+      lang: 'typescript',
+      agent: true,
+      code: `import { readFileSync } from "node:fs";
+
+const text = readFileSync("words.txt", "utf8").toLowerCase();
+const counts = new Map<string, number>();
+for (const word of text.split(/\\s+/)) {
+  if (word) counts.set(word, (counts.get(word) ?? 0) + 1);
+}
+const ranked = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10);
+for (const [word, n] of ranked) console.log(word, n);
+`,
+    },
+  },
+  tandemCode: `const text = fs.readFile("words.txt");
+const counts = new Map();
+
+for (const word of text.toLowerCase().split(/\\s+/)) {
+  if (word.length === 0) continue;
+  counts.set(word, (counts.get(word) ?? 0) + 1);
+}
+
+const ranked = [...counts].toSorted((a, b) => b[1] - a[1]);
+
+for (const [word, n] of ranked.slice(0, 10)) {
+  println(word, n);
+}
+`,
+  tandemCmd: ['tandem build wordcount.tdm -o wordcount', './wordcount'],
+  tandemOutput: [
+    'the 6',
+    'quick 3',
+    'fox 3',
+    'dog 3',
+    'brown 2',
+    'a 2',
+    'jumps 1',
+    'over 1',
+    'lazy 1',
+    'barks 1',
+  ],
+};
+const json = JSON.stringify(data).replace(/</g, '\\u003c');
+---
+
+<script is:inline>
+  (function () {
+    try {
+      var tour = new URLSearchParams(location.search).get('tour');
+      if (tour === '1' || localStorage.getItem('tandem-tour') !== 'done') {
+        document.documentElement.classList.add('tour-pending');
+      }
+    } catch (e) {}
+  })();
+</script>
+
+<section class="tour" id="tour" data-onboarding role="dialog" aria-modal="true" aria-label="Tandem first run" data-step="1">
+  <div class="tour__bar">
+    <div class="tour__brand">
+      <span class="tour__brand-mark" aria-hidden="true"></span>
+      <span>TANDEM / FIRST RUN</span>
+    </div>
+    <div class="tour__steps" aria-hidden="true">
+      <span class="tour__tick" data-tour-tick></span>
+      <span class="tour__tick" data-tour-tick></span>
+      <span class="tour__tick" data-tour-tick></span>
+      <span class="tour__tick" data-tour-tick></span>
+    </div>
+    <span class="tour__count" data-tour-count aria-live="polite">01 / 04</span>
+    <button class="tour__btn" type="button" data-tour-sound aria-pressed="false">Sound off</button>
+    <button class="tour__btn tour__btn--skip" type="button" data-tour-skip>Skip intro</button>
+  </div>
+
+  <div class="tour__beats">
+    <section class="tour-beat tour-beat--pick" data-beat="1" aria-labelledby="tour-h1">
+      <div class="tour-beat__inner">
+        <p class="tour-kicker">Step 01 / Pick your poison</p>
+        <h2 class="tour-title" id="tour-h1">What would you<br />rather write?</h2>
+        <p class="tour-sub">Pick a language. Next you will type the same small program in it: read a file, count the words, print the top ten.</p>
+        <div class="tour-choices" role="group" aria-label="Choose a language">
+          <button class="tour-choice" type="button" data-choice="python">
+            <span class="tour-choice__mark" aria-hidden="true">
+              <svg viewBox="0 0 28 28" focusable="false">
+                <path d="M6 11c0-3 2.4-5 5.4-5h5.2c3 0 5.4 2 5.4 5v3h-9c-1.6 0-2.6 1-2.6 2.6V21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                <path d="M22 17c0 3-2.4 5-5.4 5h-5.2c-3 0-5.4-2-5.4-5v-3h9c1.6 0 2.6-1 2.6-2.6V7" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" opacity="0.55" />
+              </svg>
+            </span>
+            <span class="tour-choice__name">Python</span>
+            <span class="tour-choice__sub">2 imports. A runtime. No semicolons.</span>
+            <span class="tour-choice__key" aria-hidden="true">01</span>
+          </button>
+          <button class="tour-choice" type="button" data-choice="rust">
+            <span class="tour-choice__mark" aria-hidden="true">
+              <svg viewBox="0 0 28 28" focusable="false">
+                <circle cx="14" cy="14" r="7.2" fill="none" stroke="currentColor" stroke-width="1.6" />
+                <circle cx="14" cy="14" r="2.6" fill="none" stroke="currentColor" stroke-width="1.4" />
+                <path d="M14 2.5v3.2M14 22.3v3.2M2.5 14h3.2M22.3 14h3.2M5.9 5.9l2.2 2.2M19.9 19.9l2.2 2.2M22.1 5.9l-2.2 2.2M8.1 19.9l-2.2 2.2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+              </svg>
+            </span>
+            <span class="tour-choice__name">Rust</span>
+            <span class="tour-choice__sub">Lifetimes. Traits. A borrow checker.</span>
+            <span class="tour-choice__key" aria-hidden="true">02</span>
+          </button>
+          <button class="tour-choice" type="button" data-choice="cpp">
+            <span class="tour-choice__mark" aria-hidden="true">
+              <svg viewBox="0 0 28 28" focusable="false">
+                <rect x="2.5" y="2.5" width="23" height="23" rx="3" fill="none" stroke="currentColor" stroke-width="1.5" />
+                <path d="M12.6 10.2a4.4 4.4 0 1 0 0 7.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                <path d="M16.4 13.4v2.4M15.2 14.6h2.4M21.4 13.4v2.4M20.2 14.6h2.4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+              </svg>
+            </span>
+            <span class="tour-choice__name">C++</span>
+            <span class="tour-choice__sub">8 headers. 11 semicolons. Build flags.</span>
+            <span class="tour-choice__key" aria-hidden="true">03</span>
+          </button>
+          <button class="tour-choice tour-choice--agent" type="button" data-choice="agent">
+            <span class="tour-choice__mark" aria-hidden="true">
+              <svg viewBox="0 0 28 28" focusable="false">
+                <rect x="5" y="7" width="18" height="14" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.6" />
+                <path d="M10 12l2.5 2-2.5 2M15 16h3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </span>
+            <span class="tour-choice__name">Let my agent do it</span>
+            <span class="tour-choice__sub">A prompt. A fast stream. Same counter.</span>
+            <span class="tour-choice__key" aria-hidden="true">04</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="tour-beat tour-beat--type" data-beat="2" aria-labelledby="tour-h2">
+      <div class="tour-beat__inner tour-type">
+        <div class="tour-type__head">
+          <div>
+            <p class="tour-kicker" data-tour-kicker2>Step 02 / Feel the friction</p>
+            <h2 class="tour-title tour-title--sm" id="tour-h2" data-tour-title2>Type it yourself.</h2>
+          </div>
+          <p class="tour-help" data-tour-help>Any key types the next character. Backspace deletes one.</p>
+        </div>
+        <div class="tour-type__grid">
+          <div class="tour-pane">
+            <div class="tour-pane__bar">
+              <span class="tour-pane__file" data-tour-file>wordcount.py</span>
+              <span class="tour-pane__lang" data-tour-lang>python</span>
+            </div>
+            <pre class="tour-code" data-tour-code tabindex="0" aria-label="The program you are typing"></pre>
+            <ol class="tour-log" data-tour-log aria-label="Agent activity"></ol>
+          </div>
+          <aside class="tour-meter" aria-label="Live counters">
+            <div class="tour-meter__top">
+              <span class="tour-meter__label">Characters</span>
+              <span class="tour-meter__big" data-tour-chars>0</span>
+              <span class="tour-meter__lines"><span data-tour-lines>0</span> lines</span>
+            </div>
+            <ul class="tour-ceremony">
+              <li class="tour-chip" data-chip-row="imports"><span>imports</span><strong data-chip="imports">0</strong></li>
+              <li class="tour-chip" data-chip-row="headers"><span>headers</span><strong data-chip="headers">0</strong></li>
+              <li class="tour-chip" data-chip-row="lifetimes"><span>lifetimes</span><strong data-chip="lifetimes">0</strong></li>
+              <li class="tour-chip" data-chip-row="semicolons"><span>semicolons</span><strong data-chip="semicolons">0</strong></li>
+              <li class="tour-chip" data-chip-row="buildflags"><span>build flags</span><strong data-chip="buildflags">0</strong></li>
+            </ul>
+            <p class="tour-note" data-tour-note aria-live="polite"></p>
+            <button class="cy-btn cy-btn--secondary tour-stop" type="button" data-tour-stop>That's enough</button>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section class="tour-beat tour-beat--ask" data-beat="3" aria-labelledby="tour-h3">
+      <div class="tour-beat__inner tour-beat__inner--center">
+        <p class="tour-kicker">Step 03 / The question</p>
+        <p class="tour-frozen" data-tour-frozen>0 characters</p>
+        <h2 class="tour-title tour-title--xl" id="tour-h3">Did you hate typing it?</h2>
+        <div class="tour-answers">
+          <button class="cy-btn cy-btn--primary cy-btn--lg" type="button" data-tour-answer="yes">Yes</button>
+          <button class="cy-btn cy-btn--secondary cy-btn--lg" type="button" data-tour-answer="little">A little.</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="tour-beat tour-beat--end" data-beat="4" aria-labelledby="tour-h4">
+      <div class="tour-beat__inner">
+        <p class="tour-kicker">Step 04 / The answer</p>
+        <h2 class="tour-title tour-title--sm" id="tour-h4">Then Tandem finishes your worries.</h2>
+        <div class="tour-end__grid" data-tour-end>
+          <div class="tour-collapse" aria-hidden="true">
+            <span class="tour-collapse__card">Python</span>
+            <span class="tour-collapse__card">Rust</span>
+            <span class="tour-collapse__card">C++</span>
+            <span class="tour-collapse__card">TypeScript</span>
+            <span class="tour-collapse__seam"></span>
+          </div>
+          <div class="tour-pane tour-pane--tandem">
+            <div class="tour-pane__bar">
+              <span class="tour-pane__file">wordcount.tdm</span>
+              <span class="tour-pane__lang">tandem</span>
+            </div>
+            <pre class="tour-code tour-code--static" data-tour-tandem tabindex="0" aria-label="The Tandem program"></pre>
+          </div>
+          <div class="tour-pane tour-pane--term">
+            <div class="tour-pane__bar">
+              <span class="tour-pane__file">terminal</span>
+              <span class="tour-pane__lang">real output</span>
+            </div>
+            <pre class="tour-term" data-tour-output aria-label="Real output from the Tandem program"></pre>
+          </div>
+        </div>
+        <div class="tour-end__foot">
+          <p class="tour-caption">
+            Real output from the program on the left, compiled and run with the Tandem compiler in this repository.
+          </p>
+          <div class="tour-end__actions">
+            <button class="cy-btn cy-btn--primary cy-btn--lg" type="button" data-tour-enter>Enter Tandem</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="application/json" id="tour-data" set:html={json}></script>
+</section>
+
+<script>
+  import '../scripts/onboarding';
+</script>
