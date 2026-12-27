@@ -452,6 +452,30 @@ fn parseQuotedName(inner: string, keyword: string, template: string, line: f64, 
   return name;
 }
 
+fn isBlockName(text: string): boolean {
+  if (text.length === 0 || !isNameStart(text[0])) return false;
+  for (let i = 1; i < text.length; i++) {
+    const ch = text[i];
+    if (!isNameChar(ch) && ch !== "-") return false;
+  }
+  return true;
+}
+
+fn parseBlock(c: Cursor, name: string, line: f64, column: f64): Node {
+  const node = new Node();
+  node.kind = "block";
+  node.template = c.template;
+  node.line = line;
+  node.column = column;
+  node.name = name;
+  const chunk = parseNodes(c, false);
+  if (chunk.stop === null) throw unclosedError(c.template, line, column, "block", "endblock");
+  const stop = chunk.stop as Stop;
+  if (stop.kind !== "endblock") throw unexpectedStop(c.template, stop, "block", "endblock");
+  node.body = chunk.nodes;
+  return node;
+}
+
 fn parseIf(c: Cursor, firstCond: Path, line: f64, column: f64): Node {
   const node = new Node();
   node.kind = "if";
@@ -614,6 +638,32 @@ fn parseNodes(c: Cursor, topLevel: boolean): Chunk {
         nodes.push(node);
         continue;
       }
+      if (keyword === "block") {
+        if (!topLevel) {
+          throw fail(c.template, line, column,
+            "block must sit at the top level of the template; move it out of the if, for or block it is inside");
+        }
+        if (words.length !== 2 || !isBlockName(words[1])) {
+          throw fail(c.template, line, column,
+            "block needs one name (got '" + inner + "'); write {% block content %}...{% endblock %}");
+        }
+        nodes.push(parseBlock(c, words[1], line, column));
+        continue;
+      }
+      if (keyword === "extends") {
+        if (!topLevel) {
+          throw fail(c.template, line, column,
+            "extends must be the first tag of a template; move it to the top level before any other tag");
+        }
+        const node = new Node();
+        node.kind = "extends";
+        node.template = c.template;
+        node.line = line;
+        node.column = column;
+        node.name = parseQuotedName(inner, "extends", c.template, line, column);
+        nodes.push(node);
+        continue;
+      }
       throw fail(c.template, line, column,
         "unknown tag '" + keyword + "'; use if, else if, else, for, include, extends, block, raw or one of the end tags");
     }
@@ -652,14 +702,57 @@ fn strayStopError(name: string, stop: Stop): TemplateError {
     "unexpected '{% " + stop.text + " %}' with no open '" + open + "'; remove it or add the matching '{% " + open + " ... %}'");
 }
 
+fn snippet(text: string): string {
+  const words = splitWords(text);
+  let out = "";
+  for (let i = 0; i < words.length && i < 6; i++) {
+    if (i > 0) out += " ";
+    out += words[i];
+  }
+  if (out.length > 40) out = out.slice(0, 40);
+  return out;
+}
+
+fn nodeLabel(kind: string): string {
+  if (kind === "var") return "interpolation";
+  if (kind === "if") return "if";
+  if (kind === "for") return "for";
+  if (kind === "include") return "include";
+  return kind;
+}
+
 fn parseTemplate(source: string, name: string): Parsed {
   const c = new Cursor(source, name);
   const chunk = parseNodes(c, true);
   if (chunk.stop !== null) throw strayStopError(name, chunk.stop as Stop);
   const parsed = new Parsed();
   parsed.name = name;
-  parsed.nodes = chunk.nodes;
+  const kept: Node[] = [];
+  let ext: Node | null = null;
+  let seenContent = false;
   for (const node of chunk.nodes) {
+    if (node.kind === "extends") {
+      if (ext !== null) {
+        throw fail(name, node.line, node.column,
+          "a template can extend only one layout; remove the extra {% extends \"" + node.name + "\" %}");
+      }
+      if (seenContent) {
+        throw fail(name, node.line, node.column,
+          "'{% extends %}' must be the first tag of the template; move it to the top, before any other text or tag");
+      }
+      ext = node;
+      continue;
+    }
+    if (!(node.kind === "text" && node.text.trim().length === 0)) seenContent = true;
+    kept.push(node);
+  }
+  if (ext !== null) {
+    parsed.hasExtends = true;
+    parsed.extendsName = ext.name;
+    parsed.extendsLine = ext.line;
+    parsed.extendsColumn = ext.column;
+  }
+  for (const node of kept) {
     if (node.kind === "block") {
       if (parsed.blocks.has(node.name)) {
         throw fail(name, node.line, node.column,
@@ -668,6 +761,21 @@ fn parseTemplate(source: string, name: string): Parsed {
       parsed.blocks.set(node.name, node);
     }
   }
+  if (ext !== null) {
+    for (const node of kept) {
+      if (node.kind === "block") continue;
+      if (node.kind === "text") {
+        if (node.text.trim().length === 0) continue;
+        throw fail(name, node.line, node.column,
+          "content outside a block in a template that extends '" + parsed.extendsName + "': '" + snippet(node.text.trim()) +
+          "'; move it inside a {% block name %}...{% endblock %} region");
+      }
+      throw fail(name, node.line, node.column,
+        "tag '" + nodeLabel(node.kind) + "' outside a block in a template that extends '" + parsed.extendsName +
+        "'; move it inside a {% block name %}...{% endblock %} region");
+    }
+  }
+  parsed.nodes = kept;
   return parsed;
 }
 
@@ -787,11 +895,75 @@ fn compileNamed(reg: Templates, name: string, stack: string[]): Template {
   const source = reg.sources.get(name) as string;
   const parsed = parseTemplate(source, name);
   stack.push(name);
-  const nodes = resolveNodes(parsed.nodes, reg, stack, new Map<string, Node[]>());
+  const template = resolveTemplate(parsed, reg, stack);
   stack.pop();
-  const template = new Template(name, nodes);
   reg.compiled.set(name, template);
   return template;
+}
+
+fn resolveTemplate(parsed: Parsed, reg: Templates | null, stack: string[]): Template {
+  if (!parsed.hasExtends) {
+    const nodes = resolveNodes(parsed.nodes, reg, stack, new Map<string, Node[]>());
+    return new Template(parsed.name, nodes);
+  }
+  if (reg === null) {
+    throw fail(parsed.name, parsed.extendsLine, parsed.extendsColumn,
+      "extends '" + parsed.extendsName + "' needs a template registry; compile through Templates with templates.add(\"" +
+      parsed.extendsName + "\", source) before compiling this template", "TPL_REFUSED");
+  }
+  const chain: Parsed[] = [parsed];
+  const names: string[] = [parsed.name];
+  let current = parsed;
+  while (current.hasExtends) {
+    const parentName = current.extendsName;
+    if (names.indexOf(parentName) >= 0) {
+      throw fail(current.name, current.extendsLine, current.extendsColumn,
+        "extends '" + parentName + "' closes an inheritance cycle (" + names.join(" -> ") + " -> " + parentName +
+        "); remove one of the extends tags", "TPL_REFUSED");
+    }
+    if (!reg.sources.has(parentName)) {
+      throw fail(current.name, current.extendsLine, current.extendsColumn,
+        "layout '" + parentName + "' is not registered; add it with templates.add(\"" + parentName +
+        "\", source) before compiling '" + current.name + "'", "TPL_REFUSED");
+    }
+    const parentParsed = parseTemplate(reg.sources.get(parentName) as string, parentName);
+    chain.push(parentParsed);
+    names.push(parentName);
+    current = parentParsed;
+  }
+  const base = chain[chain.length - 1];
+  for (let ci = 0; ci < chain.length - 1; ci++) {
+    const derived = chain[ci];
+    for (const blockName of derived.blocks.keys()) {
+      if (!base.blocks.has(blockName)) {
+        const blockNode = derived.blocks.get(blockName) as Node;
+        throw fail(derived.name, blockNode.line, blockNode.column,
+          "block '" + blockName + "' is not defined by layout '" + base.name + "'; add {% block " + blockName +
+          " %}{% endblock %} to the layout, or rename the block", "TPL_REFUSED");
+      }
+    }
+  }
+  const overrides = new Map<string, Node[]>();
+  for (const blockName of base.blocks.keys()) {
+    let body: Node[] = (base.blocks.get(blockName) as Node).body;
+    for (let ci = 0; ci < chain.length - 1; ci++) {
+      if (chain[ci].blocks.has(blockName)) {
+        body = (chain[ci].blocks.get(blockName) as Node).body;
+        break;
+      }
+    }
+    overrides.set(blockName, body);
+  }
+  let pushed = 0;
+  for (const n of names) {
+    if (stack.indexOf(n) < 0) {
+      stack.push(n);
+      pushed++;
+    }
+  }
+  const nodes = resolveNodes(base.nodes, reg, stack, overrides);
+  for (let i = 0; i < pushed; i++) stack.pop();
+  return new Template(parsed.name, nodes);
 }
 
 fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides: Map<string, Node[]>): Node[] {
@@ -843,6 +1015,14 @@ fn resolveNodes(nodes: Node[], reg: Templates | null, stack: string[], overrides
       out.push(copy);
       continue;
     }
+    if (node.kind === "block") {
+      const none = new Map<string, Node[]>();
+      let body: Node[] = node.body;
+      if (overrides.has(node.name)) body = overrides.get(node.name) as Node[];
+      for (const child of resolveNodes(body, reg, stack, none)) out.push(child);
+      continue;
+    }
+    if (node.kind === "extends") continue;
     out.push(node);
   }
   return out;
