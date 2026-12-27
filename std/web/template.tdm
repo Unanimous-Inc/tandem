@@ -298,6 +298,7 @@ class Cursor {
 
 class Stop {
   kind: string = "";
+  text: string = "";
   arg: string = "";
   line: f64 = 0;
   column: f64 = 0;
@@ -352,6 +353,137 @@ fn parseInterpolation(c: Cursor): Node {
   return node;
 }
 
+fn splitWords(text: string): string[] {
+  const words: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i++;
+    if (i >= text.length) break;
+    const start = i;
+    while (i < text.length && text[i] !== " " && text[i] !== "\t" && text[i] !== "\n" && text[i] !== "\r") i++;
+    words.push(text.slice(start, i));
+  }
+  return words;
+}
+
+fn unclosedError(template: string, line: f64, column: f64, open: string, close: string): TemplateError {
+  return fail(template, line, column,
+    "unclosed '{% " + open + " %}' tag: expected '{% " + close + " %}' before the end of the template; close it with '{% " + close + " %}'");
+}
+
+fn unexpectedStop(template: string, stop: Stop, open: string, close: string): TemplateError {
+  return fail(template, stop.line, stop.column,
+    "unexpected '{% " + stop.text + " %}' inside '{% " + open + " %}'; close the '" + open + "' with '{% " + close + " %}' first");
+}
+
+class ForHeader {
+  varName: string = "";
+  indexName: string = "";
+  source: Path | null = null;
+}
+
+fn scanIdent(text: string, start: f64): f64 {
+  if (start >= text.length || !isNameStart(text[start])) return start;
+  let i = start + 1;
+  while (i < text.length && isNameChar(text[i])) i++;
+  return i;
+}
+
+fn skipSpaces(text: string, start: f64): f64 {
+  let i = start;
+  while (i < text.length && (text[i] === " " || text[i] === "\t" || text[i] === "\n" || text[i] === "\r")) i++;
+  return i;
+}
+
+fn parseForHeader(inner: string, template: string, line: f64, column: f64): ForHeader {
+  const header = new ForHeader();
+  const rest = inner.slice(3);
+  let i = skipSpaces(rest, 0);
+  const nameStart = i;
+  i = scanIdent(rest, i);
+  if (i === nameStart) {
+    throw fail(template, line, column,
+      "for needs an item name after 'for' (got '" + inner + "'); write {% for item in items %}");
+  }
+  header.varName = rest.slice(nameStart, i);
+  i = skipSpaces(rest, i);
+  if (i < rest.length && rest[i] === ",") {
+    i++;
+    i = skipSpaces(rest, i);
+    const indexStart = i;
+    i = scanIdent(rest, i);
+    if (i === indexStart) {
+      throw fail(template, line, column,
+        "for needs an index name after ',' (got '" + inner + "'); write {% for item, i in items %}");
+    }
+    header.indexName = rest.slice(indexStart, i);
+    i = skipSpaces(rest, i);
+  }
+  if (rest.slice(i, i + 2) !== "in" || (i + 2 < rest.length && isNameChar(rest[i + 2]))) {
+    throw fail(template, line, column,
+      "for needs 'in' between the item name and the list (got '" + inner + "'); write {% for item in items %}");
+  }
+  i = skipSpaces(rest, i + 2);
+  if (i >= rest.length) {
+    throw fail(template, line, column,
+      "for needs a list path after 'in' (got '" + inner + "'); write {% for item in items %}");
+  }
+  header.source = parsePath(rest.slice(i), template, line, column, "for source", "{% for item in items %}");
+  return header;
+}
+
+fn parseIf(c: Cursor, firstCond: Path, line: f64, column: f64): Node {
+  const node = new Node();
+  node.kind = "if";
+  node.template = c.template;
+  node.line = line;
+  node.column = column;
+  let cond = firstCond;
+  while (true) {
+    const chunk = parseNodes(c, false);
+    const stop = chunk.stop;
+    if (stop === null) throw unclosedError(c.template, line, column, "if", "endif");
+    const at = stop as Stop;
+    if (at.kind === "endif") {
+      node.branches.push(new Branch(cond, chunk.nodes));
+      return node;
+    }
+    if (at.kind === "elseif") {
+      node.branches.push(new Branch(cond, chunk.nodes));
+      cond = parsePath(at.arg, c.template, at.line, at.column, "if condition", "{% if user.active %}");
+      continue;
+    }
+    if (at.kind === "else") {
+      node.branches.push(new Branch(cond, chunk.nodes));
+      const tail = parseNodes(c, false);
+      if (tail.stop === null) throw unclosedError(c.template, line, column, "if", "endif");
+      const last = tail.stop as Stop;
+      if (last.kind !== "endif") throw unexpectedStop(c.template, last, "if", "endif");
+      node.otherwise = tail.nodes;
+      return node;
+    }
+    throw unexpectedStop(c.template, at, "if", "endif");
+  }
+  return node;
+}
+
+fn parseFor(c: Cursor, header: ForHeader, line: f64, column: f64): Node {
+  const node = new Node();
+  node.kind = "for";
+  node.template = c.template;
+  node.line = line;
+  node.column = column;
+  node.varName = header.varName;
+  node.indexName = header.indexName;
+  node.source = header.source;
+  const chunk = parseNodes(c, false);
+  if (chunk.stop === null) throw unclosedError(c.template, line, column, "for", "endfor");
+  const stop = chunk.stop as Stop;
+  if (stop.kind !== "endfor") throw unexpectedStop(c.template, stop, "for", "endfor");
+  node.body = chunk.nodes;
+  return node;
+}
+
 fn parseNodes(c: Cursor, topLevel: boolean): Chunk {
   const chunk = new Chunk();
   const nodes: Node[] = [];
@@ -397,12 +529,61 @@ fn parseNodes(c: Cursor, topLevel: boolean): Chunk {
       }
       const inner = c.src.slice(c.pos + 2, closeAt).trim();
       c.consume(closeAt + 2 - c.pos);
-      const words = inner.split(" ");
-      if (words.length === 0 || words[0].length === 0) {
+      const words = splitWords(inner);
+      if (words.length === 0) {
         throw fail(c.template, line, column,
           "empty tag '{% %}'; write a tag such as {% if name %} or {% for item in items %}");
       }
       const keyword = words[0];
+      if (keyword === "endif" || keyword === "endfor" || keyword === "endblock" || keyword === "endraw") {
+        if (words.length !== 1) {
+          throw fail(c.template, line, column,
+            keyword + " takes no arguments (got '" + inner + "'); write {% " + keyword + " %}");
+        }
+        const stop = new Stop();
+        stop.kind = keyword;
+        stop.text = inner;
+        stop.line = line;
+        stop.column = column;
+        chunk.nodes = nodes;
+        chunk.stop = stop;
+        return chunk;
+      }
+      if (keyword === "else") {
+        const stop = new Stop();
+        stop.text = inner;
+        stop.line = line;
+        stop.column = column;
+        if (words.length === 1) {
+          stop.kind = "else";
+          chunk.nodes = nodes;
+          chunk.stop = stop;
+          return chunk;
+        }
+        if (words.length === 3 && words[1] === "if") {
+          stop.kind = "elseif";
+          stop.arg = words[2];
+          chunk.nodes = nodes;
+          chunk.stop = stop;
+          return chunk;
+        }
+        throw fail(c.template, line, column,
+          "else takes one value path after 'else if' (got '" + inner + "'); write {% else %} or {% else if name %}");
+      }
+      if (keyword === "if") {
+        if (words.length !== 2) {
+          throw fail(c.template, line, column,
+            "if needs one value path (got '" + inner + "'); write {% if name %}");
+        }
+        const cond = parsePath(words[1], c.template, line, column, "if condition", "{% if user.active %}");
+        nodes.push(parseIf(c, cond, line, column));
+        continue;
+      }
+      if (keyword === "for") {
+        const header = parseForHeader(inner, c.template, line, column);
+        nodes.push(parseFor(c, header, line, column));
+        continue;
+      }
       throw fail(c.template, line, column,
         "unknown tag '" + keyword + "'; use if, else if, else, for, include, extends, block, raw or one of the end tags");
     }
@@ -424,9 +605,27 @@ class Parsed {
   blocks: Map<string, Node> = new Map();
 }
 
+fn strayStopError(name: string, stop: Stop): TemplateError {
+  let open = "if";
+  let close = "endif";
+  if (stop.kind === "endfor") {
+    open = "for";
+    close = "endfor";
+  } else if (stop.kind === "endblock") {
+    open = "block";
+    close = "endblock";
+  } else if (stop.kind === "endraw") {
+    open = "raw";
+    close = "endraw";
+  }
+  return fail(name, stop.line, stop.column,
+    "unexpected '{% " + stop.text + " %}' with no open '" + open + "'; remove it or add the matching '{% " + open + " ... %}'");
+}
+
 fn parseTemplate(source: string, name: string): Parsed {
   const c = new Cursor(source, name);
   const chunk = parseNodes(c, true);
+  if (chunk.stop !== null) throw strayStopError(name, chunk.stop as Stop);
   const parsed = new Parsed();
   parsed.name = name;
   parsed.nodes = chunk.nodes;
@@ -458,6 +657,47 @@ export class Template {
   }
 }
 
+fn renderFor(node: Node, scope: Scope, out: Builder): void {
+  const source = node.source as Path;
+  const list = lookup(scope, source);
+  if (list === null || list === undefined) return;
+  if (Array.isArray(list)) {
+    const arr = list as any[];
+    for (let i = 0; i < arr.length; i++) {
+      renderLoop(node, scope, arr[i], i, out);
+    }
+    return;
+  }
+  if (list is Map) {
+    const map = list as Map<string, any>;
+    let i = 0;
+    for (const value of map.values()) {
+      renderLoop(node, scope, value, i, out);
+      i++;
+    }
+    return;
+  }
+  if (kind list === "string") {
+    const text = list as string;
+    let i = 0;
+    for (const ch of text) {
+      renderLoop(node, scope, ch, i, out);
+      i++;
+    }
+    return;
+  }
+  throw fail(node.template, node.line, node.column,
+    "loop source '" + source.source + "' is a " + kindOf(list) +
+    "; loop over an array, a Map or a string, or guard it with {% if %}", "TPL_RENDER");
+}
+
+fn renderLoop(node: Node, scope: Scope, value: any, index: f64, out: Builder): void {
+  const frame = new Map<string, any>();
+  frame.set(node.varName, value);
+  if (node.indexName.length > 0) frame.set(node.indexName, index);
+  renderNodes(node.body, new Scope(frame, scope), out);
+}
+
 fn renderNodes(nodes: Node[], scope: Scope, out: Builder): void {
   for (const node of nodes) {
     if (node.kind === "text") {
@@ -467,6 +707,18 @@ fn renderNodes(nodes: Node[], scope: Scope, out: Builder): void {
       const text = asText(value);
       if (node.raw) out.append(text);
       else out.append(escapeHtml(text));
+    } else if (node.kind === "if") {
+      let taken = false;
+      for (const branch of node.branches) {
+        if (lookup(scope, branch.cond)) {
+          renderNodes(branch.body, scope, out);
+          taken = true;
+          break;
+        }
+      }
+      if (!taken) renderNodes(node.otherwise, scope, out);
+    } else if (node.kind === "for") {
+      renderFor(node, scope, out);
     }
   }
 }
