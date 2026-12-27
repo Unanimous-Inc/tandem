@@ -110,3 +110,13 @@ export function headingsFromBody(body: string): { depth: number; slug: string; t
   }
   return out;
 }
+
+export function sectionId(name: string): string {
+  return (
+    name
+      .toLowerCase()
+      .trim()
+      .replace(/[^\p{L}\p{N}]+/gu, '-')
+      .replace(/^-+|-+$/g, '') || 'section'
+  );
+}

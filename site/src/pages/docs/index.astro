@@ -1,13 +1,19 @@
 ---
 import BaseLayout from '../../layouts/Base.astro';
 import DocsSearch from '../../components/DocsSearch.astro';
-import { loadDocs, groupSections, docHref } from '../../lib/docs';
+import { loadDocs, groupSections, docHref, sectionId } from '../../lib/docs';
+import { OG_IMAGES } from '../../lib/seo';
 
 const pages = await loadDocs();
 const sections = groupSections(pages);
 ---
 
-<BaseLayout title="Docs" description="Tandem documentation: guides and reference pages grouped by section.">
+<BaseLayout
+  title="Docs"
+  description="Tandem documentation: guides and reference pages grouped by section."
+  image={OG_IMAGES.docs}
+  canonical="/docs"
+>
   <section class="cy-page-head">
     <div class="cy-container">
       <span class="cy-eyebrow">Docs</span>
@@ -39,7 +45,7 @@ const sections = groupSections(pages);
       ) : (
         <div class="site-docs-sections">
           {sections.map((section) => (
-            <section class="site-docs-section">
+            <section class="site-docs-section" id={sectionId(section.name)}>
               <div class="site-docs-section__head">
                 <span class="cy-eyebrow">{section.pages.length} {section.pages.length === 1 ? 'page' : 'pages'}</span>
                 <h2 class="cy-display-4">{section.name}</h2>
