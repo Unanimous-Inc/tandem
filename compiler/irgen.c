@@ -5785,6 +5785,30 @@ static bool body_has_loop(Node *n) {
 // The slow copy is what makes this safe -- an array that turns out to be
 // shorter runs the original code and panics on the same element, at the same
 // line, as it always did.
+// The condition that a double a loop counter may be compared against is a
+// whole number inside the safe range. Written without a branch and without
+// converting an out-of-range double: the conversion is applied to zero instead,
+// which is always in range, and the comparison against NaN is false.
+static char *emit_int_range_check(FnEmitter *f, char *d) {
+    char *lo = tmp(f);
+    emit(f, "%s = fcmp oge double %s, %s", lo, d, double_lit(-(double)INT_LOOP_SAFE));
+    char *hi = tmp(f);
+    emit(f, "%s = fcmp ole double %s, %s", hi, d, double_lit((double)INT_LOOP_SAFE));
+    char *in = tmp(f);
+    emit(f, "%s = and i1 %s, %s", in, lo, hi);
+    char *safe = tmp(f);
+    emit(f, "%s = select i1 %s, double %s, double %s", safe, in, d, double_lit(0.0));
+    char *ti = tmp(f);
+    emit(f, "%s = fptosi double %s to i64", ti, safe);
+    char *back = tmp(f);
+    emit(f, "%s = sitofp i64 %s to double", back, ti);
+    char *whole = tmp(f);
+    emit(f, "%s = fcmp oeq double %s, %s", whole, back, d);
+    char *ok = tmp(f);
+    emit(f, "%s = and i1 %s, %s", ok, in, whole);
+    return ok;
+}
+
 static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from,
                         int strsubs_from) {
     Node *cond = st->as.forLoop.cond;
@@ -5828,7 +5852,8 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from,
     if (!eligible || hits < 4) return NULL;
 
     Val lv = emit_expr(g, f, limit);
-    char *hi = unbox(g, f, lv, limit->t, limit->line, limit->col);
+    char *limit_d = unbox(g, f, lv, limit->t, limit->line, limit->col);
+    char *hi = limit_d;
     if (op == OP_LT) {
         char *below = tmp(f);
         emit(f, "%s = fsub double %s, %s", below, hi, double_lit(1));
@@ -5942,6 +5967,28 @@ static char *loop_guard(IRGen *g, FnEmitter *f, Node *st, int headers_from,
         }
         if (f->nstrascii < (int)(sizeof f->strascii / sizeof f->strascii[0]))
             f->strascii[f->nstrascii++] = f->strsubs[i].sym;
+    }
+    // The counter and its bound become i64 in the fast copy only when both are
+    // whole numbers inside the safe range: then the condition, the step and the
+    // indices built from the counter are integer arithmetic, and no double
+    // comparison or conversion remains in the loop's control. The slow copy
+    // keeps the original double loop for a fractional or huge limit.
+    if (var && start && index_is_whole(f, left)) {
+        char *lck = emit_int_range_check(f, limit_d);
+        Val sv = emit_expr(g, f, start);
+        char *sd = unbox(g, f, sv, start->t ? start->t : T_f64, start->line,
+                         start->col);
+        char *sck = emit_int_range_check(f, sd);
+        char *both = tmp(f);
+        emit(f, "%s = and i1 %s, %s", both, lck, sck);
+        if (!acc) {
+            acc = both;
+        } else {
+            char *all = tmp(f);
+            emit(f, "%s = and i1 %s, %s", all, acc, both);
+            acc = all;
+        }
+        f->guard_int_sym = var;
     }
     return acc;
 }
