@@ -42,6 +42,7 @@ static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmetho
 // Runtime tier requested on the command line (-1: not given). The file's own
 // attribute can only make the tier stricter, never bring std back in.
 static int g_tier_override = -1;
+static int g_last_compile_tier = TIER_STD;
 void build_set_tier(int tier) { g_tier_override = tier; }
 
 static int effective_tier(const Module *m) {
@@ -713,6 +714,7 @@ void compile_to_ir(const char *path, Buf *out) {
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
     int tier = effective_tier(main_module);
+    g_last_compile_tier = tier;
     if (tier == TIER_CORE) generate_core_ir(&analyzed, out, tier);
     else {
         if (tier == TIER_ALLOC) validate_alloc_tier(&analyzed);
@@ -1104,6 +1106,14 @@ static const char *const WASM_RUNTIME_SOURCES[] = {
     "path.c", "guard.c", "toon.c", "coro.c", "wasm.c", NULL
 };
 
+// The alloc tier's wasm runtime leaves out the std host surfaces. wasm.c
+// stubs the remaining host hooks and the unreferenced sections are dropped
+// when the module is linked.
+static const char *const WASM_ALLOC_SOURCES[] = {
+    "core.c", "builtins.c", "objects.c", "regex.c", "unicode.c",
+    "guard.c", "coro.c", "wasm.c", NULL
+};
+
 static uint64_t wasm_fnv(uint64_t h, const void *data, size_t n) {
     const unsigned char *p = (const unsigned char *)data;
     for (size_t i = 0; i < n; i++) {
@@ -1155,73 +1165,23 @@ int build_wasm(const char *path, const char *out_path, const char *opt, bool kee
         return 1;
     }
 
-    // Each runtime object is cached by the contents of its own source, so
-    // editing one file recompiles only that file.
-    char *root = cache_root();
-    mkdir_p(root);
-    char *objs[RUNTIME_MAX_FILES];
-    int nobjs = 0;
-    for (int i = 0; WASM_RUNTIME_SOURCES[i]; i++) {
-        const char *name = WASM_RUNTIME_SOURCES[i];
-        size_t len = 0;
-        char *text = read_whole(str_fmt("%s/%s", dir, name), &len);
-        if (!text) {
-            fprintf(stderr, "tandem: cannot read runtime/%s\n", name);
-            return 1;
-        }
-        uint64_t h = 1469598103934665603ULL;
-        h = wasm_fnv(h, "wasm-runtime-v1", 15);
-        h = wasm_fnv(h, name, strlen(name));
-        h = wasm_fnv(h, text, len);
-        h = wasm_fnv(h, sysroot, strlen(sysroot));
-        free(text);
-        char *obj = str_fmt("%s/wasm-%.*s-%016" PRIx64 ".o", root,
-                            (int)(strlen(name) - 2), name, h);
-        objs[nobjs++] = obj;
-        if (access(obj, F_OK) == 0) continue;
-        char *src = str_fmt("%s/%s", dir, name);
-        char *tmp = str_fmt("%s.%d", obj, (int)getpid());
-        char *argv[24];
-        int n = 0;
-        argv[n++] = (char *)cc_name();
-        argv[n++] = (char *)"--target=wasm32-wasip1";
-        argv[n++] = str_fmt("--sysroot=%s", sysroot);
-        if (res) argv[n++] = str_fmt("-resource-dir=%s", res);
-        // -O0 keeps every live Value in a stack slot in linear memory, where
-        // the conservative collector's stack scan can see it. At -O1 the
-        // value lives in a wasm local that is not in memory at all.
-        argv[n++] = (char *)"-O0";
-        argv[n++] = (char *)"-c";
-        argv[n++] = (char *)"-fno-strict-aliasing";
-        argv[n++] = (char *)"-D_WASI_EMULATED_MMAN";
-        argv[n++] = (char *)"-I";
-        argv[n++] = (char *)dir;
-        argv[n++] = src;
-        argv[n++] = (char *)"-o";
-        argv[n++] = tmp;
-        argv[n] = NULL;
-        if (run(argv) != 0) {
-            unlink(tmp);
-            fprintf(stderr, "tandem: failed to compile runtime/%s for wasm32\n", name);
-            return 1;
-        }
-        if (rename(tmp, obj) != 0) {
-            unlink(tmp);
-            fprintf(stderr, "tandem: cannot cache runtime/%s for wasm32\n", name);
-            return 1;
-        }
-    }
-    objs[nobjs] = NULL;
-
     extern bool g_wasm_target;
     Buf ir;
     buf_init(&ir);
     g_wasm_target = true;
     compile_to_ir(path, &ir);
     g_wasm_target = false;
+    int tier = g_last_compile_tier;
     retarget_ir_for_wasm(&ir);
+    if (tier == TIER_CORE) {
+        // wasi-libc's crt calls a weak __main_void, which the C driver emits
+        // alongside a C main but not when clang compiles hand-written IR.
+        buf_str(&ir, "\ndefine weak i32 @__main_void() {\nentry:\n"
+                     "  %r = call i32 @main()\n  ret i32 %r\n}\n");
+    }
     char *ir_path = str_fmt("%s.ll", out_path);
     write_file(ir_path, ir.data ? ir.data : "", ir.len);
+    free(ir.data);
     char *prog_obj = str_fmt("%s.o", out_path);
 
     int status = 0;
@@ -1232,7 +1192,7 @@ int build_wasm(const char *path, const char *out_path, const char *opt, bool kee
         argv[n++] = (char *)"--target=wasm32-wasip1";
         argv[n++] = str_fmt("--sysroot=%s", sysroot);
         if (res) argv[n++] = str_fmt("-resource-dir=%s", res);
-        argv[n++] = (char *)"-O0"; // see the runtime -O0 note above
+        argv[n++] = (char *)"-O0"; // see the runtime -O0 note below
         argv[n++] = (char *)"-c";
         argv[n++] = ir_path;
         argv[n++] = (char *)"-o";
@@ -1240,6 +1200,79 @@ int build_wasm(const char *path, const char *out_path, const char *opt, bool kee
         argv[n] = NULL;
         status = run(argv);
     }
+
+    // A core-tier module is its own IR: no runtime objects, no arena, and no
+    // runtime libraries on the link line. The wasi sysroot only supplies the
+    // _start shim that runs main and calls proc_exit.
+    char *objs[RUNTIME_MAX_FILES];
+    int nobjs = 0;
+    if (status == 0 && tier != TIER_CORE) {
+        bool alloc = tier == TIER_ALLOC;
+        const char *const *sources = alloc ? WASM_ALLOC_SOURCES : WASM_RUNTIME_SOURCES;
+        char *root = cache_root();
+        mkdir_p(root);
+        for (int i = 0; sources[i]; i++) {
+            const char *name = sources[i];
+            size_t len = 0;
+            char *text = read_whole(str_fmt("%s/%s", dir, name), &len);
+            if (!text) {
+                fprintf(stderr, "tandem: cannot read runtime/%s\n", name);
+                status = 1;
+                break;
+            }
+            uint64_t h = 1469598103934665603ULL;
+            h = wasm_fnv(h, alloc ? "wasm-alloc-v1" : "wasm-runtime-v1",
+                         strlen(alloc ? "wasm-alloc-v1" : "wasm-runtime-v1"));
+            h = wasm_fnv(h, name, strlen(name));
+            h = wasm_fnv(h, text, len);
+            h = wasm_fnv(h, sysroot, strlen(sysroot));
+            free(text);
+            char *obj = str_fmt("%s/wasm-%.*s-%016" PRIx64 ".o", root,
+                                (int)(strlen(name) - 2), name, h);
+            objs[nobjs++] = obj;
+            if (access(obj, F_OK) == 0) continue;
+            char *src = str_fmt("%s/%s", dir, name);
+            char *tmp = str_fmt("%s.%d", obj, (int)getpid());
+            char *argv[28];
+            int n = 0;
+            argv[n++] = (char *)cc_name();
+            argv[n++] = (char *)"--target=wasm32-wasip1";
+            argv[n++] = str_fmt("--sysroot=%s", sysroot);
+            if (res) argv[n++] = str_fmt("-resource-dir=%s", res);
+            // -O0 keeps every live Value in a stack slot in linear memory, where
+            // the conservative collector's stack scan can see it. At -O1 the
+            // value lives in a wasm local that is not in memory at all.
+            argv[n++] = (char *)"-O0";
+            argv[n++] = (char *)"-c";
+            argv[n++] = (char *)"-fno-strict-aliasing";
+            argv[n++] = (char *)"-D_WASI_EMULATED_MMAN";
+            if (alloc) {
+                argv[n++] = (char *)"-DTANDEM_ALLOC_TIER";
+                argv[n++] = (char *)"-ffunction-sections";
+                argv[n++] = (char *)"-fdata-sections";
+            }
+            argv[n++] = (char *)"-I";
+            argv[n++] = (char *)dir;
+            argv[n++] = src;
+            argv[n++] = (char *)"-o";
+            argv[n++] = tmp;
+            argv[n] = NULL;
+            if (run(argv) != 0) {
+                unlink(tmp);
+                fprintf(stderr, "tandem: failed to compile runtime/%s for wasm32\n", name);
+                status = 1;
+                break;
+            }
+            if (rename(tmp, obj) != 0) {
+                unlink(tmp);
+                fprintf(stderr, "tandem: cannot cache runtime/%s for wasm32\n", name);
+                status = 1;
+                break;
+            }
+        }
+        objs[nobjs] = NULL;
+    }
+
     if (status == 0) {
         char *argv[64];
         int n = 0;
@@ -1255,14 +1288,16 @@ int build_wasm(const char *path, const char *out_path, const char *opt, bool kee
         // The unoptimised runtime uses larger frames; the wasm-ld default
         // stack is 64 KiB, which overflows before a program starts.
         argv[n++] = (char *)"-Wl,-z,stack-size=1048576";
-        argv[n++] = (char *)"-lm";
-        argv[n++] = (char *)"-lwasi-emulated-mman";
+        if (tier == TIER_ALLOC) argv[n++] = (char *)"-Wl,--gc-sections";
+        if (tier != TIER_CORE) {
+            argv[n++] = (char *)"-lm";
+            argv[n++] = (char *)"-lwasi-emulated-mman";
+        }
         argv[n] = NULL;
         status = run(argv);
     }
     if (!keep) unlink(ir_path);
     unlink(prog_obj);
-    free(ir.data);
     return status;
 }
 
