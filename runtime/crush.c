@@ -9,7 +9,11 @@
 // of decoded to the wrong bytes.
 //
 // Blocks are 256 KiB fixed here, like the tandem implementation in crush, and
-// identical blocks are stored once and referenced (kind 4). Each other block
+// identical blocks are stored once and referenced (kind 4). One archive can
+// hold many files: `crush.compressDir` walks a tree (files, directories and
+// symlinks, sorted so the file table is deterministic) and deduplicates blocks
+// across every file, while `crush.list` and `crush.extract` read that index
+// back by kind. Each other block
 // is either stored (kind 1) or coded by the LZ engine (kind 2): a price-driven
 // optimal parse (hash-chain match finder with a 3-byte head, four repeat
 // distances, literals) and an adaptive binary range coder over the token
@@ -18,8 +22,13 @@
 
 #include "tandem.h"
 
+#include <ctype.h>
+#include <dirent.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define CRUSH_BLOCK_SIZE 262144u
 #define CRUSH_BLOCK_LOG2 18
@@ -845,9 +854,255 @@ static uint64_t zigzag_encode(int64_t v) {
     return ((uint64_t)v << 1) ^ (uint64_t)(v >> 63);
 }
 
-static const char *crush_build(const unsigned char *in, size_t n,
-                               const unsigned char *name, size_t name_len,
-                               CBuf *out) {
+// ---- the tree an archive is built from
+
+typedef struct {
+    char *path;
+    unsigned char *data;
+    size_t len;
+    uint32_t mode;
+    int64_t mtime;
+    uint32_t nanos;
+} CrushFileIn;
+
+typedef struct {
+    char *path;
+    uint32_t mode;
+    int64_t mtime;
+    uint32_t nanos;
+} CrushDirIn;
+
+typedef struct {
+    char *path;
+    char *target;
+    int64_t mtime;
+    uint32_t nanos;
+} CrushLinkIn;
+
+typedef struct {
+    CrushFileIn *files;
+    size_t nfiles, files_cap;
+    CrushDirIn *dirs;
+    size_t ndirs, dirs_cap;
+    CrushLinkIn *links;
+    size_t nlinks, links_cap;
+} CrushTree;
+
+static char *crush_strdup_n(const char *s, size_t n) {
+    char *p = (char *)malloc(n + 1);
+    if (!p) return NULL;
+    if (n) memcpy(p, s, n);
+    p[n] = 0;
+    return p;
+}
+
+static bool crush_tree_add_file(CrushTree *t, CrushFileIn f) {
+    if (t->nfiles == t->files_cap) {
+        size_t cap = t->files_cap ? t->files_cap * 2 : 8;
+        CrushFileIn *n = (CrushFileIn *)realloc(t->files, cap * sizeof(CrushFileIn));
+        if (!n) return false;
+        t->files = n;
+        t->files_cap = cap;
+    }
+    t->files[t->nfiles++] = f;
+    return true;
+}
+
+static bool crush_tree_add_dir(CrushTree *t, CrushDirIn d) {
+    if (t->ndirs == t->dirs_cap) {
+        size_t cap = t->dirs_cap ? t->dirs_cap * 2 : 8;
+        CrushDirIn *n = (CrushDirIn *)realloc(t->dirs, cap * sizeof(CrushDirIn));
+        if (!n) return false;
+        t->dirs = n;
+        t->dirs_cap = cap;
+    }
+    t->dirs[t->ndirs++] = d;
+    return true;
+}
+
+static bool crush_tree_add_link(CrushTree *t, CrushLinkIn l) {
+    if (t->nlinks == t->links_cap) {
+        size_t cap = t->links_cap ? t->links_cap * 2 : 8;
+        CrushLinkIn *n = (CrushLinkIn *)realloc(t->links, cap * sizeof(CrushLinkIn));
+        if (!n) return false;
+        t->links = n;
+        t->links_cap = cap;
+    }
+    t->links[t->nlinks++] = l;
+    return true;
+}
+
+static void crush_tree_free(CrushTree *t) {
+    for (size_t i = 0; i < t->nfiles; i++) {
+        free(t->files[i].path);
+        free(t->files[i].data);
+    }
+    for (size_t i = 0; i < t->ndirs; i++) free(t->dirs[i].path);
+    for (size_t i = 0; i < t->nlinks; i++) {
+        free(t->links[i].path);
+        free(t->links[i].target);
+    }
+    free(t->files);
+    free(t->dirs);
+    free(t->links);
+    memset(t, 0, sizeof *t);
+}
+
+// Extension first (lowercased), then the path: the same order the Rust
+// reference sorts its file table in, so similar content sits together.
+static const char *crush_ext(const char *path, size_t *len) {
+    const char *base = strrchr(path, '/');
+    base = base ? base + 1 : path;
+    const char *dot = strrchr(base, '.');
+    if (!dot || dot == base) {
+        *len = 0;
+        return NULL;
+    }
+    *len = strlen(dot + 1);
+    return dot + 1;
+}
+
+static int crush_ext_cmp(const void *pa, const void *pb) {
+    const CrushFileIn *a = (const CrushFileIn *)pa;
+    const CrushFileIn *b = (const CrushFileIn *)pb;
+    size_t alen = 0, blen = 0;
+    const char *ae = crush_ext(a->path, &alen);
+    const char *be = crush_ext(b->path, &blen);
+    size_t m = alen < blen ? alen : blen;
+    for (size_t i = 0; i < m; i++) {
+        int ac = tolower((unsigned char)ae[i]);
+        int bc = tolower((unsigned char)be[i]);
+        if (ac != bc) return ac < bc ? -1 : 1;
+    }
+    if (alen != blen) return alen < blen ? -1 : 1;
+    return strcmp(a->path, b->path);
+}
+
+static int crush_dir_cmp(const void *pa, const void *pb) {
+    return strcmp(((const CrushDirIn *)pa)->path, ((const CrushDirIn *)pb)->path);
+}
+
+static int crush_link_cmp(const void *pa, const void *pb) {
+    return strcmp(((const CrushLinkIn *)pa)->path, ((const CrushLinkIn *)pb)->path);
+}
+
+static void crush_sort_tree(CrushTree *t) {
+    if (t->nfiles > 1) qsort(t->files, t->nfiles, sizeof(CrushFileIn), crush_ext_cmp);
+    if (t->ndirs > 1) qsort(t->dirs, t->ndirs, sizeof(CrushDirIn), crush_dir_cmp);
+    if (t->nlinks > 1) qsort(t->links, t->nlinks, sizeof(CrushLinkIn), crush_link_cmp);
+}
+
+// ---- building
+
+typedef struct {
+    uint32_t crc;
+    uint64_t len;
+    uint64_t id;
+} SeenBlock;
+
+typedef struct {
+    BlockRec *blocks;
+    size_t nblocks, blocks_cap;
+    SeenBlock *seen;
+    size_t nseen, seen_cap;
+    uint32_t content;
+    uint64_t content_len;
+} BuildState;
+
+static bool crush_blocks_push(BuildState *st, BlockRec rec) {
+    if (st->nblocks == st->blocks_cap) {
+        size_t cap = st->blocks_cap ? st->blocks_cap * 2 : 16;
+        BlockRec *n = (BlockRec *)realloc(st->blocks, cap * sizeof(BlockRec));
+        if (!n) return false;
+        st->blocks = n;
+        st->blocks_cap = cap;
+    }
+    st->blocks[st->nblocks++] = rec;
+    return true;
+}
+
+static bool crush_seen_push(BuildState *st, uint32_t crc, uint64_t len, uint64_t id) {
+    if (st->nseen == st->seen_cap) {
+        size_t cap = st->seen_cap ? st->seen_cap * 2 : 16;
+        SeenBlock *n = (SeenBlock *)realloc(st->seen, cap * sizeof(SeenBlock));
+        if (!n) return false;
+        st->seen = n;
+        st->seen_cap = cap;
+    }
+    st->seen[st->nseen].crc = crc;
+    st->seen[st->nseen].len = len;
+    st->seen[st->nseen].id = id;
+    st->nseen++;
+    return true;
+}
+
+// One block of original bytes: a reference to an earlier identical block, or
+// the stored/LZ choice. The record lands at the end of `out` and its index
+// entry is appended to `st`.
+static const char *crush_write_block(BuildState *st, CBuf *out, const unsigned char *raw,
+                                     size_t raw_len) {
+    uint32_t bcrc = crush_crc32c(raw, raw_len);
+    st->content = crush_crc_update(st->content, raw, raw_len);
+    st->content_len += raw_len;
+    uint64_t id = st->nblocks;
+
+    int64_t dup = -1;
+    for (size_t i = 0; i < st->nseen; i++)
+        if (st->seen[i].crc == bcrc && st->seen[i].len == raw_len) {
+            dup = (int64_t)st->seen[i].id;
+            break;
+        }
+
+    CBuf payload;
+    memset(&payload, 0, sizeof payload);
+    payload.ok = true;
+    uint8_t kind;
+    uint64_t target = 0;
+    const char *err = NULL;
+    if (dup >= 0) {
+        kind = CRUSH_KIND_REF;
+        target = (uint64_t)dup;
+    } else {
+        err = crush_compress_block(raw, raw_len, &kind, &payload);
+        if (err) {
+            free(payload.data);
+            return err;
+        }
+    }
+
+    CBuf rec;
+    memset(&rec, 0, sizeof rec);
+    rec.ok = true;
+    cbuf_byte(&rec, kind);
+    cbuf_varint(&rec, raw_len);
+    cbuf_varint(&rec, payload.len);
+    cbuf_u32(&rec, bcrc);
+    if (kind == CRUSH_KIND_REF) cbuf_varint(&rec, target);
+    if (rec.ok && payload.len) cbuf_put(&rec, payload.data, payload.len);
+    free(payload.data);
+    if (!rec.ok) {
+        free(rec.data);
+        return "out of memory compressing";
+    }
+    uint64_t off = out->len;
+    if (!cbuf_put(out, rec.data, rec.len)) {
+        free(rec.data);
+        return "out of memory compressing";
+    }
+    BlockRec br;
+    br.kind = kind;
+    br.off = off;
+    br.rec_len = rec.len;
+    br.raw_len = raw_len;
+    br.target = target;
+    free(rec.data);
+    if (!crush_blocks_push(st, br)) return "out of memory compressing";
+    if (dup < 0 && !crush_seen_push(st, bcrc, raw_len, id))
+        return "out of memory compressing";
+    return NULL;
+}
+
+static const char *crush_build_tree(CrushTree *tree, CBuf *out) {
     crush_crc_init();
     static const unsigned char magic[6] = {'C', 'R', 'U', 'S', 'H', 1};
     unsigned char hdr[12];
@@ -862,147 +1117,97 @@ static const char *crush_build(const unsigned char *in, size_t n,
     out->ok = true;
     if (!cbuf_put(out, hdr, sizeof hdr)) return "out of memory compressing";
 
-    size_t nblocks = (n + CRUSH_BLOCK_SIZE - 1) / CRUSH_BLOCK_SIZE;
-    BlockRec *blocks = NULL;
-    if (nblocks) {
-        blocks = (BlockRec *)calloc(nblocks, sizeof(BlockRec));
-        if (!blocks) return "out of memory compressing";
+    crush_sort_tree(tree);
+    size_t *first_block = NULL;
+    size_t *block_count = NULL;
+    if (tree->nfiles) {
+        first_block = (size_t *)calloc(tree->nfiles, sizeof(size_t));
+        block_count = (size_t *)calloc(tree->nfiles, sizeof(size_t));
+        if (!first_block || !block_count) {
+            free(first_block);
+            free(block_count);
+            return "out of memory compressing";
+        }
     }
-    uint32_t *seen_crc = NULL;
-    uint64_t *seen_len = NULL;
-    uint32_t *seen_id = NULL;
-    size_t seen_n = 0, seen_cap = 0;
-    uint32_t content = 0xFFFFFFFFu;
-    size_t id = 0;
+    BuildState st;
+    memset(&st, 0, sizeof st);
+    st.content = 0xFFFFFFFFu;
     const char *err = NULL;
-
-    for (size_t start = 0; start < n; start += CRUSH_BLOCK_SIZE, id++) {
-        size_t end = start + CRUSH_BLOCK_SIZE < n ? start + CRUSH_BLOCK_SIZE : n;
-        size_t raw_len = end - start;
-        const unsigned char *raw = in + start;
-        uint32_t bcrc = crush_crc32c(raw, raw_len);
-        content = crush_crc_update(content, raw, raw_len);
-
-        int64_t dup = -1;
-        for (size_t i = 0; i < seen_n; i++)
-            if (seen_crc[i] == bcrc && seen_len[i] == raw_len) {
-                dup = (int64_t)seen_id[i];
-                break;
-            }
-
-        CBuf payload;
-        memset(&payload, 0, sizeof payload);
-        payload.ok = true;
-        uint8_t kind;
-        uint64_t target = 0;
-        if (dup >= 0) {
-            kind = CRUSH_KIND_REF;
-            target = (uint64_t)dup;
-        } else {
-            err = crush_compress_block(raw, raw_len, &kind, &payload);
-            if (err) {
-                free(payload.data);
-                break;
-            }
+    for (size_t i = 0; i < tree->nfiles && !err; i++) {
+        CrushFileIn *f = &tree->files[i];
+        first_block[i] = st.nblocks;
+        for (size_t start = 0; start < f->len; start += CRUSH_BLOCK_SIZE) {
+            size_t end = start + CRUSH_BLOCK_SIZE < f->len ? start + CRUSH_BLOCK_SIZE : f->len;
+            err = crush_write_block(&st, out, f->data + start, end - start);
+            if (err) break;
         }
-
-        CBuf rec;
-        memset(&rec, 0, sizeof rec);
-        rec.ok = true;
-        cbuf_byte(&rec, kind);
-        cbuf_varint(&rec, raw_len);
-        cbuf_varint(&rec, payload.len);
-        cbuf_u32(&rec, bcrc);
-        if (kind == CRUSH_KIND_REF) cbuf_varint(&rec, target);
-        if (rec.ok && payload.len) cbuf_put(&rec, payload.data, payload.len);
-        free(payload.data);
-        if (!rec.ok) {
-            free(rec.data);
-            err = "out of memory compressing";
-            break;
-        }
-        uint64_t off = out->len;
-        if (!cbuf_put(out, rec.data, rec.len)) {
-            free(rec.data);
-            err = "out of memory compressing";
-            break;
-        }
-        blocks[id].kind = kind;
-        blocks[id].off = off;
-        blocks[id].rec_len = rec.len;
-        blocks[id].raw_len = raw_len;
-        blocks[id].target = target;
-        free(rec.data);
-        if (dup < 0) {
-            if (seen_n == seen_cap) {
-                size_t cap = seen_cap ? seen_cap * 2 : 16;
-                uint32_t *nc = (uint32_t *)realloc(seen_crc, cap * sizeof(uint32_t));
-                if (!nc) {
-                    err = "out of memory compressing";
-                    break;
-                }
-                seen_crc = nc;
-                uint64_t *nl = (uint64_t *)realloc(seen_len, cap * sizeof(uint64_t));
-                if (!nl) {
-                    err = "out of memory compressing";
-                    break;
-                }
-                seen_len = nl;
-                uint32_t *ni = (uint32_t *)realloc(seen_id, cap * sizeof(uint32_t));
-                if (!ni) {
-                    err = "out of memory compressing";
-                    break;
-                }
-                seen_id = ni;
-                seen_cap = cap;
-            }
-            seen_crc[seen_n] = bcrc;
-            seen_len[seen_n] = raw_len;
-            seen_id[seen_n] = (uint32_t)id;
-            seen_n++;
-        }
-    }
-    free(seen_crc);
-    free(seen_len);
-    free(seen_id);
-    if (err) {
-        free(blocks);
-        return err;
+        block_count[i] = st.nblocks - first_block[i];
     }
 
     CBuf idx;
     memset(&idx, 0, sizeof idx);
     idx.ok = true;
-    cbuf_byte(&idx, 1);
-    cbuf_varint(&idx, 1);
-    cbuf_varint(&idx, name_len);
-    cbuf_put(&idx, name, name_len);
-    cbuf_varint(&idx, 0644);  // mode
-    cbuf_varint(&idx, 0);     // mtime seconds (zigzag)
-    cbuf_varint(&idx, 0);  // mtime nanoseconds
-    cbuf_varint(&idx, n);
-    cbuf_varint(&idx, nblocks);
-    int64_t prev_id = 0;
-    for (size_t i = 0; i < nblocks; i++) {
-        cbuf_varint(&idx, zigzag_encode((int64_t)i - prev_id));
-        prev_id = (int64_t)i;
+    if (!err) {
+        cbuf_byte(&idx, 1);
+        cbuf_varint(&idx, tree->nfiles);
+        for (size_t i = 0; i < tree->nfiles; i++) {
+            CrushFileIn *f = &tree->files[i];
+            size_t plen = strlen(f->path);
+            cbuf_varint(&idx, plen);
+            cbuf_put(&idx, f->path, plen);
+            cbuf_varint(&idx, f->mode);
+            cbuf_varint(&idx, zigzag_encode(f->mtime));
+            cbuf_varint(&idx, f->nanos);
+            cbuf_varint(&idx, f->len);
+            cbuf_varint(&idx, block_count[i]);
+            int64_t prev = 0;
+            for (size_t j = 0; j < block_count[i]; j++) {
+                int64_t id = (int64_t)(first_block[i] + j);
+                cbuf_varint(&idx, zigzag_encode(id - prev));
+                prev = id;
+            }
+        }
+        cbuf_varint(&idx, st.nblocks);
+        uint64_t prev_off = 0;
+        for (size_t i = 0; i < st.nblocks; i++) {
+            cbuf_varint(&idx, st.blocks[i].off - prev_off);
+            cbuf_varint(&idx, st.blocks[i].rec_len);
+            cbuf_varint(&idx, st.blocks[i].raw_len);
+            cbuf_byte(&idx, st.blocks[i].kind);
+            if (st.blocks[i].kind == CRUSH_KIND_REF) cbuf_varint(&idx, st.blocks[i].target);
+            prev_off = st.blocks[i].off;
+        }
+        cbuf_varint(&idx, tree->ndirs);
+        for (size_t i = 0; i < tree->ndirs; i++) {
+            CrushDirIn *d = &tree->dirs[i];
+            size_t plen = strlen(d->path);
+            cbuf_varint(&idx, plen);
+            cbuf_put(&idx, d->path, plen);
+            cbuf_varint(&idx, d->mode);
+            cbuf_varint(&idx, zigzag_encode(d->mtime));
+            cbuf_varint(&idx, d->nanos);
+        }
+        cbuf_varint(&idx, tree->nlinks);
+        for (size_t i = 0; i < tree->nlinks; i++) {
+            CrushLinkIn *l = &tree->links[i];
+            size_t plen = strlen(l->path);
+            size_t tlen = strlen(l->target);
+            cbuf_varint(&idx, plen);
+            cbuf_put(&idx, l->path, plen);
+            cbuf_varint(&idx, tlen);
+            cbuf_put(&idx, l->target, tlen);
+            cbuf_varint(&idx, zigzag_encode(l->mtime));
+            cbuf_varint(&idx, l->nanos);
+        }
     }
-    cbuf_varint(&idx, nblocks);
-    uint64_t prev_off = 0;
-    for (size_t i = 0; i < nblocks; i++) {
-        cbuf_varint(&idx, blocks[i].off - prev_off);
-        cbuf_varint(&idx, blocks[i].rec_len);
-        cbuf_varint(&idx, blocks[i].raw_len);
-        cbuf_byte(&idx, blocks[i].kind);
-        if (blocks[i].kind == CRUSH_KIND_REF) cbuf_varint(&idx, blocks[i].target);
-        prev_off = blocks[i].off;
-    }
-    cbuf_varint(&idx, 0);  // directories
-    cbuf_varint(&idx, 0);  // symlinks
-    free(blocks);
-    if (!idx.ok) {
+    free(first_block);
+    free(block_count);
+    free(st.blocks);
+    free(st.seen);
+    if (!err && !idx.ok) err = "out of memory compressing";
+    if (err) {
         free(idx.data);
-        return "out of memory compressing";
+        return err;
     }
 
     uint64_t index_off = out->len;
@@ -1016,13 +1221,332 @@ static const char *crush_build(const unsigned char *in, size_t n,
     cbuf_u32(out, (uint32_t)idx.len);
     cbuf_u32(out, crush_crc32c(idx.data, idx.len));
     free(idx.data);
-    cbuf_u64(out, n);
-    cbuf_u32(out, content ^ 0xFFFFFFFFu);
+    cbuf_u64(out, st.content_len);
+    cbuf_u32(out, st.content ^ 0xFFFFFFFFu);
     if (!out->ok) return "out of memory compressing";
     return NULL;
 }
 
-static const char *crush_extract(const unsigned char *buf, size_t n, CBuf *out) {
+static const char *crush_build(const unsigned char *in, size_t n, const unsigned char *name,
+                               size_t name_len, CBuf *out) {
+    CrushTree tree;
+    memset(&tree, 0, sizeof tree);
+    CrushFileIn f;
+    memset(&f, 0, sizeof f);
+    f.path = crush_strdup_n((const char *)name, name_len);
+    f.data = (unsigned char *)in;
+    f.len = n;
+    f.mode = 0644;
+    if (!f.path || !crush_tree_add_file(&tree, f)) {
+        free(f.path);
+        return "out of memory compressing";
+    }
+    const char *err = crush_build_tree(&tree, out);
+    tree.files[0].data = NULL;  // borrowed from the caller
+    crush_tree_free(&tree);
+    return err;
+}
+
+// ---- walking a directory
+
+static const char *crush_join(const char *a, const char *b, char *buf, size_t cap) {
+    int n = snprintf(buf, cap, "%s/%s", a, b);
+    if (n < 0 || (size_t)n >= cap) return "path is too long";
+    return NULL;
+}
+
+static const char *crush_read_file_bytes(const char *path, unsigned char **data, size_t *len) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return "cannot read a file in the directory";
+    CBuf b;
+    memset(&b, 0, sizeof b);
+    b.ok = true;
+    unsigned char tmp[65536];
+    for (;;) {
+        size_t got = fread(tmp, 1, sizeof tmp, f);
+        if (got && !cbuf_put(&b, tmp, got)) {
+            fclose(f);
+            free(b.data);
+            return "out of memory compressing";
+        }
+        if (got < sizeof tmp) {
+            if (ferror(f)) {
+                fclose(f);
+                free(b.data);
+                return "cannot read a file in the directory";
+            }
+            break;
+        }
+    }
+    fclose(f);
+    *data = b.data;
+    *len = b.len;
+    return NULL;
+}
+
+static const char *crush_walk_dir(const char *abs, const char *rel, CrushTree *t) {
+    DIR *d = opendir(abs);
+    if (!d) return "cannot read the directory";
+    char **names = NULL;
+    size_t n = 0, cap = 0;
+    struct dirent *e;
+    const char *err = NULL;
+    while ((e = readdir(d)) != NULL) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        if (n == cap) {
+            size_t nc = cap ? cap * 2 : 16;
+            char **grown = (char **)realloc(names, nc * sizeof(char *));
+            if (!grown) {
+                err = "out of memory compressing";
+                break;
+            }
+            names = grown;
+            cap = nc;
+        }
+        names[n] = crush_strdup_n(e->d_name, strlen(e->d_name));
+        if (!names[n]) {
+            err = "out of memory compressing";
+            break;
+        }
+        n++;
+    }
+    closedir(d);
+    // Child names in byte order, so the walk and the index are deterministic.
+    for (size_t i = 1; i < n && !err; i++) {
+        char *key = names[i];
+        size_t j = i;
+        while (j > 0 && strcmp(names[j - 1], key) > 0) {
+            names[j] = names[j - 1];
+            j--;
+        }
+        names[j] = key;
+    }
+    for (size_t i = 0; i < n && !err; i++) {
+        char child_abs[4096];
+        char child_rel[4096];
+        err = crush_join(abs, names[i], child_abs, sizeof child_abs);
+        if (!err) err = crush_join(rel, names[i], child_rel, sizeof child_rel);
+        if (err) break;
+        struct stat st;
+        if (lstat(child_abs, &st) != 0) {
+            err = "cannot read a file in the directory";
+            break;
+        }
+        if (S_ISLNK(st.st_mode)) {
+            char target[4096];
+            ssize_t tl = readlink(child_abs, target, sizeof target - 1);
+            if (tl < 0) {
+                err = "cannot read a symbolic link";
+                break;
+            }
+            target[tl] = 0;
+            CrushLinkIn l;
+            memset(&l, 0, sizeof l);
+            l.path = crush_strdup_n(child_rel, strlen(child_rel));
+            l.target = crush_strdup_n(target, (size_t)tl);
+            if (!l.path || !l.target || !crush_tree_add_link(t, l)) {
+                free(l.path);
+                free(l.target);
+                err = "out of memory compressing";
+                break;
+            }
+        } else if (S_ISDIR(st.st_mode)) {
+            CrushDirIn di;
+            memset(&di, 0, sizeof di);
+            di.path = crush_strdup_n(child_rel, strlen(child_rel));
+            di.mode = (uint32_t)(st.st_mode & 07777);
+            di.mtime = (int64_t)st.st_mtime;
+            di.nanos = 0;
+            if (!di.path || !crush_tree_add_dir(t, di)) {
+                free(di.path);
+                err = "out of memory compressing";
+                break;
+            }
+            err = crush_walk_dir(child_abs, child_rel, t);
+        } else if (S_ISREG(st.st_mode)) {
+            CrushFileIn f;
+            memset(&f, 0, sizeof f);
+            f.path = crush_strdup_n(child_rel, strlen(child_rel));
+            f.mode = (uint32_t)(st.st_mode & 07777);
+            f.mtime = (int64_t)st.st_mtime;
+            f.nanos = 0;
+            if (!f.path) {
+                err = "out of memory compressing";
+                break;
+            }
+            err = crush_read_file_bytes(child_abs, &f.data, &f.len);
+            if (err || !crush_tree_add_file(t, f)) {
+                free(f.path);
+                free(f.data);
+                if (!err) err = "out of memory compressing";
+                break;
+            }
+        }
+    }
+    for (size_t i = 0; i < n; i++) free(names[i]);
+    free(names);
+    return err;
+}
+
+// A path inside the archive: the last component for an absolute input, the
+// cleaned path when it was relative, and never a leading slash.
+static void crush_root_name(const char *input, char *out, size_t cap) {
+    size_t len = strlen(input);
+    while (len > 1 && input[len - 1] == '/') len--;
+    const char *base = input;
+    size_t blen = len;
+    if (len > 0 && input[0] == '/') {
+        size_t end = len;
+        while (end > 1 && input[end - 1] == '/') end--;
+        size_t at = end;
+        while (at > 0 && input[at - 1] != '/') at--;
+        base = input + at;
+        blen = end - at;
+    } else {
+        while (blen > 2 && base[0] == '.' && base[1] == '/') {
+            base += 2;
+            blen -= 2;
+        }
+    }
+    if (blen == 0 || blen >= cap) blen = cap > 0 ? cap - 1 : 0;
+    if (blen == 0) {
+        snprintf(out, cap, "archive");
+        return;
+    }
+    memcpy(out, base, blen);
+    out[blen] = 0;
+}
+
+static const char *crush_collect(const char *input, CrushTree *t) {
+    struct stat st;
+    if (lstat(input, &st) != 0) return "no such file or directory";
+    char root[1024];
+    crush_root_name(input, root, sizeof root);
+    if (S_ISDIR(st.st_mode)) {
+        CrushDirIn d;
+        memset(&d, 0, sizeof d);
+        d.path = crush_strdup_n(root, strlen(root));
+        d.mode = (uint32_t)(st.st_mode & 07777);
+        d.mtime = (int64_t)st.st_mtime;
+        if (!d.path || !crush_tree_add_dir(t, d)) {
+            free(d.path);
+            return "out of memory compressing";
+        }
+        return crush_walk_dir(input, root, t);
+    }
+    if (S_ISLNK(st.st_mode)) {
+        char target[4096];
+        ssize_t tl = readlink(input, target, sizeof target - 1);
+        if (tl < 0) return "cannot read a symbolic link";
+        target[tl] = 0;
+        CrushLinkIn l;
+        memset(&l, 0, sizeof l);
+        l.path = crush_strdup_n(root, strlen(root));
+        l.target = crush_strdup_n(target, (size_t)tl);
+        l.mtime = (int64_t)st.st_mtime;
+        if (!l.path || !l.target || !crush_tree_add_link(t, l)) {
+            free(l.path);
+            free(l.target);
+            return "out of memory compressing";
+        }
+        return NULL;
+    }
+    if (S_ISREG(st.st_mode)) {
+        CrushFileIn f;
+        memset(&f, 0, sizeof f);
+        f.path = crush_strdup_n(root, strlen(root));
+        f.mode = (uint32_t)(st.st_mode & 07777);
+        f.mtime = (int64_t)st.st_mtime;
+        if (!f.path) return "out of memory compressing";
+        const char *err = crush_read_file_bytes(input, &f.data, &f.len);
+        if (err || !crush_tree_add_file(t, f)) {
+            free(f.path);
+            free(f.data);
+            return err ? err : "out of memory compressing";
+        }
+        return NULL;
+    }
+    return "not a file, directory or symbolic link";
+}
+
+// ---- reading
+
+typedef struct {
+    char *path;
+    uint32_t mode;
+    int64_t mtime;
+    uint32_t nanos;
+    uint64_t size;
+    uint64_t *ids;
+    size_t nids;
+} ArcFile;
+
+typedef struct {
+    char *path;
+    uint32_t mode;
+    int64_t mtime;
+    uint32_t nanos;
+} ArcDir;
+
+typedef struct {
+    char *path;
+    char *target;
+    int64_t mtime;
+    uint32_t nanos;
+} ArcLink;
+
+typedef struct {
+    ArcFile *files;
+    size_t nfiles;
+    ArcDir *dirs;
+    size_t ndirs;
+    ArcLink *links;
+    size_t nlinks;
+    BlockRec *blocks;
+    size_t nblocks;
+    uint64_t content_len;
+    uint32_t content_crc;
+    size_t archive_len;
+} CrushArchive;
+
+static void crush_archive_free(CrushArchive *a) {
+    for (size_t i = 0; i < a->nfiles; i++) {
+        free(a->files[i].path);
+        free(a->files[i].ids);
+    }
+    for (size_t i = 0; i < a->ndirs; i++) free(a->dirs[i].path);
+    for (size_t i = 0; i < a->nlinks; i++) {
+        free(a->links[i].path);
+        free(a->links[i].target);
+    }
+    free(a->files);
+    free(a->dirs);
+    free(a->links);
+    free(a->blocks);
+    memset(a, 0, sizeof *a);
+}
+
+static char *cur_string(Cur *c, size_t *len_out) {
+    uint64_t len = cur_varint(c);
+    if (c->bad || len > (uint64_t)(c->len - c->pos)) {
+        c->bad = true;
+        return NULL;
+    }
+    char *s = (char *)malloc((size_t)len + 1);
+    if (!s) {
+        c->bad = true;
+        return NULL;
+    }
+    memcpy(s, c->p + c->pos, (size_t)len);
+    s[len] = 0;
+    c->pos += (size_t)len;
+    if (len_out) *len_out = (size_t)len;
+    return s;
+}
+
+static const char *crush_archive_open(const unsigned char *buf, size_t n, CrushArchive *a) {
+    memset(a, 0, sizeof *a);
+    a->archive_len = n;
     crush_crc_init();
     static const unsigned char magic[6] = {'C', 'R', 'U', 'S', 'H', 1};
     if (n < 12 + 32 || memcmp(buf, magic, 6) != 0) return "not a crush archive";
@@ -1033,8 +1557,8 @@ static const char *crush_extract(const unsigned char *buf, size_t n, CBuf *out) 
     uint64_t index_off = load_u64_le(t + 4);
     uint32_t index_len = store_u32_le(t + 12);
     uint32_t index_crc = store_u32_le(t + 16);
-    uint64_t content_len = load_u64_le(t + 20);
-    uint32_t content_crc = store_u32_le(t + 28);
+    a->content_len = load_u64_le(t + 20);
+    a->content_crc = store_u32_le(t + 28);
     if (index_off < 12 || index_off > n - 32 || index_len > n - 32 - index_off)
         return "the index is outside the archive";
     const unsigned char *idx = buf + index_off;
@@ -1045,184 +1569,303 @@ static const char *crush_extract(const unsigned char *buf, size_t n, CBuf *out) 
     if (cur_u8(&c) != 1) return "unsupported index version";
     uint64_t nfiles = cur_varint(&c);
     if (c.bad) return "truncated index";
-    if (nfiles == 0) return "the archive holds no files";
-    if (nfiles > 1) return "the archive holds more than one file";
-
-    uint64_t path_len = cur_varint(&c);
-    if (c.bad || path_len > (uint64_t)(c.len - c.pos)) return "truncated index";
-    c.pos += (size_t)path_len;
-    (void)cur_varint(&c);  // mode
-    (void)cur_varint(&c);  // mtime seconds
-    (void)cur_varint(&c);  // mtime nanoseconds
-    uint64_t file_size = cur_varint(&c);
-    uint64_t nb = cur_varint(&c);
-    if (c.bad) return "truncated index";
-    if (nb > (1ull << 24)) return "truncated index";
-    uint64_t *ids = NULL;
-    if (nb) {
-        ids = (uint64_t *)malloc((size_t)nb * sizeof(uint64_t));
-        if (!ids) return "out of memory decompressing";
+    if (nfiles > (1ull << 24)) return "truncated index";
+    if (nfiles) {
+        a->files = (ArcFile *)calloc((size_t)nfiles, sizeof(ArcFile));
+        if (!a->files) return "out of memory decompressing";
     }
-    int64_t prev = 0;
-    for (uint64_t i = 0; i < nb; i++) {
-        uint64_t v = cur_varint(&c);
-        if (c.bad) {
-            free(ids);
-            return "truncated index";
+    a->nfiles = (size_t)nfiles;
+    for (size_t i = 0; i < a->nfiles; i++) {
+        ArcFile *f = &a->files[i];
+        f->path = cur_string(&c, NULL);
+        if (c.bad || !f->path) return "truncated index";
+        f->mode = (uint32_t)cur_varint(&c);
+        f->mtime = zigzag_decode(cur_varint(&c));
+        f->nanos = (uint32_t)cur_varint(&c);
+        f->size = cur_varint(&c);
+        uint64_t nids = cur_varint(&c);
+        if (c.bad || nids > (1ull << 24)) return "truncated index";
+        f->nids = (size_t)nids;
+        if (nids) {
+            f->ids = (uint64_t *)malloc((size_t)nids * sizeof(uint64_t));
+            if (!f->ids) return "out of memory decompressing";
         }
-        int64_t id = prev + zigzag_decode(v);
-        if (id < 0) {
-            free(ids);
-            return "block id outside the index";
+        int64_t prev = 0;
+        for (size_t j = 0; j < f->nids; j++) {
+            int64_t id = prev + zigzag_decode(cur_varint(&c));
+            if (c.bad) return "truncated index";
+            if (id < 0) return "block id outside the index";
+            f->ids[j] = (uint64_t)id;
+            prev = id;
         }
-        ids[i] = (uint64_t)id;
-        prev = id;
     }
     uint64_t nblocks = cur_varint(&c);
-    if (c.bad || nblocks > (1ull << 24)) {
-        free(ids);
-        return "truncated index";
-    }
-    BlockRec *blocks = NULL;
+    if (c.bad || nblocks > (1ull << 24)) return "truncated index";
+    a->nblocks = (size_t)nblocks;
     if (nblocks) {
-        blocks = (BlockRec *)calloc((size_t)nblocks, sizeof(BlockRec));
-        if (!blocks) {
-            free(ids);
-            return "out of memory decompressing";
-        }
+        a->blocks = (BlockRec *)calloc((size_t)nblocks, sizeof(BlockRec));
+        if (!a->blocks) return "out of memory decompressing";
     }
     uint64_t prev_off = 0;
-    for (uint64_t i = 0; i < nblocks; i++) {
-        uint64_t off = prev_off + cur_varint(&c);
-        uint64_t rec_len = cur_varint(&c);
-        uint64_t raw_len = cur_varint(&c);
+    for (size_t i = 0; i < a->nblocks; i++) {
+        BlockRec *b = &a->blocks[i];
+        b->off = prev_off + cur_varint(&c);
+        b->rec_len = cur_varint(&c);
+        b->raw_len = cur_varint(&c);
         unsigned kind = cur_u8(&c);
-        uint64_t target = 0;
-        if (kind == CRUSH_KIND_REF) target = cur_varint(&c);
-        if (c.bad) {
-            free(ids);
-            free(blocks);
-            return "truncated index";
-        }
-        blocks[i].off = off;
-        blocks[i].rec_len = rec_len;
-        blocks[i].raw_len = raw_len;
-        blocks[i].kind = (uint8_t)kind;
-        blocks[i].target = target;
-        prev_off = off;
+        if (kind == CRUSH_KIND_REF) b->target = cur_varint(&c);
+        if (c.bad) return "truncated index";
+        b->kind = (uint8_t)kind;
+        prev_off = b->off;
     }
     uint64_t ndirs = cur_varint(&c);
-    for (uint64_t i = 0; i < ndirs && !c.bad; i++) {
-        uint64_t pl = cur_varint(&c);
-        cur_skip(&c, pl);
-        (void)cur_varint(&c);
-        (void)cur_varint(&c);
-        (void)cur_varint(&c);
+    if (c.bad || ndirs > (1ull << 24)) return "truncated index";
+    a->ndirs = (size_t)ndirs;
+    if (ndirs) {
+        a->dirs = (ArcDir *)calloc((size_t)ndirs, sizeof(ArcDir));
+        if (!a->dirs) return "out of memory decompressing";
+    }
+    for (size_t i = 0; i < a->ndirs; i++) {
+        ArcDir *d = &a->dirs[i];
+        d->path = cur_string(&c, NULL);
+        d->mode = (uint32_t)cur_varint(&c);
+        d->mtime = zigzag_decode(cur_varint(&c));
+        d->nanos = (uint32_t)cur_varint(&c);
+        if (c.bad || !d->path) return "truncated index";
     }
     uint64_t nlinks = cur_varint(&c);
-    for (uint64_t i = 0; i < nlinks && !c.bad; i++) {
-        uint64_t pl = cur_varint(&c);
-        cur_skip(&c, pl);
-        uint64_t tl = cur_varint(&c);
-        cur_skip(&c, tl);
-        (void)cur_varint(&c);
-        (void)cur_varint(&c);
+    if (c.bad || nlinks > (1ull << 24)) return "truncated index";
+    a->nlinks = (size_t)nlinks;
+    if (nlinks) {
+        a->links = (ArcLink *)calloc((size_t)nlinks, sizeof(ArcLink));
+        if (!a->links) return "out of memory decompressing";
     }
-    if (c.bad) {
-        free(ids);
-        free(blocks);
-        return "truncated index";
+    for (size_t i = 0; i < a->nlinks; i++) {
+        ArcLink *l = &a->links[i];
+        l->path = cur_string(&c, NULL);
+        l->target = cur_string(&c, NULL);
+        l->mtime = zigzag_decode(cur_varint(&c));
+        l->nanos = (uint32_t)cur_varint(&c);
+        if (c.bad || !l->path || !l->target) return "truncated index";
     }
+    return NULL;
+}
 
-    out->ok = true;
-    const char *err = NULL;
-    for (uint64_t i = 0; i < nb && !err; i++) {
-        uint64_t cur_id = ids[i];
-        bool done = false;
-        for (int hop = 0; hop < 8; hop++) {
-            if (cur_id >= nblocks) {
-                err = "block id outside the index";
-                break;
-            }
-            BlockRec *b = &blocks[cur_id];
-            if (b->off + b->rec_len > n - 32 || b->rec_len < 7) {
-                err = "block record is outside the archive";
-                break;
-            }
-            Cur rc = {buf + b->off, (size_t)b->rec_len, 0, false};
-            unsigned rkind = cur_u8(&rc);
-            uint64_t rraw = cur_varint(&rc);
-            uint64_t renc = cur_varint(&rc);
-            uint32_t rcrc = cur_u32(&rc);
-            uint64_t target = 0;
-            if (rkind == CRUSH_KIND_REF) target = cur_varint(&rc);
-            if (rc.bad || renc > (uint64_t)(rc.len - rc.pos)) {
-                err = "truncated block record";
-                break;
-            }
-            if (rraw != b->raw_len || rkind != b->kind) {
-                err = "the index disagrees with the block record";
-                break;
-            }
-            if (rkind == CRUSH_KIND_REF) {
-                cur_id = target;
-                continue;
-            }
-            const unsigned char *payload = rc.p + rc.pos;
-            CBuf raw;
-            memset(&raw, 0, sizeof raw);
-            raw.ok = true;
-            if (rkind == CRUSH_KIND_STORED) {
-                if (renc != rraw) {
-                    err = "stored block length disagrees";
-                    break;
-                }
-                if (!cbuf_put(&raw, payload, (size_t)renc)) err = "out of memory decompressing";
-            } else if (rkind == CRUSH_KIND_LZ) {
-                err = lz_decompress(payload, (size_t)renc, (size_t)rraw, &raw);
-            } else if (rkind == CRUSH_KIND_BWT) {
-                err = "BWT blocks are not supported yet";
-            } else {
-                err = "unknown block engine";
-            }
-            if (err) {
-                free(raw.data);
-                break;
-            }
-            if (raw.len != rraw) {
-                free(raw.data);
-                err = "block decoded to the wrong length";
-                break;
-            }
-            if (crush_crc32c(raw.data, raw.len) != rcrc) {
-                free(raw.data);
-                err = "block checksum does not match";
-                break;
-            }
-            if (raw.len && !cbuf_put(out, raw.data, raw.len)) {
-                free(raw.data);
-                err = "out of memory decompressing";
-                break;
-            }
-            free(raw.data);
-            done = true;
-            break;
+// One block, references resolved: the record's checksum of the original bytes
+// is checked here so a caller never receives bytes an archive disagrees with.
+static const char *crush_decode_block(const unsigned char *buf, size_t n, const CrushArchive *a,
+                                      uint64_t id, CBuf *out) {
+    for (int hop = 0; hop < 8; hop++) {
+        if (id >= a->nblocks) return "block id outside the index";
+        const BlockRec *b = &a->blocks[id];
+        if (b->off > n - 32 || b->rec_len > n - 32 - b->off || b->rec_len < 7)
+            return "block record is outside the archive";
+        Cur rc = {buf + b->off, (size_t)b->rec_len, 0, false};
+        unsigned rkind = cur_u8(&rc);
+        uint64_t rraw = cur_varint(&rc);
+        uint64_t renc = cur_varint(&rc);
+        uint32_t rcrc = cur_u32(&rc);
+        uint64_t target = 0;
+        if (rkind == CRUSH_KIND_REF) target = cur_varint(&rc);
+        if (rc.bad || renc > (uint64_t)(rc.len - rc.pos)) return "truncated block record";
+        if (rraw != b->raw_len || rkind != b->kind)
+            return "the index disagrees with the block record";
+        if (rkind == CRUSH_KIND_REF) {
+            id = target;
+            continue;
         }
-        if (!err && !done) err = "reference chain runs too deep";
+        const unsigned char *payload = rc.p + rc.pos;
+        CBuf raw;
+        memset(&raw, 0, sizeof raw);
+        raw.ok = true;
+        const char *err = NULL;
+        if (rkind == CRUSH_KIND_STORED) {
+            if (renc != rraw) {
+                err = "stored block length disagrees";
+            } else if (!cbuf_put(&raw, payload, (size_t)renc)) {
+                err = "out of memory decompressing";
+            }
+        } else if (rkind == CRUSH_KIND_LZ) {
+            err = lz_decompress(payload, (size_t)renc, (size_t)rraw, &raw);
+        } else if (rkind == CRUSH_KIND_BWT) {
+            err = "BWT blocks are not supported yet";
+        } else {
+            err = "unknown block engine";
+        }
+        if (!err && raw.len != rraw) err = "block decoded to the wrong length";
+        if (!err && crush_crc32c(raw.data, raw.len) != rcrc)
+            err = "block checksum does not match";
+        if (err) {
+            free(raw.data);
+            return err;
+        }
+        if (raw.len && !cbuf_put(out, raw.data, raw.len)) {
+            free(raw.data);
+            return "out of memory decompressing";
+        }
+        free(raw.data);
+        return NULL;
     }
-    free(ids);
-    free(blocks);
+    return "reference chain runs too deep";
+}
+
+static const char *crush_file_data(const unsigned char *buf, size_t n, const CrushArchive *a,
+                                   const ArcFile *f, CBuf *out) {
+    out->ok = true;
+    for (size_t i = 0; i < f->nids; i++) {
+        const char *err = crush_decode_block(buf, n, a, f->ids[i], out);
+        if (err) return err;
+    }
+    if (out->len != f->size) return "file came out the wrong size";
+    return NULL;
+}
+
+static Value crush_list(Value blob) {
+    if (!is_str(blob)) {
+        tandem_throw(tandem_error_new("Type error: crush.list expects a string"));
+        return V_UNDEF;
+    }
+    Str *s = str_view(tandem_str_from_value(blob));
+    CrushArchive a;
+    const char *err = crush_archive_open((const unsigned char *)s->data, s->len, &a);
+    if (err) {
+        crush_archive_free(&a);
+        char msg[200];
+        snprintf(msg, sizeof msg, "crush.list: %s", err);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    Value out = tandem_array_new(a.nfiles + a.ndirs + a.nlinks);
+    for (size_t i = 0; i < a.nfiles; i++) {
+        ArcFile *f = &a.files[i];
+        Value o = tandem_objmap_new();
+        tandem_objmap_set(o, "path", tandem_str_new(f->path, strlen(f->path)));
+        tandem_objmap_set(o, "kind", tandem_str_new("file", 4));
+        tandem_objmap_set(o, "size", from_double((double)f->size));
+        tandem_objmap_set(o, "mode", from_double((double)f->mode));
+        tandem_objmap_set(o, "mtime", from_double((double)f->mtime));
+        tandem_array_push(out, o);
+    }
+    for (size_t i = 0; i < a.ndirs; i++) {
+        ArcDir *d = &a.dirs[i];
+        Value o = tandem_objmap_new();
+        tandem_objmap_set(o, "path", tandem_str_new(d->path, strlen(d->path)));
+        tandem_objmap_set(o, "kind", tandem_str_new("dir", 3));
+        tandem_objmap_set(o, "size", from_double(0));
+        tandem_objmap_set(o, "mode", from_double((double)d->mode));
+        tandem_objmap_set(o, "mtime", from_double((double)d->mtime));
+        tandem_array_push(out, o);
+    }
+    for (size_t i = 0; i < a.nlinks; i++) {
+        ArcLink *l = &a.links[i];
+        Value o = tandem_objmap_new();
+        tandem_objmap_set(o, "path", tandem_str_new(l->path, strlen(l->path)));
+        tandem_objmap_set(o, "kind", tandem_str_new("symlink", 7));
+        tandem_objmap_set(o, "size", from_double(0));
+        tandem_objmap_set(o, "mode", from_double(0));
+        tandem_objmap_set(o, "mtime", from_double((double)l->mtime));
+        tandem_objmap_set(o, "target", tandem_str_new(l->target, strlen(l->target)));
+        tandem_array_push(out, o);
+    }
+    crush_archive_free(&a);
+    return out;
+}
+
+static Value crush_extract(Value blob) {
+    if (!is_str(blob)) {
+        tandem_throw(tandem_error_new("Type error: crush.extract expects a string"));
+        return V_UNDEF;
+    }
+    Str *s = str_view(tandem_str_from_value(blob));
+    CrushArchive a;
+    const char *err = crush_archive_open((const unsigned char *)s->data, s->len, &a);
+    if (err) {
+        crush_archive_free(&a);
+        char msg[200];
+        snprintf(msg, sizeof msg, "crush.extract: %s", err);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    Value out = tandem_array_new(a.nfiles + a.ndirs + a.nlinks);
+    uint32_t content = 0xFFFFFFFFu;
+    uint64_t total = 0;
+    for (size_t i = 0; i < a.nfiles && !err; i++) {
+        ArcFile *f = &a.files[i];
+        CBuf data;
+        memset(&data, 0, sizeof data);
+        data.ok = true;
+        err = crush_file_data((const unsigned char *)s->data, s->len, &a, f, &data);
+        if (!err) {
+            content = crush_crc_update(content, data.data, data.len);
+            total += data.len;
+            Value o = tandem_objmap_new();
+            tandem_objmap_set(o, "path", tandem_str_new(f->path, strlen(f->path)));
+            tandem_objmap_set(o, "kind", tandem_str_new("file", 4));
+            tandem_objmap_set(o, "size", from_double((double)f->size));
+            tandem_objmap_set(o, "data", tandem_str_new(data.len ? (const char *)data.data : "",
+                                                        data.len));
+            tandem_array_push(out, o);
+        }
+        free(data.data);
+    }
+    if (!err && (total != a.content_len || (content ^ 0xFFFFFFFFu) != a.content_crc))
+        err = "content checksum does not match";
+    if (!err) {
+        for (size_t i = 0; i < a.ndirs; i++) {
+            ArcDir *d = &a.dirs[i];
+            Value o = tandem_objmap_new();
+            tandem_objmap_set(o, "path", tandem_str_new(d->path, strlen(d->path)));
+            tandem_objmap_set(o, "kind", tandem_str_new("dir", 3));
+            tandem_objmap_set(o, "data", tandem_str_new("", 0));
+            tandem_array_push(out, o);
+        }
+        for (size_t i = 0; i < a.nlinks; i++) {
+            ArcLink *l = &a.links[i];
+            Value o = tandem_objmap_new();
+            tandem_objmap_set(o, "path", tandem_str_new(l->path, strlen(l->path)));
+            tandem_objmap_set(o, "kind", tandem_str_new("symlink", 7));
+            tandem_objmap_set(o, "data", tandem_str_new("", 0));
+            tandem_objmap_set(o, "target", tandem_str_new(l->target, strlen(l->target)));
+            tandem_array_push(out, o);
+        }
+    }
+    crush_archive_free(&a);
+    if (err) {
+        char msg[200];
+        snprintf(msg, sizeof msg, "crush.extract: %s", err);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    return out;
+}
+
+static const char *crush_extract_single(const unsigned char *buf, size_t n, CBuf *out) {
+    CrushArchive a;
+    const char *err = crush_archive_open(buf, n, &a);
+    if (err) {
+        crush_archive_free(&a);
+        return err;
+    }
+    if (a.nfiles == 0) {
+        crush_archive_free(&a);
+        return "the archive holds no files";
+    }
+    if (a.nfiles > 1) {
+        crush_archive_free(&a);
+        return "the archive holds more than one file";
+    }
+    memset(out, 0, sizeof *out);
+    err = crush_file_data(buf, n, &a, &a.files[0], out);
+    if (!err && (out->len != a.content_len ||
+                 crush_crc32c(out->data, out->len) != a.content_crc))
+        err = "content checksum does not match";
+    crush_archive_free(&a);
     if (err) {
         free(out->data);
         out->data = NULL;
         out->len = 0;
-        return err;
     }
-    if (out->len != file_size) return "file came out the wrong size";
-    if (out->len != content_len) return "file came out the wrong size";
-    if (crush_crc32c(out->data, out->len) != content_crc)
-        return "content checksum does not match";
-    return NULL;
+    return err;
 }
 
 // ------------------------------------------------------------------- public
@@ -1255,6 +1898,37 @@ static Value crush_compress(Value data, Value namev) {
     return r;
 }
 
+static Value crush_compress_dir(Value pathv) {
+    if (!is_str(pathv)) {
+        tandem_throw(tandem_error_new("Type error: crush.compressDir expects a path"));
+        return V_UNDEF;
+    }
+    Str *ps = str_view(tandem_str_from_value(pathv));
+    char *path = crush_strdup_n(ps->data, ps->len);
+    if (!path) {
+        tandem_throw(tandem_error_new("crush.compressDir: out of memory"));
+        return V_UNDEF;
+    }
+    CrushTree tree;
+    memset(&tree, 0, sizeof tree);
+    const char *err = crush_collect(path, &tree);
+    free(path);
+    CBuf out;
+    memset(&out, 0, sizeof out);
+    if (!err) err = crush_build_tree(&tree, &out);
+    crush_tree_free(&tree);
+    if (err) {
+        free(out.data);
+        char msg[200];
+        snprintf(msg, sizeof msg, "crush.compressDir: %s", err);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    Value r = tandem_str_new((const char *)out.data, out.len);
+    free(out.data);
+    return r;
+}
+
 static Value crush_decompress(Value blob) {
     if (!is_str(blob)) {
         tandem_throw(tandem_error_new("Type error: crush.decompress expects a string"));
@@ -1263,7 +1937,7 @@ static Value crush_decompress(Value blob) {
     Str *s = str_view(tandem_str_from_value(blob));
     CBuf out;
     memset(&out, 0, sizeof out);
-    const char *err = crush_extract((const unsigned char *)s->data, s->len, &out);
+    const char *err = crush_extract_single((const unsigned char *)s->data, s->len, &out);
     if (err) {
         free(out.data);
         char msg[200];
@@ -1284,6 +1958,12 @@ Value tandem_crush_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
         return crush_compress(a0, a1);
     case M_CRUSH_DECOMPRESS:
         return crush_decompress(a0);
+    case M_CRUSH_COMPRESS_DIR:
+        return crush_compress_dir(a0);
+    case M_CRUSH_LIST:
+        return crush_list(a0);
+    case M_CRUSH_EXTRACT:
+        return crush_extract(a0);
     default:
         tandem_throw(tandem_error_new("crush: unknown method"));
         return V_UNDEF;
