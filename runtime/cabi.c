@@ -158,17 +158,32 @@ Value tandem_cabi_str_from_c(const char *p, uint64_t len) {
     return tandem_str_new(p ? p : "", (size_t)len);
 }
 
-TdmStr tandem_cabi_str_to_c(Value v) {
-    TdmStr out = {NULL, 0};
-    if (!is_str(v)) return out;
+// The borrowed view of a Tandem string, for an argument the callee copies
+// before it returns. Written through out-parameters: the ABI structs are
+// declared in the generated module IR, and a scalar signature cannot disagree
+// about a named struct type across the two IR files.
+void tandem_cabi_str_from_value(Value v, const char **outp, uint64_t *outlen) {
+    if (!is_str(v)) {
+        *outp = NULL;
+        *outlen = 0;
+        return;
+    }
+    Str *s = str_view(v);
+    *outp = s->data;
+    *outlen = s->len;
+}
+
+void tandem_cabi_str_to_c(Value v, const char **outp, uint64_t *outlen) {
+    *outp = NULL;
+    *outlen = 0;
+    if (!is_str(v)) return;
     Str *s = str_view(v);
     char *buf = (char *)malloc(s->len + 1);
-    if (!buf) return out;
+    if (!buf) return;
     memcpy(buf, s->data, s->len);
     buf[s->len] = 0;
-    out.ptr = buf;
-    out.len = s->len;
-    return out;
+    *outp = buf;
+    *outlen = s->len;
 }
 
 // ---- slices ----------------------------------------------------------------
@@ -212,13 +227,14 @@ Value tandem_cabi_slice_to_array(const void *p, uint64_t len, int kind) {
     return arr;
 }
 
-TdmSlice tandem_cabi_array_to_slice(Value arrv, int kind) {
-    TdmSlice out = {NULL, 0};
+void tandem_cabi_array_to_slice(Value arrv, int kind, const void **outp, uint64_t *outlen) {
+    *outp = NULL;
+    *outlen = 0;
     size_t width = cabi_elem_width(kind);
-    if (!width || !is_ptr(arrv)) return out;
+    if (!width || !is_ptr(arrv)) return;
     uint64_t len = (uint64_t)tandem_array_length(arrv);
     void *buf = len ? malloc((size_t)len * width) : NULL;
-    if (!buf) return out;
+    if (!buf) return;
     for (uint64_t i = 0; i < len; i++) {
         Value v = tandem_array_get(arrv, (double)i);
         double d = to_double(v);
@@ -239,9 +255,8 @@ TdmSlice tandem_cabi_array_to_slice(Value arrv, int kind) {
             default: break;
         }
     }
-    out.ptr = buf;
-    out.len = len;
-    return out;
+    *outp = buf;
+    *outlen = len;
 }
 
 // ---- the manifest and the loader -------------------------------------------
@@ -330,7 +345,7 @@ typedef struct CabiHandle {
     int abi;
     CabiEntry *entries;
     int nentries;
-    void *(*init_fn)(void);
+    int (*init_fn)(void);
     void (*free_fn)(void *);
     const char *(*last_error_fn)(void);
     struct CabiHandle *next;
