@@ -97,8 +97,25 @@ block metadata and the index in memory, so the ceiling is one block plus the
 index, not the file. The name defaults to the input's basename, the answer is
 the bytes written, and an error unlinks the output so no partial archive is
 left behind. The archive is byte-identical to the in-memory writer's.
-`tools/crush-stream.tdm` is the matching CLI wrapper
-(`crush-stream <input> <output.cr> [name]`).
+
+`crush.extractFiles(archivePath, dir)` is the reader's streaming path: it opens
+the archive on disk, reads its header, trailer and index, then reads each block
+record by its offset in the index as it decodes it, writing one entry at a time
+into a temporary file and renaming only once the entry and the content
+checksum check out. It takes the same safety rules as `crush.extractTo` (no
+absolute paths, no `.` or `..`, no half-written file under a stored name) and
+answers the number of files written. The CLI wrapper's second subcommand is
+`crush-stream unpack <archive.cr> <dir>`.
+
+`crush.readRange(archivePath, offset, length)` is random access: it walks the
+single-file archive's block list using the index's record lengths, decodes
+only the blocks whose byte range intersects `[offset, offset + length)`, and
+copies the requested slice out. It answers a string, clamps the range at the
+end of the file (an offset at the end answers empty), refuses a multi-file
+archive by name, and checks every decoded block's CRC-32C — the whole-content
+checksum is not checked because the blocks outside the range are never read.
+The CLI wrapper's third subcommand is `crush-stream range <archive.cr>
+<offset> <length> <out>`.
 
 ### Streaming writer memory
 
