@@ -1,0 +1,5 @@
+// An infinite numeric literal must be refused as an enum member value, not
+// cast to an integer before the range check.
+//! expect: Enum member values must be 32-bit integers
+enum Huge { X = 1e999 }
+println(Huge.X);
