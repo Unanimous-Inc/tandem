@@ -28,7 +28,7 @@ Each repo carries the seven-file set under `assets/`:
 | `assets/mark-mono.svg` | 64×64 monochrome mark in `currentColor`. |
 | `assets/wordmark.svg` | Standalone Anton wordmark in `currentColor`, tight viewBox. |
 
-Tandem also carries the centered favicon at `site/public/favicon.svg` and `brand/design-system/favicon.svg`. Discord-TDM's set is landing with its next unit; its `assets/icon.svg` becomes the DT mark.
+Tandem also carries the centered favicon at `site/public/favicon.svg` and `brand/design-system/favicon.svg`. Discord-TDM carries the same seven files plus its `assets/icon.svg`, which is the DT mark. The Cyanotype preview at `brand/design-system/preview.html` renders all eleven marks and their monochrome twins in section 15.
 
 ## Repos
 
