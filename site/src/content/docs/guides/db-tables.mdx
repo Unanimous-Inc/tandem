@@ -302,6 +302,35 @@ because `*` would repeat column names. There is one join per query, `INNER` or
 `LEFT`, on one equality pair with an optional `ON` filter; no self-join, table
 aliases, `RIGHT`/`FULL`/`CROSS` join or multiple joins.
 
+## Indexes and the planner
+
+`table.createIndex(name, columns, options?)` creates a single-column or
+composite index, with `options: { unique?: boolean }`; `table.dropIndex(name)`
+removes it and `table.indexes()` answers the sorted names. The engine maintains
+the index on insert, update and delete. The pure compiler is also exported:
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+
+const ddl = db.compileCreateIndex("bsqlite", "orders", "idx_orders_user_status",
+  ["user_id", "status"], { unique: false });
+println(ddl.sql);
+```
+
+Output:
+
+```text
+CREATE INDEX "idx_orders_user_status" ON "orders" ("user_id", "status")
+```
+
+The planner is the engine's: an equality predicate searches a single-column
+index, a composite index serves a full equality or its leading prefix, and a
+join's `on` equality searches an index on the joined column (a composite
+`("user_id", "status")` also serves an `ON` filter). `table.explain(options)`
+returns the plan rows for the same compiled find; on SQLite their `detail`
+shows `SEARCH ... USING INDEX` and falls back to `SCAN` after `dropIndex`. No
+index hint goes into the SQL text.
+
 ## A complete example against SQLite
 
 This program opens an in-memory SQLite database, creates a table, and walks
@@ -403,6 +432,10 @@ one joined table:
   `max`; `HAVING` uses only the closed filter shape over grouped columns and
   aggregate aliases, and a query that needs more is written as SQL through
   `sql.Connection`;
+- indexes are ordinary single-column, composite or unique B-tree indexes over
+  table columns: no expression or partial indexes, no index hints, no
+  `IF NOT EXISTS` and no concurrent builds; the planner is the engine's own and
+  `explain` exposes it;
 - no schema language and no migrations: tables are created by `CREATE TABLE`
   through `conn.exec`;
 - no relations, no lazy loading, no identity map: `find` answers plain rows;
