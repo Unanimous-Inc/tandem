@@ -140,6 +140,26 @@ file, only the header, index and the one block record it is decoding. The
 fixture generator runs in a child process so the measured child is not forked
 from a parent already carrying the bytes.
 
+### Streaming JSON writer memory
+
+Measured on beasted (Intel i7-7600U, Linux, 29 December 2026) with
+`bench/json/stream_memory.py --tandem bin/tandem --size 104857600`, both
+paths producing ~104.9 MB of JSON into `/dev/null`, peak RSS from `wait4`'s
+`ru_maxrss`. The `JSON.writer` path formats one event at a time and writes
+each chunk as it is produced; the `JSON.stringify` path builds the whole row
+array and the whole output string first.
+
+| path | output bytes | peak RSS | time |
+| --- | ---: | ---: | ---: |
+| `JSON.writer` | 104,884,187 | 41,100 KiB | 0.29 s |
+| `JSON.stringify` | 104,888,767 | 283,956 KiB | 0.39 s |
+
+The writer holds only the runtime, its fixed depth stack and one event's
+scratch chunk, so its memory stays flat as the stream grows; `JSON.stringify`
+pays for the value tree and the complete output string. The benchmark is
+`bench/json/stream_memory.py` (`--build-only`/`--run-only` keep its compile
+step outside the measured run).
+
 Kind 3 (BWT) is read and written: a block is cut into pieces of at most 1 MiB,
 each piece suffix-sorted, move-to-front coded, zero runs written as RUNA/RUNB
 in bijective base 2, and coded with a four-context rANS (258 symbols, scale
