@@ -42,7 +42,7 @@ fn draw(): void {
     const row = LIST_TOP + i;
     if (i === selected) {
       tui.text(1, row, " ".repeat(WIDTH - 2), 15, BAND);
-      tui.text(INSET, row, "▸", 12, BAND, "b");
+      tui.text(INSET, row, ">", 12, BAND, "b");
       tui.text(INSET + 2, row, items[i], 15, BAND, "b");
     } else {
       tui.text(INSET + 2, row, items[i], 7);
