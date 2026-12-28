@@ -1,4 +1,6 @@
 ---
+import { latestRelease } from '../data/releases';
+
 const year = new Date().getFullYear();
 ---
 
@@ -30,6 +32,7 @@ const year = new Date().getFullYear();
         <a class="cy-footer__link" href="/language">Language</a>
         <a class="cy-footer__link" href="/benchmarks">Benchmarks</a>
         <a class="cy-footer__link" href="/docs">Docs</a>
+        <a class="cy-footer__link" href="/releases">Releases</a>
         <a class="cy-footer__link" href="/install">Install</a>
         <a class="cy-footer__link" href="/sponsors">Sponsors</a>
       </div>
@@ -52,7 +55,7 @@ const year = new Date().getFullYear();
       <span>© {year} Tandem · MIT</span>
       <span class="cy-footer__meta">
         <a class="cy-footer__link" href="https://github.com/Unanimous-Inc/tandem">Unanimous-Inc/tandem</a>
-        <span>v4.13.0</span>
+        <span>{latestRelease.tag}</span>
       </span>
     </div>
   </div>

@@ -1,10 +1,13 @@
 ---
+import { latestRelease } from '../data/releases';
+
 const path = Astro.url.pathname;
 const links = [
   { href: '/', label: 'Overview' },
   { href: '/language', label: 'Language' },
   { href: '/benchmarks', label: 'Benchmarks' },
   { href: '/docs', label: 'Docs' },
+  { href: '/releases', label: 'Releases' },
   { href: '/install', label: 'Install' },
 ];
 const isActive = (href: string) => (href === '/' ? path === '/' : path === href || path.startsWith(`${href}/`));
@@ -31,7 +34,7 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path === href 
       ))}
     </div>
     <span class="cy-navbar__spacer"></span>
-    <span class="cy-navbar__version">v4.13.0</span>
+    <span class="cy-navbar__version">{latestRelease.tag}</span>
     <div class="cy-navbar__actions">
       <a class="cy-btn cy-btn--ghost cy-btn--sm site-nav-github" href="https://github.com/Unanimous-Inc/tandem" data-cursor="REPO">GitHub</a>
       <a class="cy-btn cy-btn--primary cy-btn--sm" href="/install" data-magnetic data-cursor="INSTALL">Install</a>
@@ -59,7 +62,7 @@ const isActive = (href: string) => (href === '/' ? path === '/' : path === href 
         </a>
       ))}
       <a class="site-mobile-nav__link" href="https://github.com/Unanimous-Inc/tandem">
-        <span class="site-mobile-nav__index">06</span>
+        <span class="site-mobile-nav__index">{String(links.length + 1).padStart(2, '0')}</span>
         <span>GitHub</span>
       </a>
     </nav>
