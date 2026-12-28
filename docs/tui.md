@@ -43,6 +43,14 @@ for (;;) {
 tui.stop();
 ```
 
+## The demo
+
+`demos/tui-palette.tdm` is the smallest complete screen: a 46x14 frame with a
+wordmark row, rules above and below the list, a full-width selection band, and
+a footer that shows either the empty state (`nothing chosen yet`) or the chosen
+entry, above a dim row naming the keys. The list is drawn from one constant,
+so the layout follows its length.
+
 ## A frame is a diff
 
 `tui.present()` compares the frame against the one the terminal already has and
