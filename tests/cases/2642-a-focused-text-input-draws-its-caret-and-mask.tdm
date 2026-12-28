@@ -1,0 +1,83 @@
+// What a field puts on the grid: the placeholder while it is empty, the mask
+// instead of the value when it is masked, the window that keeps the caret in
+// the box, and the terminal cursor on the caret's cell while it has focus.
+
+tui.resize(30, 6);
+tui.clear();
+tui.present();
+
+// An empty focused field draws its placeholder, and the cursor goes on the
+// first cell: column 3 of row 2, counted the way the terminal counts.
+const name = tui.input({ placeholder: "your name" });
+name.focused = true;
+tui.clear();
+tui.inputDraw(name, 2, 1, 20, 15, 0);
+const empty = tui.present();
+assert(empty.indexOf("your name") >= 0, "the placeholder is drawn");
+assert(empty.indexOf("\x1b[2;3H") >= 0, "the cursor is on the first cell");
+assert(empty.indexOf("?25h") >= 0, "the cursor is shown");
+assert(name.fitted === 0);
+
+// Typing replaces the placeholder, and the caret walks with the text.
+tui.feed("ada");
+for (let i = 0; i < 3; i++) tui.inputKey(name, tui.key());
+assert(name.value === "ada");
+tui.clear();
+tui.inputDraw(name, 2, 1, 20, 15, 0);
+const typed = tui.present();
+assert(typed.indexOf("ada") >= 0);
+assert(typed.indexOf("your name") < 0, "the placeholder is gone once there is a value");
+assert(typed.indexOf("\x1b[2;6H") >= 0, "the caret is after what was typed");
+
+// A masked field draws its mask character for every character of the value,
+// and the value itself is nowhere on the screen.
+const pw = tui.input({ mask: "*" });
+pw.focused = true;
+tui.feed("secret");
+for (let i = 0; i < 6; i++) tui.inputKey(pw, tui.key());
+assert(pw.value === "secret");
+tui.clear();
+tui.inputDraw(pw, 2, 2, 20, 15, 0);
+const masked = tui.present();
+assert(masked.indexOf("******") >= 0, "one mask character per character");
+assert(masked.indexOf("secret") < 0, "the value is not drawn");
+assert(masked.indexOf("\x1b[3;9H") >= 0, "the caret is after the mask");
+
+// A value wider than the box scrolls: the window starts where the caret needs
+// it to, and comes back to the start when the caret does.
+const long = tui.input({ value: "abcdefghijklmno" });
+long.focused = true;
+tui.clear();
+tui.inputDraw(long, 0, 0, 10, 7, -1);
+const scrolled = tui.present();
+assert(scrolled.indexOf("ghijklmno") >= 0, "the tail of the value is drawn");
+assert(scrolled.indexOf("abcdef") < 0, "the head has scrolled out of the box");
+assert(long.fitted === 6, "the window starts at the character at column 6");
+assert(scrolled.indexOf("\x1b[1;10H") >= 0, "the caret sits on the last cell");
+
+tui.feed("\x1b[H");
+tui.inputKey(long, tui.key());
+tui.clear();
+tui.inputDraw(long, 0, 0, 10, 7, -1);
+const home = tui.present();
+assert(home.indexOf("abcdefghij") >= 0);
+assert(long.fitted === 0, "home brings the window back");
+assert(home.indexOf("\x1b[1;1H") >= 0, "the caret is on the first cell");
+
+// An unfocused field draws its value and no cursor at all.
+tui.cursor(-1, -1);
+const idle = tui.input({ value: "idle", placeholder: "ignored" });
+tui.clear();
+tui.inputDraw(idle, 0, 3, 10, 7, -1);
+const cold = tui.present();
+assert(cold.indexOf("idle") >= 0);
+assert(cold.indexOf("ignored") < 0, "a value is drawn over its placeholder");
+assert(cold.indexOf("?25h") < 0, "an unfocused field shows no cursor");
+
+// A background colour fills the whole box, so a field is a band and not just
+// the characters in it.
+tui.cursor(-1, -1);
+tui.clear();
+tui.inputDraw(tui.input(), 0, 4, 12, 15, 24);
+const band = tui.present();
+assert(band.indexOf("48;5;24") >= 0, "the box is filled with the background");
