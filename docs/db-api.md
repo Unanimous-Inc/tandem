@@ -44,6 +44,10 @@ wraps the calls exactly as it wraps raw statements today.
 | `table.findOne(options?)` | the first row or `null` | `find` with `LIMIT 1`, no allocation of the rest |
 | `table.update(patch, options)` | rows changed | `UPDATE "t" SET "a" = ? [WHERE ...]` |
 | `table.remove(options)` | rows removed | `DELETE FROM "t" [WHERE ...]` |
+| `table.createIndex(name, columns, options?)` | rows changed by DDL (0) | `CREATE [UNIQUE] INDEX "name" ON "t" ("a", "b")` |
+| `table.dropIndex(name)` | rows changed by DDL (0) | `DROP INDEX "name"` |
+| `table.indexes()` | sorted index names | `PRAGMA index_list("t")` on SQLite, `pg_indexes` on PostgreSQL |
+| `table.explain(options?)` | engine plan rows | `EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN` on PostgreSQL |
 
 `find` with no options is every row and every column. `columns` names the
 projection, so a caller that wants one column does not read the whole row.
@@ -248,6 +252,50 @@ There is one join per query, `INNER` or `LEFT`, on one equality pair with an
 optional `ON` filter; no self-join, table aliases, `RIGHT`/`FULL`/`CROSS` join
 or multiple joins.
 
+## Indexes and the planner
+
+`table.createIndex(name, columns, options?)` creates a single-column or
+composite index on a table; `options` accepts `{ unique?: boolean }`.
+`table.dropIndex(name)` removes it, and `table.indexes()` answers the sorted
+index names on the table. The pure `compileCreateIndex` and `compileDropIndex`
+functions produce the same upper-case DDL with every identifier quoted and no
+bound parameters:
+
+```tandem
+const ddl = db.compileCreateIndex("bsqlite", "orders", "idx_orders_user_status",
+  ["user_id", "status"], { unique: false });
+println(ddl.sql);
+```
+
+```sql
+CREATE INDEX "idx_orders_user_status" ON "orders" ("user_id", "status")
+```
+
+The engine maintains each index on every insert, update and delete; a unique
+index also refuses a duplicate insert or update with the engine's own error.
+There is no client-side index structure to rebuild, and a dropped index is
+removed from the engine's catalog.
+
+The planner is the engine's own: with an index present, an equality predicate
+`where: { code: "c500" }` searches the index, and a composite index serves an
+equality on all its columns or on its leading prefix. A join's `on` equality
+searches an index on the joined column, and a composite index such as
+`("user_id", "status")` serves the `ON` equality together with an `ON` filter.
+`table.explain(options?)` asks the engine for the plan of the same compiled
+find and bound parameters; on SQLite each row's `detail` carries
+`SEARCH ... USING INDEX "name"`, and after `dropIndex` the same lookup reports
+`SCAN`.
+
+```tandem
+const steps = users.explain({ columns: ["id"], where: { code: "c500" } });
+println(String(steps[0]["detail"]));
+```
+
+The SQL text itself does not carry an index hint: the engine chooses the
+access path, so the same query source works on SQLite and PostgreSQL. A
+composite index's column order matters; put the columns that equality and join
+predicates constrain first.
+
 ## Order, limit and offset
 
 `order` takes a non-empty list of `{ by, desc? }`, applied in the order given:
@@ -294,8 +342,9 @@ the engine.
 The compilation is a pure function from the options to `{ sql, params }`,
 separate from the connection so it can be tested without an engine. Those
 functions are exported as `compileCreate`, `compileCreateMany`, `compileFind`,
-`compileUpdate` and `compileRemove`, each taking the driver name, the table
-name and the options and answering `{ sql, params }`:
+`compileUpdate`, `compileRemove`, `compileCreateIndex` and `compileDropIndex`,
+each taking the driver name, the table name and the options and answering
+`{ sql, params }`:
 
 ```tandem
 const c = db.compileFind("bsqlite", "users", {
