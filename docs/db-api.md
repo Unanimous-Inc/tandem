@@ -481,6 +481,9 @@ naming the thing to fix, before any statement reaches the engine:
   `on`, a missing or bad `on.left`/`on.right`), an unknown join `type` (only
   `inner` and `left`), a join `filter` that is not an object or is empty, or a
   join with no named columns;
+- an index name or column that is not a bare identifier, an index column list
+  that is empty, not a list or names a column twice, or index options that are
+  not an object or have a non-boolean `unique`;
 - a qualified name whose table is not one of the query's two tables, or a name
   with more than one dot, or any dotted name in a query with no join;
 - a value that is not a `sql.SqlValue`, naming the parameter position;
@@ -511,6 +514,11 @@ one joined table:
   `sum`, `min` and `max`. A `HAVING` uses only the closed filter shape over
   grouped columns and aggregate aliases; a query that needs more is written as
   SQL through `sql.Connection` and read by a person.
+- **ordinary indexes only**: single-column, composite or unique B-tree indexes
+  over table columns, created and dropped through the handle. No expression or
+  partial indexes, no covering-index clause, no index hints, no `IF NOT EXISTS`
+  and no concurrent builds; the planner stays the engine's own and `explain`
+  exposes it.
 - **no schema language and no migrations**: tables are created by `CREATE
   TABLE` through `conn.exec`; the handle only addresses a table that exists.
 - **no relations, no lazy loading, no identity map**: `find` answers plain
