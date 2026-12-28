@@ -120,6 +120,25 @@ metadata and the index, so the ceiling does not grow with the file.
 `tools/crush-stream.tdm` is the matching CLI wrapper over the same call, and
 a streamed archive passes the reference CLI's `crush t` and `crush x`.
 
+### Streaming reader memory
+
+Measured the same way with `bench/crush/extract_memory.py --tandem bin/tandem
+--size 33554432`: a 33,554,432-byte fixed-seed random input written by
+`crush.compressFile` to a full-size archive (33,557,316 bytes, 128 blocks of
+256 KiB), then extracted once by each path, peak RSS from `wait4`'s
+`ru_maxrss`, load around 6.
+
+| path | archive | blocks | peak RSS | time | extracted |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `crush.extractTo(fs.readFileSync(...), dir)` | 33,557,316 | 128 | 73,096 KiB | 0.33 s | 33,554,432 |
+| `crush.extractFiles(path, dir)` | 33,557,316 | 128 | 16,584 KiB | 0.32 s | 33,554,432 |
+
+The whole-archive path holds the archive string plus a 256 KiB block and the
+output copy of it; the streaming path never holds the archive or a whole
+file, only the header, index and the one block record it is decoding. The
+fixture generator runs in a child process so the measured child is not forked
+from a parent already carrying the bytes.
+
 Kind 3 (BWT) is read and written: a block is cut into pieces of at most 1 MiB,
 each piece suffix-sorted, move-to-front coded, zero runs written as RUNA/RUNB
 in bijective base 2, and coded with a four-context rANS (258 symbols, scale
