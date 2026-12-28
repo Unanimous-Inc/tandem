@@ -1513,6 +1513,23 @@ static bool program_cache_key(const char *path, const char *opt, bool debug, boo
     return true;
 }
 
+// Copy a file byte for byte and make the copy executable. Returns 0 when the
+// copy was written in full.
+static int install_executable(const char *from, const char *to) {
+    size_t len = 0;
+    char *data = read_whole(from, &len);
+    if (!data) return -1;
+    char *tmp = str_fmt("%s.%d", to, (int)getpid());
+    write_file(tmp, data, len);
+    free(data);
+    chmod(tmp, 0755);
+    if (rename(tmp, to) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
 // Compile and run. A binary whose content key is already in the cache is run
 // as it is; otherwise the program is built in a temporary directory, the
 // directory is published into the cache when the build succeeded, and it is
