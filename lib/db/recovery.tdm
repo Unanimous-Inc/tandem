@@ -262,3 +262,21 @@ export fn scan(path: string): WalReport {
   };
   return report;
 }
+
+// Open a database after scanning its WAL. A corrupt header or frame throws
+// `WalError` before SQLite touches the database; otherwise SQLite recovers the
+// committed frames as it opens and the returned report describes the log it
+// recovered from. `report.recoveredFrames` is the number of frames that belong
+// to committed transactions.
+export fn open(path: string, options: bsqlite.OpenOptions = {}): RecoveredDatabase {
+  const report = scan(path);
+  const conn = bsqlite.open(path, options);
+  const answer: RecoveredDatabase = { conn: conn, report: report };
+  return answer;
+}
+
+// The sidecar log path for a database path, so a caller copying a database and
+// its WAL uses exactly the name SQLite expects.
+export fn walPath(path: string): string {
+  return path + "-wal";
+}
