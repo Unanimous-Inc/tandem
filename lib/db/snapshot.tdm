@@ -56,3 +56,14 @@ fn destination(path: any): string {
   }
   return path;
 }
+
+// Write a consistent, already-compacted copy of the committed database state
+// into a new file. The path is bound, so no text a caller passes becomes SQL.
+export fn snapshot(conn: sql.Connection, path: string): SnapshotResult {
+  requireSqlite(conn);
+  const dest = destination(path);
+  conn.exec("VACUUM INTO ?", [dest]);
+  const bytes = fs.statSync(dest).size;
+  const answer: SnapshotResult = { path: dest, bytes: bytes };
+  return answer;
+}
