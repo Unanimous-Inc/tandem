@@ -3710,7 +3710,7 @@ static Value ws_send(Value fdv, Value data, int opcode) {
     if (w->permessage_deflate && (opcode == WS_TEXT || opcode == WS_BINARY)) {
         unsigned char *packed = NULL;
         size_t packed_len = 0;
-        if (!ws_deflate_message((const unsigned char *)(s->data ? s->data : ""),
+        if (!ws_deflate_message((const unsigned char *)s->data,
                                 s->len, &packed, &packed_len))
             tandem_panic("ws.send: compression failed", 0, 0);
         size_t wrote = ws_write_frame_rsv(w, opcode, (const char *)packed, packed_len, true);
