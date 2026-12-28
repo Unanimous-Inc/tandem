@@ -40,3 +40,33 @@ await server.start();
 ```
 
 `req.text()` decodes the request body as UTF-8, `JSON.parse` turns that text into a value, and `web.Response.json` serialises the answer with `JSON.stringify` and sets `content-type: application/json; charset=utf-8`.
+
+## Run it
+
+From the repository root, start the server:
+
+```bash
+bin/tandem run api.tdm
+```
+
+It prints its address and keeps running until you stop it:
+
+```text
+listening on http://127.0.0.1:8080
+```
+
+In a second terminal, send a JSON body to the parameterised `POST` route:
+
+```bash
+curl -s -X POST http://127.0.0.1:8080/items/42 \
+  -H 'content-type: application/json' \
+  -d '{"name":"widget","count":3}'
+```
+
+The response:
+
+```text
+{"id":"42","item":{"name":"widget","count":3},"saved":true}
+```
+
+The captured `42` arrives in `ctx.params`, and the object comes back with its fields in the order the handler wrote them.
