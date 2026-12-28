@@ -1,0 +1,77 @@
+//! stdout: ^db wal corrupt frame refused ok$
+// A complete WAL frame whose checksum no longer matches is refused with the
+// named WalError code WAL_CORRUPT_FRAME before the database is opened, naming
+// the frame, page and offset. A corrupt header is refused as
+// WAL_CORRUPT_HEADER, and a database with no WAL scans clean with zero frames.
+
+import * as db from "../../lib/db/db.tdm";
+import * as recovery from "../../lib/db/recovery.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-walbad-");
+const path = dir + "/app.db";
+const conn = sql.open(path, { durable: true });
+conn.exec('CREATE TABLE "items"("id" INTEGER PRIMARY KEY, "name" TEXT NOT NULL)', []);
+db.table(conn, "items").create({ name: "one" });
+
+const crash = dir + "/crash.db";
+const crashWal = recovery.walPath(crash);
+const badHeader = dir + "/badheader.db";
+const badHeaderWal = recovery.walPath(badHeader);
+fs.copyFileSync(path, crash);
+fs.copyFileSync(recovery.walPath(path), crashWal);
+fs.copyFileSync(path, badHeader);
+fs.copyFileSync(recovery.walPath(path), badHeaderWal);
+conn.close();
+
+// Flip one byte of the first frame's page data, leaving the frame header
+// (and its salts) intact, so the cumulative checksum fails.
+const bytes = fs.readFileBytes(crashWal);
+const at = 32 + 24 + 100;
+const changed = (bytes[at] + 1) % 256;
+const fd = fs.openSync(crashWal, fs.O_RDWR);
+fs.lseekSync(fd, at, "set");
+fs.writeSync(fd, [changed]);
+fs.closeSync(fd);
+
+let failure = "";
+try {
+  recovery.open(crash, { durable: true });
+} catch (err) {
+  assert(err is recovery.WalError, "wrong error type");
+  const e = err as recovery.WalError;
+  assert(e.code === "WAL_CORRUPT_FRAME", "code: " + e.code);
+  assert(e.frame === 0, "frame: " + String(e.frame));
+  assert(e.page > 0, "page: " + String(e.page));
+  assert(e.offset === 32, "offset: " + String(e.offset));
+  assert(e.message.includes("corrupt frame 0"), e.message);
+  assert(e.message.includes("checksum mismatch"), e.message);
+  failure = e.code;
+}
+assert(failure === "WAL_CORRUPT_FRAME");
+
+// A damaged header is refused by its own named code.
+const hfd = fs.openSync(badHeaderWal, fs.O_RDWR);
+fs.writeSync(hfd, [0]);
+fs.closeSync(hfd);
+let headerCode = "";
+try {
+  recovery.scan(badHeader);
+} catch (err) {
+  assert(err is recovery.WalError, "wrong header error type");
+  headerCode = (err as recovery.WalError).code;
+}
+assert(headerCode === "WAL_CORRUPT_HEADER", "header code: " + headerCode);
+
+// No sidecar log is a clean report, not an error.
+const plain = dir + "/plain.db";
+const plainConn = sql.open(plain, { readOnly: false });
+plainConn.exec('CREATE TABLE "t"("id" INTEGER PRIMARY KEY)', []);
+plainConn.close();
+const clean = recovery.scan(plain);
+assert(!clean.exists, "unexpected wal");
+assert(clean.frames === 0 && clean.recoveredFrames === 0 && clean.commits === 0);
+assert(!clean.truncated && clean.partialBytes === 0);
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("db wal corrupt frame refused ok");
