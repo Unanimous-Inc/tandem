@@ -1,0 +1,61 @@
+//! stdout: ^db index maintenance ok$
+// Single, composite and unique indexes against SQLite: the engine maintains
+// them across insert, update and delete, so lookups and uniqueness reflect the
+// rows after each write.
+
+import * as db from "../../lib/db/db.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "code" TEXT, "team" TEXT, "score" INTEGER)', []);
+const users = db.table(conn, "users");
+users.createIndex("idx_users_code", ["code"], { unique: true });
+users.createIndex("idx_users_team_score", ["team", "score"]);
+assert(users.indexes().join(",") === "idx_users_code,idx_users_team_score", users.indexes().join(","));
+
+users.createMany([
+  { code: "c1", team: "a", score: 1 },
+  { code: "c2", team: "a", score: 2 },
+  { code: "c3", team: "b", score: 3 },
+]);
+assert(users.find({ where: { code: "c2" } }).length === 1);
+assert(users.find({ where: { code: "c2" } })[0]["team"] === "a");
+
+// Updating an indexed single column moves the lookup with it.
+users.update({ code: "c4" }, { where: { code: "c1" } });
+assert(users.find({ where: { code: "c1" } }).length === 0);
+assert(users.find({ where: { code: "c4" } }).length === 1);
+
+// Updating one column of a composite key moves the composite lookup.
+users.update({ score: 9 }, { where: { code: "c4" } });
+assert(users.find({ where: { team: "a", score: 1 } }).length === 0);
+assert(users.find({ where: { team: "a", score: 9 } }).length === 1);
+
+// Deleting the row removes it from both indexes.
+users.remove({ where: { code: "c3" } });
+assert(users.find({ where: { code: "c3" } }).length === 0);
+assert(users.find({ where: { team: "b" } }).length === 0);
+
+// The unique index refuses a duplicate insert and a duplicate update.
+let insertRefused = false;
+try {
+  users.create({ code: "c2", team: "c", score: 7 });
+} catch (err) {
+  if (err is Error) insertRefused = true;
+}
+assert(insertRefused, "duplicate insert must be refused by the unique index");
+let updateRefused = false;
+try {
+  users.update({ code: "c2" }, { where: { code: "c4" } });
+} catch (err) {
+  if (err is Error) updateRefused = true;
+}
+assert(updateRefused, "duplicate update must be refused by the unique index");
+assert(users.find({ where: { code: "c4" } }).length === 1);
+assert(users.find({ where: { code: "c2" } }).length === 1);
+
+// Dropping the single index leaves only the composite one.
+users.dropIndex("idx_users_code");
+assert(users.indexes().join(",") === "idx_users_team_score", users.indexes().join(","));
+
+println("db index maintenance ok");
