@@ -1,0 +1,36 @@
+// crush: ranged reads follow block references.
+//
+// A file whose second half repeats the first stores the second half's blocks as
+// references to the first ones. A range inside the second half has to follow
+// those references and still decode only the blocks it needs.
+
+const root = fs.mkdtempSync(os.tmpdir() + "/tandem-crush-range-refs-");
+let half = "";
+let x = 987654321;
+for (let i = 0; i < 6000; i++) {
+  let row = "";
+  for (let j = 0; j < 50; j++) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    row += String.fromCharCode(32 + ((x >> 16) % 95));
+  }
+  half += row + "\n";
+}
+const big = half + half;
+const src = root + "/repeat.txt";
+fs.writeFileSync(src, big);
+const arc = root + "/repeat.txt.cr";
+crush.compressFile(src, arc);
+const size = fs.statSync(src).size;
+
+{
+  // A range in the second, reference-backed half that crosses a block edge.
+  const from = size - 262100;
+  const got = crush.readRange(arc, from, 400);
+  assert(got === big.slice(from, from + 400), "referenced range differs");
+  const all = crush.readRange(arc, 0, size);
+  assert(all === big, "the whole range differs");
+  assert(crush.readRange(arc, 0, size + 500) === big, "a clamped whole range differs");
+}
+
+fs.rmSync(root, { recursive: true, force: true });
+println("crush ranged reads through references");
