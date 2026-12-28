@@ -50,7 +50,7 @@ assert(homeBody.indexOf("&lt;script&gt;alert(1)&lt;/script&gt;") >= 0);
 assert(homeBody.indexOf("<script>") < 0);
 assert(homeBody.indexOf("csrf=|path=/|method=GET") >= 0);
 assert(homeBody.indexOf("<footer>site</footer>") >= 0);
-assert(homeBody.indexOf("<h1>") < homeBody.indexOf("<html>"));
+assert(homeBody.indexOf("<html>") === 0 && homeBody.indexOf("<h1>") > 0);
 
 const plain = await app.handle(request("GET", "/plain")) as web.Response;
 const plainBody = textOf(plain);
