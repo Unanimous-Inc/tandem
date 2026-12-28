@@ -81,21 +81,26 @@ verified and what happened. "Done" means code + test + docs in this tree.
   the free list before the OOM message. Cases 2350 and 2351.
 
 - **nbody passes C only with the opt-in host target; the loop mirrors are the
-  default-side gain** — 28 December 2026. The default build is generic and
+  default-side gain** — 29 December 2026. The default build is generic and
   keeps the whole-counter mirror (one subscript, and in the loop condition with
-  exact `ceil`/`floor` bounds). On its own, the 25-round default gate at
-  `e9156a6b` leaves `nbody 200000` at 1.142x C (base 1.186x; 40.485 vs 35.439
-  ms, branch IQR 37.339-44.159 ms) and `nbody 1000000` at 1.105x C (base
-  1.217x; 203.174 vs 183.821 ms, IQR 191.114-227.083 ms). With
+  exact `ceil`/`floor` bounds), but skips it when the guard already carries the
+  counter as i64. In the 25-round default gate at `be8af375` (clean main
+  `e9156a6b`, load 3.19-11.59), `nbody 200000` is 1.113x C (base 1.284x;
+  24.113 vs 21.658 ms, IQR 22.601-30.497 ms) and `nbody 1000000` is 1.198x C
+  (base 1.300x; 132.392 vs 110.545 ms, IQR 113.680-170.718 ms). With
   `TANDEM_NATIVE=1`, the earlier 25-round gate at `91c3bce2` put the pair at
   0.960x and 0.964x (base 1.270x / 1.358x). The host target stays strictly
   opt-in so the harness compares like with like; the loop changes are the
-  default. Case 2384 pins the single-subscript counter.
+  default. `bintree 14 2` reached +5.4% in the noisy 25-round gate, but its
+  generated IR is identical to main except for the path constant and a focused
+  101-round paired run gave +0.3% (6.079 -> 6.097 ms, IQR 5.626-6.938 to
+  5.740-7.082). Case 2384 pins the single-subscript counter.
 - **A single-subscript whole loop counter keeps its integer mirror** — 27
   December 2026. The whole-counter mirror was kept only when the counter
   appeared in at least two subscripts; nbody's outer loop uses it in one, so
   the threshold is now one. The mirror steps beside the double counter and the
-  subscript reads the i64, removing a conversion per address. Case 2384 pins
+  subscript reads the i64, removing a conversion per address; it is skipped
+  when the loop already runs the counter as i64 from a guarded range. Case 2384 pins
   the sum, an in-place update, nested loops, a fractional limit and the final
   value. **Measured** with the host target in place: instructions 98.95M ->
   99.95M, cycles ~82.5M -> ~81.8M against C's ~81.0M; a 21-round direct
