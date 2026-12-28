@@ -2448,16 +2448,27 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
 
     if (constant) {
         Val value = emit_expr(g, f, args[0]);
-        declare(g, "tandem_array_fill_loop",
-                "i32 (i64, i64, i64, i64, i32)");
+        bool zero = args[0]->kind == N_NUM && args[0]->as.num.value == 0.0;
         char *res = tmp(f);
         char *slow = label(f, "fillslow");
         char *done = label(f, "filldone");
-        emit(f,
-             "%s = call i32 @tandem_array_fill_loop(i64 %s, i64 %s, i64 %s, "
-             "i64 %s, i32 %d)",
-             res, box(f, arrs[0]), box(f, value), box(f, from), box(f, bound),
-             inclusive);
+        if (zero) {
+            // The row-of-zeroes fill has its own entry: no value argument and
+            // no generic value path, which is the whole of the array fill in a
+            // Levenshtein matrix row.
+            declare(g, "tandem_array_fill_zero", "i32 (i64, i64, i64, i32)");
+            emit(f, "%s = call i32 @tandem_array_fill_zero(i64 %s, i64 %s, "
+                    "i64 %s, i32 %d)",
+                 res, box(f, arrs[0]), box(f, from), box(f, bound), inclusive);
+        } else {
+            declare(g, "tandem_array_fill_loop",
+                    "i32 (i64, i64, i64, i64, i32)");
+            emit(f,
+                 "%s = call i32 @tandem_array_fill_loop(i64 %s, i64 %s, i64 %s, "
+                 "i64 %s, i32 %d)",
+                 res, box(f, arrs[0]), box(f, value), box(f, from), box(f, bound),
+                 inclusive);
+        }
         char *fell_back = tmp(f);
         emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
         cond_br(f, fell_back, slow, done);

@@ -2456,6 +2456,40 @@ static Value array_new_typed(size_t cap, bool numbers) {
         // non-numeric case zeroes the tail so the collector may scan the whole
         // block safely; a numeric block is skipped, and any write that could put
         // a pointer in changes the kind before the collector next sees it.
+        //
+        // A matrix row is one of these per row per round, so the block is cut
+        // from the arena directly when nothing is waiting in its exact-size
+        // free bin and no collection is due: no allocator call, no census, no
+        // free-list walk. Anything else falls through to the general path.
+        size_t size = (sizeof(Arr) + cap * sizeof(Value) + 7u) & ~(size_t)7u;
+        size_t bin = size / 8u;
+        if (gc_enabled && gc_allocated < gc_threshold && bin < GC_EXACT_BINS &&
+            !free_exact[bin] &&
+            (size_t)(arena_end - arena_ptr) >= size + sizeof(Block)) {
+            Block *b = (Block *)arena_ptr;
+            note_block_start(chunks, (char *)b);
+            b->size = (uint32_t)size;
+            b->mark = 0;
+            b->magic = BLOCK_MAGIC ^ b->size;
+            arena_ptr += size + sizeof(Block);
+            gc_allocated += size;
+            stat_alloc_calls++;
+            stat_alloc_bytes += size;
+            Arr *a = (Arr *)(b + 1);
+            a->h.tag = T_ARR;
+            a->h.size = sizeof(Arr);
+            a->len = 0;
+            a->cap = (uint32_t)cap;
+            a->flags = ARR_PACKED;
+            a->data = (Value *)((char *)a + sizeof(Arr));
+            if (numbers) {
+                b->kind = BLOCK_KIND_NUMBERS;
+            } else {
+                memset(a->data, 0, cap * sizeof(Value));
+                b->kind = BLOCK_KIND_STRINGS;
+            }
+            return ptr_value(a);
+        }
         Arr *a = (Arr *)tandem_alloc(sizeof(Arr) + cap * sizeof(Value));
         a->h.tag = T_ARR;
         a->h.size = sizeof(Arr);
@@ -2645,6 +2679,43 @@ void tandem_array_push(Value arr, Value v) {
     array_check_strings(a, "push");
 }
 
+// The zero fill a row of zeroes is: `tandem_array_fill_loop` without the
+// value argument, with the reservation tested inline instead of through a
+// call, and the trip count computed without calling the C library for the
+// spans a fill loop uses. A matrix row takes this path once per row.
+int tandem_array_fill_zero(Value arr, Value from_v, Value to_v, int inclusive) {
+    double from = to_double(from_v), to = to_double(to_v);
+    double span = to - from;
+    double count;
+    if (inclusive) {
+        if (span > -1.0 && span < 16777216.0) {
+            long long fl = (long long)span;
+            if ((double)fl > span) fl--;
+            count = (double)fl + 1.0;
+        } else {
+            count = floor(span) + 1.0;
+        }
+    } else if (span >= 0.0 && span < 16777216.0) {
+        long long ce = (long long)span;
+        if ((double)ce < span) ce++;
+        count = (double)ce;
+    } else {
+        count = ceil(span);
+    }
+    if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
+    if (count > 16777216.0) return 0;
+    Arr *a = as_arr(arr);
+    size_t n = (size_t)count;
+    size_t start = a->len;
+    if (a->cap < start + n) array_reserve(a, start + n);
+    Block *b = array_block(a);
+    if (b->kind == BLOCK_KIND_STRINGS) b->kind = BLOCK_KIND_BYTES;
+    memset(a->data + start, 0, n * sizeof(Value));
+    a->len = (uint32_t)(start + n);
+    array_check_strings(a, "fill");
+    return 1;
+}
+
 // `for (let i = from; i < to; i++) arr.push(v)` -- a body that does nothing but
 // append one iteration-invariant value -- appends it `to - from` times. This
 // does that with one reservation and a fill rather than a call per element, and
@@ -2657,6 +2728,7 @@ void tandem_array_push(Value arr, Value v) {
 // the count is exact for fractional bounds too: `i <= 2.5` appends three times.
 int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
                            int inclusive) {
+    if (v == 0) return tandem_array_fill_zero(arr, from_v, to_v, inclusive);
     double from = to_double(from_v), to = to_double(to_v);
     double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
     if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
