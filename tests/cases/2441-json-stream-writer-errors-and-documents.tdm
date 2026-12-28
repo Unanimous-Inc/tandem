@@ -177,5 +177,5 @@ fn caughtFor(w: any, ev: any): string {
   } catch (e) {
     caught = String(e);
   }
-  assert(caught.includes("unknown reader handle"), caught);
+  assert(caught.includes("unknown writer handle"), caught);
 }
