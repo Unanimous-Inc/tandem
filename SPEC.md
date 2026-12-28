@@ -523,9 +523,11 @@ How that holds:
   collector-stress passes are `tests/fuzz.sh` and `make test-leaks-stress`.
 - **Compiler front end.** The lexer, parser and checker are fuzzed under an
   AddressSanitizer and UndefinedBehaviorSanitizer build with random bytes and
-  mutated valid programs (`tests/front-fuzz.sh`, `make test-front-fuzz`). Every
-  input must end in a normal diagnostic or a controlled error, never a crash,
-  leak or out-of-bounds read.
+  mutated valid programs (`tests/front-fuzz.sh`, `make test-front-fuzz`).
+  Every case in `tests/cases` is also checked once and then mutated by the
+  corpus-seeded pass (`tests/fuzz/corpus_fuzz.py`, run by
+  `tests/stdlib-fuzz.sh`). Every input must end in a normal diagnostic or a
+  controlled error, never a crash, leak or out-of-bounds read.
 - **Standard-library text surfaces.** HTML escaping in all four contexts, URL
   component decoding, router pattern matching and signed session cookie
   parsing are fuzzed under the same sanitizers with adversarial bytes and
