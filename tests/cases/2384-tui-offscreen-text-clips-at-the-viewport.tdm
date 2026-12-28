@@ -31,6 +31,14 @@ const left = tui.present();
 assert(left.indexOf("ef") >= 0);
 assert(left.indexOf("abcd") < 0);
 
+// A box wholly outside the grid draws nothing either: below it, left of it,
+// and past its right edge.
+tui.clear();
+tui.box(0, 12, 10, 3, 7);
+tui.box(-20, 0, 5, 5, 7);
+tui.box(45, 0, 5, 5, 7);
+assert(tui.present() === "");
+
 // The frame is the same bytes whether the 10,000 off-screen rows were asked
 // for or not.
 fn offscreenFrame(n: f64): f64 {
