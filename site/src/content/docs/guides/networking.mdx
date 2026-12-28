@@ -188,6 +188,9 @@ A handler `(req: Request) => Response` may also be a promise, a string, null, or
 bytes (431), 100 header fields (431), body 1 MiB (413), 256 connections (503),
 100 requests per connection. Plain HTTP/1.1 only: no HTTP/2, TLS or upgrade.
 
+A complete runnable server with routes, a path parameter and a JSON body is in
+[Cookbook: a JSON API server](/docs/guides/cookbook-http-api).
+
 ## OAuth 2.0 (`std/net/oauth`)
 
 An OAuth 2.0 client and OpenID Connect relying party: authorization code with
