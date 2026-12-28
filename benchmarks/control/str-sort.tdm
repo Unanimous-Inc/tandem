@@ -1,0 +1,27 @@
+// Sorting strings with the default compare: the same workload as str-sort.c.
+//
+//   str-sort [n]           default 300000
+
+const N = argv.length > 0 ? parseInt(argv[0], 10) : 300000;
+const words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta",
+               "eta", "theta", "iota", "kappa", "lambda", "mu"];
+
+const xs: string[] = [];
+let s = 12345;
+for (let i = 0; i < N; i++) {
+  s = (s * 16807) % 2147483647;
+  const a = words[s % 12];
+  s = (s * 16807) % 2147483647;
+  const b = words[s % 12];
+  s = (s * 16807) % 2147483647;
+  xs.push(a + " " + b + " " + String(s % 1000));
+}
+
+const __t0 = Date.now();
+xs.sort();
+let h = 0;
+for (let i = 0; i < N; i += 997) h = (h * 31 + xs[i].length) % 1000000007;
+const __ms = Date.now() - __t0;
+
+println("str-sort n=" + N + " first=" + xs[0] + " last=" + xs[N - 1] + " h=" + h);
+println("elapsed: " + __ms + " ms");
