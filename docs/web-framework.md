@@ -43,6 +43,21 @@ const server = app.createServer({ port: 8080 });
 server.start();
 ```
 
+## Creating a project
+
+`tandem new webapp <dir>` writes a working project on this layer: an `app.tdm`
+with a rendered home page, a `/health` JSON route and a `/static` mount, plus
+`views/layout.html`, `views/home.html`, `public/style.css` and a README. The
+generated import points at the `std/web/app.tdm` of the checkout the command
+found by walking up from the working directory or the compiler binary; pass
+`--std <dir>` when the `std` tree is elsewhere. The command refuses a target
+that already holds files and lists every file it wrote. From the new project:
+
+```sh
+tandem run app.tdm
+# webapp listening on http://127.0.0.1:3000/
+```
+
 ## Options
 
 `new App(options?)` reads each option by its kind; unknown keys are ignored:
@@ -193,8 +208,8 @@ module's plain 404 (`not found`, `Cache-Control: no-cache`).
 ## Limits
 
 - One process, one server; `tandem web dev` ([`docs/web-dev.md`](web-dev.md)) is
-  the development server with live reload. A scaffold and a full sample app are
-  later units over this layer.
+  the development server with live reload, and `tandem new webapp <dir>` writes
+  a starting project over this layer.
 - Multipart forms are parsed by `req.multipart()`/`std/net/http`; `ctx` reads
   urlencoded, JSON and TOON bodies, and `ctx.body()` refuses the rest with 415.
 - The default session layer opens a session on every non-static request when
@@ -217,5 +232,14 @@ module's plain 404 (`not found`, `Cache-Control: no-cache`).
 | `tests/cases/2388-app-live-server-end-to-end.tdm` | views + layout + server sessions + CSRF form + 303 redirect + JSON route + static + 404 over a live socket |
 | `tests/cases/2389-app-static-mounts.tdm` | static prefix serving, ETag/304, bare-prefix redirect, index, path restoration, duplicate refusal |
 | `tests/cases/2378-router-resolve-match-table.tdm` | `Router.resolve` exact/HEAD/wildcard/405 table without running layers or handlers |
+| `tests/cases/2391-notes-example-end-to-end-form-post.tdm` | the `examples/web/notes` app over a live socket: CSRF form post, db-layer list/detail, JSON API, static mount, delete and 404 |
+| `tests/cases/2392-notes-example-refusals-and-ordering.tdm` | the notes example's 422/403 refusals, JSON 404s, oldest-first API order and delete behaviour |
 
-The complete example app is in [`examples/web-app/`](../examples/web-app/).
+Two examples ship in the tree: [`examples/web-app/`](../examples/web-app/) is a
+small guestbook and [`examples/web/notes/`](../examples/web/notes/) is the full
+app with a `lib/db` table, sessions and CSRF, a create/delete flow and a JSON
+API. The notes example boots on `127.0.0.1:3000` from the repository root:
+
+```sh
+bin/tandem run examples/web/notes/main.tdm
+```
