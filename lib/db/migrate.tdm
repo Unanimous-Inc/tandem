@@ -181,3 +181,34 @@ export fn migrate(conn: sql.Connection, migrations: any): MigrateResult {
   verifyIntegrity(conn);
   return { applied: applied, skipped: skipped };
 }
+
+// ---- rolling back -------------------------------------------------------
+
+// Revert only the last applied migration through its down body, in one
+// transaction with its record's deletion. No migration applied answers null.
+export fn rollback(conn: sql.Connection, migrations: any): RollbackResult | null {
+  const list = validated(migrations);
+  const rows = readApplied(conn);
+  if (rows.length === 0) return null;
+  const last = rows[rows.length - 1];
+  const version = last[0] as f64;
+  let found: any = null;
+  for (let i = 0; i < list.length; i++) {
+    if (list[i].version === version) found = list[i];
+  }
+  if (found === null) {
+    throw refused("database has migration " + String(version) +
+      " applied, but it is not in the migration list");
+  }
+  const name = found.name as string;
+  if (found.down === undefined || kind found.down !== "function") {
+    throw refused("migration " + String(version) + " (" + name + ") has no down function");
+  }
+  const runDown: any = found.down;
+  conn.transaction(() => {
+    runDown(conn);
+    conn.exec('DELETE FROM "schema_migrations" WHERE "version" = ?', [version]);
+  });
+  verifyIntegrity(conn);
+  return { version: version, name: name };
+}
