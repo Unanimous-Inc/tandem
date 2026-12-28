@@ -1,7 +1,7 @@
 {
-  "source": "fallback",
+  "source": "github",
   "repo": "Unanimous-Inc/tandem",
-  "syncedAt": "2026-12-27T18:46:11.110Z",
+  "syncedAt": "2026-12-28T08:00:56.902Z",
   "latest": {
     "tag": "v4.13.0",
     "version": "4.13.0",
