@@ -1391,7 +1391,8 @@ static Node *parse_enum_decl(Parser *p, bool exported) {
             bool negative = accept(p, TOK_OP, "-") != NULL;
             const Token *lit = expect(p, TOK_NUM, NULL, "an integer member value");
             double d = lit->num;
-            if (d != (double)(long long)d || d > 2147483647.0 || d < -2147483648.0)
+            if (!isfinite(d) || d < -2147483648.0 || d > 2147483647.0 ||
+                d != (double)(long long)d)
                 parse_error(lit, "Enum member values must be 32-bit integers; write a whole number in -2147483648 to 2147483647");
             value = (int)(negative ? -d : d);
         }
