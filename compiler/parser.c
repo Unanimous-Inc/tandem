@@ -98,7 +98,7 @@ static const Token *expect(Parser *p, TokType type, const char *text,
                            const char *what) {
     const Token *t = cur(p, 0);
     if (!tok_is(t, type, text))
-        parse_error(t, "Expected %s but found %s", what, tok_desc(t));
+        parse_error(t, "Expected %s but found %s; write %s", what, tok_desc(t), what);
     p->i++;
     return t;
 }
@@ -112,7 +112,7 @@ static const Token *accept(Parser *p, TokType type, const char *text) {
 static const Token *expect_prop_name(Parser *p) {
     const Token *t = cur(p, 0);
     if (t->type != TOK_NAME && t->type != TOK_KW)
-        parse_error(t, "Expected a property name but found %s", tok_desc(t));
+        parse_error(t, "Expected a property name but found %s; write a property name", tok_desc(t));
     p->i++;
     return t;
 }
@@ -120,7 +120,8 @@ static const Token *expect_prop_name(Parser *p) {
 static void expect_semi(Parser *p, const char *what) {
     const Token *t = cur(p, 0);
     if (!tok_is(t, TOK_PUNC, ";"))
-        parse_error(t, "Expected ';' after %s but found %s", what, tok_desc(t));
+        parse_error(t, "Expected ';' after %s but found %s; add ';' after the %s",
+                    what, tok_desc(t), what);
     p->i++;
 }
 
@@ -173,7 +174,7 @@ static Node *parse_block(Parser *p) {
     Node *n = node(p, N_BLOCK, t);
     while (!at_punc(p, "}")) {
         if (cur(p, 0)->type == TOK_EOF)
-            parse_error(t, "Expected '}' to close this block");
+            parse_error(t, "Expected '}' to close this block; add '}' before the end of the block");
         vec_push(n->as.block.items, parse_statement(p));
     }
     expect(p, TOK_PUNC, "}", "'}'");
@@ -294,12 +295,12 @@ static Pat *parse_pattern(Parser *p) {
                 entry.rest = true;
                 entry.target = pat_name(p);
                 if (at_op(p, "="))
-                    parse_error(cur(p, 0), "A rest element cannot have a default");
+                    parse_error(cur(p, 0), "A rest element cannot have a default; remove the '=' default after the rest element");
             } else {
                 const Token *kt = cur(p, 0);
                 if (kt->type != TOK_NAME && kt->type != TOK_STR &&
                     kt->type != TOK_KW && kt->type != TOK_NUM)
-                    parse_error(kt, "Expected a property name but found %s",
+                    parse_error(kt, "Expected a property name but found %s; write a property name",
                                 tok_desc(kt));
                 entry.key = kt->type == TOK_STR ? arena_strndup(kt->text, kt->len)
                                                 : arena_strdup(kt->text);
@@ -309,7 +310,7 @@ static Pat *parse_pattern(Parser *p) {
                     entry.target = parse_pattern(p);
                 } else {
                     if (kt->type != TOK_NAME)
-                        parse_error(kt, "A shorthand binding must be a name");
+                        parse_error(kt, "A shorthand binding must be a name; write 'key: value' instead");
                     Pat *name = pat_new(p, false, kt->line, kt->col);
                     name->isName = true;
                     name->name = arena_strdup(kt->text);
@@ -321,7 +322,7 @@ static Pat *parse_pattern(Parser *p) {
             if (at_punc(p, ",")) {
                 if (entry.rest)
                     parse_error(cur(p, 0),
-                                "A rest element must be last in a pattern");
+                                "A rest element must be last in a pattern; move '...rest' to the end of the pattern");
                 p->i++;
                 continue;
             }
@@ -348,7 +349,7 @@ static Pat *parse_pattern(Parser *p) {
                 // A rest element is the remaining elements, so it is not a slot
                 // that can be missing -- a default on it reads as if it were.
                 if (at_op(p, "="))
-                    parse_error(cur(p, 0), "A rest element cannot have a default");
+                    parse_error(cur(p, 0), "A rest element cannot have a default; remove the '=' default after the rest element");
             } else {
                 entry.target = parse_pattern(p);
                 if (accept(p, TOK_OP, "=")) entry.def = parse_assign(p);
@@ -359,7 +360,7 @@ static Pat *parse_pattern(Parser *p) {
                 // be dropped here, which lost the binding without a word.
                 if (entry.rest)
                     parse_error(cur(p, 0),
-                                "A rest element must be last in a pattern");
+                                "A rest element must be last in a pattern; move '...rest' to the end of the pattern");
                 p->i++;
                 continue;
             }
@@ -433,7 +434,7 @@ static void emit_pattern(Parser *p, NodeVec *items, Pat *pat, Node *base,
             rest->as.rest.from = index;
             rest->as.rest.keys = taken;
             if (!en->target->isName)
-                parse_error(cur(p, 0), "A rest binding must be a name");
+                parse_error(cur(p, 0), "A rest binding must be a name; write a name after '...'");
             vec_push(*items, mk_decl(p, en->target->name, rest, isConst, line, col));
             return;
         }
@@ -467,7 +468,7 @@ static Node *parse_binding(Parser *p, const Token *t, bool is_const, bool with_s
     if (at_punc(p, "{") || at_punc(p, "[")) {
         Pat *pat = parse_pattern(p);
         if (!accept(p, TOK_OP, "="))
-            parse_error(cur(p, 0), "A destructuring declaration needs an initializer");
+            parse_error(cur(p, 0), "A destructuring declaration needs an initializer; add '= <value>' after the pattern");
         Node *init = parse_assign(p);
         if (with_semi)
             expect_semi(p, is_const ? "const declaration" : "let declaration");
@@ -626,7 +627,7 @@ static Node *parse_for(Parser *p) {
             p->i = save;
         }
     }
-    if (is_await) parse_error(t, "'for await' requires the for-of form");
+    if (is_await) parse_error(t, "'for await' requires the for-of form; write 'for await (x of iterable)'");
 
     Node *init = NULL;
     if (at_punc(p, ";")) {
@@ -691,7 +692,7 @@ static Node *parse_try(Parser *p) {
         n->as.tryStmt.finalizer = parse_block(p);
     }
     if (!n->as.tryStmt.handler && !n->as.tryStmt.finalizer)
-        parse_error(cur(p, 0), "'try' must be followed by 'catch' or 'finally'");
+        parse_error(cur(p, 0), "'try' must be followed by 'catch' or 'finally'; add a 'catch' or 'finally' block");
     return n;
 }
 
@@ -750,7 +751,7 @@ static Param *parse_param(Parser *p, FnNode *fn, PendingPatVec *pending) {
     param->rest = accept(p, TOK_OP, "...") != NULL;
     bool pattern = at_punc(p, "{") || at_punc(p, "[");
     if (param->rest && pattern)
-        parse_error(pt, "A rest parameter must be a name, not a pattern");
+        parse_error(pt, "A rest parameter must be a name, not a pattern; write a name, as in '...args'");
     if (pattern) {
         Pat *pat = parse_pattern(p);
         if (at_punc(p, "?"))
@@ -794,7 +795,7 @@ static void bind_param_patterns(Parser *p, FnNode *fn, PendingPatVec *pending) {
         memset(&at, 0, sizeof at);
         at.line = pending->data[0].line;
         at.col = pending->data[0].col;
-        parse_error(&at, "A parameter pattern needs a body to bind in");
+        parse_error(&at, "A parameter pattern needs a body to bind in; add a block body to the function");
     }
     NodeVec *items = &fn->body->as.block.items;
     int n = pending->len;
@@ -959,7 +960,7 @@ static Node *parse_extern_decl(Parser *p, bool exported) {
 static Node *parse_unsafe(Parser *p) {
     p->i++; // `unsafe`
     if (!at_punc(p, "{"))
-        parse_error(cur(p, 0), "Expected '{' after 'unsafe' but found %s",
+        parse_error(cur(p, 0), "Expected '{' after 'unsafe' but found %s; write 'unsafe { ... }'",
                     tok_desc(cur(p, 0)));
     Node *b = parse_block(p);
     b->unsafeBlock = true;
@@ -976,7 +977,7 @@ static Node *parse_fn_decl(Parser *p, bool exported, bool is_default) {
         name = arena_strdup(cur(p, 0)->text);
         p->i++;
     } else if (!is_default) {
-        parse_error(cur(p, 0), "Expected a function name but found %s",
+        parse_error(cur(p, 0), "Expected a function name but found %s; name the function",
                     tok_desc(cur(p, 0)));
     }
     FnNode *fn = fn_node(p, t, name, is_async, is_gen, true, false);
@@ -1153,7 +1154,7 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
     if (at_punc(p, "(") || at_op(p, "<")) {
         bool is_ctor = name_is(name, "constructor") && !is_static && kind == 0;
         if (is_ctor && (is_abstract || is_gen))
-            parse_error(name_tok, "A constructor cannot be %s",
+            parse_error(name_tok, "A constructor cannot be %s; use a regular method instead",
                         is_abstract ? "abstract" : "a generator");
         FnNode *fn = fn_node(p, t, name, is_async, is_gen, false, false);
         parse_generic_params(p, &fn->tparams);
@@ -1180,7 +1181,7 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
             fn->ret = parse_type(p);
         }
         if (is_abstract) {
-            if (at_punc(p, "{")) parse_error(cur(p, 0), "An abstract method has no body");
+            if (at_punc(p, "{")) parse_error(cur(p, 0), "An abstract method has no body; remove the body of an abstract method");
             expect_semi(p, "an abstract method");
             fn->body = NULL;
         } else {
@@ -1188,16 +1189,16 @@ static void parse_class_member(Parser *p, ClassDecl *cls) {
         }
         bind_param_patterns(p, fn, &pending);
         if (is_ctor) {
-            if (cls->ctor) parse_error(name_tok, "Class '%s' has more than one constructor", cls->name);
+            if (cls->ctor) parse_error(name_tok, "Class '%s' has more than one constructor; merge the constructors into one", cls->name);
             cls->ctor = fn;
         }
         vec_push(cls->methods, fn);
         return;
     }
 
-    if (kind != 0) parse_error(name_tok, "'%s' must be a method", name);
-    if (is_abstract) parse_error(name_tok, "A field cannot be abstract");
-    if (is_async || is_gen) parse_error(name_tok, "A field cannot be async or a generator");
+    if (kind != 0) parse_error(name_tok, "'%s' must be a method; add '(...)' to make it a method", name);
+    if (is_abstract) parse_error(name_tok, "A field cannot be abstract; give the field a value, or make it an abstract method");
+    if (is_async || is_gen) parse_error(name_tok, "A field cannot be async or a generator; make it a method, or remove 'async'/'*'");
 
     ClassField *field = (ClassField *)arena_alloc(sizeof(ClassField));
     memset(field, 0, sizeof *field);
@@ -1236,7 +1237,7 @@ static Node *parse_class_decl(Parser *p, bool exported, bool is_default) {
     if (cur(p, 0)->type == TOK_NAME || is_default) {
         if (cur(p, 0)->type == TOK_NAME) p->i++;
     } else {
-        parse_error(cur(p, 0), "Expected a class name but found %s",
+        parse_error(cur(p, 0), "Expected a class name but found %s; name the class",
                     tok_desc(cur(p, 0)));
     }
     parse_generic_params(p, &cls->tparams);
@@ -1264,7 +1265,7 @@ static Node *parse_class_decl(Parser *p, bool exported, bool is_default) {
     const Token *open = expect(p, TOK_PUNC, "{", "'{' to open the class body");
     while (!at_punc(p, "}")) {
         if (cur(p, 0)->type == TOK_EOF)
-            parse_error(open, "Expected '}' to close this class");
+            parse_error(open, "Expected '}' to close this class; add '}' to close the class body");
         parse_class_member(p, cls);
     }
     expect(p, TOK_PUNC, "}", "'}'");
@@ -1301,7 +1302,7 @@ static Node *parse_enum_decl(Parser *p, bool exported) {
         if (member->type != TOK_NAME) break;
         for (int i = 0; i < decl->members.len; i++) {
             if (strcmp(decl->members.data[i], member->text) == 0)
-                parse_error(member, "Enum '%s' has more than one member '%s'",
+                parse_error(member, "Enum '%s' has more than one member '%s'; rename one of them",
                             decl->name, member->text);
         }
         int value = next;
@@ -1311,7 +1312,7 @@ static Node *parse_enum_decl(Parser *p, bool exported) {
             const Token *lit = expect(p, TOK_NUM, NULL, "an integer member value");
             double d = lit->num;
             if (d != (double)(long long)d || d > 2147483647.0 || d < -2147483648.0)
-                parse_error(lit, "Enum member values must be 32-bit integers");
+                parse_error(lit, "Enum member values must be 32-bit integers; write a whole number in -2147483648 to 2147483647");
             value = (int)(negative ? -d : d);
         }
         vec_push(decl->members, arena_strdup(member->text));
@@ -1387,7 +1388,7 @@ static Node *parse_type_alias(Parser *p, bool exported) {
         if (strcmp(p->mod->aliases.data[i]->name, alias->name) == 0) {
             if (p->mod->aliases.data[i]->line != alias->line ||
                 p->mod->aliases.data[i]->col != alias->col)
-                parse_error(name, "Type alias '%s' is declared more than once",
+                parse_error(name, "Type alias '%s' is declared more than once; rename one of them",
                             alias->name);
         }
     }
@@ -1412,7 +1413,7 @@ static Node *parse_iface_decl(Parser *p, bool exported) {
     const Token *open = expect(p, TOK_PUNC, "{", "'{' to open the interface body");
     while (!at_punc(p, "}")) {
         if (cur(p, 0)->type == TOK_EOF)
-            parse_error(open, "Expected '}' to close this interface");
+            parse_error(open, "Expected '}' to close this interface; add '}' to close the interface body");
         const Token *mt = cur(p, 0);
         IfaceMember *member = (IfaceMember *)arena_alloc(sizeof(IfaceMember));
         memset(member, 0, sizeof *member);
@@ -1626,7 +1627,7 @@ static TypeAnn *parse_base_type(Parser *p) {
         expect(p, TOK_PUNC, ")", "')'");
         return inner;
     }
-    parse_error(t, "Expected a type but found %s", tok_desc(t));
+    parse_error(t, "Expected a type but found %s; write a type name", tok_desc(t));
 }
 
 static TypeAnn *parse_array_type(Parser *p) {
@@ -1680,9 +1681,9 @@ static void check_target(Parser *p, Node *n) {
     if (n->kind == N_OPT_CHAIN)
         compile_error(n->line, n->col,
                       "Invalid assignment target: an optional chain cannot be "
-                      "assigned through");
+                      "assigned through; assign to a plain name or property instead");
     if (n->kind == N_NAME || n->kind == N_INDEX || n->kind == N_MEMBER) return;
-    compile_error(n->line, n->col, "Invalid assignment target");
+    compile_error(n->line, n->col, "Invalid assignment target; assign to a name, property, or index");
 }
 
 static bool at_assign_op(Parser *p) {
@@ -1902,7 +1903,7 @@ static Node *parse_unary_inner(Parser *p) {
         p->i++;
         Node *arg = parse_unary(p);
         if (arg->kind != N_MEMBER && arg->kind != N_INDEX)
-            parse_error(t, "'delete' expects a property or an index");
+            parse_error(t, "'delete' expects a property or an index; write 'delete obj.key' or 'delete obj[key]'");
         // Deleting something that is not there is not an error.
         if (arg->kind == N_MEMBER) arg->as.member.optional = true;
         else arg->as.index.optional = true;
@@ -2009,7 +2010,7 @@ static Node *parse_array_literal(Parser *p) {
 static Node *parse_new(Parser *p) {
     const Token *t = expect(p, TOK_KW, "new", "'new'");
     if (cur(p, 0)->type != TOK_NAME)
-        parse_error(cur(p, 0), "Expected a class name after 'new' but found %s",
+        parse_error(cur(p, 0), "Expected a class name after 'new' but found %s; write a class name after 'new'",
                     tok_desc(cur(p, 0)));
     const Token *name_tok = &p->toks[p->i++];
     Node *callee = node(p, N_NAME, name_tok);
@@ -2078,7 +2079,7 @@ static Node *parse_postfix(Parser *p) {
             TypeAnnVec targs = {NULL, 0, 0};
             parse_type_args(p, &targs);
             if (!at_punc(p, "("))
-                parse_error(cur(p, 0), "Expected '(' after type arguments");
+                parse_error(cur(p, 0), "Expected '(' after type arguments; write '(' to call the generic with arguments");
             Node *n = node(p, N_CALL, start);
             n->as.call.callee = expr;
             n->as.call.targs = targs;
@@ -2274,7 +2275,7 @@ static Node *parse_object_literal(Parser *p) {
             const Token *kt = cur(p, 0);
             if (kt->type != TOK_NAME && kt->type != TOK_STR && kt->type != TOK_NUM &&
                 kt->type != TOK_KW)
-                parse_error(kt, "Expected a property name but found %s", tok_desc(kt));
+                parse_error(kt, "Expected a property name but found %s; write a property name", tok_desc(kt));
             char *key = kt->type == TOK_STR ? arena_strndup(kt->text, kt->len)
                                           : arena_strdup(kt->text);
             p->i++;
@@ -2288,7 +2289,7 @@ static Node *parse_object_literal(Parser *p) {
                 value = node(p, N_NAME, kt);
                 value->as.name.value = key;
             } else {
-                parse_error(cur(p, 0), "Expected ':' after property '%s'", key);
+                parse_error(cur(p, 0), "Expected ':' after property '%s'; write ':' between the property and its value", key);
             }
             vec_push(n->as.objectLit.keys, key);
             vec_push(n->as.objectLit.values, value);
@@ -2384,7 +2385,7 @@ static Node *parse_primary(Parser *p) {
             member->as.member.prop = arena_strdup(prop->text);
             return member;
         }
-        parse_error(t, "Expected '(' or '.' after 'super'");
+        parse_error(t, "Expected '(' or '.' after 'super'; write 'super(...)' or 'super.member'");
     }
 
     if (at_kw(p, "fn")) {
@@ -2432,7 +2433,7 @@ static Node *parse_primary(Parser *p) {
             return n;
         }
         p->i = save;
-        parse_error(t, "'async' must be followed by 'fn' or an arrow function");
+        parse_error(t, "'async' must be followed by 'fn' or an arrow function; write 'async fn' or 'async (...) => ...'");
     }
 
     if (at_op(p, "<")) {
@@ -2518,7 +2519,7 @@ static Node *parse_primary(Parser *p) {
     if (at_punc(p, "[")) return parse_array_literal(p);
     if (at_punc(p, "{")) return parse_object_literal(p);
 
-    parse_error(t, "Unexpected %s", tok_desc(t));
+    parse_error(t, "Unexpected %s; remove the token, or check what comes before it", tok_desc(t));
 }
 
 static Node *parse_switch(Parser *p) {
@@ -2540,11 +2541,11 @@ static Node *parse_switch(Parser *p) {
         } else if (at_name(p, "default")) {
             p->i++;
             if (seen_default)
-                parse_error(ct, "A switch has more than one default clause");
+                parse_error(ct, "A switch has more than one default clause; keep one 'default' clause");
             seen_default = true;
             expect(p, TOK_PUNC, ":", "':' after 'default'");
         } else {
-            parse_error(ct, "Expected 'case' or 'default' but found %s",
+            parse_error(ct, "Expected 'case' or 'default' but found %s; write 'case <value>:' or 'default:'",
                         tok_desc(ct));
         }
         while (!at_kw(p, "case") && !at_name(p, "default") && !at_punc(p, "}"))
@@ -2563,7 +2564,7 @@ static Node *parse_statement_inner(Parser *p) {
         bool loop = at_kw(p, "for") || at_kw(p, "while") || at_kw(p, "do");
         if (!loop)
             parse_error(name,
-                        "Only a loop can be labelled: '%s:' is followed by %s",
+                        "Only a loop can be labelled: '%s:' is followed by %s; label a 'for', 'while' or 'do' loop",
                         name->text, at_kw(p, "switch") ? "'switch'"
                                                        : tok_desc(cur(p, 0)));
         vec_push(p->labels, arena_strdup(name->text));
@@ -2603,8 +2604,8 @@ static Node *parse_statement_inner(Parser *p) {
                 }
             }
             if (!found)
-                parse_error(t, is_break ? "Unknown label '%s' for 'break'"
-                                        : "Unknown label '%s' for 'continue'",
+                parse_error(t, is_break ? "Unknown label '%s' for 'break'; declare the label on the enclosing loop, or remove it"
+                                        : "Unknown label '%s' for 'continue'; declare the label on the enclosing loop, or remove it",
                             label);
         }
         expect_semi(p, is_break ? "'break'" : "'continue'");
@@ -2639,7 +2640,7 @@ static Node *parse_statement(Parser *p) {
 static const char *expect_from(Parser *p) {
     const Token *t = cur(p, 0);
     if (!at_name(p, "from"))
-        parse_error(t, "Expected 'from' but found %s", tok_desc(t));
+        parse_error(t, "Expected 'from' but found %s; write 'from \"./module.tdm\"'", tok_desc(t));
     p->i++;
     return expect(p, TOK_STR, NULL, "a module path string")->text;
 }
@@ -2691,7 +2692,7 @@ static void parse_import(Parser *p) {
             const Token *name_tok = cur(p, 0);
             if (name_tok->type != TOK_NAME && !(name_tok->type == TOK_KW &&
                                                 strcmp(name_tok->text, "default") == 0))
-                parse_error(name_tok, "Expected an imported name but found %s",
+                parse_error(name_tok, "Expected an imported name but found %s; write a name, or close the braces",
                             tok_desc(name_tok));
             p->i++;
             ImportName entry = {arena_strdup(name_tok->text), NULL, NULL};
@@ -2713,7 +2714,7 @@ static void parse_import(Parser *p) {
         spec->kind = IMPORT_NAMESPACE;
         p->i++;
         if (!at_name(p, "as"))
-            parse_error(cur(p, 0), "Expected 'as' after '*' but found %s",
+            parse_error(cur(p, 0), "Expected 'as' after '*' but found %s; write 'import * as name from ...'",
                         tok_desc(cur(p, 0)));
         p->i++;
         spec->nsName = arena_strdup(expect(p, TOK_NAME, NULL, "a name")->text);
@@ -2728,7 +2729,7 @@ static void parse_import(Parser *p) {
         spec->path = arena_strdup(cur(p, 0)->text);
         p->i++;
     } else {
-        parse_error(cur(p, 0), "Expected an import clause but found %s",
+        parse_error(cur(p, 0), "Expected an import clause but found %s; write 'import { name } from \"./module.tdm\"'",
                     tok_desc(cur(p, 0)));
     }
     expect_semi(p, "an import");
@@ -2839,7 +2840,7 @@ static void parse_export(Parser *p) {
         case N_TYPE_ALIAS: st->as.typeAlias.exported = true; break;
         case N_DECL: st->as.decl.exported = true; break;
         default:
-            parse_error(t, "Only declarations can be exported");
+            parse_error(t, "Only declarations can be exported; export a 'let', 'const', 'fn', 'class', 'interface' or 'type'");
     }
     vec_push(p->mod->body, st);
 }
