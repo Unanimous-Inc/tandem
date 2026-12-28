@@ -209,3 +209,26 @@ export fn ensureIndex(conn: sql.Connection, table: string, columns: any,
   conn.exec(text, []);
   return { name: name, unique: unique, columns: cols };
 }
+
+// Every index SQLite reports on a table, with its column list in key order.
+export fn indexes(conn: sql.Connection, table: string): IndexInfo[] {
+  requireSqlite(conn);
+  const tableSql = db.quoteIdentifier("table", table);
+  const list = conn.query("PRAGMA index_list(" + tableSql + ")", []);
+  const out: IndexInfo[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const row = list[i];
+    const name = String(row[1]);
+    const flag = row[2];
+    const unique = kind flag === "number" && (flag as f64) !== 0;
+    const cols: string[] = [];
+    const nameSql = db.quoteIdentifier("index", name);
+    const info = conn.query("PRAGMA index_info(" + nameSql + ")", []);
+    for (let j = 0; j < info.length; j++) {
+      const col = info[j][2];
+      if (col !== null) cols.push(String(col));
+    }
+    out.push({ name: name, unique: unique, columns: cols });
+  }
+  return out;
+}
