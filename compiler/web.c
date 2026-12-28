@@ -722,7 +722,131 @@ static int open_listener(Dev *d) {
     return fd;
 }
 
+typedef struct {
+    char *app;
+    char *root;
+    char *out;
+    int watch;
+    int interval_ms;
+} WebBuild;
+
+static void web_build_usage(FILE *out) {
+    fprintf(out,
+            "Usage: tandem web build <app.tdm> [options]\n"
+            "\n"
+            "Options\n"
+            "  --root <dir>       static files to fingerprint (default: the app's folder)\n"
+            "  --out <dir>        deployable output directory (default: <root>/dist)\n"
+            "  --watch            rebuild when the app or a static file changes\n"
+            "  --interval <ms>    watch polling interval (default: 150)\n"
+            "  -h, --help         show this message\n"
+            "\n"
+            "The output directory holds `server` (the built app) and `public/`\n"
+            "(fingerprinted static files with HTML references rewritten).\n");
+}
+
+static int web_build_once(WebBuild *b) {
+    char error[4096];
+    char server[PATH_MAX];
+    char public_dir[PATH_MAX];
+    if (snprintf(server, sizeof server, "%s/server", b->out) >= (int)sizeof server ||
+        snprintf(public_dir, sizeof public_dir, "%s/public", b->out) >= (int)sizeof public_dir) {
+        fprintf(stderr, "tandem web build: output path is too long\n");
+        return 0;
+    }
+    if (mkdir_p(b->out) != 0) {
+        fprintf(stderr, "tandem web build: could not create %s: %s\n", b->out, strerror(errno));
+        return 0;
+    }
+    if (!run_tandem_build(b->app, server, error, sizeof error)) {
+        if (error[0]) fprintf(stderr, "tandem web build: %s\n", error);
+        return 0;
+    }
+    size_t static_count = 0;
+    if (!fingerprint_assets(b->root, public_dir, b->out, &static_count, error, sizeof error)) {
+        fprintf(stderr, "tandem web build: %s\n", error);
+        return 0;
+    }
+    printf("tandem web build: wrote %s (server, %zu static files)\n", b->out, static_count);
+    fflush(stdout);
+    return 1;
+}
+
+static int web_build_command(int argc, char **argv) {
+    WebBuild b;
+    memset(&b, 0, sizeof b);
+    b.interval_ms = 150;
+    int i = 1;
+    if (i < argc && (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)) {
+        web_build_usage(stdout);
+        return 0;
+    }
+    if (i >= argc) {
+        web_build_usage(stderr);
+        return 2;
+    }
+    b.app = strdup(argv[i++]);
+    while (i < argc) {
+        if (strcmp(argv[i], "--root") == 0 && i + 1 < argc) b.root = strdup(argv[++i]);
+        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) b.out = strdup(argv[++i]);
+        else if (strcmp(argv[i], "--watch") == 0) b.watch = 1;
+        else if (strcmp(argv[i], "--interval") == 0 && i + 1 < argc) b.interval_ms = atoi(argv[++i]);
+        else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            web_build_usage(stdout);
+            return 0;
+        } else {
+            fprintf(stderr, "tandem web build: unknown option '%s'\n\n", argv[i]);
+            web_build_usage(stderr);
+            return 2;
+        }
+        i++;
+    }
+    if (!b.app) {
+        web_build_usage(stderr);
+        return 2;
+    }
+    if (!b.root) {
+        const char *slash = strrchr(b.app, '/');
+        if (slash) b.root = strndup(b.app, (size_t)(slash - b.app));
+        else b.root = strdup(".");
+    }
+    if (!b.out) {
+        if (asprintf(&b.out, "%s/dist", b.root) < 0) {
+            fprintf(stderr, "tandem web build: out of memory\n");
+            return 1;
+        }
+    }
+    if (b.interval_ms < 20) b.interval_ms = 20;
+    if (strcmp(b.out, "/") == 0 || strcmp(b.out, b.root) == 0) {
+        fprintf(stderr, "tandem web build: --out must differ from --root and /\\n");
+        return 2;
+    }
+    if (!web_build_once(&b)) {
+        if (!b.watch) return 1;
+        fprintf(stderr, "tandem web build: waiting for changes\n");
+        fflush(stderr);
+    }
+    if (!b.watch) return 0;
+    unsigned long long last = tree_signature_for(b.root, b.app, b.out);
+    for (;;) {
+        struct timespec ts;
+        ts.tv_sec = b.interval_ms / 1000;
+        ts.tv_nsec = (long)(b.interval_ms % 1000) * 1000000L;
+        nanosleep(&ts, NULL);
+        unsigned long long now = tree_signature_for(b.root, b.app, b.out);
+        if (now == last) continue;
+        last = now;
+        if (web_build_once(&b)) {
+            fprintf(stderr, "tandem web build: rebuilt\n");
+        } else {
+            fprintf(stderr, "tandem web build: build failed; waiting for changes\n");
+        }
+        fflush(stderr);
+    }
+}
+
 int web_command(int argc, char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "build") == 0) return web_build_command(argc - 1, argv + 1);
     if (argc < 2 || strcmp(argv[1], "dev") != 0) {
         dev_usage(stderr);
         return 2;
