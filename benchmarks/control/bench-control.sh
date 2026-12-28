@@ -38,7 +38,7 @@ level=${BENCH_LEVEL:--O2}
 build=${BENCH_BUILD_DIR:-$here/.build}
 csv=${BENCH_CSV:-$here/results.csv}
 
-rows=${*:-"str-search utf8-validate json-parse hashmap sort-1m array-reduce field-access string-concat alloc-1m regex-match matmul"}
+rows=${*:-"str-search utf8-validate json-parse hashmap sort-1m str-sort array-reduce field-access string-concat alloc-1m regex-match matmul"}
 
 # The input each row runs at by default. Chosen so the slower side takes a
 # couple of hundred milliseconds: long enough that the millisecond clock a
@@ -51,6 +51,7 @@ default_argv() {
         json-parse)     echo "120000" ;;
         hashmap)        echo "800000" ;;
         sort-1m)        echo "1000000" ;;
+        str-sort)       echo "300000" ;;
         array-reduce)   echo "4000000 16" ;;
         field-access)   echo "1000000" ;;
         string-concat)  echo "500000" ;;
