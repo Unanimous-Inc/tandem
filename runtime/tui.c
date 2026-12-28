@@ -859,11 +859,13 @@ Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
             int bg = tui_colour(a4, "tui.text");
             uint8_t attrs = tui_attrs(a5, "tui.text");
             if (!tuist.cur) tui_alloc(tuist.cols, tuist.rows);
+            if (y < 0 || y >= tuist.rows || x >= tuist.cols) return V_UNDEF;
             const unsigned char *p = (const unsigned char *)s->data;
             size_t n = s->len;
             int cx = x;
             int last = -1; // the cell a zero-width code point would attach to
             while (n > 0) {
+                if (cx >= tuist.cols) break;
                 uint32_t cp = 0;
                 size_t used = tui_utf8(p, n, &cp);
                 int w = tandem_cp_width(cp);
