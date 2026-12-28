@@ -84,8 +84,8 @@ exits). There is no `tandem_init`, no root registration, no collector and no
 heap set-up. The `tools/measure-core-io.sh` table counts zero `tandem_` symbols for that reason.
 
 **Panic path.** The core tier has no formatted panic and no exceptions. A
-program that reaches an invalid operation traps at the instruction: an
-integer division by zero, for example, ends in the platform's arithmetic trap
+program that reaches an invalid operation traps at the instruction: a
+modulo by zero, for example, ends in the platform's arithmetic trap
 (`SIGFPE`, shell status 136 on Linux), with no Tandem message. `readByte`
 reports end of input and a failed read as `-1`; `writeByte` reports a failed
 write as `-1`. A program that wants a clean status returns a non-zero value
