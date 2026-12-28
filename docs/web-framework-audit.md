@@ -15,7 +15,7 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
 | need | state | evidence |
 | --- | --- | --- |
 | routing | **present** | `std/web/router`: literal, `:param` and trailing `*wildcard` patterns, method dispatch with `HEAD` fallback, a 405 with `Allow`, `OPTIONS` 204, `notFound` and case 2240; `docs/web-router.md`. |
-| middleware | **present** | `Router.use((req, next) => answer)` runs in registration order and wraps routes and the 404/405/OPTIONS answers (case 2240; `docs/web-router.md`). |
+| middleware | **present** | `Router.use((req, next) => answer)` runs in registration order and wraps routes and the 404/405/OPTIONS answers (case 2240; `docs/web-router.md`). `std/web/middleware` adds the App-ready chain helpers `chain`/`before`/`after`, `requestLogger` (`{ method, path, status, ms }`), `cors` over an origin allowlist with preflights, and `bodyLimit` with a JSON 413; cases 2582-2585, `docs/web-framework.md`. |
 | cookies | **present** | `Request.cookie`, `Response.append` for a second `Set-Cookie`, `http.parseCookie`/`parseSetCookie`/`formatSetCookie`, signed cookie builder `session.cookieHeader`; cases 155, 191, 1089, 1090. |
 | sessions | **present** | `std/web/session`: `Sessions`, `open`, `commit`, `rotate`, `destroy`, `MemoryStore`/`FileStore`/`SqliteStore`, CSRF; cases 2220-2224. Cookie or server mode both present. |
 | multipart | **present** | `std/net/http` has `multipartBoundary`, `parseMultipart`, `MultipartParser`, `FileSink` and `Request.multipart()`; the server parses multipart bodies off the socket by default and writes file parts to disk when `options.multipart` names a `dir` or `sink`, and cases 2270-2273 cover parts, files, limits and malformed input (`docs/net-http.md`). `Uploads.put` still takes a raw file body and refuses `multipart/` with 415. |
@@ -64,6 +64,10 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
   project with a relative std import; `examples/web/notes` is a full app with a
   `lib/db` table over in-memory SQLite, CSRF form posts, create/detail/delete
   routes and a JSON API; cases 2580-2581; `docs/web-framework.md`.
+- **Middleware helpers** — `std/web/middleware` composes `(ctx, next)` layers
+  with `chain`, `before` and `after`, and ships `requestLogger`, `cors` over an
+  origin allowlist and `bodyLimit` (JSON 413), wired into the scaffold default
+  app; cases 2582-2585; `docs/web-framework.md`.
 
 ## Estimates for the rest
 
