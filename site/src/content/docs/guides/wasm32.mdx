@@ -52,9 +52,17 @@ export TANDEM_WASI_RESOURCE_DIR=$HOME/.local/opt/wasi/clang-res
 ./bin/tandem wasm playground/examples/01-hello.tdm -o /tmp/hello.wasm
 ```
 
-The runtime subset linked into every wasm module is `core.c`, `builtins.c`,
-`objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (a no-op on wasm) and
-`wasm.c`.
+The std runtime subset linked into a wasm module is `core.c`, `builtins.c`,
+`objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (a no-op on wasm),
+`toon.c`, `coro.c` and `wasm.c`. Every host object `builtins.c` dispatches to
+must either be in that list or have a stub in `wasm.c`; `tests/tooling.sh`
+checks the list against the dispatch table.
+
+The wasm target honours the no-std tiers: a core module (`#![no_std]` or
+`--tier core`) links no runtime objects, arena, `-lm` or `-lwasi-emulated-mman`
+and imports no `tandem` host functions; an alloc module links the alloc subset;
+a std module links the full ported runtime. The runtime object cache is keyed
+by tier. See [No-std mode](https://github.com/Unanimous-Inc/tandem/blob/main/docs/no-std.md).
 
 ## What the wasm runtime supports
 
