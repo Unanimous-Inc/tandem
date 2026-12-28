@@ -49,3 +49,18 @@ print(out.toString());
 ```
 
 `csv.parse(text, true)` uses the first record as field names and answers the remaining records as objects. `Map` keeps insertion order, so regions appear in the order they were first seen.
+
+## Run it
+
+```bash
+bin/tandem run report.tdm
+```
+
+The output, also written to `report.csv`:
+
+```text
+region,total
+north,165
+south,105
+east,60
+```
