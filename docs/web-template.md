@@ -56,7 +56,7 @@ in both quoted attribute forms:
 | `'` | `&#39;` |
 
 ```tandem
-import * as tpl from "../std/web/template.tdm";
+import * as tpl from "../../std/web/template.tdm";
 
 tpl.escapeHtml("5 < 6 & \"quoted\" 'single'");
 // 5 &lt; 6 &amp; &quot;quoted&quot; &#39;single&#39;
@@ -168,7 +168,7 @@ as an exported function for a handler and as a terminal filter for a template:
 | JavaScript string literal content | `escapeJs` | `js` | backslash, both quotes, `<`, `>` and `&` are escaped (the angle/ampersand as `\uXXXX`), and control characters, `U+2028` and `U+2029` become `\uXXXX` |
 
 ```tandem
-import * as tpl from "../std/web/template.tdm";
+import * as tpl from "../../std/web/template.tdm";
 
 tpl.escapeAttr("a b=c");          // a&#32;b&#61;c
 tpl.escapeUrl("a b&c");           // a%20b%26c
@@ -287,8 +287,8 @@ caches the compiled template, so repeated requests for the same page pay
 nothing to parse it again.
 
 ```tandem
-import * as tpl from "../std/web/template.tdm";
-import * as http from "../std/net/http.tdm";
+import * as tpl from "../../std/web/template.tdm";
+import * as http from "../../std/net/http.tdm";
 
 const page = tpl.compile("<h1>{{ title }}</h1>", "home.tdm");
 app.get("/", () => http.Response.html(page.render({ title: "Home" })));
