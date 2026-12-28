@@ -70,3 +70,10 @@ The response:
 ```
 
 The captured `42` arrives in `ctx.params`, and the object comes back with its fields in the order the handler wrote them.
+
+## What to change next
+
+- Add a logging middleware with `app.use`, as shown in the router guide.
+- Return JSON for unknown paths with `app.notFound((req) => web.Response.json({ error: "no route" }, 404))`.
+- Validate the body before echoing it. A handler that throws reaches the server as a `500`; an `HttpError` keeps its own status.
+- Ask the kernel for a free port with `{ port: 0 }` and read the chosen one from `server.port`.
