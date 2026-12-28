@@ -35,18 +35,29 @@ primitives.
 2. **Server-sent events** — a streaming response exists, but there is no SSE
    helper in `std/`.
 
+## Landed in this stack
+
+- **Routing and middleware** — `std/web/router` with literal, `:param` and
+  trailing `*wildcard` patterns, method dispatch, 405 with `Allow`, `OPTIONS`
+  204, custom not-found handler and `(req, next)` middleware; case 2240;
+  `docs/web-router.md`.
+- **Multipart** — `std/net/http` parses buffered and streamed multipart bodies
+  with part limits, filename safety and `FileSink` streaming to disk; cases
+  2270-2273; `docs/net-http.md`.
+- **Templating** — `std/web/template` with escaping on by default, raw escape,
+  loops/conditionals, compile-time includes/layouts and the filter pipeline;
+  cases 2260-2267; `docs/web-template.md`.
+- **WebSocket upgrade** — `std/net/http`'s `upgradeWebSocket` with the
+  runtime's `ws.acceptRequest`, subprotocol selection, handshake refusals,
+  buffered-frame handoff and router dispatch; cases 2241-2243; `docs/net-http.md`.
+- **Request streaming and response gzip** — `std/net/http` hands the body to
+  the handler as a bounded `BodyStream` (`streaming: true`) with fixed-length
+  and chunked framing, plus optional response gzip; cases 2245-2248;
+  `docs/net-http.md`.
 
 ## Estimates for the rest
 
 | unit | what it changes | size |
 | --- | --- | --- |
-| multipart parser | new `std/web/multipart.tdm` over `f64[]` bytes: boundary scan, part headers, name/filename, per-part and total limits, nested/traversed filenames refused; one wiring function for `uploads.put` to store file parts; two cases (text fields + file part; refusal shapes) and a doc page | one focused PR, ~300 lines + 2 cases |
-| template story | landed: spec in `docs/web-template.md`, the engine in `std/web/template`, and cases 2260-2267 (smoke, escaping, loops, partials/layouts, malformed-tag errors, filter pipelines and the escape-context matrix) | shipped |
-| WebSocket upgrade in `std/net/http` | landed: `ws.acceptRequest` completes a handshake from an already-read request, the std loop's upgrade branch and three cases over a socket (2241-2243) | done |
-| request body streaming | landed: `BodyStream` in `std/net/http` for fixed-length and chunked bodies under the existing body cap, unread-body close, and a `gzip` response option; cases 2245-2248 | done |
 | TLS/HTTP/2 on the std server | runtime listener with certificate and h2, `Server` options and an ALPN branch; tests with the existing test certificate | one PR, C + std |
-| gzip handler output | optional in std server; assets already compress what they serve | small |
-
-No framework needs all of this to start: routing + middleware + sessions +
-assets + urlencoded forms + JSON is usable for a small site today, and
-multipart is the next thing a form with a file input will hit.
+| SSE helper | a small chunked `text/event-stream` writer over `Response.streamWith` and `Writer` | small |
