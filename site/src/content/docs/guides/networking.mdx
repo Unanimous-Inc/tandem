@@ -85,6 +85,44 @@ object offers explicit multiplexed sessions: `h2.connect(url)`,
 `h2.request(session, method, path, headers?, body?)`, `h2.read(session,
 streamId?)` and `h2.close(session)`. Server push is not implemented.
 
+## The client in `std/net/http`
+
+The runtime `http` client above is one host call. The Tandem-native
+`std/net/http.Client` is a plain HTTP/1.1 client over TCP with no TLS and no
+HTTP/2: an `https://` URL is refused with `501` naming TLS, and a response
+whose status line is not `HTTP/1.1` or `HTTP/1.0` is refused with `505`.
+
+```tandem
+import * as web from "../../std/net/http.tdm";
+
+const client = new web.Client({
+  timeout: 10000,   // milliseconds for one logical request, redirects included
+  redirects: 5,     // maximum hops
+  pool: 4,          // idle connections kept for reuse
+});
+const res = await client.get("http://127.0.0.1:8080/health");
+if (res.status === 200) println(res.text());
+client.close();
+```
+
+`client.request(method, url, options)`, `client.get(url, options)` and
+`client.post(url, body, options)` are async and answer a `Response` with
+`status`, `fields`, `body`, `url` (the final URL after redirects), `get(name)`,
+`text()` and `json()`. `options` accepts `headers` (an object or a `Map`),
+`body` (a string or bytes), `redirects` and `timeout`.
+
+`keepAlive: true` is the default and idle connections are pooled by origin up
+to `pool`; a `Connection: close` response or framing error closes the socket.
+The client requires an explicit `Content-Length` or chunked framing. Redirects
+(301/302/303/307/308) follow up to the hop limit, relative `Location` values
+resolve against the current URL, and crossing origins drops explicit
+`Authorization` and `Cookie` headers while `client.jar` sends only what the new
+origin may receive. With `gzip: true` (the default) the client sends
+`Accept-Encoding: gzip` and decodes gzip bodies. Every request has one deadline
+(default 30 seconds, `0` disables it), and the response bounds are `head` 32768
+bytes, `headers` 100 fields and `body` 4 MiB; larger bodies are refused with
+`413` and missing framing with `502`.
+
 ## TLS and WebSockets
 
 `https://` URLs are verified against the system trust store and checked against
