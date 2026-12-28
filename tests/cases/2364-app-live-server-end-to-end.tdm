@@ -1,0 +1,106 @@
+//! exit: 0
+// The App end to end on the real HTTP/1.1 server: a views directory with a
+// layout, server-mode sessions, a CSRF-checked form post, a 303 redirect, a
+// JSON route, a static mount and the clean 404 page, over real sockets.
+import * as web from "../../std/net/http.tdm";
+import * as session from "../../std/web/session.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+const views = "/tmp/tandem-case-2364-views";
+fs.rm(views, { recursive: true, force: true });
+fs.mkdir(views, { recursive: true });
+fs.writeFile(views + "/layout.html",
+  "<!doctype html><html><body>{{{ content }}}<script src=\"/static/app.js\"></script></body></html>");
+fs.writeFile(views + "/home.html",
+  "<h1>{{ title }}</h1>" +
+  "<form method=\"post\" action=\"/items\"><input type=\"hidden\" name=\"_csrf\" value=\"{{ csrf }}\">" +
+  "<input name=\"text\"></form><ul>{% for item in items %}<li>{{ item }}</li>{% endfor %}</ul>");
+const publicDir = "/tmp/tandem-case-2364-public";
+fs.rm(publicDir, { recursive: true, force: true });
+fs.mkdir(publicDir, { recursive: true });
+fs.writeFile(publicDir + "/app.js", "console.log('ok');");
+
+const items: string[] = [];
+const app = new appkit.App({
+  views: views,
+  layout: "layout",
+  staticPrefix: "/static",
+  staticRoot: publicDir,
+  sessions: {
+    config: { mode: "server", cookie: { secure: false } },
+    key: crypto.randomHex(32),
+    store: new session.MemoryStore(),
+  },
+});
+app.get("/", (req, ctx) => {
+  const data = new Map();
+  data.set("title", "List");
+  data.set("items", items);
+  return ctx.render("home", data);
+});
+app.post("/items", (req, ctx) => {
+  const form = ctx.form();
+  const text = (form.get("text") ?? "").trim();
+  if (text.length === 0) throw new web.HttpError(422, "an item needs text");
+  items.push(text);
+  return ctx.redirect("/", 303);
+});
+app.get("/api/items", (req, ctx) => ctx.jsonResponse({ items: items }));
+
+const server = app.createServer({ port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+// The first page carries a session cookie and the CSRF field.
+const home = http.get(base + "/");
+assert(home.status === 200);
+assert(home.body.indexOf("<h1>List</h1>") >= 0);
+assert(home.body.indexOf("/static/app.js") >= 0);
+assert(home.headers["set-cookie"] !== undefined);
+const cookie = home.headers["set-cookie"].split(";")[0];
+const marker = "name=\"_csrf\" value=\"";
+const at = home.body.indexOf(marker);
+assert(at >= 0);
+const token = home.body.slice(at + marker.length, home.body.indexOf("\"", at + marker.length));
+assert(token.length >= 43);
+
+// No token, or no session cookie, is refused with 403 over the wire.
+const noToken = http.post(base + "/items", "text=first", {
+  "content-type": "application/x-www-form-urlencoded",
+  cookie: cookie,
+});
+assert(noToken.status === 403);
+assert(noToken.body.indexOf("403 Forbidden") >= 0);
+const noCookie = http.post(base + "/items",
+  "text=first&_csrf=" + encodeURIComponent(token),
+  { "content-type": "application/x-www-form-urlencoded" });
+assert(noCookie.status === 403);
+
+// With both, the handler stores the item and redirects with 303; the client
+// stops at the redirect so the status and Location are visible.
+const created = http.post(base + "/items",
+  "text=first+item&_csrf=" + encodeURIComponent(token), {
+    "content-type": "application/x-www-form-urlencoded",
+    cookie: cookie,
+  }, { redirect: 0 });
+assert(created.status === 303);
+assert(created.headers["location"] === "/");
+const after = http.get(base + "/", { cookie: cookie });
+assert(after.body.indexOf("<li>first item</li>") >= 0);
+
+// A JSON route and the static mount answer on the same server.
+const api = http.get(base + "/api/items");
+assert(api.status === 200);
+assert(api.headers["content-type"] === "application/json; charset=utf-8");
+assert(JSON.parse(api.body).items[0] === "first item");
+const script = http.get(base + "/static/app.js");
+assert(script.status === 200 && script.body === "console.log('ok');");
+
+// The default 404 page, and the JSON form for an API client.
+const gone = http.get(base + "/nothing");
+assert(gone.status === 404 && gone.body.indexOf("404 Not Found") >= 0);
+const jsonGone = http.get(base + "/nothing", { accept: "application/json" });
+assert(jsonGone.status === 404);
+assert(JSON.parse(jsonGone.body).error === "not found");
+
+server.stop();
