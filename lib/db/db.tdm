@@ -37,15 +37,19 @@ export interface FindOptions {
   join?: any;
   groupBy?: any;
   aggregates?: any;
+  having?: any;
   order?: any;
   limit?: f64;
   offset?: f64;
 }
 
-// One inner join: the table to join and the two columns its ON clause compares.
+// One join: the table, INNER or LEFT, the ON equality pair, and an optional
+// closed filter applied inside the ON clause to the joined table's rows.
 export interface JoinOptions {
   table: string;
   on: JoinOn;
+  type?: string;
+  filter?: any;
 }
 
 export interface JoinOn {
@@ -224,10 +228,7 @@ fn compileOperators(b: Builder, columnSql: string, column: string, ops: any): st
   return parts.join(" AND ");
 }
 
-fn compilePredicate(b: Builder, column: any, value: any,
-                    joined: boolean, left: string, right: string): string {
-  const columnSql = quotedRef("column", column, joined, left, right);
-  const label = String(column);
+fn compileCondition(b: Builder, columnSql: string, label: string, value: any): string {
   if (value === null) return columnSql + " IS NULL";
   if (Array.isArray(value)) {
     const items = value as any[];
@@ -247,7 +248,24 @@ fn compilePredicate(b: Builder, column: any, value: any,
   return columnSql + " = " + b.bind(value);
 }
 
-fn compileFilter(b: Builder, filter: any, joined: boolean, left: string, right: string): string {
+// A bare filter column is qualified with defaultTable when one is given, as
+// in a join's ON filter where it belongs to the joined table.
+fn refSql(column: any, joined: boolean, left: string, right: string, defaultTable: string): string {
+  if (defaultTable !== "" && kind column === "string" && column.indexOf(".") < 0) {
+    return quotedIdentifier("table", defaultTable) + "." + quotedIdentifier("column", column);
+  }
+  return quotedRef("column", column, joined, left, right);
+}
+
+fn compilePredicate(b: Builder, column: any, value: any,
+                    joined: boolean, left: string, right: string,
+                    defaultTable: string): string {
+  const columnSql = refSql(column, joined, left, right, defaultTable);
+  return compileCondition(b, columnSql, String(column), value);
+}
+
+fn compileFilter(b: Builder, filter: any, joined: boolean, left: string, right: string,
+                 defaultTable: string): string {
   if (filter === null || kind filter !== "object" || Array.isArray(filter)) {
     throw refused("db: where must be an object of column names to conditions");
   }
@@ -266,16 +284,16 @@ fn compileFilter(b: Builder, filter: any, joined: boolean, left: string, right: 
       let inside = "";
       for (let j = 0; j < items.length; j++) {
         if (j > 0) inside += " OR ";
-        inside += "(" + compileFilter(b, items[j], joined, left, right) + ")";
+        inside += "(" + compileFilter(b, items[j], joined, left, right, defaultTable) + ")";
       }
       parts.push("(" + inside + ")");
     } else if (key === "not") {
       if (value === null || kind value !== "object" || Array.isArray(value)) {
         throw refused("db: 'not' takes one filter object");
       }
-      parts.push("NOT (" + compileFilter(b, value, joined, left, right) + ")");
+      parts.push("NOT (" + compileFilter(b, value, joined, left, right, defaultTable) + ")");
     } else {
-      parts.push(compilePredicate(b, key, value, joined, left, right));
+      parts.push(compilePredicate(b, key, value, joined, left, right, defaultTable));
     }
   }
   return parts.join(" AND ");
@@ -347,7 +365,7 @@ fn requiredWhere(options: any, verb: string): any {
   return where;
 }
 
-fn compileAggregate(item: any, index: f64, joined: boolean, left: string, right: string): string {
+fn aggregateExpression(item: any, index: f64, joined: boolean, left: string, right: string): string {
   if (item === null || kind item !== "object" || Array.isArray(item)) {
     throw refused("db: aggregate " + String(index) + " must be an object { fn, column, as }");
   }
@@ -363,10 +381,6 @@ fn compileAggregate(item: any, index: f64, joined: boolean, left: string, right:
   else {
     throw refused("db: unknown aggregate function '" + func + "'; the functions are " + AGGREGATE_NAMES);
   }
-  if (kind item.as !== "string") {
-    throw refused("db: aggregate " + String(index) + " needs an 'as' result name");
-  }
-  const alias = quotedIdentifier("column", item.as);
   let arg = "";
   if (func === "count" && (item.column === undefined || item.column === "*")) {
     arg = "*";
@@ -379,7 +393,18 @@ fn compileAggregate(item: any, index: f64, joined: boolean, left: string, right:
     }
     arg = quotedRef("column", item.column, joined, left, right);
   }
-  return sqlFn + "(" + arg + ") AS " + alias;
+  return sqlFn + "(" + arg + ")";
+}
+
+fn compileAggregate(item: any, index: f64, joined: boolean, left: string, right: string): string {
+  if (item === null || kind item !== "object" || Array.isArray(item)) {
+    throw refused("db: aggregate " + String(index) + " must be an object { fn, column, as }");
+  }
+  if (kind item.as !== "string") {
+    throw refused("db: aggregate " + String(index) + " needs an 'as' result name");
+  }
+  const alias = quotedIdentifier("column", item.as);
+  return aggregateExpression(item, index, joined, left, right) + " AS " + alias;
 }
 
 fn aggregateList(aggregates: any, joined: boolean, left: string, right: string): string {
@@ -467,6 +492,60 @@ fn groupList(groupBy: any, joined: boolean, left: string, right: string): string
     out += quotedRef("column", items[i], joined, left, right);
   }
   return out;
+}
+
+
+fn havingColumnSql(key: string, groupNames: string[], groupExprs: string[],
+                   aggAliases: string[], aggExprs: string[]): string {
+  for (let i = 0; i < aggAliases.length; i++) {
+    if (aggAliases[i] === key) return aggExprs[i];
+  }
+  for (let i = 0; i < groupNames.length; i++) {
+    if (groupNames[i] === key) return groupExprs[i];
+  }
+  const names: string[] = [];
+  for (let i = 0; i < aggAliases.length; i++) names.push(aggAliases[i]);
+  for (let i = 0; i < groupNames.length; i++) {
+    if (!listHas(names, groupNames[i])) names.push(groupNames[i]);
+  }
+  throw refused("db: having column '" + key + "' is not grouped and has no aggregate alias (" +
+    names.join(", ") + ")");
+}
+
+fn compileHavingFilter(b: Builder, filter: any, groupNames: string[], groupExprs: string[],
+                       aggAliases: string[], aggExprs: string[]): string {
+  if (filter === null || kind filter !== "object" || Array.isArray(filter)) {
+    throw refused("db: having must be an object of aggregate aliases or grouped columns to conditions");
+  }
+  const keys = Object.keys(filter);
+  if (keys.length === 0) {
+    throw refused("db: having is empty; name at least one aggregate alias or grouped column");
+  }
+  const parts: string[] = [];
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const value = filter[key];
+    if (key === "or") {
+      if (!Array.isArray(value)) throw refused("db: 'or' takes a non-empty list of filter objects");
+      const items = value as any[];
+      if (items.length === 0) throw refused("db: 'or' takes a non-empty list of filter objects");
+      let inside = "";
+      for (let j = 0; j < items.length; j++) {
+        if (j > 0) inside += " OR ";
+        inside += "(" + compileHavingFilter(b, items[j], groupNames, groupExprs, aggAliases, aggExprs) + ")";
+      }
+      parts.push("(" + inside + ")");
+    } else if (key === "not") {
+      if (value === null || kind value !== "object" || Array.isArray(value)) {
+        throw refused("db: 'not' takes one filter object");
+      }
+      parts.push("NOT (" + compileHavingFilter(b, value, groupNames, groupExprs, aggAliases, aggExprs) + ")");
+    } else {
+      const expr = havingColumnSql(key, groupNames, groupExprs, aggAliases, aggExprs);
+      parts.push(compileCondition(b, expr, key, value));
+    }
+  }
+  return parts.join(" AND ");
 }
 
 // ---- the pure compilers ------------------------------------------------
@@ -559,9 +638,27 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {},
     if (kind on.left !== "string" || kind on.right !== "string") {
       throw refused("db: join on needs a left and right column name");
     }
+    let joinType = "INNER";
+    if (join.type !== undefined) {
+      if (join.type !== "inner" && join.type !== "left") {
+        throw refused("db: join type must be 'inner' or 'left'; got '" + String(join.type) + "'");
+      }
+      if (join.type === "left") joinType = "LEFT";
+    }
     const leftCol = quotedIdentifier("column", on.left);
     const rightCol = quotedIdentifier("column", on.right);
-    joinClause = " INNER JOIN " + otherSql + " ON " + tableSql + "." + leftCol + " = " + otherSql + "." + rightCol;
+    let onClause = tableSql + "." + leftCol + " = " + otherSql + "." + rightCol;
+    if (join.filter !== undefined) {
+      const jf = join.filter;
+      if (jf === null || kind jf !== "object" || Array.isArray(jf)) {
+        throw refused("db: join filter must be an object of column names to conditions");
+      }
+      if (Object.keys(jf).length === 0) {
+        throw refused("db: join filter is empty; name at least one column");
+      }
+      onClause += " AND " + compileFilter(b, jf, true, table, join.table, join.table);
+    }
+    joinClause = " " + joinType + " JOIN " + otherSql + " ON " + onClause;
     joined = true;
     joinTable = join.table;
   }
@@ -618,11 +715,32 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {},
       allowOrderColumn(allowed, outputKey(explicitGroups[i], joined));
     }
   }
+  const groupNames: string[] = [];
+  const groupExprs: string[] = [];
+  if (groupSql !== "") {
+    const groupItems = opts.groupBy as any[];
+    for (let i = 0; i < groupItems.length; i++) {
+      const g = groupItems[i];
+      const gSql = quotedRef("column", g, joined, table, joinTable);
+      const gName = String(g);
+      groupNames.push(gName);
+      groupExprs.push(gSql);
+      const bareName = outputKey(gName, joined);
+      if (bareName !== gName) {
+        groupNames.push(bareName);
+        groupExprs.push(gSql);
+      }
+    }
+  }
+  const aggAliases: string[] = [];
+  const aggExprs: string[] = [];
   if (aggSql !== "") {
     const aggItems = opts.aggregates as any[];
     for (let i = 0; i < aggItems.length; i++) {
       noteName(names, aggItems[i].as, "aggregate result");
       allowOrderColumn(allowed, aggItems[i].as);
+      aggAliases.push(aggItems[i].as);
+      aggExprs.push(aggregateExpression(aggItems[i], i, joined, table, joinTable));
     }
     if (selectList !== "") selectList += ", ";
     selectList += aggSql;
@@ -637,8 +755,14 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {},
     selectList = "*";
   }
   let text = "SELECT " + selectList + " FROM " + tableSql + joinClause;
-  if (opts.where !== undefined) text += " WHERE " + compileFilter(b, opts.where, joined, table, joinTable);
+  if (opts.where !== undefined) text += " WHERE " + compileFilter(b, opts.where, joined, table, joinTable, "");
   if (groupSql !== "") text += " GROUP BY " + groupSql;
+  if (opts.having !== undefined) {
+    if (groupSql === "" && aggSql === "") {
+      throw refused("db: having needs groupBy or aggregates; it filters grouped rows");
+    }
+    text += " HAVING " + compileHavingFilter(b, opts.having, groupNames, groupExprs, aggAliases, aggExprs);
+  }
   if (opts.order !== undefined) {
     const grouped = opts.groupBy !== undefined || opts.aggregates !== undefined;
     checkOrderColumns(opts.order, allowed, known, grouped, joined);
@@ -669,7 +793,7 @@ export fn compileUpdate(driver: string, table: string, patch: Record<string, any
     if (i > 0) sets += ", ";
     sets += quotedIdentifier("column", keys[i]) + " = " + b.bind(patch[keys[i]]);
   }
-  const clause = compileFilter(b, where, false, table, "");
+  const clause = compileFilter(b, where, false, table, "", "");
   return { sql: "UPDATE " + tableSql + " SET " + sets + " WHERE " + clause, params: b.params };
 }
 
@@ -677,7 +801,7 @@ export fn compileRemove(driver: string, table: string, options: RemoveOptions): 
   const b = new Builder(driver);
   const tableSql = quotedIdentifier("table", table);
   const where = requiredWhere(options, "remove");
-  const clause = compileFilter(b, where, false, table, "");
+  const clause = compileFilter(b, where, false, table, "", "");
   return { sql: "DELETE FROM " + tableSql + " WHERE " + clause, params: b.params };
 }
 
@@ -767,6 +891,7 @@ export class Table {
       if (options.join !== undefined) opts.join = options.join;
       if (options.groupBy !== undefined) opts.groupBy = options.groupBy;
       if (options.aggregates !== undefined) opts.aggregates = options.aggregates;
+      if (options.having !== undefined) opts.having = options.having;
       if (options.order !== undefined) opts.order = options.order;
       if (options.offset !== undefined) opts.offset = options.offset;
     }
