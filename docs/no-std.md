@@ -123,6 +123,7 @@ The table is generated from those declarations by `tools/module-tiers.sh`, and
 | std/net/bytes.tdm | alloc |
 | std/net/http.tdm | std |
 | std/net/oauth.tdm | std |
+| std/web/app.tdm | std |
 | std/web/assets.tdm | std |
 | std/web/router.tdm | std |
 | std/web/session.tdm | std |
