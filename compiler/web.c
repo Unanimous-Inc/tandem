@@ -772,6 +772,11 @@ static int web_build_once(WebBuild *b) {
     return 1;
 }
 
+static void strip_trailing_slashes(char *path) {
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/') path[--n] = 0;
+}
+
 static int web_build_command(int argc, char **argv) {
     WebBuild b;
     memset(&b, 0, sizeof b);
@@ -816,9 +821,11 @@ static int web_build_command(int argc, char **argv) {
             return 1;
         }
     }
+    strip_trailing_slashes(b.root);
+    strip_trailing_slashes(b.out);
     if (b.interval_ms < 20) b.interval_ms = 20;
     if (strcmp(b.out, "/") == 0 || strcmp(b.out, b.root) == 0) {
-        fprintf(stderr, "tandem web build: --out must differ from --root and /\\n");
+        fprintf(stderr, "tandem web build: --out must differ from --root and /\n");
         return 2;
     }
     if (!web_build_once(&b)) {
