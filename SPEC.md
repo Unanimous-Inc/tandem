@@ -641,6 +641,8 @@ tandem version                    print the version
 | `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
 | `--lib-path <d>` | add a library search directory, recorded in the rpath |
 | `--shared` | `build` writes a loadable library instead of an executable |
+| `--c-shared` | `build` writes a C ABI module: plain C exports, a `TDMCAB1` manifest and a self-contained runtime (`docs/c-abi-modules.md`) |
+| `--c-header <p>` | with `--c-shared`, write the C header to `p` |
 | `--no-std` | build without the standard library (the core tier) |
 | `--tier <t>` | runtime tier: core, alloc or std (default: std) |
 | `-h`, `--help` | this message |

@@ -1,5 +1,10 @@
 # Dynamic libraries
 
+This is the Tandem-ABI half of loading a compiled module. The other half —
+a module any process can load through a plain C ABI, loaded by a Tandem
+program through a declared `extern module` interface — is
+[`c-abi-modules.md`](c-abi-modules.md).
+
 A Tandem program can load a compiled Tandem library it was not linked against,
 look up one of its exported symbols, and get something callable — after the
 library's surface has been checked against what the program expected. That is

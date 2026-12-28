@@ -1,8 +1,12 @@
 # Tandem modules as shared objects: the C ABI
 
-**Status:** design note. Nothing here is implemented yet. This is the design for
-the third loadable thing in the tree, beside `docs/ffi.md` (`extern`) and
-`docs/dynamic-libraries.md` (`--shared` + `dyn`).
+**Status:** implemented for the first cut described below: `tandem build
+--c-shared`, the `TDMCAB1` manifest, the fixed init/free/last_error entries,
+`extern module` declarations with the loader checks, the conversion of scalars,
+`char`, `string` and scalar slices, the C header, and `tests/cabi.sh` +
+`examples/cabi/`. Anything under "Out of scope for the first cut" is still not
+implemented. This is the third loadable thing in the tree, beside `docs/ffi.md`
+(`extern`) and `docs/dynamic-libraries.md` (`--shared` + `dyn`).
 
 Linux can load a shared library the way Windows loads a DLL: `dlopen` maps the
 `.so`, `dlsym` resolves a symbol, and its code runs in the same process; macOS
@@ -314,12 +318,9 @@ export boundary:
   init flag and the free entry; the loader (manifest read, search order,
   `dlopen`, check) mirrors `runtime/dyn.c`.
 
-## The first PR
+## The first slice
 
-The first cut is not small once written down: it spans the parser and
-typechecker, both code generators, a new build mode, a new runtime loader, a C
-host test and docs. So the first PR is one vertical slice with nothing from the
-out-of-scope list:
+The first cut is one vertical slice with nothing from the out-of-scope list:
 
 1. `tandem build --c-shared` for exports of `i8`..`u64`, `f64`, `bool`, `char`,
    `string` and scalar slices (`i32[]`, `f64[]`, …); the `TDMCAB1` manifest,
@@ -333,5 +334,5 @@ out-of-scope list:
    to show the caller's copy is unaffected. Negative cases: a missing `.so`, an
    ABI number mismatch, and a declared signature that disagrees with the
    manifest.
-4. Docs: `docs/dynamic-libraries.md` points at this note, and the contract page
-   is written once the slice lands.
+4. Docs: `docs/dynamic-libraries.md` points at this note, and this page is the
+   contract.
