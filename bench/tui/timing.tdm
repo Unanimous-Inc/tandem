@@ -2,8 +2,9 @@
 //
 //   bin/tandem run bench/tui/timing.tdm [--frames N]
 //
-// Two full frames a real TUI draws: a 10,000-line log scrolled a line a frame
-// and a 200-row table scrolled a row a frame. Each frame clears the grid,
+// Three full frames a real TUI draws: a 10,000-line log scrolled a line a
+// frame, a 200-row table scrolled a row a frame, and the same 10,000-line log
+// with a focused input field typing a character a frame over it. Each frame clears the grid,
 // draws every line or row of the data (the viewport clips what is off-screen),
 // and presents the diff. Prints one JSON object per scenario with the median
 // and p95 wall time of a frame in milliseconds.
@@ -156,4 +157,40 @@ if (only === "all" || only === "table") {
     tableOffset = (tableOffset + 1) % 200;
   }
   report("table-200", tableTimes, tableBytes, frameBudget);
+}
+
+// ---- a focused input field over the 10,000-line log ----------------------
+//
+// The log behind it is the same 10,000 rows; the field types a character and
+// backspaces it, one key a frame, so every frame redraws the field and moves
+// the caret in it.
+if (only === "all" || only === "input") {
+  const field = tui.input({ placeholder: "filter the log", value: "request " });
+  field.focused = true;
+  const inputTimes: f64[] = [];
+  let inputBytes = 0;
+  let inputOffset = 0;
+  for (let f = 0; f < frameBudget; f++) {
+    const t0 = hrtimeNs();
+    tui.clear();
+    tui.text(0, 0, " tandem", 15, 24, "b");
+    tui.text(8, 0, "app.log  -  10,000 lines", 15, 24);
+    tui.text(COLS - 12, 0, "line " + pad3(inputOffset % 1000), 8, 24);
+    for (let i = 0; i < 10000; i++) {
+      const line = lines[(i + inputOffset) % 10000];
+      const colour = i % 5 === 0 ? 12 : (i % 7 === 0 ? 8 : 7);
+      tui.text(1, 1 + i, line, colour, 0);
+    }
+    tui.text(1, ROWS - 3, "filter", 8, 0);
+    tui.inputDraw(field, 9, ROWS - 3, 34, 15, 0);
+    tui.text(1, ROWS - 1, " typing  -  q quit", 8, 0, "d");
+    const bytes = tui.present();
+    inputBytes = inputBytes + bytes.length;
+    const t1 = hrtimeNs();
+    inputTimes.push(deltaMs(t0, t1));
+    inputOffset = inputOffset + 1;
+    const key = { name: f % 2 === 0 ? "x" : "backspace", ctrl: false, shift: false, meta: false };
+    tui.inputKey(field, key);
+  }
+  report("input-10k", inputTimes, inputBytes, frameBudget);
 }
