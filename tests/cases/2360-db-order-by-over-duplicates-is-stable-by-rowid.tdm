@@ -1,0 +1,130 @@
+//! stdout: ^db order sqlite ok$
+// ORDER BY against SQLite over a table full of duplicate sort keys: the rowid
+// tiebreak puts ties in insertion order, multi-column asc/desc delegates to
+// the keys in order, LIMIT with OFFSET pages without overlap, and an offset
+// alone starts after the skipped rows.
+
+import * as db from "../../lib/db/db.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "events"("id" INTEGER PRIMARY KEY, "kind" TEXT, "seq" INTEGER, "note" TEXT)', []);
+const events = db.table(conn, "events");
+
+events.createMany([
+  { kind: "b", seq: 2, note: "first" },
+  { kind: "a", seq: 1, note: "second" },
+  { kind: "a", seq: 1, note: "third" },
+  { kind: "b", seq: 1, note: "fourth" },
+  { kind: "a", seq: 2, note: "fifth" },
+  { kind: "a", seq: 1, note: "sixth" },
+]);
+
+fn ids(rows: db.DynRow[]): string {
+  let out = "";
+  for (let i = 0; i < rows.length; i++) {
+    if (i > 0) out += ",";
+    out += String(rows[i]["id"]);
+  }
+  return out;
+}
+
+fn notes(rows: db.DynRow[]): string {
+  let out = "";
+  for (let i = 0; i < rows.length; i++) {
+    if (i > 0) out += ",";
+    out += String(rows[i]["note"]);
+  }
+  return out;
+}
+
+// ---- the tiebreak puts equal keys in insertion order --------------------
+
+const byKind = events.find({
+  columns: ["id", "kind", "note"],
+  order: [{ by: "kind" }],
+});
+assert(ids(byKind) === "2,3,5,6,1,4", ids(byKind));
+assert(notes(byKind) === "second,third,fifth,sixth,first,fourth", notes(byKind));
+
+const byKindDesc = events.find({
+  columns: ["id", "kind", "note"],
+  order: [{ by: "kind", desc: true }],
+});
+assert(ids(byKindDesc) === "1,4,2,3,5,6", ids(byKindDesc));
+
+// ---- multi-column ordering: kind ascending, seq descending --------------
+
+const byKindSeq = events.find({
+  columns: ["id", "kind", "seq"],
+  order: [{ by: "kind" }, { by: "seq", desc: true }],
+});
+assert(ids(byKindSeq) === "5,2,3,6,1,4", ids(byKindSeq));
+
+// ---- LIMIT with OFFSET pages through the same order ---------------------
+
+const page1 = events.find({
+  columns: ["id", "kind", "seq"],
+  order: [{ by: "kind" }, { by: "seq", desc: true }],
+  limit: 2,
+});
+const page2 = events.find({
+  columns: ["id", "kind", "seq"],
+  order: [{ by: "kind" }, { by: "seq", desc: true }],
+  limit: 2,
+  offset: 2,
+});
+const page3 = events.find({
+  columns: ["id", "kind", "seq"],
+  order: [{ by: "kind" }, { by: "seq", desc: true }],
+  limit: 2,
+  offset: 4,
+});
+assert(ids(page1) === "5,2", ids(page1));
+assert(ids(page2) === "3,6", ids(page2));
+assert(ids(page3) === "1,4", ids(page3));
+assert(ids(page1) + "," + ids(page2) + "," + ids(page3) === ids(byKindSeq));
+
+// A page past the end is empty, not an error.
+const past = events.find({
+  columns: ["id"],
+  order: [{ by: "id" }],
+  limit: 2,
+  offset: 99,
+});
+assert(past.length === 0);
+
+// ---- OFFSET without LIMIT -----------------------------------------------
+
+const afterTwo = events.find({
+  where: { kind: "a" },
+  columns: ["id"],
+  order: [{ by: "id" }],
+  offset: 2,
+});
+assert(ids(afterTwo) === "5,6", ids(afterTwo));
+
+// ---- explicit rowid and aliased ordering --------------------------------
+
+const reversed = events.find({
+  columns: ["id"],
+  order: [{ by: "rowid", desc: true }],
+});
+assert(ids(reversed) === "6,5,4,3,2,1", ids(reversed));
+
+const aliased = events.find({
+  columns: [{ column: "kind", as: "k" }, { column: "id", as: "i" }],
+  order: [{ by: "k", desc: true }, { by: "i", desc: true }],
+});
+assert(ids(aliased) === "4,1,6,5,3,2", ids(aliased));
+
+// findOne takes the first row of the same order.
+const first = events.findOne({
+  columns: ["id"],
+  order: [{ by: "kind" }, { by: "seq", desc: true }],
+});
+assert(first !== null);
+if (first !== null) assert(first["id"] === 5);
+
+conn.close();
+println("db order sqlite ok");
