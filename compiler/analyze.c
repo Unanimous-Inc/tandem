@@ -2975,6 +2975,12 @@ static Node *analyze_decl(Analyzer *A, Node *st) {
 
 // ---- constants -----------------------------------------------------------
 
+static bool double_is_integral(double v) {
+    if (!isfinite(v) || v < -9223372036854775808.0 || v >= 9223372036854775808.0)
+        return false;
+    return v == (double)(long long)v;
+}
+
 static Node *literal_node(Analyzer *A, ConstValue *c, int line, int col) {
     Node *n = (Node *)arena_alloc(sizeof(Node));
     memset(n, 0, sizeof *n);
@@ -2985,7 +2991,7 @@ static Node *literal_node(Analyzer *A, ConstValue *c, int line, int col) {
         case CV_NUM:
             n->kind = N_NUM;
             n->as.num.value = c->num;
-            n->as.num.frac = c->num != (double)(long long)c->num;
+            n->as.num.frac = !double_is_integral(c->num);
             n->t = n->as.num.frac ? T_f64 : T_i64;
             break;
         case CV_STR:
