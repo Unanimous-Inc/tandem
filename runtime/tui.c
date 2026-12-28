@@ -1063,6 +1063,19 @@ static Value tui_input_draw(Value fv, int x, int y, int width, int fg, int bg) {
     return V_UNDEF;
 }
 
+// `tui.inputSet(field, value)` -- replaces the value, with the caret after the
+// last character, which is where setting a field by code leaves it.
+static Value tui_input_set(Value fv, Value text) {
+    if (!is_objmap(fv)) {
+        tandem_panic("Type error: tui.inputSet takes a field from tui.input", 0, 0);
+    }
+    Str *s = tui_str(text, "tui.inputSet");
+    tandem_objmap_set(fv, "value", tandem_str_new(s->data, s->len));
+    tandem_objmap_set(fv, "cursor", from_double((double)s->len));
+    tandem_objmap_set(fv, "fitted", from_double(0));
+    return V_UNDEF;
+}
+
 // ---- the namespace -------------------------------------------------------
 
 static void tui_start(void) {
@@ -1256,6 +1269,10 @@ Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
             int fg = tui_colour(a4, "tui.inputDraw");
             int bg = tui_colour(a5, "tui.inputDraw");
             return tui_input_draw(a0, x, y, width, fg, bg);
+        }
+        case M_TUI_INPUT_SET: {
+            tui_need(argc, 2, "tui.inputSet");
+            return tui_input_set(a0, a1);
         }
         case M_TUI_FEED: {
             tui_need(argc, 1, "tui.feed");
