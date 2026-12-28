@@ -43,23 +43,33 @@ assert(failed.body.indexOf("Build failed") >= 0);
 assert(failed.body.indexOf("EventSource(\"/__tandem/reload\")") >= 0);
 
 fs.writeFile(app, "println(\"fixed\");\n");
-let recovered = false;
-let lastStatus = 0;
+const sse = net.connect("127.0.0.1", port);
+net.send(sse, "GET /__tandem/reload HTTP/1.1\r\nHost: x\r\n\r\n");
+let head = "";
+while (head.indexOf("\r\n\r\n") < 0) {
+  const chunk = net.recv(sse, 4096);
+  if (chunk.length === 0) break;
+  head += chunk;
+}
+assert(head.indexOf("text/event-stream") >= 0);
+let signal = "";
 const fixStart = Date.now();
 while (Date.now() - fixStart < 90000) {
-  try {
-    const res = http.get("http://127.0.0.1:" + String(port) + "/");
-    lastStatus = res.status;
-    if (res.status === 200 && res.body.indexOf("<h1>recovered</h1>") >= 0) {
-      recovered = true;
-      break;
-    }
-  } catch (e) {
-    lastStatus = -1;
+  if (net.available(sse) > 0) {
+    const chunk = net.recv(sse, 4096);
+    if (chunk.length === 0) break;
+    signal += chunk;
+    if (signal.indexOf("event: reload") >= 0) break;
+  } else {
+    await delay(25);
   }
-  await delay(100);
 }
-assert(recovered, "did not recover, last status " + String(lastStatus));
+assert(signal.indexOf("event: reload") >= 0, "no reload after recovery: " + signal);
+net.close(sse);
+
+const recovered = http.get("http://127.0.0.1:" + String(port) + "/");
+assert(recovered.status === 200, "last status " + String(recovered.status));
+assert(recovered.body.indexOf("<h1>recovered</h1>") >= 0);
 
 process.kill(pid, "SIGTERM");
 process.wait(pid);
