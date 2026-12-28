@@ -2335,6 +2335,110 @@ static void flat_into(Value out, Arr *arr, long depth) {
     flat_into_depth--;
 }
 
+// A sort over an array of strings is by far the common shape: listings, sort
+// command runs, grouping by name. Going through the generic path converts
+// each side of every comparison back to a Str and calls a comparator per
+// pair, so this path copies the first eight bytes, the length and the value
+// into a flat key array once and quicksorts the keys in place. Equal strings
+// are indistinguishable, so the string-only path does not need the stability
+// the generic merge keeps. Most comparisons decide on the packed first word;
+// memcmp runs only when two keys share it. Small ranges close with insertion
+// sort and an already ordered array returns before any sort.
+typedef struct {
+    uint64_t head;
+    Value v;
+    uint32_t len;
+} SortKey;
+
+static inline int sort_key_cmp(const SortKey *a, const SortKey *b) {
+    if (a->head != b->head) return a->head < b->head ? -1 : 1;
+    if (a->len <= 8 || b->len <= 8)
+        return a->len == b->len ? 0 : (a->len < b->len ? -1 : 1);
+    uint32_t n = a->len < b->len ? a->len : b->len;
+    const char *pa = ((Str *)to_ptr(a->v))->data;
+    const char *pb = ((Str *)to_ptr(b->v))->data;
+    int c = memcmp(pa + 8, pb + 8, n - 8);
+    if (c != 0) return c < 0 ? -1 : 1;
+    return a->len == b->len ? 0 : (a->len < b->len ? -1 : 1);
+}
+
+#define SORT_STR_BLOCK 16
+
+static void sort_keys_range(SortKey *keys, size_t lo, size_t hi) {
+    while (hi - lo > SORT_STR_BLOCK) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (sort_key_cmp(&keys[mid], &keys[lo]) < 0) {
+            SortKey t = keys[mid]; keys[mid] = keys[lo]; keys[lo] = t;
+        }
+        if (sort_key_cmp(&keys[hi - 1], &keys[lo]) < 0) {
+            SortKey t = keys[hi - 1]; keys[hi - 1] = keys[lo]; keys[lo] = t;
+        }
+        if (sort_key_cmp(&keys[hi - 1], &keys[mid]) < 0) {
+            SortKey t = keys[hi - 1]; keys[hi - 1] = keys[mid]; keys[mid] = t;
+        }
+        SortKey pivot = keys[mid];
+        size_t i = lo, j = hi - 1;
+        for (;;) {
+            while (sort_key_cmp(&keys[i], &pivot) < 0) i++;
+            while (sort_key_cmp(&pivot, &keys[j]) < 0) j--;
+            if (i >= j) break;
+            SortKey t = keys[i]; keys[i] = keys[j]; keys[j] = t;
+            i++;
+            j--;
+        }
+        if (j + 1 - lo < hi - (j + 1)) {
+            sort_keys_range(keys, lo, j + 1);
+            lo = j + 1;
+        } else {
+            sort_keys_range(keys, j + 1, hi);
+            hi = j + 1;
+        }
+    }
+    for (size_t i = lo + 1; i < hi; i++) {
+        SortKey k = keys[i];
+        size_t j = i;
+        while (j > lo && sort_key_cmp(&keys[j - 1], &k) > 0) {
+            keys[j] = keys[j - 1];
+            j--;
+        }
+        keys[j] = k;
+    }
+}
+
+static void sort_str_keys(Value *data, size_t n) {
+    SortKey *keys = (SortKey *)tandem_alloc(n * sizeof(SortKey));
+    bool ordered = true;
+    for (size_t i = 0; i < n; i++) {
+        Value v = data[i];
+        const char *p;
+        uint32_t len;
+        if (is_sstr(v)) {
+            char sbuf[8];
+            len = sstr_put_bytes(v, sbuf);
+            uint64_t w = 0;
+            memcpy(&w, sbuf, 8);
+            keys[i].head = __builtin_bswap64(w);
+            keys[i].v = v;
+            keys[i].len = len;
+        } else {
+            Str *s = (Str *)to_ptr(v);
+            p = s->data;
+            len = s->len;
+            uint64_t w = 0;
+            uint32_t hn = len < 8 ? len : 8;
+            memcpy(&w, p, hn);
+            keys[i].head = __builtin_bswap64(w);
+            keys[i].v = v;
+            keys[i].len = len;
+        }
+        if (ordered && i > 0 && sort_key_cmp(&keys[i - 1], &keys[i]) > 0)
+            ordered = false;
+    }
+    if (ordered) return;
+    sort_keys_range(keys, 0, n);
+    for (size_t i = 0; i < n; i++) data[i] = keys[i].v;
+}
+
 static void merge_sort(Value *data, Value *tmp, size_t n, Value cmp,
                        bool use_cmp) {
     if (n < 2) return;
