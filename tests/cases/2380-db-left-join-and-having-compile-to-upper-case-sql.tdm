@@ -1,0 +1,104 @@
+//! stdout: ^db join having compile ok$
+// The join and having compilers: an explicit INNER or a LEFT join, an ON
+// equality plus an optional closed filter on the joined table, and HAVING on
+// grouped rows that expands aggregate aliases to their aggregate expressions.
+
+import * as db from "../../lib/db/db.tdm";
+import * as sql from "../../lib/sql/sql.tdm";
+
+fn paramsText(c: db.Compiled): string {
+  let out = "";
+  for (let i = 0; i < c.params.length; i++) {
+    if (i > 0) out += "|";
+    const v = c.params[i];
+    if (v === null) out += "null";
+    else out += String(v);
+  }
+  return out;
+}
+
+fn both(c: db.Compiled, text: string, params: string): void {
+  assert(c.sql === text, "sql: " + c.sql);
+  assert(paramsText(c) === params, "params: " + paramsText(c));
+  assert(sql.keywordCaseError(c.sql) === "", "keyword case: " + sql.keywordCaseError(c.sql));
+}
+
+// A LEFT JOIN keeps the base table and puts a filter inside ON, with bare
+// filter keys qualified to the joined table.
+both(db.compileFind("bsqlite", "users", {
+  join: {
+    type: "left",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { status: "paid", total: { gte: 10 } },
+  },
+  columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
+  where: { "users.name": { ne: "Lin" } },
+  order: [{ by: "users.name" }],
+  limit: 5,
+  offset: 1,
+}), 'SELECT "users"."name" AS "user", "orders"."total" AS "total" FROM "users" ' +
+    'LEFT JOIN "orders" ON "users"."id" = "orders"."user_id" ' +
+    'AND "orders"."status" = ? AND "orders"."total" >= ? ' +
+    'WHERE "users"."name" <> ? ORDER BY "users"."name" ASC LIMIT ? OFFSET ?',
+  "paid|10|Lin|5|1");
+
+// ON filter combinators stay grouped, and an explicit INNER is the same as the
+// default join.
+both(db.compileFind("bsqlite", "users", {
+  join: {
+    type: "inner",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { or: [{ status: "paid" }, { total: { gt: 100 } }] },
+  },
+  columns: ["users.id"],
+}), 'SELECT "users"."id" FROM "users" INNER JOIN "orders" ON ' +
+    '"users"."id" = "orders"."user_id" AND ' +
+    '(("orders"."status" = ?) OR ("orders"."total" > ?))', "paid|100");
+
+// PostgreSQL placeholders follow clause order: ON filter, WHERE, HAVING, LIMIT.
+both(db.compileFind("pg", "users", {
+  join: {
+    type: "left",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { status: "paid" },
+  },
+  where: { "users.active": true },
+  groupBy: ["users.name"],
+  aggregates: [{ fn: "count", column: "orders.id", as: "n" }],
+  having: { n: { gt: 0 } },
+  order: [{ by: "n", desc: true }],
+  limit: 5,
+}), 'SELECT "users"."name", COUNT("orders"."id") AS "n" FROM "users" ' +
+    'LEFT JOIN "orders" ON "users"."id" = "orders"."user_id" ' +
+    'AND "orders"."status" = $1 WHERE "users"."active" = $2 ' +
+    'GROUP BY "users"."name" HAVING COUNT("orders"."id") > $3 ' +
+    'ORDER BY "n" DESC LIMIT $4', "paid|true|0|5");
+
+// HAVING expands aggregate aliases and accepts grouped columns, with or/not.
+both(db.compileFind("bsqlite", "sales", {
+  groupBy: ["dept"],
+  aggregates: [
+    { fn: "count", as: "rows" },
+    { fn: "sum", column: "amount", as: "total" },
+  ],
+  having: {
+    or: [{ dept: "tools" }, { rows: { gte: 3 } }],
+    total: { not: null },
+  },
+}), 'SELECT "dept", COUNT(*) AS "rows", SUM("amount") AS "total" FROM "sales" ' +
+    'GROUP BY "dept" HAVING (("dept" = ?) OR (COUNT(*) >= ?)) ' +
+    'AND SUM("amount") IS NOT NULL', "tools|3");
+
+// HAVING works when columns are projected explicitly and aliases rename them.
+both(db.compileFind("bsqlite", "sales", {
+  columns: [{ column: "dept", as: "area" }],
+  groupBy: ["dept"],
+  aggregates: [{ fn: "max", column: "amount", as: "most" }],
+  having: { most: { gt: 10 } },
+}), 'SELECT "dept" AS "area", MAX("amount") AS "most" FROM "sales" ' +
+    'GROUP BY "dept" HAVING MAX("amount") > ?', "10");
+
+println("db join having compile ok");
