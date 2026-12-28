@@ -167,6 +167,9 @@ reaches the engine. Refusals are `DbError` (`code = "DB_REFUSED"`), with
   `filter` that is not an object or is empty, a self-join, a join with no
   named columns, or a qualified name whose table is not one of the query's two
   tables;
+- an index name or column that is not a bare identifier, an index column list
+  that is empty, not a list or repeats a column, or index options that are not
+  an object or have a non-boolean `unique`;
 - a value that is not a `sql.SqlValue`, naming the parameter position;
 - an empty `patch`, an empty `values` object, an empty `columns` list, an empty
   `order` list or an empty `createMany` list;
