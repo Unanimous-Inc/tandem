@@ -1,6 +1,6 @@
 ---
 title: "The command line"
-description: "Every tandem command — run, build, ir, asm, check, fmt, lint, repl, pkg, test, exports, update — and the full flag table."
+description: "Every tandem command — run, build, ir, wasm, asm, check, fmt, lint, repl, pkg, test, exports, update — and the full flag table."
 section: "Getting started"
 order: 4
 ---
@@ -17,6 +17,7 @@ guard covers the repository docs, not the site.
 | `tandem run file.tdm [-- args]` | compile to a native binary and run it |
 | `tandem build file.tdm [-o out]` | write a native binary |
 | `tandem ir file.tdm` | print the intermediate representation |
+| `tandem wasm file.tdm [-o out.wasm]` | compile to a `wasm32-wasip1` module (default: the input without `.tdm` plus `.wasm`) |
 | `tandem asm file.tdm` | print the assembly |
 | `tandem check file.tdm` | typecheck only; write and link nothing |
 | `tandem fmt [--check] [--strict] [paths]` | rewrite sources canonically |
@@ -26,7 +27,7 @@ guard covers the repository docs, not the site.
 | `tandem test [--watch]` | run the case files |
 | `tandem exports lib.so` | print a built library's surface |
 | `tandem update [--check]` | fetch and install the latest release |
-| `tandem version` | print the version |
+| `tandem version` | print the version (`--version` does the same) |
 
 ## Flags
 
@@ -55,6 +56,7 @@ bin/tandem build examples/01-hello.tdm -o hello   # native binary
 ./hello
 
 bin/tandem ir    examples/01-hello.tdm            # print the intermediate representation
+bin/tandem wasm  examples/01-hello.tdm -o hello.wasm # compile to wasm32-wasip1
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
 bin/tandem fmt   examples/                        # rewrite sources canonically
