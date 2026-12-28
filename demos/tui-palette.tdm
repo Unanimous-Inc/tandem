@@ -3,6 +3,11 @@
 //
 //   ./bin/tandem run demos/tui-palette.tdm
 
+// The frame is a small designed screen: header, rules, a list with one
+// aligned column and a full-width selection band, then a footer with the
+// result of the last choice and the keys. Up/down (or j/k) move, Home/End
+// jump, Enter chooses, q or Escape leaves.
+
 const items = ["new file", "open", "save", "settings", "quit"];
 let selected = 0;
 let status = "";
