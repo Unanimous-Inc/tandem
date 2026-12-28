@@ -181,6 +181,9 @@ jobs:
       - name: Dynamic library tests
         run: make test-plugins
 
+      - name: C ABI module tests
+        run: make test-cabi
+
   nostd:
     name: nostd
     runs-on: ubuntu-latest

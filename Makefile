@@ -123,6 +123,11 @@ test-front-fuzz: compiler/version.h
 test-plugins: bin/tandem
 	./tests/plugins.sh
 
+# C-ABI modules: a .tdm built with `--c-shared` and called from a C host and a
+# Tandem program through a declared interface. Also builds its own objects.
+test-cabi: bin/tandem
+	./tests/cabi.sh
+
 # The worker-pool unit tests drive the pool directly from a C main thread.
 test-pool:
 	./tests/pool-tests.sh
