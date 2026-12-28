@@ -775,7 +775,7 @@ static void resolve_hierarchy(Resolver *R) {
             if (cls->parentName) {
                 Sym *s = lookup_type_name(R, m->scope, cls->parentName, cls->line, cls->col);
                 if (s->kind != SYM_CLASS)
-                    compile_error(cls->line, cls->col, "'%s' is not a class",
+                    compile_error(cls->line, cls->col, "'%s' is not a class; extend a class, not an interface or a value",
                                   cls->parentName);
                 cls->parent = s->cls;
             }
@@ -790,7 +790,7 @@ static void resolve_hierarchy(Resolver *R) {
             for (ClassDecl *k = cls->parent; k; k = k->parent) {
                 if (k == cls)
                     compile_error(cls->line, cls->col,
-                                  "Cyclic inheritance involving '%s'", cls->name);
+                                  "Cyclic inheritance involving '%s'; remove one of the extends links that closes the cycle", cls->name);
             }
         }
     }
@@ -806,7 +806,7 @@ static void resolve_hierarchy(Resolver *R) {
                     Sym *s = lookup_type_name(R, m->scope, cls->ifaceNames.data[k],
                                               cls->line, cls->col);
                     if (s->kind != SYM_INTERFACE)
-                        compile_error(cls->line, cls->col, "'%s' is not an interface",
+                        compile_error(cls->line, cls->col, "'%s' is not an interface; implement an interface declared with 'interface'",
                                       cls->ifaceNames.data[k]);
                     vec_push(cls->ifaces, s->iface);
                 }
@@ -961,7 +961,7 @@ static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
                 !scope_lookup(scope, "Record")) {
                 if (ann->as.named.targs.len != 2)
                     compile_error(ann->line, ann->col,
-                                  "'Record' expects 2 type arguments but got %d",
+                                  "'Record' expects 2 type arguments but got %d; write Record<K, V>",
                                   ann->as.named.targs.len);
                 ann->as.named.record = true;
                 for (int i = 0; i < ann->as.named.targs.len; i++)
@@ -980,7 +980,7 @@ static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
                 }
                 if (!key_ok)
                     compile_error(ann->line, ann->col,
-                                  "Record keys must be strings or numbers, not %s",
+                                  "Record keys must be strings or numbers, not %s; use string or number keys",
                                   ty_name(key));
                 return;
             }
@@ -1003,7 +1003,7 @@ static void resolve_ann(Resolver *R, TypeAnn *ann, Scope *scope) {
                 int got = ann->as.named.targs.len;
                 if (want != got)
                     compile_error(ann->line, ann->col,
-                                  "Type alias '%s' expects %d type argument%s but got %d",
+                                  "Type alias '%s' expects %d type argument%s but got %d; pass the number of type arguments the alias declares",
                                   alias->name, want, want == 1 ? "" : "s", got);
                 ann->as.named.alias = alias;
                 if (want == 0) {
@@ -1079,7 +1079,7 @@ static void resolve_stmts(Resolver *R, NodeVec *body, Scope *scope, bool declare
                 }
             } else if (st->kind == N_IFACE_DECL) {
                 compile_error(st->line, st->col,
-                              "Interface declarations must be at the top level of a file");
+                              "Interface declarations must be at the top level of a file; move the interface to the top level");
             }
         }
     }
@@ -1097,13 +1097,13 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
         case N_FN_DECL:
             if (!block_item)
                 compile_error(st->line, st->col,
-                              "Function declarations must be inside a block");
+                              "Function declarations must be inside a block; wrap the function in a block");
             resolve_fn(R, st->as.fnDecl.fn, scope);
             return;
         case N_CLASS_DECL:
             if (!block_item)
                 compile_error(st->line, st->col,
-                              "Class declarations must be inside a block");
+                              "Class declarations must be inside a block; wrap the class in a block");
             resolve_class(R, st->as.classDecl.cls, scope);
             return;
         case N_TYPE_ALIAS:
@@ -1113,12 +1113,12 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
             // resolve: the module-level pass registered the name.
             if (!block_item)
                 compile_error(st->line, st->col,
-                              "Extern declarations must be at the top level of a file");
+                              "Extern declarations must be at the top level of a file; move the extern declaration to the top level");
             return;
         case N_IFACE_DECL: {
             if (!block_item)
                 compile_error(st->line, st->col,
-                              "Interface declarations must be at the top level of a file");
+                              "Interface declarations must be at the top level of a file; move the interface to the top level");
             IfaceDecl *iface = st->as.ifaceDecl.iface;
             for (int i = 0; i < iface->tparams.len; i++)
                 vec_push(R->tpStack, iface->tparams.data[i]);
@@ -1211,7 +1211,7 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
                 if (fn && !fn->isAsync)
                     compile_error(
                         st->line, st->col,
-                        "'for await' is only allowed inside an async function");
+                        "'for await' is only allowed inside an async function; move it into an 'async' function");
             }
             Scope *inner = scope_new(scope, scope->fn, SCOPE_FOR);
             resolve_expr(R, st->as.forOf.iter, scope, false);
@@ -1241,7 +1241,7 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
         case N_RETURN:
             if (R->fnStack.len == 0)
                 compile_error(st->line, st->col,
-                              "'return' is only allowed inside a function");
+                              "'return' is only allowed inside a function; move the return into a function");
             if (st->as.ret.arg) resolve_expr(R, st->as.ret.arg, scope, false);
             return;
         case N_THROW:
@@ -1265,12 +1265,12 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
         }
         case N_BREAK:
             if (!st->as.jump.label && R->loopDepth == 0 && R->switchDepth == 0)
-                compile_error(st->line, st->col, "'break' is only allowed inside a loop");
+                compile_error(st->line, st->col, "'break' is only allowed inside a loop; move it inside a loop or switch");
             return;
         case N_CONTINUE:
             if (!st->as.jump.label && R->loopDepth == 0)
                 compile_error(st->line, st->col,
-                              "'continue' is only allowed inside a loop");
+                              "'continue' is only allowed inside a loop; move it inside a loop");
             return;
         case N_LABEL:
             resolve_stmt(R, st->as.label.stmt, scope, false);
@@ -1353,7 +1353,7 @@ static void check_duplicate_members(ClassDecl *cls) {
                 int a = kinds.data[i], b = kinds.data[j];
                 if ((a == 2 && b == 3) || (a == 3 && b == 2)) continue; // accessor pair
                 compile_error(lines.data[i], cols.data[i],
-                              "'%s' is declared more than once in class '%s'",
+                              "'%s' is declared more than once in class '%s'; rename one of them",
                               names.data[i], cls->name);
             }
         }
@@ -1373,20 +1373,20 @@ static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope) {
             Sym *s =
                 lookup_type_name(R, scope, cls->parentName, cls->line, cls->col);
             if (s->kind != SYM_CLASS)
-                compile_error(cls->line, cls->col, "'%s' is not a class",
+                compile_error(cls->line, cls->col, "'%s' is not a class; extend a class, not an interface or a value",
                               cls->parentName);
             cls->parent = s->cls;
             for (ClassDecl *k = cls->parent; k; k = k->parent) {
                 if (k == cls)
                     compile_error(cls->line, cls->col,
-                                  "Cyclic inheritance involving '%s'", cls->name);
+                                  "Cyclic inheritance involving '%s'; remove one of the extends links that closes the cycle", cls->name);
             }
         }
         for (int k = 0; k < cls->ifaceNames.len; k++) {
             Sym *s = lookup_type_name(R, scope, cls->ifaceNames.data[k], cls->line,
                                       cls->col);
             if (s->kind != SYM_INTERFACE)
-                compile_error(cls->line, cls->col, "'%s' is not an interface",
+                compile_error(cls->line, cls->col, "'%s' is not an interface; implement an interface declared with 'interface'",
                               cls->ifaceNames.data[k]);
             vec_push(cls->ifaces, s->iface);
         }
@@ -1399,7 +1399,7 @@ static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope) {
             int want = cls->parent ? cls->parent->tparams.len : cls->parentTargs.len;
             if ((int)cls->parentTargs.len != want)
                 compile_error(cls->line, cls->col,
-                              "Class '%s' expects %d type argument%s but got %d",
+                              "Class '%s' expects %d type argument%s but got %d; pass the matching type arguments",
                               cls->parentName, want, want == 1 ? "" : "s",
                               (int)cls->parentTargs.len);
             for (int i = 0; i < cls->parentTargs.len; i++)
@@ -1412,7 +1412,7 @@ static void resolve_class(Resolver *R, ClassDecl *cls, Scope *scope) {
             // (every member is permissive), which is the pre-generics rule.
             if (iface && ta->len > 0 && (int)ta->len != iface->tparams.len)
                 compile_error(cls->line, cls->col,
-                              "Interface '%s' expects %d type argument%s but got %d",
+                              "Interface '%s' expects %d type argument%s but got %d; pass the matching type arguments",
                               iface->name, iface->tparams.len,
                               iface->tparams.len == 1 ? "" : "s", (int)ta->len);
             TyVec inst = {NULL, 0, 0};
@@ -1555,10 +1555,10 @@ static void resolve_fn(Resolver *R, FnNode *fn, Scope *scope) {
         fn->recvParam = take_receiver(&fn->params, fn->owner, NULL);
     if (fn->isGetter && fn->params.len != 0)
         compile_error(fn->line, fn->col,
-                      "A getter takes only its receiver, not an argument");
+                      "A getter takes only its receiver, not an argument; remove the argument");
     if (fn->isSetter && fn->params.len != 1)
         compile_error(fn->line, fn->col,
-                      "A setter takes its receiver and one value");
+                      "A setter takes its receiver and one value; pass exactly one value");
     resolve_ann(R, fn->ret, fn_scope);
     resolve_stmts(R, &fn->body->as.block.items, fn_scope, false);
     R->tpStack.len -= fn->tparams.len;
@@ -1749,7 +1749,7 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
             FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
             if (fn && !fn->isAsync)
                 compile_error(e->line, e->col,
-                              "'await' is only allowed inside an async function");
+                              "'await' is only allowed inside an async function; move it into an 'async' function, or remove 'await'");
             resolve_expr(R, e->as.awaitExpr.arg, scope, false);
             return;
         }
@@ -1757,7 +1757,7 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
             FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
             if (!fn || !fn->isGenerator)
                 compile_error(e->line, e->col,
-                              "'yield' is only allowed inside a generator function");
+                              "'yield' is only allowed inside a generator function; move it into a generator function ('fn*')");
             if (e->as.yieldExpr.arg) resolve_expr(R, e->as.yieldExpr.arg, scope, false);
             return;
         }
@@ -1777,12 +1777,12 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
             // place the instance is still unnamed.
             if (!R->cls)
                 compile_error(e->line, e->col,
-                              "'super' is only allowed inside a method");
+                              "'super' is only allowed inside a method; use 'super' inside a class method");
             FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
             if (e->as.thisExpr.isSuper) {
                 if (!R->cls->parent)
                     compile_error(e->line, e->col,
-                                  "'super' is only allowed in a class that extends another");
+                                  "'super' is only allowed in a class that extends another; declare 'class ... extends ...' for the enclosing class");
                 if (fn && !fn->isFieldInit && !fn->isStaticInit && !fn->recvParam)
                     compile_error(e->line, e->col,
                                   "'super' needs a named receiver: declare '%s' as the "
@@ -1799,14 +1799,14 @@ static void resolve_expr_inner(Resolver *R, Node *e, Scope *scope, bool is_calle
         case N_SUPER_CALL: {
             if (!R->cls || !R->cls->parent)
                 compile_error(e->line, e->col,
-                              "'super(...)' is only allowed in a class that extends another");
+                              "'super(...)' is only allowed in a class that extends another; declare 'class ... extends ...' for the enclosing class");
             FnNode *fn = R->fnStack.len ? R->fnStack.data[R->fnStack.len - 1] : NULL;
             if (!fn || !fn->isCtor)
                 compile_error(e->line, e->col,
-                              "'super(...)' is only allowed in a constructor");
+                              "'super(...)' is only allowed in a constructor; call 'super(...)' from a constructor");
             if (R->stmtIdx != 0)
                 compile_error(e->line, e->col,
-                              "'super(...)' must be the first statement of a constructor");
+                              "'super(...)' must be the first statement of a constructor; move 'super(...)' to the first line of the constructor");
             if (!fn->recvParam && !fn->isSynthetic)
                 compile_error(e->line, e->col,
                               "'super(...)' needs a named receiver: declare '%s' as the "
@@ -1837,7 +1837,7 @@ static void resolve_expr(Resolver *R, Node *e, Scope *scope, bool is_callee) {
 static void resolve_alias(Resolver *R, TypeAlias *alias) {
     if (alias->resolved) return;
     if (alias->resolving)
-        compile_error(alias->line, alias->col, "Type alias '%s' refers to itself",
+        compile_error(alias->line, alias->col, "Type alias '%s' refers to itself; spell out the type directly, or wrap the recursion in a class or interface",
                       alias->name);
     alias->resolving = true;
     Module *saved = R->mod;
@@ -2191,12 +2191,12 @@ static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface, TyVec *inst
                              : (m.fn ? m.fn->access : ACCESS_PUBLIC);
         if (acc != ACCESS_PUBLIC)
             compile_error(c->line, c->col,
-                          "Member '%s' of class '%s' implements interface '%s' and must be public",
+                          "Member '%s' of class '%s' implements interface '%s' and must be public; declare it public",
                           want->name, c->name, iface->name);
         if (want->isMethod) {
             if (m.kind != MEM_METHOD)
                 compile_error(c->line, c->col,
-                              "Class '%s' does not implement method '%s' of interface '%s'",
+                              "Class '%s' does not implement method '%s' of interface '%s'; add the method to the class",
                               c->name, want->name, iface->name);
             FnNode *fn = m.fn;
             if (want->recvParam && !fn->recvParam)
@@ -2206,7 +2206,7 @@ static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface, TyVec *inst
                               iface->name);
             if (fn->params.len != want->params.len)
                 compile_error(c->line, c->col,
-                              "Method '%s' of class '%s' takes %d argument%s but interface '%s' expects %d",
+                              "Method '%s' of class '%s' takes %d argument%s but interface '%s' expects %d; match the interface's parameter count",
                               want->name, c->name, fn->params.len,
                               fn->params.len == 1 ? "" : "s", iface->name,
                               want->params.len);
@@ -2221,7 +2221,7 @@ static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface, TyVec *inst
                 if (have && need && !ty_is_subtype(have, need) &&
                     !ty_is_subtype(need, have))
                     compile_error(c->line, c->col,
-                                  "Parameter %d of method '%s' in class '%s' has type %s, which does not match interface '%s' (%s)",
+                                  "Parameter %d of method '%s' in class '%s' has type %s, which does not match interface '%s' (%s); use the interface's parameter type",
                                   j + 1, want->name, c->name, ty_name(have),
                                   iface->name, ty_name(need));
             }
@@ -2229,7 +2229,7 @@ static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface, TyVec *inst
             if (want->ret &&
                 !ty_is_subtype(ret, iface_inst_ty(iface, inst, ann_to_ty(want->ret))))
                 compile_error(c->line, c->col,
-                              "Method '%s' of class '%s' returns %s but interface '%s' expects %s",
+                              "Method '%s' of class '%s' returns %s but interface '%s' expects %s; return the interface's type",
                               want->name, c->name, ty_name(ret), iface->name,
                               ty_name(iface_inst_ty(iface, inst, ann_to_ty(want->ret))));
         } else {
@@ -2240,7 +2240,7 @@ static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface, TyVec *inst
                 have = m.fn->ret;
             } else {
                 compile_error(c->line, c->col,
-                              "Class '%s' does not implement property '%s' of interface '%s'",
+                              "Class '%s' does not implement property '%s' of interface '%s'; add the property to the class",
                               c->name, want->name, iface->name);
             }
             if (want->ann && have && !types_compatible(have, want->ann)) {
@@ -2248,7 +2248,7 @@ static void check_iface(Analyzer *A, ClassDecl *c, IfaceDecl *iface, TyVec *inst
                 Ty *haveTy = ann_to_ty(have);
                 if (!ty_is_subtype(haveTy, wantTy) && !ty_is_subtype(wantTy, haveTy))
                     compile_error(c->line, c->col,
-                                  "Property '%s' of class '%s' has type %s but interface '%s' expects %s",
+                                  "Property '%s' of class '%s' has type %s but interface '%s' expects %s; give the property the interface's type",
                                   want->name, c->name, ann_to_string(have),
                                   iface->name, ty_name(wantTy));
             }
@@ -2286,7 +2286,7 @@ static void analyze_class(Analyzer *A, ClassDecl *c) {
                 if (!m->isAbstract) continue;
                 if (k == c)
                     compile_error(c->line, c->col,
-                                  "Class '%s' is not abstract but declares abstract method '%s'",
+                                  "Class '%s' is not abstract but declares abstract method '%s'; mark the class abstract, or give the method a body",
                                   c->name, m->name);
                 bool implemented = false;
                 for (ClassDecl *j = c; j && j != k; j = j->parent) {
@@ -2303,7 +2303,7 @@ static void analyze_class(Analyzer *A, ClassDecl *c) {
                 }
                 if (!implemented)
                     compile_error(c->line, c->col,
-                                  "Class '%s' does not implement abstract method '%s' from '%s'",
+                                  "Class '%s' does not implement abstract method '%s' from '%s'; implement the method, or mark the class abstract",
                                   c->name, m->name, k->name);
             }
         }
@@ -2544,7 +2544,7 @@ static void check_switch_exhaustive(Node *st) {
         }
         if (!found)
             compile_error(test->line, test->col,
-                          "Case '%s' is not a member of enum '%s'", name, en->name);
+                          "Case '%s' is not a member of enum '%s'; use one of the enum's member names", name, en->name);
     }
     if (has_default) return;
     for (int k = 0; k < n; k++) {
@@ -3491,10 +3491,10 @@ static void check_access(Analyzer *A, ClassDecl *owner, Access access,
     ClassDecl *cur = current_class(A);
     if (access == ACCESS_PRIVATE) {
         if (cur == owner) return;
-        compile_error(line, col, "'%s' is private to class '%s'", name, owner->name);
+        compile_error(line, col, "'%s' is private to class '%s'; declare it public to use it from outside the class", name, owner->name);
     }
     if (cur && (cur == owner || class_is_subclass(cur, owner))) return;
-    compile_error(line, col, "'%s' is protected in class '%s'", name, owner->name);
+    compile_error(line, col, "'%s' is protected in class '%s'; declare it public, or use a subclass", name, owner->name);
 }
 
 // The type arguments `target` has when seen from a receiver of type `recv`.
@@ -4008,14 +4008,14 @@ static Node *analyze_member(Analyzer *A, Node *e) {
                 return e;
             case MEM_SETTER:
                 compile_error(e->line, e->col,
-                              "Cannot read property '%s': it only has a setter", prop);
+                              "Cannot read property '%s': it only has a setter; add a getter, or read the field directly", prop);
                 break;
             case MEM_ABSTRACT:
                 // An abstract method has no body of its own: a call through
                 // `this` is dispatched to whatever the instance really is.
                 if (object->kind == N_THIS && object->as.thisExpr.isSuper)
                     compile_error(e->line, e->col,
-                                  "Cannot call abstract method '%s' of class '%s' through super",
+                                  "Cannot call abstract method '%s' of class '%s' through super; call it on a concrete instance instead",
                                   prop, m.owner->name);
                 analyze_member_fn(A, m.owner, m.fn);
                 e->as.member.memberKind = MK_ABSTRACT;
@@ -4442,7 +4442,7 @@ static Ty *solve_generic_call(FnNode *fn, NodeVec *args, TypeAnnVec *targs, int 
     if (targs && targs->len) {
         if (targs->len != n)
             compile_error(line, col,
-                          "Function '%s' expects %d type argument%s but got %d",
+                          "Function '%s' expects %d type argument%s but got %d; pass the matching type arguments",
                           fn->name ? fn->name : "function", n, n == 1 ? "" : "s",
                           targs->len);
         for (int i = 0; i < n; i++) solved[i] = ann_to_ty(targs->data[i]);
@@ -4468,7 +4468,7 @@ static Ty *solve_generic_call(FnNode *fn, NodeVec *args, TypeAnnVec *targs, int 
         Ty *want = ty_subst(ann_to_ty(tp->constraint), &fn->tparams, solved);
         if (!ty_is_subtype(solved[i], want))
             compile_error(line, col,
-                          "Type '%s' does not satisfy constraint '%s' of type parameter '%s'",
+                          "Type '%s' does not satisfy constraint '%s' of type parameter '%s'; pass a type that satisfies the constraint",
                           ty_name(solved[i]), ty_name(want), tp->name);
     }
     return ty_subst(fn->info->retTy, &fn->tparams, solved);
@@ -4586,9 +4586,11 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                                       i + 1, callee->as.member.prop,
                                       sig_expects(arity->sig[i]), ty_name(at));
                     compile_error(arg->line, arg->col,
-                                  "argument %d of '%s' expects %s but got %s", i + 1,
-                                  callee->as.member.prop, sig_expects(arity->sig[i]),
-                                  ty_name(at));
+                                  "argument %d of '%s' expects %s but got %s; pass a "
+                                  "value of type %s",
+                                  i + 1, callee->as.member.prop,
+                                  sig_expects(arity->sig[i]), ty_name(at),
+                                  sig_expects(arity->sig[i]));
                 }
             }
             e->as.call.methodId = callee->as.member.methodId;
@@ -4829,7 +4831,7 @@ static Node *analyze_new(Analyzer *A, Node *e) {
         ClassDecl *cls = callee->as.name.sym->cls;
         analyze_class(A, cls);
         if (cls->isAbstract)
-            compile_error(e->line, e->col, "Cannot instantiate abstract class '%s'",
+            compile_error(e->line, e->col, "Cannot instantiate abstract class '%s'; extend it and instantiate the subclass",
                           cls->name);
         FnNode *ctor = NULL;
         for (ClassDecl *k = cls; !ctor && k; k = k->parent) ctor = k->ctor;
@@ -4872,7 +4874,7 @@ static Node *analyze_new(Analyzer *A, Node *e) {
             Ty *want = ty_subst(ann_to_ty(tp->constraint), &cls->tparams, solved);
             if (!ty_is_subtype(solved[i], want))
                 compile_error(e->line, e->col,
-                              "Type '%s' does not satisfy constraint '%s' of type parameter '%s'",
+                              "Type '%s' does not satisfy constraint '%s' of type parameter '%s'; pass a type that satisfies the constraint",
                               ty_name(solved[i]), ty_name(want), tp->name);
         }
         e->t = ty_class_args(cls, solved, n);
@@ -4912,7 +4914,7 @@ static Ty *obj_index_type(Ty *obj, Node *index, bool for_write, int line, int co
     if (obj->nobj == 0) return T_unknown;
     if (for_write)
         compile_error(line, col,
-                      "Cannot add properties to %s through a dynamic index", ty_name(obj));
+                      "Cannot add properties to %s through a dynamic index; declare the property in the type, or use a Map", ty_name(obj));
     Ty **vals = (Ty **)arena_alloc(sizeof(Ty *) * (size_t)obj->nobj);
     for (int i = 0; i < obj->nobj; i++) vals[i] = obj->objVals[i];
     return ty_union(vals, obj->nobj);
@@ -5080,12 +5082,12 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
                 break;
             case MEM_GETTER:
                 compile_error(e->line, e->col,
-                              "Cannot assign to read-only property '%s' of class '%s'",
+                              "Cannot assign to read-only property '%s' of class '%s'; add a setter, or remove the assignment",
                               prop, cls->name);
                 break;
             case MEM_METHOD:
             case MEM_ABSTRACT:
-                compile_error(e->line, e->col, "Cannot assign to method '%s' of class '%s'",
+                compile_error(e->line, e->col, "Cannot assign to method '%s' of class '%s'; call the method instead",
                               prop, cls->name);
                 break;
             case MEM_NONE:
@@ -5119,7 +5121,7 @@ static Node *analyze_assign(Analyzer *A, Node *e) {
                           "spelling, or declare it on the interface",
                           prop, ot->iface->name);
         if (im->isMethod)
-            compile_error(e->line, e->col, "Cannot assign to method '%s' of interface '%s'",
+            compile_error(e->line, e->col, "Cannot assign to method '%s' of interface '%s'; call the method instead",
                           prop, ot->iface->name);
         target->as.member.memberKind = MK_DYNAMIC;
         target->t = ann_to_ty(im->ann);
@@ -5203,10 +5205,10 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
                 return e;
             }
             if (sym->kind == SYM_INTERFACE)
-                compile_error(e->line, e->col, "Cannot use an interface as a value");
+                compile_error(e->line, e->col, "Cannot use an interface as a value; use a value that implements it");
             if (sym->kind == SYM_ALIAS)
                 compile_error(e->line, e->col,
-                              "Cannot use the type alias '%s' as a value", sym->name);
+                              "Cannot use the type alias '%s' as a value; use a value of that type instead", sym->name);
             if (sym->constValue) return literal_node(A, sym->constValue, e->line, e->col);
             if (sym->kind == SYM_FN && sym->fn && sym->fn->isExtern &&
                 A->externCallee != e)
@@ -5602,7 +5604,7 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
                  strcmp(cls_sym->hostName, "URLSearchParams") == 0);
             if (!cls_sym || (cls_sym->kind != SYM_CLASS && !builtin_class))
                 compile_error(e->line, e->col,
-                              "'is' expects a class on the right-hand side");
+                              "'is' expects a class on the right-hand side; write a class name on the right of 'is'");
             if (cls_sym->kind == SYM_CLASS) e->as.instanceOf.cls = cls_sym->cls;
             e->t = T_boolean;
             return e;
@@ -5773,7 +5775,7 @@ static void own_check_access(OwnState *st, Node *e) {
     const OwnEntry *ent = own_find_c(st, e->as.name.sym->id);
     if (ent && ent->mut)
         compile_error(e->line, e->col,
-                      "Cannot use '%s': it is mutably borrowed", e->as.name.value);
+                      "Cannot use '%s': it is mutably borrowed; finish the borrow before reading it", e->as.name.value);
 }
 
 // Moving or freeing an owner conflicts with any live borrow.
@@ -5781,7 +5783,7 @@ static void own_check_no_borrow(OwnState *st, Node *e, const char *what) {
     if (!e || e->kind != N_NAME || !e->as.name.sym) return;
     const OwnEntry *ent = own_find_c(st, e->as.name.sym->id);
     if (ent && (ent->shared || ent->mut))
-        compile_error(e->line, e->col, "Cannot %s '%s': it is borrowed", what,
+        compile_error(e->line, e->col, "Cannot %s '%s': it is borrowed; wait for the borrow to end first", what,
                       e->as.name.value);
 }
 
@@ -5791,7 +5793,7 @@ static void own_check_can_borrow_mut(OwnState *st, Node *e) {
     const OwnEntry *ent = own_find_c(st, e->as.name.sym->id);
     if (ent && (ent->shared || ent->mut))
         compile_error(e->line, e->col,
-                      "Cannot borrow '%s' mutably: it is already borrowed",
+                      "Cannot borrow '%s' mutably: it is already borrowed; release the existing borrow first",
                       e->as.name.value);
 }
 
@@ -5873,11 +5875,11 @@ static void own_expr(OwnState *st, Node *e) {
             int state = own_state(st, e->as.name.sym->id);
             if (state == OWN_FREED)
                 compile_error(e->line, e->col,
-                              "Use after free: '%s' has already been freed",
+                              "Use after free: '%s' has already been freed; remove the earlier free, or use a different value",
                               e->as.name.value);
             if (state == OWN_MOVED)
                 compile_error(e->line, e->col,
-                              "Use after move: '%s' has already been moved",
+                              "Use after move: '%s' has already been moved; remove the earlier move, or clone the value",
                               e->as.name.value);
             own_check_access(st, e);
             return;
@@ -5892,11 +5894,11 @@ static void own_expr(OwnState *st, Node *e) {
                     int state = own_state(st, sym->id);
                     if (state == OWN_FREED)
                         compile_error(arg->line, arg->col,
-                                      "Double free: '%s' has already been freed",
+                                      "Double free: '%s' has already been freed; remove the second free",
                                       arg->as.name.value);
                     if (state == OWN_MOVED)
                         compile_error(arg->line, arg->col,
-                                      "Use after move: '%s' has already been moved",
+                                      "Use after move: '%s' has already been moved; remove the earlier move, or clone the value",
                                       arg->as.name.value);
                     own_set(st, sym->id, OWN_FREED);
                 }

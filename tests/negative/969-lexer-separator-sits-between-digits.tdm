@@ -1,5 +1,5 @@
-//! expect: A numeric separator must sit between two digits
-//! names: A numeric separator must sit between two digits
+//! expect: A numeric separator must sit between two digits; put the '_' between two digits, as in 1_000
+//! names: A numeric separator must sit between two digits; put the '_' between two digits, as in 1_000
 //! line: 9
 //
 // A `_` inside a number must have a digit on each side: `1_`, `1__0` and

@@ -1,4 +1,4 @@
 // A malformed escape inside a template expression releases the literal chunk
 // buffer before the diagnostic unwinds.
-//! expect: u needs four hex digits
+//! expect: \\u needs four hex digits, but '"' is not one; write four hex digits, as in \\u0041
 const t = `x ${"\u12"} y`;

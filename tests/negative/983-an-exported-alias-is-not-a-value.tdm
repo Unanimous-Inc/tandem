@@ -1,5 +1,5 @@
-//! expect: Cannot use the type alias 'Id' as a value
-//! names: the type alias 'Id'
+//! expect: Cannot use the type alias 'Id' as a value; use a value of that type instead
+//! names: Cannot use the type alias 'Id' as a value; use a value of that type instead
 //! line: 10
 // A type alias is erased, so there is no value behind the name to reach: an
 // exported alias is a name for an annotation in another module, and asking for

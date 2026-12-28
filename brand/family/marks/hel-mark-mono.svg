@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Hel mark monochrome</title>
+  <defs><mask id="cut-hel-mark-mono"><rect width="64" height="64" fill="#fff"/><g transform="scale(1.3333333333)"><rect x="4" y="4" width="40" height="6" fill="#000"/><rect x="4" y="38" width="40" height="6" fill="#000"/><rect x="4" y="4" width="6" height="40" fill="#000"/><rect x="38" y="4" width="6" height="14" fill="#000"/><rect x="38" y="30" width="6" height="14" fill="#000"/><rect x="16" y="16" width="16" height="16" fill="#000"/><rect x="21" y="21" width="6" height="6" fill="#000"/></g></mask></defs><rect width="64" height="64" fill="currentColor" mask="url(#cut-hel-mark-mono)"/>
+</svg>

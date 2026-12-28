@@ -1,5 +1,5 @@
-//! expect: :10:14: \\u needs four hex digits, but 'g' is not one
-//! names: but 'g' is not one
+//! expect: \\u needs four hex digits, but 'g' is not one; write four hex digits, as in \\u0041
+//! names: \u needs four hex digits, but 'g' is not one; write four hex digits, as in \u0041
 //! line: 10
 //
 // A `\u` escape takes four hex digits, and the column points at the first slot that is not one.

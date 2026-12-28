@@ -550,13 +550,13 @@ const c = cstr("hello");
 | unknown name | `Undefined variable 'nope'; declare it with 'let nope = ...' or 'const nope = ...', or import it from the module that exports it` |
 | `let n: number = 1;` | `Unknown type 'number'; check the spelling, or declare it with 'class number', 'interface number' or 'type number = ...'` (same for `f32`) |
 | `f(1, 2)` on a 1-param fn | `'f' expects at most 1 argument but got 2; remove 1 argument, or declare a rest parameter` |
-| `new Shape()` on an abstract class | `Cannot instantiate abstract class 'Shape'` |
+| `new Shape()` on an abstract class | `Cannot instantiate abstract class 'Shape'; extend it and instantiate the subclass` |
 | `p.x = "s"` on a `f64` field | `Type error: field 'x' of class 'P' expects f64 but got string; assign a value of type f64, or change the field's type to string` |
 | `let xs = [1]; const bad: any = xs; xs.padStart(2)` at run time | `Type error: array has no method 'padStart'` |
 | `for (const x of 5)` | `Type error: number is not iterable` |
 | `xs[5]` on a 3-element array | `Range error: array index 5 is out of bounds for an array of length 3` |
-| moving a manual buffer twice | `Use after move: 'buf' has already been moved` |
-| freeing a manual buffer twice | `Double free: 'buf' has already been freed` |
+| moving a manual buffer twice | `Use after move: 'buf' has already been moved; remove the earlier move, or clone the value` |
+| freeing a manual buffer twice | `Double free: 'buf' has already been freed; remove the second free` |
 | uncaught `throw` | `file.tdm:3:3: Uncaught exception: <value>`, exit status 1 |
 | unbounded recursion | `file.tdm:12:5: Stack overflow`, exit status 1 |
 
@@ -645,4 +645,4 @@ tandem version                    print the version
 | `--tier <t>` | runtime tier: core, alloc or std (default: std) |
 | `-h`, `--help` | this message |
 
-Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `sql.md`, `sqlite.md`, `pg.md`, `db-api.md`, `reference-divergences.md`.
+Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `sql.md`, `sqlite.md`, `pg.md`, `db-api.md`, `durability.md`, `reference-divergences.md`.

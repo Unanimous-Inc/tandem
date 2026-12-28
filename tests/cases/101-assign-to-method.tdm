@@ -1,4 +1,4 @@
-//! expect: Cannot assign to method 'm' of class 'C'
+//! expect: Cannot assign to method 'm' of class 'C'; call the method instead
 class C { m(self: C): void { } }
 const c = new C();
 c.m = 1;

@@ -1,5 +1,5 @@
-//! expect: :11:9: Unterminated regular expression literal
-//! names: Unterminated regular expression literal
+//! expect: Unterminated regular expression literal; add the closing '/'
+//! names: Unterminated regular expression literal; add the closing '/'
 //! line: 11
 //
 // A pattern with no closing slash is reported where it opened, and this is the one lexer

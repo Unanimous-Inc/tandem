@@ -1624,6 +1624,7 @@ int main(int argc, char **argv) {
         }
     }
     fflush(stdout);
+    tandem_heap_report();
 #ifdef TANDEM_ALLOC_TIER
     return 0;
 #else

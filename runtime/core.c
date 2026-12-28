@@ -614,6 +614,23 @@ double tandem_gc_live_bytes(void) { return (double)gc_live; }
 // which describe the heap as of the last collection; `peak` is the high-water
 // mark seen by a sweep, not a per-allocation maximum, because sampling every
 // allocation would cost more than the number is worth.
+// Print the allocation counters when TANDEM_HEAP_STATS is set in the
+// environment. The no-std measurement tool uses this to report the number of
+// allocations and bytes a collections workload makes; ordinary runs print
+// nothing.
+void tandem_heap_report(void) {
+#if !defined(__wasm__)
+    const char *env = getenv("TANDEM_HEAP_STATS");
+    if (!env || !*env || strcmp(env, "0") == 0) return;
+    if (gc_live > stat_live_peak) stat_live_peak = gc_live;
+    fprintf(stderr,
+            "Tandem heap: allocs=%zu bytes=%zu live=%zu peak=%zu collections=%zu\n",
+            stat_alloc_calls, stat_alloc_bytes, (size_t)gc_live,
+            stat_live_peak, stat_gc_runs);
+    fflush(stderr);
+#endif
+}
+
 Value tandem_mem_stats(void) {
     if (gc_live > stat_live_peak) stat_live_peak = gc_live;
     Value o = tandem_objmap_new();
@@ -4622,9 +4639,25 @@ Value tandem_call(Value fn, int argc, Value *argv, int line, int col) {
 
 // ---- builtin function values -------------------------------------------
 
-#define BUILTIN_CACHE 32
+#define BUILTIN_CACHE 64
 
 static Value builtin_cache[BUILTIN_CACHE];
+
+static Value tandem_b_readbyte(Value self, int argc, Value a0, Value a1,
+                              Value a2, Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a0; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    unsigned char c = 0;
+    ssize_t n = read(0, &c, 1);
+    return from_double(n == 1 ? (double)c : -1.0);
+}
+
+static Value tandem_b_writebyte(Value self, int argc, Value a0, Value a1,
+                               Value a2, Value a3, Value a4, Value a5) {
+    (void)self; (void)argc; (void)a1; (void)a2; (void)a3; (void)a4; (void)a5;
+    unsigned char c = (unsigned char)tandem_to_number(a0, "writeByte", 0, 0);
+    ssize_t n = write(1, &c, 1);
+    return from_double(n == 1 ? 1.0 : -1.0);
+}
 
 Value tandem_builtin(int id) {
     if (id <= 0 || id >= BUILTIN_CACHE) return V_UNDEF;
@@ -4750,6 +4783,8 @@ Value tandem_builtin(int id) {
             break;
         case B_DELAY: code = (void *)tandem_b_delay; min_args = 1; max_args = 1; break;
 #endif
+        case B_READBYTE: code = (void *)tandem_b_readbyte; min_args = 0; max_args = 0; break;
+        case B_WRITEBYTE: code = (void *)tandem_b_writebyte; min_args = 1; max_args = 1; break;
         case B_ASSERT: code = (void *)tandem_b_assert; min_args = 1; max_args = 2; break;
         case B_NUMBER: code = (void *)tandem_b_number; min_args = 1; max_args = 1; break;
         case B_STRING: code = (void *)tandem_b_string; min_args = 1; max_args = 1; break;

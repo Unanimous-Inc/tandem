@@ -1,4 +1,4 @@
-//! expect: Double free
+//! expect: Double free: 'buf' has already been freed; remove the second free
 const buf = memory.alloc(4);
 memory.free(buf);
 memory.free(buf);

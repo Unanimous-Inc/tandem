@@ -1,4 +1,4 @@
-//! expect: Cannot read property 'x': it only has a setter
+//! expect: Cannot read property 'x': it only has a setter; add a getter, or read the field directly
 class C { set x(self: C, v: f64) { } }
 const c = new C();
 c.x;

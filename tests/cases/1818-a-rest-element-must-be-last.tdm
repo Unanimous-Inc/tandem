@@ -1,4 +1,4 @@
-//! expect: 1818-a-rest-element-must-be-last\.tdm:[0-9]+:[0-9]+: A rest element must be last in a pattern
+//! expect: A rest element must be last in a pattern; move '\.\.\.rest' to the end of the pattern
 // The refusal that was missing. `const [a, ...rest, b] = [1, 2, 3]` parsed and
 // then dropped `b` without a word: the emitter returns at the rest element, so
 // nothing after it was ever bound and a program that used `b` was told it was an

@@ -1,5 +1,5 @@
-//! expect: :12:12: Expected ';' after let declaration but found 'G'
-//! names: Expected ';' after let declaration but found 'G'
+//! expect: Expected ';' after let declaration but found 'G'; add ';' after the let declaration
+//! names: Expected ';' after let declaration but found 'G'; add ';' after the let declaration
 //! line: 12
 //
 // `0x1G` is a number and a name, not one broken token: the lexer ends the number at the last

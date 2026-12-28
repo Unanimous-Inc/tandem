@@ -97,6 +97,7 @@ test-leaks: bin/tandem
 test-nostd: bin/tandem
 	./tests/no-std.sh
 	./tests/no-std-symbols.sh
+	./tests/collections.sh
 
 # Rebuild the three tier hello-world binaries and print their sizes.
 measure-nostd: bin/tandem

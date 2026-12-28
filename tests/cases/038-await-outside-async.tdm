@@ -1,2 +1,2 @@
-//! expect: 'await' is only allowed inside an async function
+//! expect: 'await' is only allowed inside an async function; move it into an 'async' function, or remove 'await'
 fn f() { await delay(1); } f();

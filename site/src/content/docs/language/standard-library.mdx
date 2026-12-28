@@ -7,8 +7,11 @@ order: 13
 
 *Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
 
-The standard library is linked into every program: there is no package manager
-in its core. This page is the index — one line per module, with its main
+The standard library is linked by default: there is no package manager in its
+core. A program can opt down to the `core` or `alloc` tier with `#![no_std]`,
+`#![tier = "alloc"]`, `--no-std` or `--tier <t>`; see
+[`docs/no-std.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/no-std.md).
+This page is the index — one line per module, with its main
 surface — and mirrors the standard-library index in `SPEC.md` §12 and the
 host-object notes in `docs/`. Deeper guides live under [Library guides](#library-guides).
 
@@ -109,12 +112,12 @@ a,b
 | `path` | Path manipulation | `join resolve basename dirname extname normalize relative isAbsolute sep delimiter` |
 | `url` | URL parsing and encoding | `parse format encode decode encodeComponent decodeComponent searchParams pathToFileURL fileURLToPath` |
 | `URLSearchParams` | Query string pairs | `new URLSearchParams(text?)`, `append get getAll set delete has keys values entries forEach toString size` |
-| `os` | POSIX and host process surface | `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv environ homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid` (full list in [`docs/os.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/os.md)) |
+| `os` | POSIX and host process surface | `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv environ homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid loadEnvFile` (full list in [`docs/os.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/os.md)) |
 | `process` | The running program: args, streams, children | `exit cwd chdir kill spawn wait poll exec signalName signalNumber` |
 | `terminal` | Terminal geometry | `size columns rows isTTY` |
 | `memory` | Manual buffers and collector statistics | `alloc free read write readString writeString size collect liveBytes stats` |
 | `dyn` | Dynamic libraries | `open sym value libs` |
-| `env`, `argv` | Environment strings and the program's arguments | `env` (`get`, `has`, `all`, `env.HOME`), `argv: string[]` |
+| `env`, `argv` | Environment strings and the program's arguments | `env` (`get`, `has`, `all`, `env.HOME`), backed by the start-up `.env` files; `os.loadEnvFile(path?)` loads one on demand; `argv: string[]` |
 
 `url.pathToFileURL` and `url.fileURLToPath` answer `url.parse`'s object, not a
 `URL` class. `terminal.size` is `[columns, rows]`, also available as

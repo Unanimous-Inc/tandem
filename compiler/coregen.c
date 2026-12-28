@@ -38,6 +38,7 @@ typedef struct {
     char **cont_lbl;
     int nloops, caploops;
     int tier;
+    bool uses_io;
     Module *mod;
 } CG;
 
@@ -247,6 +248,9 @@ static int builtin_tier(int id) {
         case B_DECODEURI:
         case B_DECODEURICOMPONENT:
             return TIER_STD;
+        case B_READBYTE:
+        case B_WRITEBYTE:
+            return TIER_CORE;
         default:
             return TIER_ALLOC;
     }
@@ -256,7 +260,7 @@ static void refuse_builtin(CG *g, Node *n, int id) {
     const BuiltinInfo *b = builtin_by_id(id);
     const char *name = b ? b->name : "this builtin";
     if (builtin_tier(id) > g->tier) tier_error(g, n, builtin_tier(id), name);
-    compile_error(n->line, n->col, "'%s' is not available in the core tier", name);
+    compile_error(n->line, n->col, "'%s' is not available in the core tier; move this module to the alloc tier with '#![tier = \"alloc\"]'", name);
 }
 
 static Val emit_expr(CG *g, Node *n);
@@ -272,7 +276,7 @@ static CoreTy fn_ret_ty(CG *g, FnNode *fn) {
 
 static CoreTy param_ty(CG *g, Param *p) {
     Ty *t = p->ann ? ann_to_ty(p->ann) : (p->sym ? p->sym->ty : NULL);
-    if (!t) compile_error(p->line, p->col, "a core parameter needs a scalar type");
+    if (!t) compile_error(p->line, p->col, "a core parameter needs a scalar type; annotate it with a scalar type such as i64 or f64");
     return need_ty(g, t, (Node *)NULL, "a parameter's type");
 }
 
@@ -282,6 +286,21 @@ static void fn_symbol(FnNode *fn, char *buf, size_t cap) {
 
 static Val emit_call(CG *g, Node *n) {
     NodeVec *args = &n->as.call.args;
+    if (n->as.call.builtinId == B_READBYTE || n->as.call.builtinId == B_WRITEBYTE) {
+        bool write = n->as.call.builtinId == B_WRITEBYTE;
+        if (args->len != (write ? 1 : 0))
+            compile_error(n->line, n->col, "%s takes %d argument%s", write ? "writeByte" : "readByte",
+                          write ? 1 : 0, write ? "" : "s");
+        g->uses_io = true;
+        char *t = fresh(g);
+        if (write) {
+            Val a = as_ty(g, emit_expr(g, args->data[0]), CORE_I64);
+            line(g, "  %s = call i64 @t_core_write_byte(i64 %s)", t, a.v);
+        } else {
+            line(g, "  %s = call i64 @t_core_read_byte()", t);
+        }
+        return val(t, CORE_I64);
+    }
     FnNode *target = n->as.call.target;
     if (!target && n->as.call.callee && n->as.call.callee->kind == N_NAME) {
         Sym *s = n->as.call.callee->as.name.sym;
@@ -314,7 +333,8 @@ static Val emit_call(CG *g, Node *n) {
     if (target->params.len != args->len)
         compile_error(n->line, n->col,
                       "the core tier needs every parameter passed explicitly to '%s' "
-                      "(default and rest parameters need the alloc tier)",
+                      "(default and rest parameters need the alloc tier); pass every "
+                      "parameter explicitly, or move this module to the alloc tier",
                       target->name);
     int argc = args->len;
     char **vals = argc ? (char **)calloc((size_t)argc, sizeof(char *)) : NULL;
@@ -324,7 +344,7 @@ static Val emit_call(CG *g, Node *n) {
         CoreTy want = param_ty(g, p);
         Val av = emit_expr(g, args->data[i]);
         if (av.ty == CORE_VOID) compile_error(args->data[i]->line, args->data[i]->col,
-                                            "a void expression cannot be an argument");
+                                            "a void expression cannot be an argument; call it as a statement, or return a value");
         av = as_ty(g, av, want);
         vals[i] = av.v;
         tys[i] = want;
@@ -424,7 +444,7 @@ static Val emit_expr(CG *g, Node *n) {
                     if (s->constValue->k == CV_BOOL)
                         return val(s->constValue->boolean ? "true" : "false", CORE_BOOL);
                 }
-                compile_error(n->line, n->col, "'%s' has no core storage", s->name);
+                compile_error(n->line, n->col, "'%s' has no core storage; give it a scalar type, or move this module to the alloc tier", s->name);
             }
             return val(load_binding(g, b), b->ty);
         }
@@ -784,8 +804,8 @@ static bool emit_stmt(CG *g, Node *n) {
         case N_BREAK:
         case N_CONTINUE: {
             if (n->as.jump.label)
-                compile_error(n->line, n->col, "labelled break/continue is not available in the core tier");
-            if (g->nloops == 0) compile_error(n->line, n->col, "'break'/'continue' outside a loop");
+                compile_error(n->line, n->col, "labelled break/continue is not available in the core tier; use an unlabelled 'break' or 'continue', or move this module to the alloc tier");
+            if (g->nloops == 0) compile_error(n->line, n->col, "'break'/'continue' outside a loop; move it inside a loop");
             char *which = n->kind == N_BREAK ? g->break_lbl[g->nloops - 1]
                                              : g->cont_lbl[g->nloops - 1];
             line(g, "  br label %%%s", which);
@@ -812,7 +832,7 @@ static bool emit_stmt(CG *g, Node *n) {
             tier_error(g, n, TIER_ALLOC, "'for ... of'");
             return false;
         case N_SWITCH:
-            compile_error(n->line, n->col, "'switch' is not implemented in the core tier");
+            compile_error(n->line, n->col, "'switch' is not implemented in the core tier; use an if/else chain, or move this module to the alloc tier");
             return false;
         case N_DESTRUCTURE:
             tier_error(g, n, TIER_ALLOC, "destructuring");
@@ -821,7 +841,7 @@ static bool emit_stmt(CG *g, Node *n) {
             tier_error(g, n, TIER_ALLOC, "'defer'");
             return false;
         case N_LABEL:
-            compile_error(n->line, n->col, "a labelled statement is not available in the core tier");
+            compile_error(n->line, n->col, "a labelled statement is not available in the core tier; remove the label, or move this module to the alloc tier");
             return false;
         case N_CLASS_DECL:
         case N_IFACE_DECL:
@@ -859,7 +879,7 @@ static void emit_function(CG *g, FnNode *fn, char *decl_buf, Buf *out, FnNode **
         Param *p = fn->params.data[i];
         if (p->rest || p->def) {
             compile_error(p->line ? p->line : fn->line, p->col ? p->col : fn->col,
-                          "'%s' uses a default or rest parameter, which needs the alloc tier",
+                          "'%s' uses a default or rest parameter, which needs the alloc tier; pass every argument explicitly, or move this module to the alloc tier",
                           fn->name);
         }
         CoreTy ty = param_ty(g, p);
@@ -920,7 +940,7 @@ void generate_core_ir(Analyzed *a, Buf *out, int tier) {
     if (tier != TIER_CORE)
         compile_error(0, 0,
                       "the alloc tier is not implemented in this build: only core and std "
-                      "are available");
+                      "are available; choose the core or std tier");
     module_init_order(prog);
 
     // Collect top-level functions and globals first, so calls can name
@@ -1017,7 +1037,7 @@ void generate_core_ir(Analyzed *a, Buf *out, int tier) {
             CoreTy rt = fn_ret_ty(&g, mainfn);
             if (mainfn->params.len != 0)
                 compile_error(mainfn->line, mainfn->col,
-                              "'main' in a core program takes no parameters");
+                              "'main' in a core program takes no parameters; remove the parameters from 'main'");
             char fn_name[64];
             fn_symbol(mainfn, fn_name, sizeof fn_name);
             if (rt == CORE_VOID) {
@@ -1044,6 +1064,59 @@ void generate_core_ir(Analyzed *a, Buf *out, int tier) {
     }
     buf_str(&main_body, "}\n");
     buf_add(out, main_body.data ? main_body.data : "", main_body.len);
+    if (g.uses_io) {
+#if defined(__linux__) && defined(__x86_64__)
+        buf_str(out,
+                "define i64 @t_core_read_byte() {\n"
+                "entry:\n"
+                "  %buf = alloca i8, align 1\n"
+                "  %p = ptrtoint ptr %buf to i64\n"
+                "  %n = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 0, i64 0, i64 %p, i64 1)\n"
+                "  %ok = icmp eq i64 %n, 1\n"
+                "  br i1 %ok, label %got, label %eof\n"
+                "got:\n"
+                "  %b = load i8, ptr %buf, align 1\n"
+                "  %v = zext i8 %b to i64\n"
+                "  ret i64 %v\n"
+                "eof:\n"
+                "  ret i64 -1\n"
+                "}\n\n"
+                "define i64 @t_core_write_byte(i64 %b) {\n"
+                "entry:\n"
+                "  %buf = alloca i8, align 1\n"
+                "  %c = trunc i64 %b to i8\n"
+                "  store i8 %c, ptr %buf, align 1\n"
+                "  %p = ptrtoint ptr %buf to i64\n"
+                "  %n = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 1, i64 1, i64 %p, i64 1)\n"
+                "  ret i64 %n\n"
+                "}\n");
+#else
+        buf_str(out,
+                "declare i64 @read(i32, ptr, i64)\n"
+                "declare i64 @write(i32, ptr, i64)\n"
+                "define i64 @t_core_read_byte() {\n"
+                "entry:\n"
+                "  %buf = alloca i8, align 1\n"
+                "  %n = call i64 @read(i32 0, ptr %buf, i64 1)\n"
+                "  %ok = icmp eq i64 %n, 1\n"
+                "  br i1 %ok, label %got, label %eof\n"
+                "got:\n"
+                "  %b = load i8, ptr %buf, align 1\n"
+                "  %v = zext i8 %b to i64\n"
+                "  ret i64 %v\n"
+                "eof:\n"
+                "  ret i64 -1\n"
+                "}\n"
+                "define i64 @t_core_write_byte(i64 %b) {\n"
+                "entry:\n"
+                "  %buf = alloca i8, align 1\n"
+                "  %c = trunc i64 %b to i8\n"
+                "  store i8 %c, ptr %buf, align 1\n"
+                "  %n = call i64 @write(i32 1, ptr %buf, i64 1)\n"
+                "  ret i64 %n\n"
+                "}\n");
+#endif
+    }
     free(main_body.data);
     free(g.entry.data);
     free(g.body.data);

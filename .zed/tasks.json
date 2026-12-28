@@ -8,7 +8,8 @@
     "command": "bin/tandem",
     "args": ["run", "\"$ZED_FILE\""],
     "save": "current",
-    "allow_concurrent_runs": true
+    "allow_concurrent_runs": true,
+    "tags": ["tandem-run"]
   },
   {
     "label": "tandem: build current file",

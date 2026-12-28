@@ -1,4 +1,4 @@
 // A malformed escape inside a string releases the partial literal before the
 // diagnostic unwinds.
-//! expect: x needs two hex digits
+//! expect: \\x needs two hex digits, but '"' is not one; write two hex digits, as in \\x41
 const s = "\x";

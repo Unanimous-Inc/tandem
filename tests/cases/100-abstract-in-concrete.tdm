@@ -1,3 +1,3 @@
-//! expect: is not abstract but declares abstract method 'm'
+//! expect: Class 'C' is not abstract but declares abstract method 'm'; mark the class abstract, or give the method a body
 class C { abstract m(self: C): f64; }
 new C();

@@ -1,5 +1,5 @@
-//! expect: :11:13: \\u\{\.\.\.\} needs one to six hex digits and a closing '\}'
-//! names: \u{...} needs one to six hex digits and a closing '}'
+//! expect: \\u\{\.\.\.\} needs one to six hex digits and a closing '\}'; write a code point like \\u\{41\}
+//! names: \u{...} needs one to six hex digits and a closing '}'; write a code point like \u{41}
 //! line: 11
 //
 // The braced form of `\u` says what it wants in one sentence: between one and six hex digits,

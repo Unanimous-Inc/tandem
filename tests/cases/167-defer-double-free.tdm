@@ -1,4 +1,4 @@
-//! expect: Double free
+//! expect: Double free: 'buf' has already been freed; remove the second free
 // A buffer freed by an explicit free and again by a defer at block exit.
 const buf = memory.alloc(8);
 defer memory.free(buf);

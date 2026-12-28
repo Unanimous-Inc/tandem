@@ -1,5 +1,9 @@
 # No-std mode: core, alloc and std
 
+A step-by-step guide from an empty directory to a running core binary, with the raw
+stdin/stdout syscalls and its size table, is in
+[no-std-guide.md](no-std-guide.md).
+
 Tandem normally links its whole runtime into every program: the collector,
 strings, arrays, closures, classes, coroutines, the host objects, and the
 filesystem, network and crypto surfaces. That is the right default for most
@@ -94,6 +98,7 @@ The table is generated from those declarations by `tools/module-tiers.sh`, and
 <!-- module-tiers:start -->
 | module | tier |
 | --- | --- |
+| lib/collections/collections.tdm | alloc |
 | lib/db/db.tdm | std |
 | lib/kv/file.tdm | std |
 | lib/kv/kv.tdm | alloc |
@@ -247,6 +252,95 @@ strings, arrays, objects, classes, closures, regex and coroutines) with
 `std` wasm module keeps the full ported runtime. The runtime cache key
 includes the tier, so a core build never populates it and an alloc build
 cannot reuse a std object.
+
+## Collections without std
+
+A core+alloc program that needs a growable string, a growable array or a map can
+import `lib/collections/collections.tdm`. The module is declared at the alloc
+tier and wraps the runtime primitives that core+alloc programs already have:
+`Builder`, native arrays and `Map`.
+
+```tandem
+#![tier = "alloc"]
+import { StringBuffer, ArrayList, HashMap } from "../lib/collections/collections.tdm";
+
+const text = new StringBuffer("inventory");
+text.appendLine("").append("counts: ").append(String(3));
+
+const names = new ArrayList(["rope", "lantern"]);
+names.push("compass");
+
+const stock = new HashMap();
+stock.set("rope", 14).set("lantern", 6);
+let rope = stock.getOr("rope", 0);      // 14
+```
+
+The surface is small on purpose:
+
+| class | stores | methods |
+| --- | --- | --- |
+| `StringBuffer` | one growable UTF-8 text buffer | `append(value)`, `appendLine(value)`, `toString()`, `take()`, `len()`, `isEmpty()`, `clear()` |
+| `ArrayList` | a growable dynamic array | `push(value)`, `pushAll(values)`, `pop()`, `get(i)`, `set(i, value)`, `size()`, `isEmpty()`, `indexOf(value)`, `contains(value)`, `toArray()`, `clear()` |
+| `HashMap` | a map with SameValueZero keys | `set(key, value)`, `get(key)`, `getOr(key, fallback)`, `has(key)`, `remove(key)`, `size()`, `isEmpty()`, `keys()`, `values()`, `entries()`, `clear()` |
+
+`examples/14-collections.tdm` is the worked example: it builds a report line,
+pushes and reads a list, fills a map and computes a total. It runs as an alloc
+program with no std host linked.
+
+### When a collection cannot grow
+
+A core-only program cannot use a collection: importing this module is refused
+before clang runs with `'lib/collections/collections.tdm' needs the alloc tier`.
+In an alloc program a collection growth that exhausts the arena takes the
+runtime's arena-limit path, not a catchable exception: the process writes
+
+```text
+Tandem: out of memory: arena limit reached (4194304 bytes)
+```
+
+to stderr and exits with status 1. `tests/collections.sh` pins that path with a
+4 MiB arena limit and a list that outgrows it; the allocator checks the limit
+before every new chunk (see "The alloc heap" below).
+
+### Measured cost
+
+Measured on beasted with `TANDEM_CC=/usr/bin/clang-23` on 27 Dec 2026 using
+`tools/measure-collections.sh`; each workload builds with `--tier alloc` and
+runs with `TANDEM_HEAP_STATS=1`, which reports the runtime's own allocation
+counters. The baseline is an empty alloc program that imports the module.
+
+| workload | binary bytes | allocs | allocated bytes |
+| --- | ---: | ---: | ---: |
+| baseline | 942,384 | 228 | 15,952 |
+| `StringBuffer` — 200 appends | 944,912 | 232 | 18,152 |
+| `ArrayList` — 500 strings | 944,808 | 727 | 46,968 |
+| `HashMap` — 500 string keys | 945,464 | 655 | 64,688 |
+| all three — 100 entries each | 947,256 | 364 | 32,200 |
+
+The counters are cumulative for the process; a collection that runs no sweep
+reports `live=0`. The extra binary cost is the module's class definitions over
+the 942 KB alloc runtime baseline, and the allocation columns are the runtime's
+payload bytes for that workload.
+
+## Measured cost
+
+Measured on beasted with `TANDEM_CC=/usr/bin/clang-23` on 27 Dec 2026 using
+`tools/measure-collections.sh`; each workload builds with `--tier alloc` and
+runs with `TANDEM_HEAP_STATS=1`, which reports the runtime's own allocation
+counters. The baseline is an empty alloc program that imports the module.
+
+| workload | binary bytes | allocs | allocated bytes |
+| --- | ---: | ---: | ---: |
+| baseline | 942,384 | 228 | 15,952 |
+| `StringBuffer` — 200 appends | 944,912 | 232 | 18,152 |
+| `ArrayList` — 500 strings | 944,808 | 727 | 46,968 |
+| `HashMap` — 500 string keys | 945,464 | 655 | 64,688 |
+| all three — 100 entries each | 947,256 | 364 | 32,200 |
+
+The counters are cumulative for the process; a collection that runs no sweep
+reports `live=0`. The extra binary cost is the module's class definitions over
+the 942 KB alloc runtime baseline, and the allocation columns are the runtime's
+payload bytes for that workload.
 
 ## Measured cost
 

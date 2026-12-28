@@ -186,6 +186,62 @@ headers over `header` are `431`, too many parts are `413`, and every malformed
 boundary or part header is `400`. RFC 2047 and 5987 encoded filenames are not
 decoded.
 
+## The client
+
+`Client` is a plain HTTP/1.1 client over TCP, with no TLS and no HTTP/2. A
+`https://` URL is refused with a `501` naming TLS, and a response whose status
+line is not `HTTP/1.1` or `HTTP/1.0` is refused with a `505`. Create one client
+and reuse it for a page's requests:
+
+```tandem
+import * as web from "../../std/net/http.tdm";
+
+const client = new web.Client({
+  timeout: 10000,   // milliseconds for one logical request, redirects included
+  redirects: 5,     // maximum hops
+  pool: 4,          // idle connections kept for reuse
+});
+const res = await client.get("http://127.0.0.1:8080/health");
+if (res.status === 200) println(res.text());
+client.close();
+```
+
+`client.request(method, url, options)`, `client.get(url, options)` and
+`client.post(url, body, options)` are async and resolve to a `Response` with `status`, `fields`,
+`body`, `url` (the final URL after redirects), `get(name)`, `text()` and
+`json()`. `options` accepts `headers` (an object or a `Map`), `body` (a string
+or bytes), `redirects` and `timeout`; the client's `limits` carry the same
+knobs as fields plus its response bounds.
+
+`keepAlive: true` is the default. A response that is not closed by the server
+and whose framing is explicit (or `HEAD`, 204, 304) returns its socket to the
+client's idle pool, keyed by origin; the pool holds at most `pool` connections.
+A `Connection: close` response and any framing error close the socket instead.
+The client requires an explicit `Content-Length` or chunked framing on a body; a
+close-delimited response is refused rather than read to EOF.
+
+Redirects follow `301`, `302`, `303`, `307` and `308` up to the hop limit, and a
+`508` is raised past it. `303` always turns into a bodyless `GET`; `301` and
+`302` do the same for methods other than `GET`/`HEAD`; `307` and `308` keep the
+method and body. Relative `Location` values are resolved against the current
+URL. Crossing to another origin drops an explicit `Authorization` or `Cookie`
+field; the cookie jar still chooses what the new origin may receive.
+
+With `gzip: true` (the default) the client sends `Accept-Encoding: gzip` and
+decodes a gzip response body, leaving `Content-Encoding: identity` and the
+decoded length on the response. Any other content coding is left untouched.
+The cookie jar in `client.jar` stores each `Set-Cookie` from a response and
+sends matching cookies by host and path; a `Secure` cookie is never sent over
+this plain-HTTP client. A session cookie can be cleared with `client.jar.clear()`.
+
+Every logical request has one deadline (default 30 seconds, `0` disables it).
+It covers the connect/send/head/body waits and every redirect hop, and expiry
+raises `HttpError` with status `408` instead of hanging the caller. The client
+reads at most `head` bytes of response head (32768), `headers` response fields
+(100), and `body` bytes of response body (4 MiB); a bigger body is refused with
+`413`. A response with neither `Content-Length` nor chunked framing is refused
+with `502`.
+
 ## Limits
 
 Every limit is checked before a byte is trusted, and every refusal is named:
@@ -246,6 +302,25 @@ waits up to `limits.shutdownGrace` (or an explicit millisecond argument) for
 in-flight responses to finish writing, and then closes whatever connections are
 still open. `stop()` remains the immediate stop for tests and shutdown paths that
 have already drained their work.
+
+## WebSocket client and framing
+
+`ws.connect(url, headers?, options?)` is the client side of the same framing:
+`ws://` and `wss://`, masked client frames, text and binary messages,
+fragmented messages reassembled across continuation frames, `ping` answered by
+`pong` (and `pong` skipped), close codes validated and echoed, and invalid UTF-8
+text closed with `1007`. `ws.send` sends text, `ws.sendBinary` sends binary, and
+`ws.recv` returns the assembled message or `""` once the close handshake ends.
+`ws.isOpen` reports whether the connection is still open; `ws.close(fd, code?,
+reason?)` sends the close frame and closes the socket.
+
+A `ws.connect` client offers `permessage-deflate` with
+`client_no_context_takeover` and `server_no_context_takeover`. A server that
+accepts it echoes the extension in the `101` response, and both directions then
+set RSV1 on compressed data frames and inflate them on receipt. `upgradeWebSocket`
+accepts the extension when the request offers it, or a route can turn it off with
+`{ permessageDeflate: false }`; pass `{ permessageDeflate: false }` to
+`ws.connect` to keep a client uncompressed.
 
 ## WebSocket upgrades
 

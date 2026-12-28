@@ -1,4 +1,4 @@
 // A qualified type name that fails to parse still releases its temporary
 // buffer. The sanitized front-end run found the error path leaking it.
-//! expect: Expected a name but found number 1
+//! expect: Expected a name but found number 1; write a name
 fn f(x: a.1): void { x; }

@@ -852,6 +852,7 @@ void tandem_gc_clear_caches(void);
 void tandem_gc_collect(void);
 double tandem_gc_live_bytes(void);
 Value tandem_mem_stats(void);
+void tandem_heap_report(void);
 Value tandem_str_new(const char *data, size_t len);
 
 // ---- the extern surface (runtime/ffi.c) ---------------------------------
@@ -1240,6 +1241,8 @@ enum {
     B_CSTR = 28,
     B_CSTR_FREE = 29,
     B_CSTR_TEXT = 30,
+    B_READBYTE = 31,
+    B_WRITEBYTE = 32,
 };
 
 // The ids themselves live in one file both sides include.

@@ -52,9 +52,17 @@ export TANDEM_WASI_RESOURCE_DIR=$HOME/.local/opt/wasi/clang-res
 ./bin/tandem wasm playground/examples/01-hello.tdm -o /tmp/hello.wasm
 ```
 
-The runtime subset linked into every wasm module is `core.c`, `builtins.c`,
-`objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (a no-op on wasm) and
-`wasm.c`.
+The std runtime subset linked into a wasm module is `core.c`, `builtins.c`,
+`objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (a no-op on wasm),
+`toon.c`, `coro.c` and `wasm.c`. Every host object `builtins.c` dispatches to
+must either be in that list or have a stub in `wasm.c`; `tests/tooling.sh`
+checks the list against the dispatch table.
+
+The wasm target honours the no-std tiers: a core module (`#![no_std]` or
+`--tier core`) links no runtime objects, arena, `-lm` or `-lwasi-emulated-mman`
+and imports no `tandem` host functions; an alloc module links the alloc subset;
+a std module links the full ported runtime. The runtime object cache is keyed
+by tier. See [No-std mode](https://github.com/Unanimous-Inc/tandem/blob/main/docs/no-std.md).
 
 ## What the wasm runtime supports
 
@@ -66,6 +74,9 @@ The language core runs in the browser:
 - classes, fields, methods, `new`
 - functions, closures, recursion
 - errors (`throw`, `try`/`catch`, typed runtime errors)
+- `TOON.stringify` / `TOON.parse`
+- generators (`fn*`, `yield`, `yield*`, `for ... of`), `async fn`, `await`,
+  promises (`delay`, `Promise.all/allSettled/race/any`) and timers
 - `print` and `println` to the page's output pane
 
 What replaces the missing OS surfaces:
@@ -76,8 +87,10 @@ What replaces the missing OS surfaces:
 | `clock`, `Date` | WASI `clock_time_get` |
 | `Math.random` seed, `randomBytes` | WASI `random_get` |
 | files | none in v1; a virtual in-memory filesystem is the planned replacement |
-| network | none in v1; a `fetch` bridge can be added as an import later |
+| network | a host fetch bridge for `http.get`/`http.post`/`http.request` (streaming responses via `onChunk`); no sockets or WebSocket |
 | threads | single-threaded only; no `wasm32-wasip1-threads` |
+| coroutine stacks | JSPI (WebAssembly JavaScript Promise Integration): each coroutine is a separate promising wasm flow switched through two suspending host imports |
+| timers and event loop | the page host sleeps with its own `setTimeout` and wakes the scheduler |
 
 A program that reaches for a missing subsystem keeps running until the call
 arrives; the stub raises a Tandem error whose message says the subsystem is not
@@ -87,14 +100,15 @@ available in the wasm build. Nothing silently returns a fake value.
 
 Not in v1:
 
-- sockets and HTTP (`net`, `fetch`, WebSocket, DNS)
+- sockets and streaming HTTP; the fetch bridge covers `http.get`, `http.post`
+  and `http.request` (with `onChunk` for streaming response bodies) but no
+  request or response headers, streamed request bodies, binary bodies beyond
+  UTF-8 strings, WebSocket, DNS or Tandem-side servers
 - files and directories
 - processes (`spawn`, `exec`, arguments beyond `argv[0]`)
 - OS threads and the worker pool
 - signals and the stack-overflow guard
 - `dlopen` and FFI
-- coroutines, `async`/`await`, promises and timers (the native runtime switches
-  real machine stacks; the browser has no stack switching without JSPI)
 - sqlite, image, tui, crypto and compression formats
 
 Other limits recorded by the design note: pointers are 4 bytes; there is no
@@ -111,19 +125,30 @@ wasm target, and the page receives the module bytes and runs them with the
 WASI shim. The server only parses and compiles, never runs the program
 server-side.
 
-On the tree this page was written against, `bin/tandem wasm` fails at the link
-step:
+## The fetch bridge
 
-```text
-wasm-ld: error: .../wasm-builtins-....o: undefined symbol: tandem_toon_method
-clang: error: linker command failed with exit code 1 (use -v to see invocation)
-tandem: wasm build failed
-```
+`http.get`, `http.post` and `http.request` work on wasm through one suspending
+host import, `tandem_wasm_fetch(method, url, body)`: the shim calls the host's
+`fetch`, awaits it (JSPI suspends the Tandem coroutine while it is in flight),
+copies the result into linear memory, and the runtime returns
+`{ status, statusText, headers: {}, body }`. Relative URLs resolve against the
+page origin; transport failures raise a catchable `Error` (`fetch: ...`) rather
+than hanging. Pass `{ onChunk: fn }` in the options argument of
+`http.get`/`http.post`/`http.request` and the body is read a chunk at a time:
+the bridge opens the response (`tandem_wasm_fetch_open`), pulls each piece
+through the suspending `tandem_wasm_fetch_next`, decodes UTF-8 across chunk
+boundaries and calls `onChunk(chunk)` as each piece arrives. The returned
+response has `{ status, statusText, headers: {}, body: "", streamed: true,
+chunks: n }`; the chunk boundary is the host fetch reader's, so the consumer
+concatenates the pieces. Throwing from the callback stops the stream and
+cancels the reader (`tandem_wasm_fetch_close`). The bridge does not cover
+request bodies as streams, request or response headers, binary bodies beyond
+UTF-8 strings, sockets, WebSocket, DNS, or `http.listen`/`serve`; there are no
+worker threads on wasm.
 
-`runtime/builtins.c` calls `tandem_toon_method`, which is defined in
-`runtime/toon.c`; `toon.c` is not in the wasm runtime source list in
-`compiler/build.c` yet. Every wasm link carries that reference, so no module
-is produced until the TOON codec is added to the subset.
+The wasm group in `tests/tooling.sh` compiles and runs the TOON, async,
+fetch (buffered and streaming), GC, args and tier fixtures through
+`playground/run-wasm.mjs`.
 
 ## The browser playground
 

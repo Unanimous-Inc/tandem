@@ -18,6 +18,8 @@
 #   //! stdout: <regex>    stdout must match
 #   //! env: NAME=value    extra environment for the program; $ROOT expands
 #                         to the repository root
+#   //! stdin: text        feed the program these bytes on stdin; \n and \t
+#                         escapes are interpreted
 #   //! timeout: <secs>    watchdog limit for this case; it is slow by design
 #
 # With no directive the program must compile and exit with status 0.
@@ -80,13 +82,14 @@ exec "$@"
 
 run_prog() {
     local prog=$1 out=$2 err=$3 pg rc limit=${case_limit:-$CASE_TIMEOUT}
+    local input=${PROG_STDIN:-/dev/null}
     if [ -n "${PROG_ENVS:-}" ]; then
         ( cd "$root" && exec setsid bash -c "$PROG_WRAPPER" _ "$$" \
             timeout --foreground --kill-after=2 -s TERM "$limit" \
-            env $PROG_ENVS "$prog" ) >"$out" 2>"$err" &
+            env $PROG_ENVS "$prog" ) >"$out" 2>"$err" <"$input" &
     else
         ( cd "$root" && exec setsid bash -c "$PROG_WRAPPER" _ "$$" \
-            timeout --foreground --kill-after=2 -s TERM "$limit" "$prog" ) >"$out" 2>"$err" &
+            timeout --foreground --kill-after=2 -s TERM "$limit" "$prog" ) >"$out" 2>"$err" <"$input" &
     fi
     pg=$!
     CASE_GROUPS+=("$pg")
@@ -124,6 +127,13 @@ run_case() {
     case_limit=${want_timeout:-$CASE_TIMEOUT}
     PROG_ENVS=$(sed -n 's|^//! env: ||p' "$file" | head -n 1)
     PROG_ENVS=${PROG_ENVS//\$ROOT/$root}
+    want_stdin=$(sed -n 's|^//! stdin: ||p' "$file" | head -n 1)
+    if [ -n "$want_stdin" ]; then
+        printf '%b' "$want_stdin" >"$work/stdin"
+        PROG_STDIN="$work/stdin"
+    else
+        PROG_STDIN=""
+    fi
     status=ok
     detail=""
     # The same environment reaches the compiler as reaches the program: a

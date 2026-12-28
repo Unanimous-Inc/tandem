@@ -1,0 +1,99 @@
+//! stdout: ^template filter refusals ok$
+// Filter pipelines refuse unknown filters, misplaced escape filters, wrong
+// argument counts and bad date formats, each with the house-style message.
+
+import * as tpl from "../../std/web/template.tdm";
+
+class Fail {
+  message: string = "";
+  code: string = "";
+  template: string = "";
+  line: f64 = 0;
+  column: f64 = 0;
+}
+
+fn refusal(body: () => void): Fail {
+  try {
+    body();
+  } catch (err) {
+    if (err is tpl.TemplateError) {
+      const e = err as tpl.TemplateError;
+      const out = new Fail();
+      out.message = e.message;
+      out.code = e.code;
+      out.template = e.template;
+      out.line = e.line;
+      out.column = e.column;
+      return out;
+    }
+    const out = new Fail();
+    if (err is Error) out.message = "not a TemplateError: " + (err as Error).message;
+    else out.message = "not an Error";
+    return out;
+  }
+  const out = new Fail();
+  out.message = "accepted";
+  return out;
+}
+
+const unknown = refusal(() => tpl.compile("{{ name | shout }}", "page.tdm"));
+assert(unknown.message ===
+  "page.tdm:1:1: unknown filter 'shout'; use upper, lower, length, default, date, attr, url or js",
+  unknown.message);
+assert(unknown.code === "TPL_SYNTAX", unknown.code);
+
+const empty = refusal(() => tpl.compile("{{ name | }}", "page.tdm"));
+assert(empty.message.includes("empty filter after '|' in 'name |'"), empty.message);
+assert(empty.message.includes("name a filter such as upper or default"), empty.message);
+
+const missingValue = refusal(() => tpl.compile("{{ | upper }}", "page.tdm"));
+assert(missingValue.message.includes("missing value before '|' in interpolation '| upper'"), missingValue.message);
+
+const misplaced = refusal(() => tpl.compile("{{ name | attr | upper }}", "page.tdm"));
+assert(misplaced.message ===
+  "page.tdm:1:1: escape filter 'attr' must be the last filter in the pipeline; move it after the filters that change the value",
+  misplaced.message);
+
+const misplacedJs = refusal(() => tpl.compile("{{ name | js | lower }}", "page.tdm"));
+assert(misplacedJs.message.includes("escape filter 'js' must be the last filter in the pipeline"), misplacedJs.message);
+
+const arity = refusal(() => tpl.compile("{{ name | upper \"x\" }}", "page.tdm"));
+assert(arity.message ===
+  "page.tdm:1:1: filter 'upper' takes no arguments; write {{ name | upper }}", arity.message);
+
+const noDefaultArg = refusal(() => tpl.compile("{{ name | default }}", "page.tdm"));
+assert(noDefaultArg.message ===
+  "page.tdm:1:1: filter 'default' needs one value; write {{ name | default \"Guest\" }}", noDefaultArg.message);
+
+const badFormat = refusal(() => tpl.compile("{{ when | date \"century\" }}", "page.tdm"));
+assert(badFormat.message ===
+  "page.tdm:1:1: date filter has unknown format 'century'; use \"iso\", \"date\", \"time\", \"long\" or \"datetime\"",
+  badFormat.message);
+
+const numericFormat = refusal(() => tpl.compile("{{ when | date 5 }}", "page.tdm"));
+assert(numericFormat.message.includes("date filter needs a quoted format name"), numericFormat.message);
+
+const openString = refusal(() => tpl.compile("{{ name | default \"Guest }}", "page.tdm"));
+assert(openString.message ===
+  "page.tdm:1:1: unterminated string literal in expression 'name | default \"Guest'; close it before the end of the tag",
+  openString.message);
+
+const malformedArg = refusal(() => tpl.compile("{{ name | default a + b }}", "page.tdm"));
+assert(malformedArg.message.includes("filter 'default' takes one value (got 'a + b')"), malformedArg.message);
+
+const extraWords = refusal(() => tpl.compile("{{ name | upper \"a\" \"b\" }}", "page.tdm"));
+assert(extraWords.message.includes("filter 'upper' takes no arguments"), extraWords.message);
+
+// A dynamic date format is checked when the page is rendered, at the tag's
+// location and with TPL_RENDER.
+const dynamicDate = tpl.compile("{{ when | date fmt }}", "dates.tdm");
+const dynamic = refusal(() => dynamicDate.render({ when: 1700000000000, fmt: "century" }));
+assert(dynamic.code === "TPL_RENDER", dynamic.code);
+assert(dynamic.message ===
+  "dates.tdm:1:1: date filter has unknown format 'century'; use \"iso\", \"date\", \"time\", \"long\" or \"datetime\"",
+  dynamic.message);
+
+// The same expression renders when the format is known.
+assert(dynamicDate.render({ when: 1700000000000, fmt: "date" }) === "2023-11-14");
+
+println("template filter refusals ok");

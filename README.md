@@ -39,7 +39,7 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 One command for every machine a release builds for:
 
 ```sh
-curl -fsSL https://tandem.artificialx.dev/install.sh | sh
+curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh
 ```
 
 | Platform | Build |
@@ -52,8 +52,7 @@ curl -fsSL https://tandem.artificialx.dev/install.sh | sh
 from the latest release, checks it against the release's `SHA256SUMS`, refuses
 to install on a mismatch, and puts the compiler in `lib/tandem/tandem` beside
 its runtime sources in `lib/tandem/runtime`, with a launcher in `bin/tandem`.
-The site's `/install.sh` serves the same script the repository carries and
-every release attaches.
+The release attaches the same script the repository carries.
 
 The Linux archive carries its own `clang`, `ld.lld` and the LLVM libraries they
 load, and every link `tandem` makes goes through that `ld.lld`. The macOS
@@ -66,13 +65,18 @@ against the compiler.
 ## Zed
 
 The [zed-tandem](https://github.com/Unanimous-Inc/zed-tandem) extension adds
-Tandem highlighting, an outline, snippets, diagnostics and formatting through
-`tdm-lsp`. This repository ships `.zed/tasks.json` with project tasks for
+Tandem highlighting, brackets, folds, indentation, an outline, snippets,
+diagnostics, quick fixes, hover, go-to-definition, references, document
+symbols, signature help, inlay hints, rename, document highlights, completion,
+document links and formatting through `tdm-lsp`, plus a gutter run button next
+to `fn main`. This repository ships `.zed/tasks.json` with project tasks for
 building the compiler, running, building, checking, formatting and linting the
-current file, and running the test suites, examples and benchmarks. Open the
-checkout in Zed and run the `task: spawn` action (`alt-shift-t` on Linux by
-default); [docs/zed.md](docs/zed.md) lists every task and shows how to copy the
-file tasks into your own project.
+current file, and running the test suites, examples and benchmarks; the
+`tandem: run current file` task carries the `tandem-run` tag the run button
+uses. Open the checkout in Zed and run the `task: spawn` action (`alt-shift-t`
+on Linux by default); [docs/zed.md](docs/zed.md) lists every task, the
+extension's features and settings, and shows how to copy the file tasks into
+your own project.
 
 ## Documentation
 
@@ -85,16 +89,17 @@ file tasks into your own project.
   [filesystem](docs/filesystem.md), [tooling](docs/tooling.md) and
   [formats](docs/formats.md) (TOON, the preferred default, beside JSON and
   the rest of the document family), the [db table API](docs/db-api.md) over
-  SQLite and PostgreSQL, [routing and middleware](docs/web-router.md),
+  SQLite and PostgreSQL and [durable connections](docs/durability.md),
+  [routing and middleware](docs/web-router.md),
   [HTML templates](docs/web-template.md) and the
   [application layer](docs/web-framework.md) for server-rendered pages,
   [no-std mode](docs/no-std.md) (core, alloc and std tiers, with the runtime
-  left out of a core binary), and
+  left out of a core binary) and its [core-binary guide](docs/no-std-guide.md), and
   [reference divergences](docs/reference-divergences.md).
 - [docs/zed.md](docs/zed.md) — using Tandem in Zed: the extension, the language
   server, snippets and the project tasks.
 - Benchmarks: against `clang -O2` C over 22 workloads, 2 of 22 rows are at or
-  under 1.00x and the geomean is 2.08x — see
+  under 1.00x and the geomean is 2.03x — see
   [docs/benchmark-results.md](docs/benchmark-results.md).
 - [MANIFESTO.md](MANIFESTO.md) — what Tandem is for. MIT licence, see
   [LICENSE](LICENSE).

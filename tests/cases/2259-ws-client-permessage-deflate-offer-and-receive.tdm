@@ -1,0 +1,79 @@
+//! exit: 0
+// A ws.connect client offers permessage-deflate, sends a compressed frame with
+// RSV1 set, and decompresses a compressed message from the server; the close
+// handshake remains clean.
+const srv = net.listen(0);
+const port = net.localPort(srv);
+const clientMessage = "client-compressible-payload-".repeat(40);
+const serverMessage = "server-compressed-reply";
+
+fn readN(fd: f64, n: f64): f64[] {
+  const out: f64[] = [];
+  while (out.length < n) {
+    const chunk = net.recvBytes(fd, n - out.length);
+    if (chunk.length === 0) break;
+    for (const b of chunk) out.push(b);
+  }
+  return out;
+}
+
+fn readHead(fd: f64): string {
+  let out = "";
+  while (!out.endsWith("\r\n\r\n")) {
+    const b = net.recvBytes(fd, 1);
+    if (b.length === 0) break;
+    out += String.fromCharCode(b[0]);
+  }
+  return out;
+}
+
+fn headerOf(head: string, name: string): string {
+  for (const line of head.split("\r\n")) {
+    const at = line.indexOf(":");
+    if (at > 0 && line.slice(0, at).toLowerCase() === name) return line.slice(at + 1).trim();
+  }
+  return "";
+}
+
+fn readMaskedFrame(fd: f64): any {
+  const first = readN(fd, 2);
+  const b0 = first[0];
+  const b1 = first[1];
+  let len = b1 & 0x7f;
+  if (len === 126) {
+    const two = readN(fd, 2);
+    len = (two[0] << 8) | two[1];
+  }
+  const key = readN(fd, 4);
+  const raw = readN(fd, len);
+  const payload: f64[] = [];
+  for (let i = 0; i < len; i++) payload.push(raw[i] ^ key[i % 4]);
+  return { opcode: b0 & 0x0f, rsv1: (b0 & 0x40) !== 0, payload: payload };
+}
+
+async fn serve(): void {
+  const fd = net.accept(srv);
+  const head = readHead(fd);
+  assert(headerOf(head, "sec-websocket-extensions").indexOf("permessage-deflate") >= 0);
+  const key = headerOf(head, "sec-websocket-key");
+  ws.acceptRequest(fd, key, { permessageDeflate: true });
+
+  const frame = readMaskedFrame(fd);
+  assert(frame.opcode === 1);
+  assert(frame.rsv1);
+  assert(frame.payload.length < clientMessage.length);
+  assert(frame.payload.length > 0);
+
+  ws.send(fd, serverMessage);
+  ws.recv(fd);
+  net.close(fd);
+  net.close(srv);
+}
+
+const task = serve();
+const c = ws.connect("ws://127.0.0.1:" + port + "/deflate");
+ws.send(c, clientMessage);
+assert(ws.recv(c) === serverMessage);
+ws.close(c);
+await task;
+println("ws client deflate ok");

@@ -1,2 +1,2 @@
-//! expect: Unexpected character '@'
+//! expect: Unexpected character '@'; remove it, or write it inside a string
 let x = 1 @ 2;

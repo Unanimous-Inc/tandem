@@ -1,4 +1,4 @@
-//! expect: 265-optional-chain-assignment\.tdm:8:1: Invalid assignment target: an optional chain cannot be assigned through
+//! expect: Invalid assignment target: an optional chain cannot be assigned through; assign to a plain name or property instead
 // Writing through `?.` would have to skip the write when the receiver is
 // nullish, so it is rejected at parse time with a message that says so.
 

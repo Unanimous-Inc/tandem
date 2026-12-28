@@ -13,6 +13,9 @@ order: 2
 - `lld` (`ld.lld` on Linux, `ld64.lld` on macOS) if you want the faster link.
   Tandem asks clang for it whenever it is installed and falls back to the
   system linker otherwise; `TANDEM_LD` overrides the choice.
+- For `tandem wasm`: `clang` 23 with the wasm32 target, `wasm-ld`, a WASI
+  sysroot 35 and the wasm32 compiler-rt builtins. See
+  [Compiling to wasm32](/docs/guides/wasm32).
 
 A release archive on Linux is different: it carries its own `clang`, `ld.lld`
 and LLVM libraries in `toolchain/` beside the compiler, and the compiler uses
@@ -84,6 +87,8 @@ which is steadier than `make bench` when the machine is busy.
 | `TANDEM_TOOLCHAIN` | the bundled toolchain directory, when it is not beside the compiler |
 | `TANDEM_WORKERS` | sizes the runtime's native worker pool (`auto` by default, or a fixed `1`..`64`) |
 | `TANDEM_WORKERS_MAX` | caps the automatic worker-pool size |
+| `TANDEM_WASI_SYSROOT` | WASI sysroot for `tandem wasm` (default `$HOME/.local/opt/wasi/wasi-sysroot-35.0+m`, else `/usr/share/wasi-sysroot`) |
+| `TANDEM_WASI_RESOURCE_DIR` | clang resource directory holding the wasm32 `libclang_rt.builtins.a` |
 | `XDG_CACHE_HOME` | the runtime cache lives under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`) |
 
 `TANDEM_WORKERS` and `TANDEM_WORKERS_MAX` are described in `docs/worker-pool.md`.

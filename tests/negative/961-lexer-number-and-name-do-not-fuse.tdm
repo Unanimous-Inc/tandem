@@ -1,5 +1,5 @@
-//! expect: Expected ';' after let declaration but found 'px'
-//! names: Expected ';' after let declaration but found 'px'
+//! expect: Expected ';' after let declaration but found 'px'; add ';' after the let declaration
+//! names: Expected ';' after let declaration but found 'px'; add ';' after the let declaration
 //! line: 10
 //
 // The lexer ends the number at the first byte that cannot continue it, so

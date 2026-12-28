@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Packages mark monochrome</title>
+  <defs><mask id="cut-packages-mark-mono"><rect width="64" height="64" fill="#fff"/><g transform="scale(1.3333333333)"><rect x="8" y="6" width="14" height="6" fill="#000"/><rect x="8" y="12" width="32" height="6" fill="#000"/><rect x="8" y="36" width="32" height="6" fill="#000"/><rect x="8" y="12" width="6" height="30" fill="#000"/><rect x="34" y="12" width="6" height="30" fill="#000"/><rect x="16" y="19" width="16" height="6" fill="#000"/><rect x="16" y="29" width="6" height="6" fill="#000"/><rect x="24" y="29" width="8" height="6" fill="#000"/></g></mask></defs><rect width="64" height="64" fill="currentColor" mask="url(#cut-packages-mark-mono)"/>
+</svg>

@@ -16,6 +16,7 @@ are slower or noisier.
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
 | pool | `tests/pool-tests.sh` | the worker pool's C interface (`make test-pool`) |
 | site docs | `tests/site-docs.sh` | the website's MDX: the frontmatter contract and every Tandem sample (`make test-site-docs`) |
+| site audit | `site/scripts/qa-audit.mjs` | the built website in headless Chromium: routes x viewports, the tour keyboard smoke and the SEO pass (`bun run audit` in `site/`) |
 
 ## The website's MDX documents
 
@@ -49,6 +50,33 @@ fence with the wrong stated message, and an unclosed fence.
 
 `make test-docs` runs `tests/docs.sh`, then `tests/site-docs.sh` and its
 self-test; `make test-site-docs` runs the site guard on its own.
+
+## The website's build and browser audit
+
+Compiling the MDX is not the same as the site a reader gets: Astro can build
+and the browser still sees a page that overflows sideways, loses its `h1`, logs
+a console error or links to a missing URL. The `site` CI job builds `site/`
+with bun and then walks the built output in headless Chromium with
+`site/scripts/qa-audit.mjs`; `build + test` waits on it, so a regression in
+`site/` fails the pull request instead of being noticed by hand. The commands
+are in `site/README.md`, and the same chain runs locally as `bun install
+--frozen-lockfile && bun run check` inside `site/`.
+
+- **fails the job** — a console error or broken request on a route, horizontal
+  overflow, a missing or duplicate `h1`, a broken internal link or anchor, text
+  on cobalt under WCAG AA, an interactive control under 40px at 390, any
+  failed keyboard step of the onboarding-tour smoke at 1440 or 390, and any
+  SEO check: `<title>`, meta description, an absolute canonical matching the
+  page path, Open Graph/Twitter tags, an `og:image` 1200x630 PNG in `dist`,
+  sitemap membership, `robots.txt`, `noindex` on the 404, and parseable
+  JSON-LD.
+- **does not check** — screenshots or pixel diffs, GPU rendering, video
+  playback, scroll animation, viewports other than 1440x900, 1280x800,
+  768x1024 and 390x844, or links that leave the site.
+
+The playwright devDependency in `site/package.json` is pinned so the local and
+CI browser match; the job caches `~/.cache/ms-playwright` on that version and
+sets `CHROME_PATH` to the installed Chromium.
 
 ## Numbering
 
@@ -95,7 +123,9 @@ Blocks in use:
 | 2331-2332 | `tests/cases`, the codegen work for branchless selects and integer loops: 2331 a numeric ternary and the min/max conditional assignment lowered to a bit-select of the two doubles, with NaN, signed zero, side-effecting arms, a fractional bound and the reversed comparison, and 2332 a guard-proved loop counter carried as i64 through the condition, the step and the subscripts, with the double fallback for a fractional limit, a fractional start, an assigned counter and a huge limit (claimed for cases 2331-2332, both used) |
 | 2315-2318 | `tests/cases`, the numeric widths: 2315 the ten type names compile/bind and arithmetic answers the common width with division always f64, char holds one scalar and widens to string; 2316 a u8 binding refuses 256 at the run-time boundary naming type and value; 2317 char refuses two code points at a runtime door; 2318 Builder appends a char (claimed for cases 2315-2318, all four used) |
 | 2319-2319 | `tests/cases`, a project `.env` loaded at start-up into the `env` view: its values show through `env.get`/`env.has`/`env.all`/`env.NAME`, `.env.example` is never loaded, a real environment variable wins, the project-root `.env` loads with the working directory taking precedence, and a malformed line is skipped with nothing on stderr (claimed for case 2319, case 2319 used) |
+| 2355-2358 | `tests/cases`, the db layer's grouping and join surface: 2355 GROUP BY and the four aggregate functions (`count`, `sum`, `min`, `max`) compile to upper-case SQL with bound parameters in both dialects, plus projection aliases; 2356 the same grouped queries against SQLite with real rows; 2357 the inner JOIN compiles to `INNER JOIN ... ON` with qualified references and runs against SQLite; 2358 every refusal outside the closed shape -- unknown aggregate, missing column, duplicate result name, bad join and qualified names (claimed for cases 2355-2358, all four used) |
 | 2320-2322 | `tests/cases`, the Tandem-native `lib/db/db.tdm` table API: 2320 the pure compilers for both dialects emit upper-case SQL with quoted identifiers, bound placeholders and the filter shape (bare value, null, IN, all operators, `or`/`not`, order/limit/offset); 2321 the table handle over SQLite for create, createMany, find, findOne, update and remove; 2322 every refusal before the engine, from unknown operators and drivers to empty shapes and bad identifiers (claimed for cases 2320-2322, all three used) |
+| 2355-2357 | `tests/cases`, SQLite durability through `bsqlite`: 2355 the durable WAL+`synchronous=FULL` open preset, explicit overrides, `journalMode()`/`synchronous()`/`checkpoint()`/`integrityCheck()` and every option refusal; 2356 a writer killed with `SIGKILL` inside an open batch transaction and reopened with a consistent WAL, `ok` integrity and no partial batch; 2357 the `db` table handle over a durable connection with rollback, persistence across reopen and a truncating checkpoint (claimed for cases 2355-2357, all three used) |
 | 2308-2308 | `tests/cases`, the growable text buffer `Builder` (runtime/builder.c): appends, the inline and doubling growth edges, the ASCII and code-point flags folded per append, `toString()` staying non-destructive while `take()` hands the text over and resets, `clear()`, `len()`, and the counted literal append loop agreeing with the call path (claimed for case 2308, case 2308 used) |
 | 2306-2306 | `tests/cases`, `xs.filter(x => ...)` with the arrow written at the call site: the emitter builds the filter loop and calls the arrow's function directly, with the all-strings flag kept exactly when the receiver was all strings and something was kept, beside the captured, variable, index and throwing shapes (claimed for case 2306, case 2306 used) |
 | 2162-2162 | `tests/cases`, the integral fast path in `concat_text_number` and the four values that fall through it to `format_double_len` -- a fractional number, NaN, an infinity and 2^53 and above -- with the result's ASCII flag decided from the text half and a key round-tripping through a Map (claimed for case 2162, case 2162 used) |
@@ -106,10 +136,11 @@ Blocks in use:
 | 1930-1969 | `tests/cases`, the image and canvas surface: 1930 every PNG colour type, bit depth, tRNS form, scanline filter and Adam7 pass decoded to the fixture generator's SHA-256, the five JPEG shapes and the EXIF orientation, the three GIFs, and a PNG round trip; 1931 the canvas — solid fill, linear and radial gradients, a rounded rectangle, an arc, a clip, `toImage` and the PNG encode agreeing, save/restore, and text where the box has fonts; 1932 the WebP refusal naming itself (claimed for case 1930, cases 1930-1932 used) |
 | 1780-1789 | `tests/cases`, the `http` surface's validity predicates: `isValidHeaderName` and `isValidHeaderValue` answer where the `validate*` pair raises, and the case asserts the two spellings agree input by input (claimed for case 1780, case 1780 used) |
 | 2200-2249 | `tests/cases`, the web stack: the HTTP/1.1 server under `std/net/http` (2200-2203), the OAuth client under `std/net/oauth` (2210-2214), sessions under `std/web/session` (2220-2224), assets under `std/web/assets` (2230-2234), the router and middleware under `std/web/router` (2240-2244), the WebSocket upgrade hook under `std/net/http` (2241-2243), request-body streaming with response gzip under `std/net/http` (2245-2248), and multi-range refusal under `std/web/assets` (2249) (claimed for case 2200, cases 2200-2203, 2210-2214, 2220-2224, 2230-2234, 2240, 2241-2243, 2245-2248 and 2249 used) |
-| 2250-2259 | `tests/cases`, assets conditional and range follow-up and HTTP server hardening: 2250 the `cacheControl` override on file answers and 304s, 2251 revalidation precedence, Last-Modified, If-Range and exact 206 slice bytes, 2252 request-line/header caps as 431, 2253 fixed/chunked body caps as 413, 2254 idle keep-alive timeout, 2255 slow-header 408, 2256 graceful shutdown draining an in-flight response (claimed for case 2250, cases 2250-2256 used) |
+| 2250-2259 | `tests/cases`, assets conditional and range follow-up and HTTP server and WebSocket hardening: 2250 the `cacheControl` override on file answers and 304s, 2251 revalidation precedence, Last-Modified, If-Range and exact 206 slice bytes, 2252 request-line/header caps as 431, 2253 fixed/chunked body caps as 413, 2254 idle keep-alive timeout, 2255 slow-header 408, 2256 graceful shutdown draining an in-flight response, 2257 ws.connect framing/fragmentation/ping-pong/close-code, 2258 server permessage-deflate negotiation and compressed frames, 2259 client permessage-deflate offer/send/receive (claimed for case 2250, cases 2250-2259 used) |
 | 2270-2279 | `tests/cases`, multipart/form-data under `std/net/http`: 2270 a small form parse, byte-split parser and live server round trip, 2271 a binary file upload streamed to temp files, 2272 the body/part/header limits, 2273 malformed boundary and part refusals (claimed for case 2270, cases 2270-2273 used) |
 | 2360-2369 | `tests/cases`, the web framework App layer `std/web/app`: 2360 routes, middleware and HTML/JSON error pages, 2361 the form, JSON and TOON body parsers with 415/400 refusals, 2362 sessions, CSRF wiring and cookie/redirect helpers, 2363 templates with layouts, views directory and the error view, 2364 the layer over a live server end to end, 2365 static mounts, 2366 `Router.resolve` match table (claimed for case 2360, cases 2360-2366 used) |
-| 2260-2269 | `tests/cases`, the HTML template engine `std/web/template`: 2260 smoke render and compile-once caching, 2261 escaping by default and the raw escape, 2262 loops and conditionals over a Map or plain-object context, 2263 includes, layouts and chained blocks, 2264 malformed tags and every refusal with its location and fix (claimed for case 2260, cases 2260-2264 used) |
+| 2280-2289 | `tests/cases`, the HTTP/1.1 client under `std/net/http`: 2280 keep-alive connection reuse and the idle pool cap, 2281 redirect method rules and hop limit, 2282 gzip request and decode, 2283 cookie store/send and deletion, 2284 per-request timeout, 2285 body limit and the no-TLS/no-HTTP/2 limits (claimed for case 2280, cases 2280-2285 used) |
+| 2260-2269 | `tests/cases`, the HTML template engine `std/web/template`: 2260 smoke render and compile-once caching, 2261 escaping by default and the raw escape, 2262 loops and conditionals over a Map or plain-object context, 2263 includes, layouts and chained blocks, 2264 malformed tags and every refusal with its location and fix, 2265 the filter pipeline (`upper`, `lower`, `length`, `default`, `date`) in interpolation, conditions and loops, 2266 the escape matrix across HTML text, attribute, URL-component and JavaScript-string positions through the helpers, `escapeIn` and the terminal filters, 2267 filter refusals: unknown and misplaced filters, wrong arguments and bad date formats (claimed for case 2260, cases 2260-2267 used) |
 | 1800-1809 | `tests/cases`, the number-to-text writer's digit pairs and the two concatenation entries the emitter names: every power of ten on both sides of it in 1800, a built key round-tripping through a map in 1801, `String`, a template and an empty text half agreeing with `"k" + n` in 1802, and a character read at a boxed index on both of the arms the emitter chooses between in 1803, and every path of `Array#join` -- converted and nullish pieces, a separator, a non-ASCII separator, a result past the first capacity, pieces longer than a word and an empty array -- in 1804 (claimed for case 1800, cases 1800-1804 used) || 1800-1809 | `tests/cases`, the number-to-text writer's digit pairs and the two concatenation entries the emitter names: every power of ten on both sides of it in 1800, a built key round-tripping through a map in 1801, `String`, a template and an empty text half agreeing with `"k" + n` in 1802, and a character read at a boxed index on both of the arms the emitter chooses between in 1803, and every path of `Array#join` -- converted and nullish pieces, a separator, a non-ASCII separator, a result past the first capacity, pieces longer than a word and an empty array -- in 1804, and the paths that stop an array being all strings -- a push through an alias, a splice, an index assignment, a delete, a map of numbers -- in 1805 (claimed for case 1800, cases 1800-1805 used) |
 | 1770-1779 | `tests/cases`, the `url` surface's file-URL pair: `pathToFileURL` escaping `%`, `?`, `#`, space, backslash and non-ASCII while the sub-delimiters stay literal, and `fileURLToPath` decoding them, taking `localhost` only, and refusing a foreign scheme, a foreign host and an encoded `/` (claimed for case 1770, cases 1770-1771 used) |
 | 1750-1759 | `tests/cases`, the host `dns` surface's reference names: `getServers` reading the resolver's own file, `getDefaultResultOrder`/`setDefaultResultOrder` applied to the answers, and `lookupService` answering an address's names (claimed for case 1750, case 1750 used) |
@@ -282,8 +313,11 @@ Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
   (`gc ok runs=... live=... wasm=...`); then compiles and runs
   `wasm-fetch.tdm` against the local HTTP server `run-wasm.mjs` starts and
   checks `fetch ok` for a GET, a POST and a catchable connection failure;
+  `wasm-fetch-stream.tdm` reads a 128 KiB `/stream` body in chunks through
+  `onChunk` and checks `stream ok chunks=8 total=131072`;
   `wasm-args.tdm` checks that extra `run-wasm.mjs` arguments reach `argv`
   (`args ok 12,two`). It needs
   `node` with JSPI and a wasi-sysroot (`TANDEM_WASI_SYSROOT`, or
   `~/.local/opt/wasi/wasi-sysroot-35.0+m`) and skips cleanly when either is
   absent.
+| 2358-2360 | `tests/cases`, core-tier raw I/O: 2358 reads stdin and writes it to stdout byte by byte through readByte/writeByte, 2359 upper-cases ASCII on the same raw syscall path, and 2360 checks that readByte returns -1 at end of input (claimed for case 2358, cases 2358-2360 used) |

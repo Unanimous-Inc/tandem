@@ -1,5 +1,5 @@
-//! expect: :14:9: Unterminated string: expected a closing "'"
-//! names: expected a closing "'"
+//! expect: Unterminated string: expected a closing "'" before the end of the file; add the closing quote
+//! names: Unterminated string: expected a closing "'" before the end of the file; add the closing quote
 //! line: 14
 //
 // The apostrophe form of the unclosed string names its own quote. A single-quoted string is
