@@ -1,0 +1,69 @@
+#![tier = "std"]
+// Query planner helpers for the db API on SQLite.
+//
+// The table API builds statements without knowing what the planner will do
+// with them. This module exposes the planner's own view: refresh statistics
+// with ANALYZE, read sqlite_stat1, inspect a find's EXPLAIN QUERY PLAN, create
+// deterministic indexes, and automatically index the columns a find filters or
+// orders by. Every identifier goes through db.quoteIdentifier, so the same
+// bare-name rule guards analysis, index names and table names.
+
+import * as sql from "../sql/sql.tdm";
+import * as db from "./db.tdm";
+
+export interface PlanStep {
+  id: f64;
+  parent: f64;
+  detail: string;
+}
+
+export interface StatRow {
+  table: string;
+  index: string;
+  stat: string;
+}
+
+export interface IndexInfo {
+  name: string;
+  unique: boolean;
+  columns: string[];
+}
+
+export interface AutoIndexResult {
+  created: boolean;
+  name: string;
+  columns: string[];
+  analyzed: boolean;
+  planBefore: PlanStep[];
+  planAfter: PlanStep[];
+}
+
+export class PlannerError extends Error {
+  code: string;
+  constructor(self: PlannerError, message: string, code: string = "PLANNER_REFUSED") {
+    super(message);
+    self.code = code;
+  }
+}
+
+fn refused(message: string, code: string = "PLANNER_REFUSED"): PlannerError {
+  return new PlannerError(message, code);
+}
+
+fn requireSqlite(conn: sql.Connection): void {
+  const driver = conn.driver();
+  if (driver !== "bsqlite") {
+    throw refused("planner helpers target SQLite (bsqlite), not '" + driver + "'");
+  }
+}
+
+// Refresh SQLite's planner statistics for every table, or for one table.
+export fn analyze(conn: sql.Connection, table: string = ""): void {
+  requireSqlite(conn);
+  if (table === "") {
+    conn.exec("ANALYZE", []);
+    return;
+  }
+  const quoted = db.quoteIdentifier("table", table);
+  conn.exec("ANALYZE " + quoted, []);
+}
