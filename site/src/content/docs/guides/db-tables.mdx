@@ -210,7 +210,32 @@ SELECT "dept", COUNT(*) AS "rows", SUM("amount") AS "total", MIN("amount") AS "l
 ```
 
 A `columns` entry may be `{ column, as }` to rename its result key. Result
-names must be unique bare identifiers, and there is no `HAVING` in this cut.
+names must be unique bare identifiers.
+
+`having` filters groups after `where` and before `order`, using the same closed
+filter shape. Its keys are grouped columns or aggregate aliases; an aggregate
+alias is expanded to its aggregate expression, which keeps the SQL portable to
+PostgreSQL, where `HAVING` cannot see the `SELECT` alias. `COUNT(column)`
+skips NULL values while `COUNT(*)` counts the group's rows, and `SUM` over only
+NULLs is NULL.
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+
+const c = db.compileFind("bsqlite", "sales", {
+  groupBy: ["dept"],
+  aggregates: [{ fn: "count", as: "rows" }, { fn: "sum", column: "amount", as: "total" }],
+  having: { rows: { atLeast: 2 }, total: { gt: 100 } },
+  order: [{ by: "total", desc: true }],
+});
+println(c.sql);
+```
+
+Output:
+
+```text
+SELECT "dept", COUNT(*) AS "rows", SUM("amount") AS "total" FROM "sales" GROUP BY "dept" HAVING COUNT(*) >= ? AND SUM("amount") > ? ORDER BY "total" DESC
+```
 
 ## Inner join
 
