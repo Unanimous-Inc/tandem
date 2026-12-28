@@ -232,3 +232,76 @@ export fn indexes(conn: sql.Connection, table: string): IndexInfo[] {
   }
   return out;
 }
+
+// ---- automatic indexing ------------------------------------------------
+
+fn pushColumn(out: string[], name: any): void {
+  db.quoteIdentifier("column", name);
+  const text = String(name);
+  for (let i = 0; i < out.length; i++) {
+    if (out[i] === text) return;
+  }
+  out.push(text);
+}
+
+fn wantedColumns(options: any): string[] {
+  const out: string[] = [];
+  const opts: any = options === undefined || options === null ? {} : options;
+  if (opts.where !== undefined && opts.where !== null &&
+      kind opts.where === "object" && !Array.isArray(opts.where)) {
+    const keys = Object.keys(opts.where);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (key === "or" || key === "not") continue;
+      pushColumn(out, key);
+    }
+  }
+  if (opts.order !== undefined && Array.isArray(opts.order)) {
+    const order = opts.order as any[];
+    for (let i = 0; i < order.length; i++) {
+      const item = order[i];
+      if (item !== null && kind item === "object" && kind item.by === "string") {
+        pushColumn(out, item.by);
+      }
+    }
+  }
+  return out;
+}
+
+// Index the columns a find filters or orders by, then ANALYZE so SQLite has
+// statistics for the new index. The index name is deterministic
+// (db_auto_<table>_<cols>), so a second call is idempotent and reports
+// created: false. A find with no filter or order has nothing to index.
+export fn autoIndex(conn: sql.Connection, table: string, options: any = {}): AutoIndexResult {
+  requireSqlite(conn);
+  const compiled = db.compileFind(conn.driver(), table, options);
+  const before = explainSql(conn, compiled.sql, compiled.params);
+  const cols = wantedColumns(options);
+  if (cols.length === 0) {
+    return {
+      created: false,
+      name: "",
+      columns: cols,
+      analyzed: false,
+      planBefore: before,
+      planAfter: before,
+    };
+  }
+  const name = "db_auto_" + table + "_" + cols.join("_");
+  let present = false;
+  const current = indexes(conn, table);
+  for (let i = 0; i < current.length; i++) {
+    if (current[i].name === name) present = true;
+  }
+  ensureIndex(conn, table, cols, { name: name });
+  analyze(conn, table);
+  const after = plan(conn, table, options);
+  return {
+    created: !present,
+    name: name,
+    columns: cols,
+    analyzed: true,
+    planBefore: before,
+    planAfter: after,
+  };
+}
