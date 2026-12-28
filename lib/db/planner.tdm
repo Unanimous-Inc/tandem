@@ -123,3 +123,30 @@ export fn plan(conn: sql.Connection, table: string, options: any = {}): PlanStep
   const compiled = db.compileFind(conn.driver(), table, options);
   return explainSql(conn, compiled.sql, compiled.params);
 }
+
+// Whether the plan reaches any index at all, and whether it walks a table
+// without one. A detail that says USING covers both INDEX and COVERING INDEX.
+export fn usesIndex(steps: PlanStep[]): boolean {
+  for (let i = 0; i < steps.length; i++) {
+    if (steps[i].detail.includes("USING")) return true;
+  }
+  return false;
+}
+
+export fn hasFullScan(steps: PlanStep[]): boolean {
+  for (let i = 0; i < steps.length; i++) {
+    const d = steps[i].detail;
+    if (d.startsWith("SCAN ") && !d.includes("USING")) return true;
+  }
+  return false;
+}
+
+// The plan's details joined by newlines, for logs and diagnostics.
+export fn planText(steps: PlanStep[]): string {
+  let out = "";
+  for (let i = 0; i < steps.length; i++) {
+    if (i > 0) out += "\n";
+    out += steps[i].detail;
+  }
+  return out;
+}
