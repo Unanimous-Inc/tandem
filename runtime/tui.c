@@ -809,6 +809,107 @@ static Value tui_input_new(Value opts) {
     return f;
 }
 
+// The byte offset of the character before `at`, and of the one at `at`: a
+// character may be several bytes, and a caret that landed inside one would
+// split it in half.
+static size_t input_before(const unsigned char *s, size_t at) {
+    if (at == 0) return 0;
+    size_t i = at - 1;
+    while (i > 0 && (s[i] & 0xc0) == 0x80) i--;
+    return i;
+}
+
+static size_t input_after(const unsigned char *s, size_t len, size_t at) {
+    if (at >= len) return len;
+    size_t i = at + 1;
+    while (i < len && (s[i] & 0xc0) == 0x80) i++;
+    return i;
+}
+
+// Drops the bytes `from`..`to` of the value, writes `add` in their place and
+// leaves the caret at `caret`.
+static void input_edit(Value f, const unsigned char *data, size_t len, size_t from, size_t to,
+                       const char *add, size_t add_len, size_t caret) {
+    size_t keep = len - (to - from);
+    char *buf = (char *)malloc(keep + add_len + 1);
+    if (!buf) tandem_panic("Out of memory: tui.input", 0, 0);
+    memcpy(buf, data, from);
+    memcpy(buf + from, add, add_len);
+    memcpy(buf + from + add_len, data + to, len - to);
+    buf[keep + add_len] = '\0';
+    tandem_objmap_set(f, "value", tandem_str_new(buf, keep + add_len));
+    tandem_objmap_set(f, "cursor", from_double((double)caret));
+    free(buf);
+}
+
+// `tui.inputKey(field, key)` -- one key event, as `tui.key()` answers it, fed
+// into the field. It answers true when the field took the key and false when
+// it did not, so a screen keeps Enter, Tab and Escape for what it means them to
+// do; an unfocused field takes nothing.
+static Value tui_input_key(Value fv, Value kv) {
+    if (!is_objmap(fv)) {
+        tandem_panic("Type error: tui.inputKey takes a field from tui.input", 0, 0);
+    }
+    if (!is_objmap(kv)) {
+        tandem_panic("Type error: tui.inputKey takes a key event from tui.key", 0, 0);
+    }
+    if (!tandem_truthy(tandem_objmap_get(fv, "focused", 0, 0))) return V_FALSE;
+
+    Str *val = input_str(fv, "value");
+    const unsigned char *data = (const unsigned char *)(val ? val->data : "");
+    size_t len = val ? val->len : 0;
+    size_t cur = (size_t)input_num(fv, "cursor", (double)len);
+    if (cur > len) cur = len;
+
+    Str *name = input_str(kv, "name");
+    bool ctrl = tandem_truthy(tandem_objmap_get(kv, "ctrl", 0, 0));
+    bool meta = tandem_truthy(tandem_objmap_get(kv, "meta", 0, 0));
+
+    if (ctrl || meta) return V_FALSE;
+
+    if (input_is(name, "left")) {
+        tandem_objmap_set(fv, "cursor", from_double((double)input_before(data, cur)));
+        return V_TRUE;
+    }
+    if (input_is(name, "right")) {
+        tandem_objmap_set(fv, "cursor", from_double((double)input_after(data, len, cur)));
+        return V_TRUE;
+    }
+    if (input_is(name, "home")) {
+        tandem_objmap_set(fv, "cursor", from_double(0));
+        return V_TRUE;
+    }
+    if (input_is(name, "end")) {
+        tandem_objmap_set(fv, "cursor", from_double((double)len));
+        return V_TRUE;
+    }
+    if (input_is(name, "backspace")) {
+        size_t from = input_before(data, cur);
+        if (from < cur) input_edit(fv, data, len, from, cur, "", 0, from);
+        return V_TRUE;
+    }
+    if (input_is(name, "delete")) {
+        size_t to = input_after(data, len, cur);
+        if (to > cur) input_edit(fv, data, len, cur, to, "", 0, cur);
+        return V_TRUE;
+    }
+    // A printable key inserts itself. `space` is the one printable name that is
+    // a word, because `tui.key()` names the character `" "` as `"space"`.
+    if (input_is(name, "space")) {
+        input_edit(fv, data, len, cur, cur, " ", 1, cur + 1);
+        return V_TRUE;
+    }
+    if (name && name->len > 0) {
+        uint32_t cp = 0;
+        size_t used = tui_utf8((const unsigned char *)name->data, name->len, &cp);
+        if (used == name->len && cp >= 0x20 && cp != 0x7f) {
+            input_edit(fv, data, len, cur, cur, name->data, name->len, cur + name->len);
+            return V_TRUE;
+        }
+    }
+    return V_FALSE;
+}
+
 // ---- the namespace -------------------------------------------------------
 
 static void tui_start(void) {
@@ -991,6 +1092,9 @@ Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
             return tui_present();
         case M_TUI_INPUT:
             return tui_input_new(argc >= 1 ? a0 : V_UNDEF);
+        case M_TUI_INPUT_KEY:
+            tui_need(argc, 2, "tui.inputKey");
+            return tui_input_key(a0, a1);
         case M_TUI_FEED: {
             tui_need(argc, 1, "tui.feed");
             Str *s = tui_str(a0, "tui.feed");
