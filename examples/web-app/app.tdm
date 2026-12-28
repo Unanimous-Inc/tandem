@@ -1,0 +1,100 @@
+// A small guestbook on the framework layer: templates with a layout, a static
+// mount, sessions with CSRF on every POST, a form body, a cookie, a redirect
+// and an in-memory list. Run it from the repository root:
+//
+//   bin/tandem build examples/web-app/app.tdm -o /tmp/guestbook
+//   /tmp/guestbook
+//
+// The program starts the server on an ephemeral port, walks through the flow
+// with the HTTP client and stops it, so it doubles as a smoke test.
+
+import * as web from "../../std/net/http.tdm";
+import * as session from "../../std/web/session.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+const entries: any[] = [];
+
+const app = new appkit.App({
+  name: "guestbook",
+  layout: "layout",
+  views: "examples/web-app/views",
+  staticPrefix: "/static",
+  staticRoot: "examples/web-app/public",
+  sessions: new session.Sessions({
+    mode: "server",
+    cookie: { secure: false },
+  }, crypto.randomHex(32), new session.MemoryStore()),
+});
+
+app.use((ctx, next) => {
+  ctx.req.headers.set("x-request-path", ctx.path);
+  return next();
+});
+
+app.get("/", (req, ctx) => {
+  const who = ctx.session !== null ? ctx.session.get("who") : null;
+  const data = new Map();
+  data.set("title", "Guestbook");
+  data.set("entries", entries);
+  data.set("note", who === null ? "Sign with a name of your choice." : "Welcome back, " + who + ".");
+  return ctx.render("home", data);
+});
+
+app.post("/entries", (req, ctx) => {
+  const form = ctx.form();
+  const message = (form.get("message") ?? "").trim();
+  const who = (form.get("who") ?? "anonymous").trim();
+  if (message.length === 0) {
+    throw new web.HttpError(422, "a guestbook entry needs a message");
+  }
+  entries.push({ message: message, who: who });
+  if (ctx.session !== null) ctx.session.set("who", who);
+  ctx.cookie("last_message", message, { secure: false });
+  return ctx.redirect("/", 303);
+});
+
+app.get("/health", (req, ctx) => ctx.jsonResponse({ ok: true, entries: entries.length }));
+
+const server = app.createServer({ port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const home = http.get(base + "/");
+assert(home.status === 200);
+assert(home.body.indexOf("Guestbook") >= 0);
+assert(home.body.indexOf("name=\"_csrf\"") >= 0);
+
+// The cookie carries the session; the hidden field carries its token.
+const setCookie = home.headers["set-cookie"];
+const cookie = setCookie.split(";")[0];
+const marker = "name=\"_csrf\" value=\"";
+const at = home.body.indexOf(marker);
+const csrf = home.body.slice(at + marker.length, home.body.indexOf("\"", at + marker.length));
+
+// A POST without the token is refused; with it the entry lands and the
+// redirect sends the browser back to the page.
+const refused = http.post(base + "/entries", "message=hi&who=ada", {
+  "content-type": "application/x-www-form-urlencoded",
+  cookie: cookie,
+});
+assert(refused.status === 403);
+const created = http.post(base + "/entries",
+  "message=hello+there&who=ada&_csrf=" + encodeURIComponent(csrf), {
+    "content-type": "application/x-www-form-urlencoded",
+    cookie: cookie,
+  });
+assert(created.status === 303);
+assert(created.headers["location"] === "/");
+const page = http.get(base + "/", { cookie: cookie });
+assert(page.body.indexOf("hello there") >= 0);
+assert(page.body.indexOf("Welcome back, ada.") >= 0);
+
+const style = http.get(base + "/static/style.css");
+assert(style.status === 200 && style.body.indexOf("font-family") >= 0);
+const health = http.get(base + "/health");
+assert(health.status === 200 && health.body.indexOf("\"ok\":true") >= 0);
+const gone = http.get(base + "/nope");
+assert(gone.status === 404 && gone.body.indexOf("Not Found") >= 0);
+
+server.stop();
+println("guestbook ok:", entries.length, "entry");
