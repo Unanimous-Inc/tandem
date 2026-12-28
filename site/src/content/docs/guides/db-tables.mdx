@@ -159,10 +159,14 @@ reaches the engine. Refusals are `DbError` (`code = "DB_REFUSED"`), with
 - an unknown aggregate function, an aggregate without a column where one is
   required, an empty `aggregates` or `groupBy` list, a result named twice or an
   alias that is not a bare identifier;
+- a `having` without `groupBy` or `aggregates`, an empty `having`, or a
+  `having` key that is not a grouped column or aggregate alias;
 - an order key that is not a real column of the query's table (or joined
   table), a selected alias, a grouped column or an aggregate alias;
-- a malformed join, a self-join, a join with no named columns, or a qualified
-  name whose table is not one of the query's two tables;
+- a malformed join, an unknown join `type` (only `inner` and `left`), a join
+  `filter` that is not an object or is empty, a self-join, a join with no
+  named columns, or a qualified name whose table is not one of the query's two
+  tables;
 - a value that is not a `sql.SqlValue`, naming the parameter position;
 - an empty `patch`, an empty `values` object, an empty `columns` list, an empty
   `order` list or an empty `createMany` list;
@@ -388,15 +392,17 @@ an unknown driver is refused naming itself.
 
 ## Errors and limits
 
-The implementation is deliberately one statement over one table or one inner
-join:
+The implementation is deliberately one statement over one table with at most
+one joined table:
 
-- one inner join per query on one column pair: no self-join, no outer or cross
-  join, no multiple joins and no table aliases;
-- no subqueries, CTEs, set operations, `HAVING`, window functions,
-  `DISTINCT` or `NULLS FIRST`/`NULLS LAST`, and no aggregate beyond `count`,
-  `sum`, `min` and `max`; a query
-  that needs one is written as SQL through `sql.Connection`;
+- one join per query on one column pair with an optional `ON` filter: `INNER`
+  or `LEFT` only; no self-join, no `RIGHT`/`FULL`/`CROSS` join, no multiple
+  joins and no table aliases;
+- no subqueries, CTEs, set operations, window functions, `DISTINCT` or
+  `NULLS FIRST`/`NULLS LAST`, and no aggregate beyond `count`, `sum`, `min` and
+  `max`; `HAVING` uses only the closed filter shape over grouped columns and
+  aggregate aliases, and a query that needs more is written as SQL through
+  `sql.Connection`;
 - no schema language and no migrations: tables are created by `CREATE TABLE`
   through `conn.exec`;
 - no relations, no lazy loading, no identity map: `find` answers plain rows;
