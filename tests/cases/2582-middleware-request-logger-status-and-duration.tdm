@@ -1,0 +1,60 @@
+//! stdout: ^logger ok$
+// The request logger over real requests: every answer leaves one entry with
+// method, path, status and a non-negative duration, including 404s and a
+// thrown HttpError whose status is logged before the error is rethrown to the
+// App's error page. An async handler's promise is awaited first.
+import * as web from "../../std/net/http.tdm";
+import * as middleware from "../../std/web/middleware.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+const entries: any[] = [];
+const app = new appkit.App({ name: "logger-case" });
+app.use(
+  middleware.requestLogger(
+    {
+      sink: (entry: any) => {
+        entries.push(entry);
+      } }
+  )
+);
+app.get(
+  "/",
+  (req, ctx) => {
+    return ctx.text("home");
+  }
+);
+app.post(
+  "/slow",
+  async (req, ctx) => {
+    await delay(10);
+    return { status: 201, body: "slow" };
+  }
+);
+app.get(
+  "/teapot",
+  (req, ctx) => {
+    throw new web.HttpError(418, "short and stout");
+  }
+);
+
+const server = app.createServer({ port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+assert(http.get(base + "/").status === 200);
+assert(http.post(base + "/slow", "go").status === 201);
+assert(http.get(base + "/missing").status === 404);
+assert(http.get(base + "/teapot").status === 418);
+
+assert(entries.length === 4);
+assert(entries[0].method === "GET" && entries[0].path === "/" && entries[0].status === 200);
+assert(entries[0].ms >= 0);
+assert(entries[1].method === "POST" && entries[1].path === "/slow" && entries[1].status === 201);
+assert(entries[1].ms >= 5);
+assert(entries[2].method === "GET" && entries[2].path === "/missing" && entries[2].status === 404);
+assert(entries[2].ms >= 0);
+assert(entries[3].method === "GET" && entries[3].path === "/teapot" && entries[3].status === 418);
+assert(entries[3].ms >= 0);
+
+server.stop();
+println("logger ok");
