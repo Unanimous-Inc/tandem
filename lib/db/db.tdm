@@ -293,13 +293,15 @@ fn objectKeys(value: any, what: string, emptyMessage: string): string[] {
   return keys;
 }
 
-fn orderClause(b: Builder, order: any, joined: boolean, left: string, right: string): string {
+fn orderClause(b: Builder, order: any, joined: boolean, left: string, right: string,
+                tiebreak: string): string {
   if (!Array.isArray(order)) throw refused("db: order takes a list of { by, desc }");
   const items = order as any[];
   if (items.length === 0) {
     throw refused("db: order is empty; name at least one column or omit it");
   }
   let out = "ORDER BY ";
+  let hasRowid = false;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item === null || kind item !== "object" || Array.isArray(item)) {
@@ -311,11 +313,13 @@ fn orderClause(b: Builder, order: any, joined: boolean, left: string, right: str
     if (item.desc !== undefined && kind item.desc !== "boolean") {
       throw refused("db: order item " + String(i) + " desc must be true or false");
     }
+    if (item.by === "rowid") hasRowid = true;
     if (i > 0) out += ", ";
     out += quotedRef("column", item.by, joined, left, right);
     if (item.desc === true) out += " DESC";
     else out += " ASC";
   }
+  if (tiebreak !== "" && !hasRowid) out += ", " + tiebreak + " ASC";
   return out;
 }
 
@@ -573,7 +577,14 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
   let text = "SELECT " + selectList + " FROM " + tableSql + joinClause;
   if (opts.where !== undefined) text += " WHERE " + compileFilter(b, opts.where, joined, table, joinTable);
   if (groupSql !== "") text += " GROUP BY " + groupSql;
-  if (opts.order !== undefined) text += " " + orderClause(b, opts.order, joined, table, joinTable);
+  if (opts.order !== undefined) {
+    let tiebreak = "";
+    if (b.dialect === "bsqlite" && !joined &&
+        opts.groupBy === undefined && opts.aggregates === undefined) {
+      tiebreak = "\"rowid\"";
+    }
+    text += " " + orderClause(b, opts.order, joined, table, joinTable, tiebreak);
+  }
   if (opts.limit !== undefined) text += " LIMIT " + boundCount(b, "limit", opts.limit);
   if (opts.offset !== undefined) {
     if (opts.limit === undefined && b.dialect === "bsqlite") text += " LIMIT -1";
