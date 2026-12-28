@@ -67,3 +67,23 @@ export fn snapshot(conn: sql.Connection, path: string): SnapshotResult {
   const answer: SnapshotResult = { path: dest, bytes: bytes };
   return answer;
 }
+
+// Open a snapshot read-only and run SQLite's own integrity_check on it. The
+// answer is the verdict (`ok` or the first problem) with the file's size.
+export fn verifySnapshot(path: string): SnapshotCheck {
+  if (kind path !== "string" || path.length === 0) {
+    throw refused("snapshot path must be a non-empty string");
+  }
+  if (!fs.existsSync(path)) {
+    throw refused("snapshot file '" + path + "' does not exist");
+  }
+  const copy = bsqlite.open(path, { readOnly: true });
+  try {
+    const verdict = copy.integrityCheck();
+    const bytes = fs.statSync(path).size;
+    const answer: SnapshotCheck = { path: path, integrity: verdict, bytes: bytes };
+    return answer;
+  } finally {
+    copy.close();
+  }
+}
