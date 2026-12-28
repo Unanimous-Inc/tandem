@@ -116,7 +116,12 @@ const aliased = events.find({
   columns: [{ column: "kind", as: "k" }, { column: "id", as: "i" }],
   order: [{ by: "k", desc: true }, { by: "i", desc: true }],
 });
-assert(ids(aliased) === "4,1,6,5,3,2", ids(aliased));
+let aliasedIds = "";
+for (let i = 0; i < aliased.length; i++) {
+  if (i > 0) aliasedIds += ",";
+  aliasedIds += String(aliased[i]["i"]);
+}
+assert(aliasedIds === "4,1,6,5,3,2", aliasedIds);
 
 // findOne takes the first row of the same order.
 const first = events.findOne({
