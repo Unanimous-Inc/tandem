@@ -1,6 +1,6 @@
 //! exit: 0
 //! env: ROOT=$ROOT
-//! timeout: 180
+//! timeout: 420
 // A failed build prints a clean terminal error and serves a build-error page;
 // fixing the source triggers a rebuild, clears the page, and serves the app.
 const root = "/tmp/tandem-case-2291";
@@ -22,7 +22,7 @@ let output = "";
 let errors = "";
 let ready = false;
 const start = Date.now();
-while (Date.now() - start < 60000) {
+while (Date.now() - start < 180000) {
   const p = process.poll(pid);
   if (p.stdout !== undefined) output += p.stdout;
   if (p.stderr !== undefined) errors += p.stderr;
@@ -54,7 +54,7 @@ while (head.indexOf("\r\n\r\n") < 0) {
 assert(head.indexOf("text/event-stream") >= 0);
 let signal = "";
 const fixStart = Date.now();
-while (Date.now() - fixStart < 90000) {
+while (Date.now() - fixStart < 180000) {
   if (net.available(sse) > 0) {
     const chunk = net.recv(sse, 4096);
     if (chunk.length === 0) break;

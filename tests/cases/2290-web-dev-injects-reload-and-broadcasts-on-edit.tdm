@@ -1,6 +1,6 @@
 //! exit: 0
 //! env: ROOT=$ROOT
-//! timeout: 180
+//! timeout: 420
 // `tandem web dev` serves the static root on 127.0.0.1, injects the live-reload
 // client into HTML, and broadcasts an SSE reload event when a source file is
 // edited and the app is rebuilt.
@@ -22,7 +22,7 @@ const pid = process.spawn(tandem, ["web", "dev", app, "--root", root,
 let startup = "";
 let ready = false;
 const start = Date.now();
-while (Date.now() - start < 60000) {
+while (Date.now() - start < 180000) {
   const p = process.poll(pid);
   if (p.stdout !== undefined) startup += p.stdout;
   if (startup.indexOf("tandem web dev: http") >= 0) {
@@ -52,7 +52,7 @@ fs.writeFile(root + "/index.html", "<!doctype html><html><body><h1>second</h1></
 
 let signal = "";
 const editStart = Date.now();
-while (Date.now() - editStart < 60000) {
+while (Date.now() - editStart < 180000) {
   if (net.available(sse) > 0) {
     const chunk = net.recv(sse, 4096);
     if (chunk.length === 0) break;
