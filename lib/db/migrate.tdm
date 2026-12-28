@@ -134,6 +134,21 @@ export fn status(conn: sql.Connection, migrations: any): MigrationStatus {
   return { applied: applied, pending: pending };
 }
 
+// ---- integrity ----------------------------------------------------------
+
+// SQLite's own integrity check after applying. Other drivers answer the
+// check themselves, so their server is trusted to keep its own promise.
+fn verifyIntegrity(conn: sql.Connection): void {
+  if (conn.driver() !== "bsqlite") return;
+  const rows = conn.query("PRAGMA integrity_check", []);
+  let verdict = "";
+  if (rows.length > 0) verdict = String(rows[0][0]);
+  if (verdict !== "ok") {
+    throw refused("integrity check after migrations: " +
+      (verdict === "" ? "no answer" : verdict), "MIGRATION_INTEGRITY");
+  }
+}
+
 // ---- applying -----------------------------------------------------------
 
 // Apply every step in version order. Each step and its record are one
@@ -163,5 +178,6 @@ export fn migrate(conn: sql.Connection, migrations: any): MigrateResult {
       applied.push(version);
     }
   }
+  verifyIntegrity(conn);
   return { applied: applied, skipped: skipped };
 }
