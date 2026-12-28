@@ -231,7 +231,7 @@ runtime/wasm.c                 program entry point + stubs for absent subsystems
 runtime/core.c, tandem.h ...   wasm32 portability edits
 ```
 
-The runtime subset linked into every wasm module is `core.c`, `builtins.c`,
+The std runtime subset linked into a wasm module is `core.c`, `builtins.c`,
 `objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (no-op on wasm),
 `toon.c`, `coro.c` and `wasm.c`. Every host object `builtins.c` dispatches to must either
 be in that list or have a stub in `wasm.c`; `tests/tooling.sh` checks the list
