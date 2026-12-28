@@ -28,10 +28,12 @@ to a 30-second timeout per operation; a failed connection closes only itself.
 
 ## HTTP client and server
 
-`http.get(url, headers?)`, `http.post(url, body, headers?)`, `http.put` /
-`http.patch`, `http.delete`, `http.head` and `http.request(method, url, headers?,
-body?)` return an object with `status`, `statusText`, `headers` (lower-cased
-names), `body`, `url` and, for TLS, `alpn`.
+`http.get(url, headers?, options?)`, `http.post(url, body?, headers?, options?)`,
+`http.put` / `http.patch`, `http.delete(url, headers?, options?)`,
+`http.head(url, headers?, options?)` and
+`http.request(method, url, headers?, body?, options?)` return an object with
+`status`, `statusText`, `headers` (lower-cased names), `body`, `url` and, for
+TLS, `alpn`.
 
 ```tandem
 // Serve two requests, in a coroutine, while the client runs below.
