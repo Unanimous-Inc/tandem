@@ -188,9 +188,11 @@ NULL (`{ not: null }`).
 A `columns` entry may also be `{ column, as }` to rename its result key, with
 `as` checked as a bare identifier.
 
-## Inner join
+## Joins
 
-One `join` option compiles to `INNER JOIN ... ON`:
+One `join` option adds a second table. `type` is `"inner"` (the default) or
+`"left"`, and `on` names the equality pair: `left` a column of the base table,
+`right` a column of the joined table.
 
 ```tandem
 const rows = users.find({
@@ -205,15 +207,46 @@ const rows = users.find({
 SELECT "users"."name" AS "user", "orders"."total" AS "total" FROM "users" INNER JOIN "orders" ON "users"."id" = "orders"."user_id" WHERE "orders"."total" >= ? ORDER BY "orders"."total" DESC
 ```
 
-`on.left` names a column of the base table and `on.right` a column of the
-joined table. Inside a joined query a column name may be `table.column`, with
-both segments bare and the table one of the two in the query; a filter key,
-`groupBy` entry, aggregate column, order entry and projection may use that
-form. Only the matching side comes back, so a base row with no match is
-absent. A join with no `columns` (and no `groupBy` or aggregate) is refused:
-`*` would repeat column names. Joined queries group and aggregate exactly like
-single-table ones. There is one join per query, inner only, and no table
-aliases.
+`type: "left"` keeps every base row. An optional `filter` is a closed filter
+shape placed inside the `ON` clause, so it restricts which joined rows match
+without removing the base row:
+
+```tandem
+const rows = users.find({
+  join: {
+    type: "left",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { status: "paid", total: { atLeast: 10 } },
+  },
+  columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
+});
+```
+
+```sql
+SELECT "users"."name" AS "user", "orders"."total" AS "total" FROM "users" LEFT JOIN "orders" ON "users"."id" = "orders"."user_id" AND "orders"."status" = ? AND "orders"."total" >= ?
+```
+
+In a join filter a bare column key is qualified with the joined table, so
+`status` above becomes `"orders"."status"`; a `table.column` key naming either
+of the two tables is also accepted, and the usual `or`/`not` combinators work.
+A `WHERE` filter on the joined table behaves differently: it removes unmatched
+base rows after the join.
+
+Inside a joined query a column name may be `table.column`, with both segments
+bare and the table one of the two in the query; a filter key, `groupBy` entry,
+aggregate column, order entry and projection may use that form. Only the
+matching side comes back in an inner join, so a base row with no match is
+absent. In a left join every column of the joined side is SQL NULL when there
+is no match: the row key is present with the value `null`. `{ "orders.id": null }`
+emits `IS NULL` and selects those unmatched rows, `{ "orders.id": { not: null } }`
+selects matched rows, and aggregates follow SQL rules (`COUNT("orders"."id")`
+skips NULLs, while `COUNT(*)` counts the base row). A join with no `columns`
+(and no `groupBy` or aggregate) is refused: `*` would repeat column names.
+Joined queries group and aggregate like single-table ones and accept `having`.
+There is one join per query, `INNER` or `LEFT`, on one equality pair with an
+optional `ON` filter; no self-join, table aliases, `RIGHT`/`FULL`/`CROSS` join
+or multiple joins.
 
 ## Order, limit and offset
 
