@@ -387,12 +387,14 @@ export class WebSocketResponse extends Response {
   key: string = "";
   protocol: string = "";
   session: fn | null = null;
+  deflate: boolean = false;
 
-  constructor(self: WebSocketResponse, key: string, protocol: string, session: fn) {
+  constructor(self: WebSocketResponse, key: string, protocol: string, session: fn, deflate: boolean = false) {
     super(101);
     self.key = key;
     self.protocol = protocol;
     self.session = session;
+    self.deflate = deflate;
   }
 }
 
@@ -461,7 +463,18 @@ export fn upgradeWebSocket(req: Request, session: fn, options: any = {}): Respon
     }
   }
 
-  return new WebSocketResponse(key, selected, session);
+  // Permessage-deflate is negotiated only when the client offers it, and can
+  // be turned off for a route with `options.permessageDeflate: false`.
+  let deflate = false;
+  const extension = req.header("sec-websocket-extensions");
+  if (extension !== null && extension.toLowerCase().indexOf("permessage-deflate") >= 0) {
+    if (kind options.permessageDeflate === "boolean") {
+      deflate = options.permessageDeflate as boolean;
+    } else {
+      deflate = true;
+    }
+  }
+  return new WebSocketResponse(key, selected, session, deflate);
 }
 
 // ---- reading a connection ----------------------------------------------
@@ -1870,6 +1883,7 @@ export class Server {
           const sock = ws.acceptRequest(fd, up.key, {
             protocol: up.protocol,
             buffered: reader.buf,
+            permessageDeflate: up.deflate,
           });
           reader.buf = [];
           upgraded = true;

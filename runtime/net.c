@@ -3300,6 +3300,8 @@ typedef struct WsConn {
     Reader reader;
     Buf message;      // a fragmented message being assembled
     int message_type; // 0 none, 1 text, 2 binary
+    bool permessage_deflate; // RFC 7692 negotiated
+    bool message_compressed; // current fragmented message has RSV1 set
     struct WsConn *next;
 } WsConn;
 
@@ -3398,11 +3400,34 @@ static bool ws_close_code_valid(int code) {
 
 
 
-static size_t ws_write_frame(WsConn *w, int opcode, const char *data, size_t len) {
+// RFC 7692: raw DEFLATE with the four-byte sync-flush tail omitted on the
+// wire. A receiver that gets a stream without the tail appends it once.
+static bool ws_deflate_message(const unsigned char *in, size_t len,
+                               unsigned char **out, size_t *out_len) {
+    return tandem_deflate_raw(in, len, 6, out, out_len);
+}
+
+static bool ws_inflate_message(const unsigned char *in, size_t len,
+                               unsigned char **out, size_t *out_len) {
+    if (tandem_inflate_raw(in, len, out, out_len)) return true;
+    if (len > WS_MAX_MESSAGE) return false;
+    unsigned char *with_tail = (unsigned char *)malloc(len + 4);
+    if (!with_tail) tandem_panic("out of memory", 0, 0);
+    if (len) memcpy(with_tail, in, len);
+    with_tail[len] = 0x00;
+    with_tail[len + 1] = 0x00;
+    with_tail[len + 2] = 0xFF;
+    with_tail[len + 3] = 0xFF;
+    bool ok = tandem_inflate_raw(with_tail, len + 4, out, out_len);
+    free(with_tail);
+    return ok;
+}
+
+static size_t ws_write_frame_rsv(WsConn *w, int opcode, const char *data, size_t len, bool rsv1) {
     if (w->closed) tandem_panic("ws: the connection is closed", 0, 0);
     unsigned char head[14];
     size_t n = 0;
-    head[n++] = (unsigned char)(0x80 | (opcode & 0x0F)); // FIN
+    head[n++] = (unsigned char)(0x80 | (rsv1 ? 0x40 : 0) | (opcode & 0x0F)); // FIN (+ RSV1)
     bool mask = w->client;
     unsigned char flag = mask ? 0x80 : 0;
     if (len < 126) {
@@ -3438,6 +3463,10 @@ static size_t ws_write_frame(WsConn *w, int opcode, const char *data, size_t len
     return len;
 }
 
+static size_t ws_write_frame(WsConn *w, int opcode, const char *data, size_t len) {
+    return ws_write_frame_rsv(w, opcode, data, len, false);
+}
+
 // Sends a close frame if the connection still looks open; a peer that is
 // already gone turns the write into a no-op.
 static void ws_begin_close(WsConn *w, int code) {
@@ -3450,17 +3479,23 @@ static void ws_begin_close(WsConn *w, int code) {
 
 // Reads one frame. Returns -1 at end of stream, else fills opcode, fin and
 // the unmasked payload.
-static int ws_read_frame(WsConn *w, int *opcode, bool *fin, Buf *payload) {
+static int ws_read_frame(WsConn *w, int *opcode, bool *fin, bool *rsv1, Buf *payload) {
     int b0 = reader_byte(&w->reader);
     if (b0 < 0) return -1;
     int b1 = reader_byte(&w->reader);
     if (b1 < 0) return -1;
-    if (b0 & 0x70) {
+    bool compressed = (b0 & 0x40) != 0;
+    if (b0 & 0x30) {
         tandem_throw(tandem_error_new("ws: reserved frame bits are set"));
         return -1;
     }
     *fin = (b0 & 0x80) != 0;
     *opcode = b0 & 0x0F;
+    *rsv1 = compressed;
+    if (compressed && (!w->permessage_deflate || *opcode == WS_CONT || (*opcode & 0x8))) {
+        tandem_throw(tandem_error_new("ws: RSV1 on a frame that cannot be compressed"));
+        return -1;
+    }
     bool masked = (b1 & 0x80) != 0;
     uint64_t len = (uint64_t)(b1 & 0x7F);
     if (len == 126) {
@@ -3549,6 +3584,15 @@ static Value ws_connect(Value urlv, Value headers, Value options) {
     buf_str(&req, "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n");
     buf_printf(&req, "Sec-WebSocket-Key: %s\r\n", key64);
     buf_str(&req, "Sec-WebSocket-Version: 13\r\n");
+    bool offer_deflate = true;
+    if (options != V_UNDEF && options != V_NULL) {
+        Value pmd = tandem_objmap_get(options, "permessageDeflate", 0, 0);
+        if (pmd == V_FALSE) offer_deflate = false;
+    }
+    if (offer_deflate) {
+        buf_str(&req, "Sec-WebSocket-Extensions: permessage-deflate; "
+                      "client_no_context_takeover; server_no_context_takeover\r\n");
+    }
     write_headers(&req, headers, true);
     buf_str(&req, "\r\n");
     conn_write_all(&conn, req.data ? req.data : "", req.len);
@@ -3580,6 +3624,9 @@ static Value ws_connect(Value urlv, Value headers, Value options) {
     const char *want = str_view(ws_accept_for(key))->data;
     if (!got || strcmp(got, want) != 0)
         tandem_panic("ws.connect: invalid Sec-WebSocket-Accept", 0, 0);
+    const char *ext = objmap_string(resp_headers, "sec-websocket-extensions");
+    if (ext && strcasestr(ext, "permessage-deflate"))
+        w->permessage_deflate = true;
 
     ws_register(w);
     return from_double((double)w->conn.fd);
@@ -3635,12 +3682,20 @@ static Value ws_accept(Value fdv, Value certv, Value keyv, Value options) {
         tandem_panic("ws.accept: not a WebSocket upgrade request", 0, 0);
     }
 
+    const char *extension = got_head ? objmap_string(req_headers, "sec-websocket-extensions") : NULL;
+    bool deflate = extension && strcasestr(extension, "permessage-deflate");
+    w->permessage_deflate = deflate;
     Value accept = ws_accept_for(tandem_str_new(key, strlen(key)));
     Buf resp;
     buf_init(&resp);
     buf_str(&resp, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n");
-    buf_printf(&resp, "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+    buf_printf(&resp, "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n",
                str_view(accept)->data);
+    if (deflate) {
+        buf_str(&resp, "Sec-WebSocket-Extensions: permessage-deflate; "
+                       "client_no_context_takeover; server_no_context_takeover\r\n");
+    }
+    buf_str(&resp, "\r\n");
     conn_write_all(&w->conn, resp.data ? resp.data : "", resp.len);
     buf_free(&resp);
 
@@ -3652,6 +3707,16 @@ static Value ws_send(Value fdv, Value data, int opcode) {
     WsConn *w = ws_find((int)num_arg(fdv, -1));
     if (!w) tandem_panic("ws: not a WebSocket connection", 0, 0);
     Str *s = str_arg(data);
+    if (w->permessage_deflate && (opcode == WS_TEXT || opcode == WS_BINARY)) {
+        unsigned char *packed = NULL;
+        size_t packed_len = 0;
+        if (!ws_deflate_message((const unsigned char *)s->data,
+                                s->len, &packed, &packed_len))
+            tandem_panic("ws.send: compression failed", 0, 0);
+        size_t wrote = ws_write_frame_rsv(w, opcode, (const char *)packed, packed_len, true);
+        free(packed);
+        return from_double((double)wrote);
+    }
     return from_double((double)ws_write_frame(w, opcode, s->data, s->len));
 }
 
@@ -3667,9 +3732,10 @@ static Value ws_recv(Value fdv, Value maxv) {
         if (w->closed) return tandem_str_new("", 0);
         int opcode = 0;
         bool fin = false;
+        bool rsv1 = false;
         Buf frame;
         buf_init(&frame);
-        if (ws_read_frame(w, &opcode, &fin, &frame) < 0) {
+        if (ws_read_frame(w, &opcode, &fin, &rsv1, &frame) < 0) {
             w->closed = true;
             buf_free(&frame);
             if (tandem_exception_flag) return V_UNDEF;
@@ -3715,6 +3781,7 @@ static Value ws_recv(Value fdv, Value maxv) {
             }
             w->message_type = opcode;
             w->message.len = 0;
+            w->message_compressed = rsv1;
         } else if (opcode == WS_CONT) {
             if (w->message_type == 0) {
                 buf_free(&frame);
@@ -3731,10 +3798,33 @@ static Value ws_recv(Value fdv, Value maxv) {
         if (w->message.len > limit) {
             w->message.len = 0;
             w->message_type = 0;
+            w->message_compressed = false;
             tandem_throw(tandem_error_new("ws: message is too large"));
             return V_UNDEF;
         }
         if (!fin) continue;
+        if (w->message_compressed) {
+            unsigned char *plain = NULL;
+            size_t plain_len = 0;
+            bool ok = ws_inflate_message(
+                (const unsigned char *)(w->message.data ? w->message.data : ""),
+                w->message.len, &plain, &plain_len);
+            w->message_compressed = false;
+            w->message.len = 0;
+            if (!ok) {
+                w->message_type = 0;
+                tandem_throw(tandem_error_new("ws: compressed message could not be inflated"));
+                return V_UNDEF;
+            }
+            if (plain_len) buf_add(&w->message, (const char *)plain, plain_len);
+            free(plain);
+            if (w->message.len > limit) {
+                w->message.len = 0;
+                w->message_type = 0;
+                tandem_throw(tandem_error_new("ws: message is too large"));
+                return V_UNDEF;
+            }
+        }
         if (w->message_type == WS_TEXT &&
             !utf8_valid((const unsigned char *)w->message.data, w->message.len)) {
             // 1007: the text payload is not valid UTF-8.
@@ -3742,12 +3832,14 @@ static Value ws_recv(Value fdv, Value maxv) {
             ws_begin_close(w, 1007);
             w->message.len = 0;
             w->message_type = 0;
+            w->message_compressed = false;
             return tandem_str_new("", 0);
         }
         Value out = tandem_str_new(w->message.data ? w->message.data : "",
                                    w->message.len);
         w->message.len = 0;
         w->message_type = 0;
+        w->message_compressed = false;
         return out;
     }
 }
@@ -5035,11 +5127,13 @@ static Value ws_accept_request(Value fdv, Value keyv, Value options) {
     unsigned char *owned = NULL;
     size_t buffered_len = 0;
     const unsigned char *buffered = NULL;
+    bool deflate = false;
     if (options != V_UNDEF && options != V_NULL) {
         Value buffered_value = tandem_objmap_get(options, "buffered", 0, 0);
         if (buffered_value != V_UNDEF && buffered_value != V_NULL)
             buffered = net_bytes(buffered_value, &owned, &buffered_len,
                                  "ws.acceptRequest");
+        deflate = tandem_truthy(tandem_objmap_get(options, "permessageDeflate", 0, 0));
     }
 
     WsConn *w = (WsConn *)calloc(1, sizeof *w);
@@ -5047,6 +5141,7 @@ static Value ws_accept_request(Value fdv, Value keyv, Value options) {
     w->conn.fd = fd;
     w->client = false;
     w->reader.conn = &w->conn;
+    w->permessage_deflate = deflate;
     buf_init(&w->message);
     if (buffered_len > 0) buf_add(&w->reader.buf, buffered, buffered_len);
     free(owned);
@@ -5059,6 +5154,10 @@ static Value ws_accept_request(Value fdv, Value keyv, Value options) {
                str_view(accept)->data);
     if (protocol)
         buf_printf(&resp, "Sec-WebSocket-Protocol: %s\r\n", protocol);
+    if (deflate) {
+        buf_str(&resp, "Sec-WebSocket-Extensions: permessage-deflate; "
+                       "client_no_context_takeover; server_no_context_takeover\r\n");
+    }
     buf_str(&resp, "\r\n");
     conn_write_all(&w->conn, resp.data ? resp.data : "", resp.len);
     buf_free(&resp);

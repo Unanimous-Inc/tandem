@@ -1,0 +1,86 @@
+//! exit: 0
+// The ws.connect client over a raw loopback server: text and binary messages,
+// fragmented messages, ping/pong in the middle of a stream, and a close frame
+// with a code that the client echoes cleanly.
+const srv = net.listen(0);
+const port = net.localPort(srv);
+
+fn readN(fd: f64, n: f64): f64[] {
+  const out: f64[] = [];
+  while (out.length < n) {
+    const chunk = net.recvBytes(fd, n - out.length);
+    if (chunk.length === 0) break;
+    for (const b of chunk) out.push(b);
+  }
+  return out;
+}
+
+fn headerOf(head: string, name: string): string {
+  for (const line of head.split("\r\n")) {
+    const at = line.indexOf(":");
+    if (at > 0 && line.slice(0, at).toLowerCase() === name) return line.slice(at + 1).trim();
+  }
+  return "";
+}
+
+fn readFrame(fd: f64): any {
+  const first = readN(fd, 2);
+  if (first.length < 2) return { opcode: -1, payload: [] as f64[], masked: false };
+  const b0 = first[0];
+  const b1 = first[1];
+  let len = b1 & 0x7f;
+  const masked = (b1 & 0x80) !== 0;
+  if (len === 126) {
+    const two = readN(fd, 2);
+    len = (two[0] << 8) | two[1];
+  }
+  const key = masked ? readN(fd, 4) : [] as f64[];
+  const raw = len > 0 ? readN(fd, len) : [] as f64[];
+  const payload: f64[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    payload.push(masked ? raw[i] ^ key[i % 4] : raw[i]);
+  }
+  return { opcode: b0 & 0x0f, payload: payload, masked: masked };
+}
+
+async fn serve(): void {
+  const fd = net.accept(srv);
+  let head = "";
+  while (head.indexOf("\r\n\r\n") < 0) {
+    head += net.recv(fd, 4096);
+  }
+  const key = headerOf(head, "sec-websocket-key");
+  ws.acceptRequest(fd, key, {});
+
+  // Fragmented text and fragmented binary messages.
+  net.send(fd, "\x01\x02he");
+  net.send(fd, "\x80\x03llo");
+  net.send(fd, "\x02\x03bin");
+  net.send(fd, "\x80\x03ary");
+
+  // Ping: the client answers with a pong carrying the same payload.
+  net.send(fd, "\x89\x01p");
+  const pong = readFrame(fd);
+  assert(pong.opcode === 10 && pong.payload.length === 1 && pong.payload[0] === 112);
+
+  net.send(fd, "\x81\x04done");
+
+  // Close 1001: the client echoes the code and closes cleanly.
+  net.send(fd, "\x88\x02\x03\xE9");
+  const closeEcho = readFrame(fd);
+  assert(closeEcho.opcode === 8);
+  assert(closeEcho.payload.length === 2);
+  assert(((closeEcho.payload[0] << 8) | closeEcho.payload[1]) === 1001);
+  net.close(fd);
+  net.close(srv);
+}
+
+const task = serve();
+const c = ws.connect("ws://127.0.0.1:" + port + "/frames");
+assert(ws.recv(c) === "hello");
+assert(ws.recv(c) === "binary");
+assert(ws.recv(c) === "done");
+assert(ws.recv(c) === "");
+ws.close(c);
+await task;
+println("ws client framing ok");
