@@ -11,10 +11,11 @@ const path = dir + "/app.db";
 const conn = sql.open(path, { durable: true });
 
 fn tableExists(name: string): boolean {
-  const rows = conn.query(
-    'SELECT "name" FROM "sqlite_master" WHERE "type" = ? AND "name" = ?', ["table", name]);
+  const rows = conn.query('SELECT "name" FROM "sqlite_master" WHERE "type" = ? AND "name" = ?', ["table", name]);
   return rows.length > 0;
 }
+
+fn noop(c: sql.Connection): void {}
 
 const downs: string[] = [];
 const migrations: any[] = [
@@ -27,8 +28,7 @@ const migrations: any[] = [
     down: (c: sql.Connection): void => {
       downs.push("users");
       c.exec('DROP TABLE "users"', []);
-    },
-  },
+    } },
   {
     version: 2,
     name: "create notes",
@@ -38,8 +38,7 @@ const migrations: any[] = [
     down: (c: sql.Connection): void => {
       downs.push("notes");
       c.exec('DROP TABLE "notes"', []);
-    },
-  },
+    } }
 ];
 
 const up = migrate.migrate(conn, migrations);
@@ -74,8 +73,7 @@ const noDown: any[] = [
     name: "irreversible",
     up: (c: sql.Connection): void => {
       c.exec('CREATE TABLE "keep"("id" INTEGER PRIMARY KEY)', []);
-    },
-  },
+    } }
 ];
 migrate.migrate(conn, noDown);
 let message = "";
@@ -90,26 +88,12 @@ assert(tableExists("keep"));
 
 // An applied version missing from the supplied list is refused too.
 const withSecond: any[] = [
-  {
-    version: 1,
-    name: "irreversible",
-    up: (c: sql.Connection): void => {},
-  },
-  {
-    version: 2,
-    name: "never ran",
-    up: (c: sql.Connection): void => {},
-    down: (c: sql.Connection): void => {},
-  },
+  { version: 1, name: "irreversible", up: noop },
+  { version: 2, name: "never ran", up: noop, down: noop }
 ];
 migrate.migrate(conn, withSecond);
 const otherList: any[] = [
-  {
-    version: 1,
-    name: "something else",
-    up: (c: sql.Connection): void => {},
-    down: (c: sql.Connection): void => {},
-  },
+  { version: 1, name: "something else", up: noop, down: noop }
 ];
 let missingMessage = "";
 try {
@@ -117,7 +101,10 @@ try {
 } catch (err) {
   missingMessage = err is Error ? err.message : "";
 }
-assert(missingMessage.includes("migration 2 applied, but it is not in the migration list"), missingMessage);
+assert(
+  missingMessage.includes("migration 2 applied, but it is not in the migration list"),
+  missingMessage
+);
 
 conn.close();
 fs.rmSync(dir, { recursive: true, force: true });

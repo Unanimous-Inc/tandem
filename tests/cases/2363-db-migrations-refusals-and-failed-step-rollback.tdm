@@ -22,8 +22,7 @@ fn refusal(body: () => void): string {
 }
 
 fn tableExists(name: string): boolean {
-  const rows = conn.query(
-    'SELECT "name" FROM "sqlite_master" WHERE "type" = ? AND "name" = ?', ["table", name]);
+  const rows = conn.query('SELECT "name" FROM "sqlite_master" WHERE "type" = ? AND "name" = ?', ["table", name]);
   return rows.length > 0;
 }
 
@@ -31,40 +30,43 @@ const okUp = (c: sql.Connection): void => {};
 
 // ---- numbering refusals -------------------------------------------------
 
-const gap: any[] = [
-  { version: 1, name: "one", up: okUp },
-  { version: 3, name: "three", up: okUp },
-];
+const gap: any[] = [{ version: 1, name: "one", up: okUp }, { version: 3, name: "three", up: okUp }];
 const gapMsg = refusal(() => migrate.migrate(conn, gap));
 assert(gapMsg.includes("migration numbering has a gap: expected 2 after 1, found 3"), gapMsg);
 assert(!tableExists("schema_migrations"), "gap refusal touched the database");
 
-const start: any[] = [
-  { version: 2, name: "two", up: okUp },
-  { version: 3, name: "three", up: okUp },
-];
+const start: any[] = [{ version: 2, name: "two", up: okUp }, { version: 3, name: "three", up: okUp }];
 const startMsg = refusal(() => migrate.migrate(conn, start));
 assert(startMsg.includes("migration numbering starts at 2 instead of 1"), startMsg);
 
-const dup: any[] = [
-  { version: 1, name: "one", up: okUp },
-  { version: 1, name: "again", up: okUp },
-];
+const dup: any[] = [{ version: 1, name: "one", up: okUp }, { version: 1, name: "again", up: okUp }];
 const dupMsg = refusal(() => migrate.migrate(conn, dup));
 assert(dupMsg.includes("duplicate migration number 1"), dupMsg);
 
-assert(refusal(() => migrate.migrate(conn, [{ version: 0, name: "zero", up: okUp }]))
-  .includes("whole version number of one or more"), "zero version");
-assert(refusal(() => migrate.migrate(conn, [{ version: 1.5, name: "half", up: okUp }]))
-  .includes("whole version number of one or more"), "fractional version");
-assert(refusal(() => migrate.migrate(conn, [{ version: 1, name: "", up: okUp }]))
-  .includes("needs a non-empty name"), "empty name");
-assert(refusal(() => migrate.migrate(conn, [{ version: 1, name: "x" }]))
-  .includes("needs an up function"), "missing up");
-assert(refusal(() => migrate.migrate(conn, [{ version: 1, name: "x", up: okUp, down: "no" }]))
-  .includes("down must be a function"), "bad down");
-assert(refusal(() => migrate.migrate(conn, "not a list"))
-  .includes("migrations must be a list"), "not a list");
+assert(
+  refusal(() => migrate.migrate(conn, [{ version: 0, name: "zero", up: okUp }])).includes("whole version number of one or more"),
+  "zero version"
+);
+assert(
+  refusal(() => migrate.migrate(conn, [{ version: 1.5, name: "half", up: okUp }])).includes("whole version number of one or more"),
+  "fractional version"
+);
+assert(
+  refusal(() => migrate.migrate(conn, [{ version: 1, name: "", up: okUp }])).includes("needs a non-empty name"),
+  "empty name"
+);
+assert(
+  refusal(() => migrate.migrate(conn, [{ version: 1, name: "x" }])).includes("needs an up function"),
+  "missing up"
+);
+assert(
+  refusal(() => migrate.migrate(conn, [{ version: 1, name: "x", up: okUp, down: "no" }])).includes("down must be a function"),
+  "bad down"
+);
+assert(
+  refusal(() => migrate.migrate(conn, "not a list")).includes("migrations must be a list"),
+  "not a list"
+);
 assert(!tableExists("schema_migrations"), "refusals touched the database");
 
 // ---- a failing migration leaves no partial state ------------------------
@@ -78,8 +80,7 @@ const failing: any[] = [
     },
     down: (c: sql.Connection): void => {
       c.exec('DROP TABLE "widgets"', []);
-    },
-  },
+    } },
   {
     version: 2,
     name: "half done",
@@ -87,8 +88,7 @@ const failing: any[] = [
       c.exec('CREATE TABLE "half"("id" INTEGER PRIMARY KEY)', []);
       c.exec('INSERT INTO "widgets"("name") VALUES (?)', ["first"]);
       throw new Error("boom");
-    },
-  },
+    } }
 ];
 
 let failed = "";
