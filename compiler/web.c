@@ -522,7 +522,7 @@ static int fingerprint_assets(const char *root, const char *out_public, const ch
                               size_t *count_out, char *error, size_t error_cap) {
     remove_tree(out_public);
     if (mkdir_p(out_public) != 0) {
-        snprintf(error, error_cap, "could not create %s: %s", out_public, strerror(errno));
+        snprintf(error, error_cap, "could not create the output public directory: %s", strerror(errno));
         return 0;
     }
     AssetMap map;
