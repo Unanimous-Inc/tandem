@@ -36,6 +36,7 @@ int repl_command(void);
 int pkg_command(int argc, char **argv);
 int update_command(int argc, char **argv);
 int test_command(int argc, char **argv);
+int web_command(int argc, char **argv);
 char *pkg_driver(const char *dir);
 
 static const char *USAGE =
@@ -58,6 +59,7 @@ static const char *USAGE =
     "  repl     read a line, compile it with the session, print the value\n"
     "  pkg      resolve a local package directory (see `tandem pkg -h`)\n"
     "  test     run the case files (see `tandem test --watch`)\n"
+    "  web dev  build and live-reload a web app on 127.0.0.1\n"
     "  update   install a release over this install (see `tandem update -h`)\n"
     "  version  print the version a release is tagged with\n"
     "\n"
@@ -255,6 +257,9 @@ int main(int argc, char **argv) {
     // ordinary argument parse.
     if (argc >= 2 && strcmp(argv[1], "test") == 0) {
         return test_command(argc - 2, argv + 2);
+    }
+    if (argc >= 2 && strcmp(argv[1], "web") == 0) {
+        return web_command(argc - 1, argv + 1);
     }
 
     // At most argc - 2 arguments can belong to the program, and one slot past
