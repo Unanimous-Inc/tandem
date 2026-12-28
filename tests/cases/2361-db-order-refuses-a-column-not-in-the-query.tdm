@@ -89,7 +89,7 @@ const badOnly = refusal(() => db.compileFind("bsqlite", "events", {
   order: [{ by: "kind" }],
 }, ["kind", "seq"]));
 assert(has(badOnly, "order column 'kind' is not in this query's columns"), badOnly);
-assert(has(badOnly, "(n)"), badOnly);
+assert(has(badOnly, "(n, "), badOnly);
 
 // ---- a joined query -----------------------------------------------------
 
