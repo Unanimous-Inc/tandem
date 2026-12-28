@@ -1,5 +1,5 @@
-//! expect: Expected a property name but found number 5
-//! names: Expected a property name but found number 5
+//! expect: Expected a property name but found number 5; write a property name
+//! names: Expected a property name but found number 5; write a property name
 //! line: 12
 //
 // `.5` after a value is a member access, so the number that follows has no name to be: the

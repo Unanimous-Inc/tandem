@@ -1,4 +1,4 @@
-//! expect: 'A' is not a class
+//! expect: 'A' is not a class; extend a class, not an interface or a value
 const A = 1;
 class B extends A { }
 new B();

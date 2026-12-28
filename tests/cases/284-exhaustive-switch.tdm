@@ -1,4 +1,4 @@
-//! expect: 284-exhaustive-switch\.tdm:8:1: This switch on 'Color' does not handle 'Blue'; add that case or a 'default'
+//! expect: This switch on 'Color' does not handle 'Blue'; add that case or a 'default'
 // An enum is a closed set, so a switch over one has to name every member: the
 // missing value would otherwise fall through untouched.
 

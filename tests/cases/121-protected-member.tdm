@@ -1,4 +1,4 @@
-//! expect: 'owner' is protected in class 'Account'
+//! expect: 'owner' is protected in class 'Account'; declare it public, or use a subclass
 class Account { protected owner: string = "x"; }
 const a = new Account();
 a.owner;

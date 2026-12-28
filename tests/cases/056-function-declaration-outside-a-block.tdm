@@ -1,2 +1,2 @@
-//! expect: Function declarations must be inside a block
+//! expect: Function declarations must be inside a block; wrap the function in a block
 if (true) fn f() { }

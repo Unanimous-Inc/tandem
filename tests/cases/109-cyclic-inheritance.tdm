@@ -1,4 +1,4 @@
-//! expect: Cyclic inheritance involving
+//! expect: Cyclic inheritance involving 'A'; remove one of the extends links that closes the cycle
 class A extends B { }
 class B extends A { }
 new A();

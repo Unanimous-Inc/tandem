@@ -1,5 +1,5 @@
-//! expect: Class 'C' does not implement property 'b' of interface 'I'
-//! names: does not implement property 'b'
+//! expect: Class 'C' does not implement property 'b' of interface 'I'; add the property to the class
+//! names: Class 'C' does not implement property 'b' of interface 'I'; add the property to the class
 //! line: 5
 interface I { a: f64; b: f64; }
 class C implements I { a: f64 = 1; }

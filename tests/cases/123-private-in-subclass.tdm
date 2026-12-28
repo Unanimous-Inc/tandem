@@ -1,4 +1,4 @@
-//! expect: 'secret' is private to class 'Account'
+//! expect: 'secret' is private to class 'Account'; declare it public to use it from outside the class
 class Account { private secret(self: Account): f64 { return 1; } }
 class Sub extends Account { peek(self: Sub): f64 { return self.secret(); } }
 new Sub().peek();

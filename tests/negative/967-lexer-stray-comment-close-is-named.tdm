@@ -1,5 +1,5 @@
-//! expect: :15:1: Unexpected
-//! names: Unexpected '*/': no block comment is open
+//! expect: Unexpected '\*/': no block comment is open; remove the stray '\*/', or add an opening '/\*'
+//! names: Unexpected '*/': no block comment is open; remove the stray '*/', or add an opening '/*'
 //! line: 15
 //
 // A comment close with no comment open is refused by name, at the '*' that

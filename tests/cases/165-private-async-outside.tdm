@@ -1,4 +1,4 @@
-//! expect: is private
+//! expect: 'm' is private to class 'T'; declare it public to use it from outside the class
 class T {
   private async m(self: T): f64 { return 1; }
 }

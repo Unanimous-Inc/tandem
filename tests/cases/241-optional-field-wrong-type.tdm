@@ -1,6 +1,6 @@
 // An optional field's annotation still rejects a value of the wrong type; it
 // only widens the field to accept undefined.
-//! expect: field 'score' of class 'Person' expects
+//! expect: field 'score' of class 'Person' expects f64 \| undefined but got string; assign a value of type f64 \| undefined, or change the field's type to string
 
 class Person {
   score?: f64;

@@ -1,5 +1,5 @@
-//! expect: Expected digits after the base prefix
-//! names: Expected digits after the base prefix
+//! expect: Expected digits after the base prefix; write at least one digit after the prefix, as in 0xFF
+//! names: Expected digits after the base prefix; write at least one digit after the prefix, as in 0xFF
 //! line: 8
 //
 // `0x`, `0o` and `0b` are read in their base and need at least one digit; a

@@ -52,11 +52,11 @@ static char *fn_signature(FnNode *fn, const char *what, int line, int col) {
         compile_error(line, col,
                       "An async function cannot be exported from a shared build (%s): a "
                       "promise crosses a library boundary as a coroutine the loader cannot "
-                      "await", what);
+                      "await; export a synchronous function instead", what);
     if (fn->isGenerator)
         compile_error(line, col,
                       "A generator cannot be exported from a shared build (%s): its "
-                      "coroutine would live in the library's image", what);
+                      "coroutine would live in the library's image; export a function that builds the iterator instead", what);
     Buf b;
     buf_init(&b);
     buf_char(&b, '(');
@@ -65,12 +65,12 @@ static char *fn_signature(FnNode *fn, const char *what, int line, int col) {
         if (p->rest)
             compile_error(p->line, p->col,
                           "A rest parameter cannot be exported from a shared build (%s): the "
-                          "callable the loader hands out has a fixed arity", what);
+                          "callable the loader hands out has a fixed arity; use fixed parameters", what);
         if (!p->ann)
             compile_error(p->line, p->col,
                           "Parameter '%s' of exported %s needs a type annotation: a shared "
                           "build's surface has to be describable, and an unannotated "
-                          "parameter is not",
+                          "parameter is not; write the type after the parameter name, as 'name: type'",
                           param_label(p), what);
         if (i) buf_str(&b, ", ");
         buf_str(&b, ann_to_string(p->ann));
@@ -79,7 +79,7 @@ static char *fn_signature(FnNode *fn, const char *what, int line, int col) {
     if (!fn->ret)
         compile_error(line, col,
                       "Exported %s needs a return type annotation: its signature is part of "
-                      "the library's surface", what);
+                      "the library's surface; write ': type' after the parameter list", what);
     buf_str(&b, " => ");
     buf_str(&b, ann_to_string(fn->ret));
     return b.data ? b.data : arena_strdup("() => void");
@@ -116,7 +116,7 @@ DynSurface *dyn_surface(Analyzed *a) {
             if (!sym->ann)
                 compile_error(e->line, e->col,
                               "Exported value '%s' needs a type annotation: it is part of the "
-                              "library's surface",
+                              "library's surface; write the type after the name, as 'let name: type = ...'",
                               e->name);
             item.sig = ann_to_string(sym->ann);
         } else if (sym->kind == SYM_MODULE) {
@@ -132,7 +132,7 @@ DynSurface *dyn_surface(Analyzed *a) {
                           e->name);
         } else {
             compile_error(e->line, e->col,
-                          "Exported '%s' cannot be part of a shared build's surface",
+                          "Exported '%s' cannot be part of a shared build's surface; export a function or an annotated 'let'/'const' instead",
                           e->name);
         }
         surface_add(s, item);

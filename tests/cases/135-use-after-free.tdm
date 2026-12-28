@@ -1,4 +1,4 @@
-//! expect: Use after free
+//! expect: Use after free: 'buf' has already been freed; remove the earlier free, or use a different value
 const buf = memory.alloc(4);
 memory.free(buf);
 memory.read(buf, 0);

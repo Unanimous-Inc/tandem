@@ -1,4 +1,4 @@
-//! expect: Use after free
+//! expect: Use after free: 'buf' has already been freed; remove the earlier free, or use a different value
 // A buffer freed by a defer when its block exits is dead afterwards.
 const buf = memory.alloc(8);
 {

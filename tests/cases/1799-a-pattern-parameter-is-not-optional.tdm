@@ -1,4 +1,4 @@
-//! expect: 1799-a-pattern-parameter-is-not-optional\.tdm:8:14: A destructuring parameter is not optional: give the pattern a default instead
+//! expect: A destructuring parameter is not optional: give the pattern a default instead
 // An optional parameter means "this argument may be missing", and a pattern has
 // nothing to bind when it is: `{ x }?` would leave `x` undefined or unbound
 // depending on the key rather than on the argument. The default is the form that

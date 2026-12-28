@@ -1,4 +1,4 @@
-//! expect: 'balance' is private to class 'Account'
+//! expect: 'balance' is private to class 'Account'; declare it public to use it from outside the class
 class Account { private balance: f64 = 0; }
 const a = new Account();
 a.balance;

@@ -1,5 +1,5 @@
-//! expect: Unexpected '\.'
-//! names: Unexpected '.'
+//! expect: Unexpected '\.'; remove the token, or check what comes before it
+//! names: Unexpected '.'; remove the token, or check what comes before it
 //! line: 9
 //
 // A fraction needs a digit before the dot: the lexer starts a number only at a

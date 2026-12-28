@@ -1,3 +1,3 @@
-//! expect: Type 'string' does not satisfy constraint 'f64' of type parameter 'T'
+//! expect: Type 'string' does not satisfy constraint 'f64' of type parameter 'T'; pass a type that satisfies the constraint
 fn sum<T extends f64>(x: T): T { return x; }
 sum("nope");

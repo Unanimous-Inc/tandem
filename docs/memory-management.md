@@ -61,12 +61,12 @@ pass over buffers:
 
 | Rule | Known at compile time |
 | --- | --- |
-| storing, passing to a Tandem function, or returning a buffer moves it | `Use after move: 'buf' has already been moved` |
-| using or freeing a buffer after its owner was freed | `Use after free: 'buf' has already been freed` |
-| freeing twice on a path the pass can prove | `Double free: 'buf' has already been freed` |
-| reading or moving an owner while it is mutably borrowed | `Cannot use 'buf': it is mutably borrowed` |
-| freeing or moving an owner while any borrow is live | `Cannot free 'buf': it is borrowed` |
-| an exclusive borrow alongside another borrow | `Cannot borrow 'buf' mutably: it is already borrowed` |
+| storing, passing to a Tandem function, or returning a buffer moves it | `Use after move: 'buf' has already been moved; remove the earlier move, or clone the value` |
+| using or freeing a buffer after its owner was freed | `Use after free: 'buf' has already been freed; remove the earlier free, or use a different value` |
+| freeing twice on a path the pass can prove | `Double free: 'buf' has already been freed; remove the second free` |
+| reading or moving an owner while it is mutably borrowed | `Cannot use 'buf': it is mutably borrowed; finish the borrow before reading it` |
+| freeing or moving an owner while any borrow is live | `Cannot free 'buf': it is borrowed; wait for the borrow to end first` |
+| an exclusive borrow alongside another borrow | `Cannot borrow 'buf' mutably: it is already borrowed; release the existing borrow first` |
 
 Branches join states per variable, loops are conservative, and `defer` bodies
 are replayed at block exit. The pass is lexical: a borrow stored in a variable

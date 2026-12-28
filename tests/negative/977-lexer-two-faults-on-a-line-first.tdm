@@ -1,5 +1,5 @@
-//! expect: :12:9: Expected digits after the base prefix
-//! names: Expected digits after the base prefix
+//! expect: Expected digits after the base prefix; write at least one digit after the prefix, as in 0xFF
+//! names: Expected digits after the base prefix; write at least one digit after the prefix, as in 0xFF
 //! line: 12
 //
 // Two faults on one line are reported one per run, and the first one is reported where it is:
