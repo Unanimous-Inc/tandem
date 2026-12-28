@@ -355,6 +355,40 @@ The runner:
 Every refusal is a thrown `MigrationError` with code `MIGRATION_REFUSED`
 (`MIGRATION_INTEGRITY` for the post-apply check).
 
+## Query planner statistics and automatic indexes
+
+`lib/db/planner.tdm` exposes SQLite's planner decisions and acts on them. It
+shares the table API's bare-name rule through `db.quoteIdentifier` and refuses
+a non-SQLite connection naming its driver.
+
+```tandem
+import * as planner from "../lib/db/planner.tdm";
+
+planner.analyze(conn, "events");          // ANALYZE "events"
+planner.stats(conn, "events");            // sqlite_stat1 as { table, index, stat }
+const before = planner.plan(conn, "events", { where: { group_id: 7 } });
+planner.hasFullScan(before);              // true before an index exists
+const added = planner.autoIndex(conn, "events", { where: { group_id: 7 } });
+planner.usesIndex(added.planAfter);       // true; plan names db_auto_events_group_id
+```
+
+| door | answers |
+| --- | --- |
+| `analyze(conn, table?)` | `ANALYZE` for the table, or all tables when omitted |
+| `stats(conn, table?)` | rows of `sqlite_stat1` as `{ table, index, stat }`; empty before the first `ANALYZE` |
+| `plan(conn, table, options?)` | `EXPLAIN QUERY PLAN` for the same find options `db.table(...).find` takes, as `{ id, parent, detail }` steps |
+| `usesIndex(steps)` / `hasFullScan(steps)` | whether the plan reaches an index / walks a table without one |
+| `planText(steps)` | the details joined by newlines |
+| `ensureIndex(conn, table, columns, options?)` | creates an index if absent; default name `db_idx_<table>_<columns>`; options `{ name?, unique? }` |
+| `indexes(conn, table)` | every index as `{ name, unique, columns }` in key order |
+| `autoIndex(conn, table, options?)` | derives the unique filter columns then order columns from a find, creates `db_auto_<table>_<columns>`, runs `ANALYZE`, and returns `{ created, name, columns, analyzed, planBefore, planAfter }` |
+
+`autoIndex` is idempotent: a second call reports `created: false`, and a find
+with neither a `where` filter nor an `order` has nothing to index and returns
+`created: false` with an empty name. A filter with only `or`/`not` combinators
+is left alone as well. The `db_auto_` name is deterministic, so it never
+creates a duplicate index.
+
 ## Refusals
 
 Every refusal is a thrown `DbError` (`sql.SqlError` from the value check)
