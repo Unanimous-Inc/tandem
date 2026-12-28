@@ -1157,6 +1157,30 @@ TDM
         fi
     fi
 
+    # An edited source is a different key and the new binary prints the new
+    # text; `-O2` beside the default `-O3` is another entry for the same source.
+    printf 'println("edited");\n' >"$work/level/b.tdm"
+    if ! XDG_CACHE_HOME="$bcache" "$tandem" build "$work/level/b.tdm" \
+            -o "$work/level/bout/edit" >"$work/level/b3.err" 2>&1; then
+        bad build-cache-content "$(tr '\n' '|' <"$work/level/b3.err")"
+    else
+        oe=$("$work/level/bout/edit" 2>&1)
+        printf 'println("edited");\n' >"$work/level/b.tdm"
+        if ! XDG_CACHE_HOME="$bcache" "$tandem" build -O2 "$work/level/b.tdm" \
+                -o "$work/level/bout/fast" >"$work/level/b4.err" 2>&1; then
+            bad build-cache-flags "$(tr '\n' '|' <"$work/level/b4.err")"
+        else
+            n=0
+            for d in "$bcache"/tandem/build-*; do [ -x "$d/prog" ] && n=$((n + 1)); done
+            if [ "$oe" = "edited" ] && [ "$n" -eq 3 ]; then
+                ok build-cache-content
+                ok build-cache-flags
+            else
+                bad build-cache-content "printed [$oe] with $n entries, want edited with 3"
+            fi
+        fi
+    fi
+
 fi
 
 # ---------------------------------------------------------------- toolchain
