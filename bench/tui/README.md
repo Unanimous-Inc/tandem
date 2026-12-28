@@ -17,6 +17,7 @@ frame.
 ```
 ./bench/tui/run.sh              # 60 frames per scenario
 ./bench/tui/run.sh --frames 120
+./bench/tui/run.sh --only table # just the 200-row table
 ```
 
 ## Numbers
