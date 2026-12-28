@@ -509,10 +509,23 @@ export class App {
     }
     const original = req.path;
     let rest = mount.prefix === "/" ? original : original.slice(mount.prefix.length);
-    if (rest.length === 0) rest = "/";
+    // The mount root already carries its trailing slash (the bare prefix was
+    // redirected above); `//` keeps assets.safePath from reading it as a
+    // directory without one and redirecting to the mount root again.
+    if (rest.length === 0 || rest === "/") rest = "//";
     req.path = rest;
     try {
-      return await mount.assets.handle(req);
+      const answer = await mount.assets.handle(req);
+      if (mount.prefix !== "/" && answer is http.Response) {
+        const res = answer as http.Response;
+        if (res.status === 301 || res.status === 302 || res.status === 307 || res.status === 308) {
+          const location = res.get("location");
+          if (location !== null && location.startsWith("/")) {
+            res.set("location", mount.prefix + location);
+          }
+        }
+      }
+      return answer;
     } finally {
       req.path = original;
     }
