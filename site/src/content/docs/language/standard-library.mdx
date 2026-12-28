@@ -112,12 +112,12 @@ a,b
 | `path` | Path manipulation | `join resolve basename dirname extname normalize relative isAbsolute sep delimiter` |
 | `url` | URL parsing and encoding | `parse format encode decode encodeComponent decodeComponent searchParams pathToFileURL fileURLToPath` |
 | `URLSearchParams` | Query string pairs | `new URLSearchParams(text?)`, `append get getAll set delete has keys values entries forEach toString size` |
-| `os` | POSIX and host process surface | `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv environ homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid` (full list in [`docs/os.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/os.md)) |
+| `os` | POSIX and host process surface | `getpid getppid getuid geteuid getgid getegid getgroups getlogin uname hostname cwd chdir getenv setenv unsetenv environ homedir tmpdir uptime loadavg totalmem freemem cpus availableParallelism cpuUsage memoryUsage hrtime endianness type machine kernelRelease kernelVersion exit abort kill raise signal onSignal offSignal getrlimit setrlimit getrusage spawn exec execFile execSync spawnSync wait waitpid pipe dup dup2 close setTitle emitWarning nextTick onExit isatty ttyname getpwnam getpwuid getgrnam getgrgid loadEnvFile` (full list in [`docs/os.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/os.md)) |
 | `process` | The running program: args, streams, children | `exit cwd chdir kill spawn wait poll exec signalName signalNumber` |
 | `terminal` | Terminal geometry | `size columns rows isTTY` |
 | `memory` | Manual buffers and collector statistics | `alloc free read write readString writeString size collect liveBytes stats` |
 | `dyn` | Dynamic libraries | `open sym value libs` |
-| `env`, `argv` | Environment strings and the program's arguments | `env` (`get`, `has`, `all`, `env.HOME`), `argv: string[]` |
+| `env`, `argv` | Environment strings and the program's arguments | `env` (`get`, `has`, `all`, `env.HOME`), backed by the start-up `.env` files; `os.loadEnvFile(path?)` loads one on demand; `argv: string[]` |
 
 `url.pathToFileURL` and `url.fileURLToPath` answer `url.parse`'s object, not a
 `URL` class. `terminal.size` is `[columns, rows]`, also available as
