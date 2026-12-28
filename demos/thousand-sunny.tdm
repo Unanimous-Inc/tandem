@@ -1265,6 +1265,17 @@ class Hud {
     return { knots, cola, log, mode };
   }
 
+  // The bottom bar: the current mode on the left, the COLA meter on the right.
+  bottom(self: Hud, frame: f64): string {
+    const s = self.stats(frame);
+    const left = "  " + HUD_MODE + s.mode + HUD_RESET;
+    const right = HUD_DIM + "COLA " + HUD_RESET + self.bar(s.cola, 10);
+    const plainLeft = "  " + s.mode;
+    const plainRight = "COLA " + "█".repeat(10);
+    const gap = self.width - plainLeft.length - plainRight.length;
+    return left + " ".repeat(gap > 1 ? gap : 1) + right;
+  }
+
   // A hairline between the title bar and the ship, faint enough to read as a
   // divider rather than a line of text.
   rule(self: Hud): string {
@@ -1322,6 +1333,7 @@ class Director {
       println(self.hud.top(frame));
       println(self.hud.rule());
       self.renderer.present();
+      print(self.hud.bottom(frame));
     }
   }
 }
