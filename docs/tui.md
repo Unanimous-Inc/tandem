@@ -60,6 +60,29 @@ and returns `""`. The bytes come back to the caller as well, because a program
 without a terminal — a test, a renderer writing to a file — can then assert its
 frame instead of guessing at it.
 
+`tui.text` clips a run to the grid before it decodes a code point: a row
+outside the grid is a return, a start past the last column draws nothing, and a
+run that reaches the right edge stops there. A log view that asks for all
+10,000 lines every frame therefore pays for the visible rows and the present,
+not for the log.
+
+### Frame timing
+
+`bench/tui/timing.tdm` (`./bench/tui/run.sh`) times two full frames of a 100x30
+grid with no terminal attached: a 10,000-line log scrolled a line a frame and a
+200-row table scrolled a row a frame. Measured on beasted (x86_64, 4 cores,
+load 3.7-5.1), 60 frames, five runs each, median of the run medians and p95s:
+
+| scenario | before clipping: median / p95 | after clipping: median / p95 |
+| --- | --- | --- |
+| `log-10000` | 20.664 ms / 33.705 ms | 1.405 ms / 2.713 ms |
+| `table-200` | 0.691 ms / 1.529 ms | 0.437 ms / 0.470 ms |
+
+Both frames sit under the 16 ms budget after the clip. Before it, the log
+frame decoded all 10,000 rows of UTF-8 every frame and spent 1.3x the budget at
+the median and 2.1x at p95 to show 29 of them. `tests/cases/2640-tui-offscreen-text-clips-at-the-viewport.tdm`
+pins the output and the cost.
+
 ## Key events
 
 `tui.key()` answers an object with the fields a UI library reports:
