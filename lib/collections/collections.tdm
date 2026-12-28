@@ -1,0 +1,175 @@
+#![tier = "alloc"]
+// Growable collections for core+alloc programs: a text buffer, an array that
+// grows past its initial slots, and a map keyed by any Tandem value.
+//
+// These are thin, explicit wrappers over the alloc runtime's primitives:
+// `Builder` for text, native arrays for the list and `Map` for the table. They
+// exist so a program without the std host layer can import one small file and
+// use a documented surface instead of spelling the growth protocol itself.
+//
+// On an exhausted arena none of these can throw: the runtime writes the arena
+// limit to stderr and exits with status 1 before a wrapper sees a value. That
+// is the same failure path every alloc-tier growth uses.
+
+// A growable string. Appends copy the value's text into one buffer that
+// doubles its capacity; `toString` copies out without disturbing the buffer,
+// and `take` hands the text over and resets it.
+export class StringBuffer {
+  buf: Builder = new Builder();
+
+  constructor(self: StringBuffer, initial: string = "") {
+    if (initial.length > 0) self.buf.append(initial);
+  }
+
+  append(self: StringBuffer, value: any): StringBuffer {
+    self.buf.append(value);
+    return self;
+  }
+
+  appendLine(self: StringBuffer, value: any = ""): StringBuffer {
+    self.buf.append(value);
+    self.buf.append("\n");
+    return self;
+  }
+
+  clear(self: StringBuffer): void {
+    self.buf.clear();
+  }
+
+  len(self: StringBuffer): f64 {
+    return self.buf.len();
+  }
+
+  isEmpty(self: StringBuffer): boolean {
+    return self.buf.len() == 0;
+  }
+
+  toString(self: StringBuffer): string {
+    return self.buf.toString();
+  }
+
+  take(self: StringBuffer): string {
+    return self.buf.take();
+  }
+}
+
+// A growable array. The backing array starts empty and doubles as it fills;
+// values are dynamic, so one list can hold numbers, strings, objects and
+// other lists.
+export class ArrayList {
+  items: any[] = [];
+
+  constructor(self: ArrayList, values: any[] = []) {
+    for (let i: f64 = 0; i < values.length; i++) self.items.push(values[i]);
+  }
+
+  push(self: ArrayList, value: any): ArrayList {
+    self.items.push(value);
+    return self;
+  }
+
+  pushAll(self: ArrayList, values: any[]): ArrayList {
+    for (let i: f64 = 0; i < values.length; i++) self.items.push(values[i]);
+    return self;
+  }
+
+  pop(self: ArrayList): any {
+    return self.items.pop();
+  }
+
+  get(self: ArrayList, index: f64): any {
+    return self.items[index];
+  }
+
+  set(self: ArrayList, index: f64, value: any): ArrayList {
+    self.items[index] = value;
+    return self;
+  }
+
+  size(self: ArrayList): f64 {
+    return self.items.length;
+  }
+
+  isEmpty(self: ArrayList): boolean {
+    return self.items.length == 0;
+  }
+
+  indexOf(self: ArrayList, value: any): f64 {
+    for (let i: f64 = 0; i < self.items.length; i++) {
+      if (self.items[i] === value) return i;
+    }
+    return -1;
+  }
+
+  contains(self: ArrayList, value: any): boolean {
+    return self.indexOf(value) >= 0;
+  }
+
+  clear(self: ArrayList): void {
+    self.items = [];
+  }
+
+  toArray(self: ArrayList): any[] {
+    const out: any[] = [];
+    for (let i: f64 = 0; i < self.items.length; i++) out.push(self.items[i]);
+    return out;
+  }
+}
+
+// A map keyed by any value, using the same SameValueZero key rule as `Map`.
+// Insertion order is preserved; replacing a key keeps its place.
+export class HashMap {
+  store: any = new Map();
+
+  set(self: HashMap, key: any, value: any): HashMap {
+    self.store.set(key, value);
+    return self;
+  }
+
+  get(self: HashMap, key: any): any {
+    return self.store.get(key);
+  }
+
+  getOr(self: HashMap, key: any, fallback: any): any {
+    if (self.store.has(key)) return self.store.get(key);
+    return fallback;
+  }
+
+  has(self: HashMap, key: any): boolean {
+    return self.store.has(key);
+  }
+
+  remove(self: HashMap, key: any): boolean {
+    return self.store.delete(key);
+  }
+
+  size(self: HashMap): f64 {
+    return self.store.size;
+  }
+
+  isEmpty(self: HashMap): boolean {
+    return self.store.size == 0;
+  }
+
+  clear(self: HashMap): void {
+    self.store.clear();
+  }
+
+  keys(self: HashMap): any[] {
+    const out: any[] = [];
+    for (const key of self.store.keys()) out.push(key);
+    return out;
+  }
+
+  values(self: HashMap): any[] {
+    const out: any[] = [];
+    for (const value of self.store.values()) out.push(value);
+    return out;
+  }
+
+  entries(self: HashMap): any[] {
+    const out: any[] = [];
+    for (const entry of self.store.entries()) out.push(entry);
+    return out;
+  }
+}

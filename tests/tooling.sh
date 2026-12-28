@@ -1878,7 +1878,7 @@ if wanted case-count-claim; then
         {
             printf '5. **A body of evidence.** More than '
             [ -n "$1" ] && printf '<!--case-count-floor-->%s<!--/case-count-floor-->' "$1"
-            printf ' test cases, 13 examples\n'
+            printf ' test cases, 14 examples\n'
         } >"$sandbox/MANIFESTO.md"
     }
 

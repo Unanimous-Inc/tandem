@@ -76,7 +76,7 @@ The rest of this document says what that bet commits us to.
    its signals, regular expressions, and the worker pool.
 4. **A tool.** One binary, `bin/tandem`, with four commands -- `run`, `build`,
    `ir`, `asm` -- and a Makefile that builds it.
-5. **A body of evidence.** More than <!--case-count-floor-->400<!--/case-count-floor--> test cases, 13 example programs, 6 benchmarks
+5. **A body of evidence.** More than <!--case-count-floor-->400<!--/case-count-floor--> test cases, 14 example programs, 6 benchmarks
    paired against hand-written C, two demos, and two table generators. Every
    `.tdm` program under `tests/cases` is a case; `./tests/tooling.sh
    --case-count` prints the exact number from the tree.
@@ -1395,10 +1395,10 @@ does not move the ratio is a story, not an optimisation.
 
 ### 6.3 Examples and demos are acceptance tests for joy
 
-Thirteen example programs, run by `examples/run-all.sh`, cover hello, variables
+Fourteen example programs, run by `examples/run-all.sh`, cover hello, variables
 and types, functions, control flow, arrays, recursion, coroutines, async,
-typed functions, a mini project, a web server+client, the file system and the
-`os` object. The two demos are the long-form test: a spinning car and a
+typed functions, a mini project, a web server+client, the file system, the
+`os` object and alloc-tier collections. The two demos are the long-form test: a spinning car and a
 spinning ship, each 3D maths, z-buffering, lighting, terminal sizing and
 colour, all in the language.
 
@@ -1547,7 +1547,7 @@ We will keep the demos.
 make                  # build bin/tandem
 make -j               # build the ten translation units in parallel
 make test             # the case suite
-make examples         # all thirteen example programs
+make examples         # all fourteen example programs
 make bench            # native Tandem against hand-written C
 make clean            # remove bin/ and the object files
 
