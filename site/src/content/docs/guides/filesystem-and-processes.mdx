@@ -105,6 +105,11 @@ the same Error. `fs.promises.opendir` answers a directory descriptor.
 
 `fs.promises` carries the same functions under Node's names, so
 `const { readFile, writeFile } = fs.promises;` works.
+
+A complete runnable program that reads a CSV file, totals a column in a `Map`
+and writes the summary is in
+[Cookbook: read a CSV, write a report](/docs/guides/cookbook-files-and-csv).
+
 ## Process and system (`os`)
 
 `os` covers two lineages: the C/POSIX process surface (`getpid`, `fork`,
