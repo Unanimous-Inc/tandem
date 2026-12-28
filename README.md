@@ -94,7 +94,7 @@ your own project.
   [HTML templates](docs/web-template.md) for
   server-rendered pages,
   [no-std mode](docs/no-std.md) (core, alloc and std tiers, with the runtime
-  left out of a core binary), and
+  left out of a core binary) and its [core-binary guide](docs/no-std-guide.md), and
   [reference divergences](docs/reference-divergences.md).
 - [docs/zed.md](docs/zed.md) — using Tandem in Zed: the extension, the language
   server, snippets and the project tasks.
