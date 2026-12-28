@@ -7,8 +7,11 @@ order: 13
 
 *Docs status:* this page documents `main` — the tree after the 4.13.0 release. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the installed 4.13.0 binary accepts only `number` (it answers `Unknown type 'f64'` for the new names), so a program using them needs a compiler built from this tree.
 
-The standard library is linked into every program: there is no package manager
-in its core. This page is the index — one line per module, with its main
+The standard library is linked by default: there is no package manager in its
+core. A program can opt down to the `core` or `alloc` tier with `#![no_std]`,
+`#![tier = "alloc"]`, `--no-std` or `--tier <t>`; see
+[`docs/no-std.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/no-std.md).
+This page is the index — one line per module, with its main
 surface — and mirrors the standard-library index in `SPEC.md` §12 and the
 host-object notes in `docs/`. Deeper guides live under [Library guides](#library-guides).
 
