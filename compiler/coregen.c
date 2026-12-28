@@ -38,6 +38,7 @@ typedef struct {
     char **cont_lbl;
     int nloops, caploops;
     int tier;
+    bool uses_io;
     Module *mod;
 } CG;
 
@@ -247,6 +248,9 @@ static int builtin_tier(int id) {
         case B_DECODEURI:
         case B_DECODEURICOMPONENT:
             return TIER_STD;
+        case B_READBYTE:
+        case B_WRITEBYTE:
+            return TIER_CORE;
         default:
             return TIER_ALLOC;
     }
@@ -282,6 +286,21 @@ static void fn_symbol(FnNode *fn, char *buf, size_t cap) {
 
 static Val emit_call(CG *g, Node *n) {
     NodeVec *args = &n->as.call.args;
+    if (n->as.call.builtinId == B_READBYTE || n->as.call.builtinId == B_WRITEBYTE) {
+        bool write = n->as.call.builtinId == B_WRITEBYTE;
+        if (args->len != (write ? 1 : 0))
+            compile_error(n->line, n->col, "%s takes %d argument%s", write ? "writeByte" : "readByte",
+                          write ? 1 : 0, write ? "" : "s");
+        g->uses_io = true;
+        char *t = fresh(g);
+        if (write) {
+            Val a = as_ty(g, emit_expr(g, args->data[0]), CORE_I64);
+            line(g, "  %s = call i64 @t_core_write_byte(i64 %s)", t, a.v);
+        } else {
+            line(g, "  %s = call i64 @t_core_read_byte()", t);
+        }
+        return val(t, CORE_I64);
+    }
     FnNode *target = n->as.call.target;
     if (!target && n->as.call.callee && n->as.call.callee->kind == N_NAME) {
         Sym *s = n->as.call.callee->as.name.sym;
@@ -1044,6 +1063,59 @@ void generate_core_ir(Analyzed *a, Buf *out, int tier) {
     }
     buf_str(&main_body, "}\n");
     buf_add(out, main_body.data ? main_body.data : "", main_body.len);
+    if (g.uses_io) {
+#if defined(__linux__) && defined(__x86_64__)
+        buf_str(out,
+                "define i64 @t_core_read_byte() {\n"
+                "entry:\n"
+                "  %buf = alloca i8, align 1\n"
+                "  %p = ptrtoint ptr %buf to i64\n"
+                "  %n = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 0, i64 0, i64 %p, i64 1)\n"
+                "  %ok = icmp eq i64 %n, 1\n"
+                "  br i1 %ok, label %got, label %eof\n"
+                "got:\n"
+                "  %b = load i8, ptr %buf, align 1\n"
+                "  %v = zext i8 %b to i64\n"
+                "  ret i64 %v\n"
+                "eof:\n"
+                "  ret i64 -1\n"
+                "}\n\n"
+                "define i64 @t_core_write_byte(i64 %b) {\n"
+                "entry:\n"
+                "  %buf = alloca i8, align 1\n"
+                "  %c = trunc i64 %b to i8\n"
+                "  store i8 %c, ptr %buf, align 1\n"
+                "  %p = ptrtoint ptr %buf to i64\n"
+                "  %n = call i64 asm sideeffect \"syscall\", \"={rax},{rax},{rdi},{rsi},{rdx},~{rcx},~{r11},~{memory}\"(i64 1, i64 1, i64 %p, i64 1)\n"
+                "  ret i64 %n\n"
+                "}\n");
+#else
+        buf_str(out,
+                "declare i64 @read(i32, ptr, i64)\n"
+                "declare i64 @write(i32, ptr, i64)\n"
+                "define i64 @t_core_read_byte() {\n"
+                "entry:\n"
+                "  %buf = alloca i8, align 1\n"
+                "  %n = call i64 @read(i32 0, ptr %buf, i64 1)\n"
+                "  %ok = icmp eq i64 %n, 1\n"
+                "  br i1 %ok, label %got, label %eof\n"
+                "got:\n"
+                "  %b = load i8, ptr %buf, align 1\n"
+                "  %v = zext i8 %b to i64\n"
+                "  ret i64 %v\n"
+                "eof:\n"
+                "  ret i64 -1\n"
+                "}\n"
+                "define i64 @t_core_write_byte(i64 %b) {\n"
+                "entry:\n"
+                "  %buf = alloca i8, align 1\n"
+                "  %c = trunc i64 %b to i8\n"
+                "  store i8 %c, ptr %buf, align 1\n"
+                "  %n = call i64 @write(i32 1, ptr %buf, i64 1)\n"
+                "  ret i64 %n\n"
+                "}\n");
+#endif
+    }
     free(main_body.data);
     free(g.entry.data);
     free(g.body.data);

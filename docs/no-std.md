@@ -1,5 +1,9 @@
 # No-std mode: core, alloc and std
 
+A step-by-step guide from an empty directory to a running core binary, with the raw
+stdin/stdout syscalls and its size table, is in
+[no-std-guide.md](no-std-guide.md).
+
 Tandem normally links its whole runtime into every program: the collector,
 strings, arrays, closures, classes, coroutines, the host objects, and the
 filesystem, network and crypto surfaces. That is the right default for most

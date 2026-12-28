@@ -1,0 +1,14 @@
+//! stdin: a
+//! stdout: ^a$
+// readByte returns the byte, then -1 after end of input, so a core program
+// can tell one last byte from a clean end without any runtime helper.
+#![no_std]
+
+fn main(): i64 {
+  const first: i64 = readByte();
+  if (first != 97) return 1;
+  if (writeByte(first) != 1) return 2;
+  const eof: i64 = readByte();
+  if (eof != -1) return 3;
+  return 0;
+}
