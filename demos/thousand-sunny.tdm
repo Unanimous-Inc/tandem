@@ -12,6 +12,8 @@
 // suggestions at terminal resolution.
 //
 // The frame size follows the terminal, so make the window as big as you like.
+// A two-row HUD frames it: ship, crew and stats above, the mode and COLA
+// meter below, with the ship in the rows between.
 
 // ---- small helpers --------------------------------------------------------
 
@@ -1212,13 +1214,14 @@ interface HudStats {
   mode: string;
 }
 
-fn joined(...pieces: (string | f64)[]): string {
-  let out = "";
-  for (const piece of pieces) {
-    out = out + piece;
-  }
-  return out;
-}
+const HUD_DIM = "\e[38;5;244m";
+const HUD_FAINT = "\e[38;5;240m";
+const HUD_NAME = "\e[1;38;5;220m";
+const HUD_VALUE = "\e[38;5;255m";
+const HUD_MODE = "\e[1;38;5;214m";
+const HUD_COLA = "\e[38;5;214m";
+const HUD_TRACK = "\e[38;5;238m";
+const HUD_RESET = "\e[0m";
 
 class Hud {
   private width: f64;
@@ -1237,21 +1240,13 @@ class Hud {
     return s;
   }
 
+  // The COLA meter: ten cells, filled from the left in the accent colour.
   private bar(self: Hud, fill: f64, cells: f64): string {
-    class Bar {
-      text: string[] = [];
-      add(self: Bar, on: boolean): void {
-        self.text.push(on ? "=" : "-");
-      }
-      toString(self: Bar): string {
-        return self.text.join("");
-      }
-    }
-    const out = new Bar();
+    let out = "";
     for (let i = 0; i < cells; i++) {
-      out.add(i < fill);
+      out = out + (i < fill ? HUD_COLA + "█" : HUD_TRACK + "░");
     }
-    return String(out);
+    return out + HUD_RESET;
   }
 
   stats(self: Hud, frame: f64): HudStats {
@@ -1264,22 +1259,41 @@ class Hud {
     return { knots, cola, log, mode };
   }
 
-  render(self: Hud, frame: f64): string {
+  // The bottom bar: the current mode on the left, the COLA meter on the right.
+  bottom(self: Hud, frame: f64): string {
     const s = self.stats(frame);
-    const pieces: (string | f64)[] = [
-      "  ",
-      self.info.name,
-      "  [COLA ",
-      self.bar(s.cola, 10),
-      "] ",
-      s.knots,
-      " kn  LOG ",
-      s.log,
-      "  ",
-      s.mode
-    ];
-    const text = joined(...pieces);
-    return text.length > self.width ? text.slice(0, self.width) : text;
+    const left = "  " + HUD_MODE + s.mode + HUD_RESET;
+    const right = HUD_DIM + "COLA " + HUD_RESET + self.bar(s.cola, 10);
+    const plainLeft = "  " + s.mode;
+    const plainRight = "COLA " + "█".repeat(10);
+    const gap = self.width - plainLeft.length - plainRight.length;
+    return left + " ".repeat(gap > 1 ? gap : 1) + right;
+  }
+
+  // A hairline between the title bar and the ship, faint enough to read as a
+  // divider rather than a line of text.
+  rule(self: Hud): string {
+    return HUD_FAINT + "─".repeat(self.width) + HUD_RESET;
+  }
+
+  // The top bar: ship, crew and captain on the left; log clock and speed on
+  // the right, flush with the frame's right edge. The crew drops out on a
+  // narrow terminal so the row never wraps.
+  top(self: Hud, frame: f64): string {
+    const s = self.stats(frame);
+    const wide = self.width >= 78;
+    let left = "  " + HUD_NAME + self.info.name + HUD_RESET;
+    let plainLeft = "  " + self.info.name;
+    if (wide) {
+      left = left + "  " + HUD_DIM + self.info.crew + HUD_RESET;
+      plainLeft = plainLeft + "  " + self.info.crew;
+    }
+    left = left + "  " + HUD_FAINT + "CAPT. " + self.info.captain + HUD_RESET;
+    plainLeft = plainLeft + "  CAPT. " + self.info.captain;
+    const right = HUD_DIM + "LOG " + HUD_RESET + HUD_VALUE + s.log + HUD_RESET + "   " + HUD_VALUE + `${s.knots}` + HUD_RESET + HUD_DIM + " kn" + HUD_RESET;
+    const plainRight = "LOG " + s.log + "   " + `${s.knots}` + " kn";
+    const gap = self.width - plainLeft.length - plainRight.length;
+    return left + " ".repeat(gap > 1 ? gap : 1) + right;
   }
 }
 
@@ -1310,8 +1324,10 @@ class Director {
     for await (const frame of frames(limit)) {
       self.renderer.draw(frame);
       print("\e[H");
-      println(self.hud.render(frame) + RESET);
+      println(self.hud.top(frame));
+      println(self.hud.rule());
       self.renderer.present();
+      print(self.hud.bottom(frame));
     }
   }
 }

@@ -3,36 +3,55 @@
 //
 //   ./bin/tandem run demos/tui-palette.tdm
 
+// The frame is a small designed screen: header, rules, a list with one
+// aligned column and a full-width selection band, then a footer with the
+// result of the last choice and the keys. Up/down (or j/k) move, Home/End
+// jump, Enter chooses, q or Escape leaves.
+
 const items = ["new file", "open", "save", "settings", "quit"];
 let selected = 0;
-let status = "ready";
+let status = "";
 
 if (!tui.start()) {
   println("this demo wants a terminal: it draws a frame and reads keys");
   process.exit(1);
 }
 
-const width = 34;
-const height = items.length + 6;
-tui.resize(width, height);
+const WIDTH = 46;
+const HEIGHT = 14;
+const INSET = 2;
+const LIST_TOP = 4;
+const BAND = 24;
+const RULE = "─";
+const EMPTY_STATUS = "nothing chosen yet";
+const HINTS = "↑ ↓  move    enter  choose    q  quit";
+
+tui.resize(WIDTH, HEIGHT);
 
 fn draw(): void {
+  const inner = WIDTH - INSET * 2;
   tui.clear();
-  tui.box(0, 0, width, height, 4);
-  tui.text(2, 1, "tandem", 15, -1, "b");
-  tui.text(width - 9, 1, "tui", 8);
+  tui.box(0, 0, WIDTH, HEIGHT, 24);
+
+  tui.text(INSET, 1, "tandem", 15, -1, "b");
+  tui.text(WIDTH - INSET - 7, 1, "palette", 8);
+  tui.text(INSET, 2, RULE.repeat(inner), 8);
+  tui.text(INSET, 10, RULE.repeat(inner), 8);
 
   for (let i = 0; i < items.length; i++) {
-    const row = 3 + i;
+    const row = LIST_TOP + i;
     if (i === selected) {
-      tui.text(1, row, " ".repeat(width - 2), 0, 4);
-      tui.text(2, row, "> " + items[i], 15, 4, "b");
+      tui.text(1, row, " ".repeat(WIDTH - 2), 15, BAND);
+      tui.text(INSET, row, ">", 12, BAND, "b");
+      tui.text(INSET + 2, row, items[i], 15, BAND, "b");
     } else {
-      tui.text(2, row, "  " + items[i], 7);
+      tui.text(INSET + 2, row, items[i], 7);
     }
   }
 
-  tui.text(2, height - 2, status, 8);
+  const chosen = status !== "";
+  tui.text(INSET, 11, chosen ? status : EMPTY_STATUS, chosen ? 12 : 8);
+  tui.text(INSET, 12, HINTS, 8, -1, "d");
   tui.present();
 }
 
@@ -45,12 +64,18 @@ for (;;) {
   if (key.name === "q" || key.name === "escape") break;
   if (key.name === "down" || key.name === "j") {
     selected = (selected + 1) % items.length;
+    status = "";
   } else if (key.name === "up" || key.name === "k") {
     selected = (selected + items.length - 1) % items.length;
+    status = "";
+  } else if (key.name === "home") {
+    selected = 0;
+    status = "";
+  } else if (key.name === "end") {
+    selected = items.length - 1;
+    status = "";
   } else if (key.name === "return") {
     status = "chose " + items[selected];
-  } else {
-    status = "key: " + key.name + (key.ctrl ? " (ctrl)" : "") + (key.meta ? " (alt)" : "");
   }
 
   draw();
