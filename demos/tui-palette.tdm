@@ -12,27 +12,37 @@ if (!tui.start()) {
   process.exit(1);
 }
 
-const width = 34;
-const height = items.length + 6;
-tui.resize(width, height);
+const WIDTH = 46;
+const HEIGHT = 14;
+const INSET = 2;
+const LIST_TOP = 4;
+const BAND = 24;
+const RULE = "─";
+
+tui.resize(WIDTH, HEIGHT);
 
 fn draw(): void {
+  const inner = WIDTH - INSET * 2;
   tui.clear();
-  tui.box(0, 0, width, height, 4);
-  tui.text(2, 1, "tandem", 15, -1, "b");
-  tui.text(width - 9, 1, "tui", 8);
+  tui.box(0, 0, WIDTH, HEIGHT, 24);
+
+  tui.text(INSET, 1, "tandem", 15, -1, "b");
+  tui.text(WIDTH - INSET - 7, 1, "palette", 8);
+  tui.text(INSET, 2, RULE.repeat(inner), 8);
+  tui.text(INSET, 10, RULE.repeat(inner), 8);
 
   for (let i = 0; i < items.length; i++) {
-    const row = 3 + i;
+    const row = LIST_TOP + i;
     if (i === selected) {
-      tui.text(1, row, " ".repeat(width - 2), 0, 4);
-      tui.text(2, row, "> " + items[i], 15, 4, "b");
+      tui.text(1, row, " ".repeat(WIDTH - 2), 15, BAND);
+      tui.text(INSET, row, "▸", 12, BAND, "b");
+      tui.text(INSET + 2, row, items[i], 15, BAND, "b");
     } else {
-      tui.text(2, row, "  " + items[i], 7);
+      tui.text(INSET + 2, row, items[i], 7);
     }
   }
 
-  tui.text(2, height - 2, status, 8);
+  tui.text(INSET, 11, status, 8);
   tui.present();
 }
 
