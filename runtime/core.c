@@ -2447,6 +2447,50 @@ static void array_payload_write(Arr *a, Value v) {
     if (b->kind == BLOCK_KIND_STRINGS) b->kind = BLOCK_KIND_BYTES;
 }
 
+// A packed array's block cut straight from the arena. A matrix row is one of
+// these per row per round, so the common case is answered here without a call
+// into the allocator: nothing waits in its exact-size free bin, no collection
+// is due, and the bump chunk has room. Every other case returns false and the
+// caller takes the general path.
+//
+// Keep this small: the exported constructors below are wrappers around it, and
+// the compiler inlines a wrapper into its caller only while it stays cheap to
+// inline. The slow path is a call that stays cold.
+static inline bool array_packed_bump(size_t cap, bool numbers, Value *out) {
+    if (cap > ARR_PACK_MAX) return false;
+    if (cap < 4) cap = 4;
+    size_t size = (sizeof(Arr) + cap * sizeof(Value) + 7u) & ~(size_t)7u;
+    size_t bin = size / 8u;
+    if (!gc_enabled || gc_allocated >= gc_threshold || bin >= GC_EXACT_BINS ||
+        free_exact[bin] ||
+        (size_t)(arena_end - arena_ptr) < size + sizeof(Block))
+        return false;
+    Block *b = (Block *)arena_ptr;
+    note_block_start(chunks, (char *)b);
+    b->size = (uint32_t)size;
+    b->mark = 0;
+    b->magic = BLOCK_MAGIC ^ b->size;
+    arena_ptr += size + sizeof(Block);
+    gc_allocated += size;
+    stat_alloc_calls++;
+    stat_alloc_bytes += size;
+    Arr *a = (Arr *)(b + 1);
+    a->h.tag = T_ARR;
+    a->h.size = sizeof(Arr);
+    a->len = 0;
+    a->cap = (uint32_t)cap;
+    a->flags = ARR_PACKED;
+    a->data = (Value *)((char *)a + sizeof(Arr));
+    if (numbers) {
+        b->kind = BLOCK_KIND_NUMBERS;
+    } else {
+        memset(a->data, 0, cap * sizeof(Value));
+        b->kind = BLOCK_KIND_STRINGS;
+    }
+    *out = ptr_value(a);
+    return true;
+}
+
 static Value array_new_typed(size_t cap, bool numbers) {
     tandem_census_add(SITE_ARRAY_NEW, cap * sizeof(Value));
     if (cap < 4) cap = 4;
@@ -2456,40 +2500,6 @@ static Value array_new_typed(size_t cap, bool numbers) {
         // non-numeric case zeroes the tail so the collector may scan the whole
         // block safely; a numeric block is skipped, and any write that could put
         // a pointer in changes the kind before the collector next sees it.
-        //
-        // A matrix row is one of these per row per round, so the block is cut
-        // from the arena directly when nothing is waiting in its exact-size
-        // free bin and no collection is due: no allocator call, no census, no
-        // free-list walk. Anything else falls through to the general path.
-        size_t size = (sizeof(Arr) + cap * sizeof(Value) + 7u) & ~(size_t)7u;
-        size_t bin = size / 8u;
-        if (gc_enabled && gc_allocated < gc_threshold && bin < GC_EXACT_BINS &&
-            !free_exact[bin] &&
-            (size_t)(arena_end - arena_ptr) >= size + sizeof(Block)) {
-            Block *b = (Block *)arena_ptr;
-            note_block_start(chunks, (char *)b);
-            b->size = (uint32_t)size;
-            b->mark = 0;
-            b->magic = BLOCK_MAGIC ^ b->size;
-            arena_ptr += size + sizeof(Block);
-            gc_allocated += size;
-            stat_alloc_calls++;
-            stat_alloc_bytes += size;
-            Arr *a = (Arr *)(b + 1);
-            a->h.tag = T_ARR;
-            a->h.size = sizeof(Arr);
-            a->len = 0;
-            a->cap = (uint32_t)cap;
-            a->flags = ARR_PACKED;
-            a->data = (Value *)((char *)a + sizeof(Arr));
-            if (numbers) {
-                b->kind = BLOCK_KIND_NUMBERS;
-            } else {
-                memset(a->data, 0, cap * sizeof(Value));
-                b->kind = BLOCK_KIND_STRINGS;
-            }
-            return ptr_value(a);
-        }
         Arr *a = (Arr *)tandem_alloc(sizeof(Arr) + cap * sizeof(Value));
         a->h.tag = T_ARR;
         a->h.size = sizeof(Arr);
@@ -2518,12 +2528,16 @@ static Value array_new_typed(size_t cap, bool numbers) {
 }
 
 Value tandem_array_new(size_t cap) {
+    Value out;
+    if (array_packed_bump(cap, false, &out)) return out;
     return array_new_typed(cap, false);
 }
 
 // The same array for an array the compiler proved holds numbers: its payload is
 // flagged so the collector can skip it.
 Value tandem_array_new_numbers(size_t cap) {
+    Value out;
+    if (array_packed_bump(cap, true, &out)) return out;
     return array_new_typed(cap, true);
 }
 
@@ -2683,8 +2697,7 @@ void tandem_array_push(Value arr, Value v) {
 // value argument, with the reservation tested inline instead of through a
 // call, and the trip count computed without calling the C library for the
 // spans a fill loop uses. A matrix row takes this path once per row.
-int tandem_array_fill_zero(Value arr, Value from_v, Value to_v, int inclusive) {
-    double from = to_double(from_v), to = to_double(to_v);
+int tandem_array_fill_zero(Value arr, double from, double to, int inclusive) {
     double span = to - from;
     double count;
     if (inclusive) {
@@ -2728,7 +2741,9 @@ int tandem_array_fill_zero(Value arr, Value from_v, Value to_v, int inclusive) {
 // the count is exact for fractional bounds too: `i <= 2.5` appends three times.
 int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
                            int inclusive) {
-    if (v == 0) return tandem_array_fill_zero(arr, from_v, to_v, inclusive);
+    if (v == 0)
+        return tandem_array_fill_zero(arr, to_double(from_v), to_double(to_v),
+                                      inclusive);
     double from = to_double(from_v), to = to_double(to_v);
     double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
     if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
