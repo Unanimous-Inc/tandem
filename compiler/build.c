@@ -1594,3 +1594,46 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
     return status;
 }
 
+// Build `path` into `out_path`, from the cache when this exact build is already
+// there. The entry holds the finished binary under the same key `run` uses minus
+// the fast tier, so a rebuild of the compiler, a changed source, or a changed
+// flag set is a different key. A copy of the cached binary goes to `out_path`;
+// the caller's path is never a cache entry itself, so writing over or removing
+// the output cannot damage the cache. `--keep` asks for the intermediate IR and
+// object files beside the output, which a cached build does not have, so it
+// always compiles. Returns the clang status.
+int build_cached(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
+    uint64_t key = 0;
+    if (keep || !program_cache_key(path, opt, debug, false, &key))
+        return build(path, out_path, opt, keep, debug);
+    char *root = cache_root();
+    mkdir_p(root);
+    char *entry = str_fmt("%s/build-%016" PRIx64, root, key);
+    char *cached = str_fmt("%s/prog", entry);
+    if (access(cached, X_OK) == 0 && install_executable(cached, out_path) == 0) return 0;
+
+    // Built beside its entry so publishing is a rename, and away from the
+    // output path so a failed build leaves neither intermediates nor a binary.
+    char *dir = str_fmt("%s/build-%016" PRIx64 "-XXXXXX", root, key);
+    if (!mkdtemp(dir)) {
+        const char *tmp = getenv("TMPDIR");
+        if (!tmp || !*tmp) tmp = "/tmp";
+        dir = str_fmt("%s/tandem-XXXXXX", tmp);
+        if (!mkdtemp(dir)) fatal_error("cannot create a temporary directory: %s", strerror(errno));
+    }
+    char *binary = str_fmt("%s/prog", dir);
+    int status = build(path, binary, opt, keep, debug);
+    if (status == 0) {
+        unlink(str_fmt("%s.ll", binary));
+        unlink(str_fmt("%s.o", binary));
+        if (rename(dir, entry) == 0)
+            status = install_executable(cached, out_path);
+        else
+            status = install_executable(binary, out_path);
+    }
+    unlink(binary);
+    unlink(str_fmt("%s.ll", binary));
+    unlink(str_fmt("%s.o", binary));
+    rmdir(dir);
+    return status;
+}
