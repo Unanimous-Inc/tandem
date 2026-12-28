@@ -40,7 +40,7 @@ while (written < target) {
   written += emit(w, fd, { type: "document-end" }).length;
   i++;
 }
-fs.writeSync(fd, JSON.end(w));
+JSON.end(w);
 JSON.close(w);
 println(String(written));
 """
