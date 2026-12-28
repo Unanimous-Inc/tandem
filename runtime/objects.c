@@ -1341,19 +1341,47 @@ uint32_t tandem_objmap_order(ObjMap *o, uint32_t *order) {
 
 static TMap *map_store(Value self) { return as_tmap(as_inst(self)->fields[0]); }
 
+static const char key_decimal_pairs[200] =
+    "00010203040506070809"
+    "10111213141516171819"
+    "20212223242526272829"
+    "30313233343536373839"
+    "40414243444546474849"
+    "50515253545556575859"
+    "60616263646566676869"
+    "70717273747576777879"
+    "80818283848586878889"
+    "90919293949596979899";
+
+static const uint64_t key_decimal_pow10[20] = {
+    1ULL, 10ULL, 100ULL, 1000ULL, 10000ULL, 100000ULL, 1000000ULL, 10000000ULL,
+    100000000ULL, 1000000000ULL, 10000000000ULL, 100000000000ULL, 1000000000000ULL,
+    10000000000000ULL, 100000000000000ULL, 1000000000000000ULL, 10000000000000000ULL,
+    100000000000000000ULL, 1000000000000000000ULL, 10000000000000000000ULL,
+};
+
 static int key_digit_count(uint64_t u) {
-    int n = 1;
-    while (u >= 10) {
-        u /= 10;
-        n++;
-    }
-    return n;
+    if (u == 0) return 1;
+    int bits = 64 - __builtin_clzll(u);
+    int d = (bits * 1233) >> 12;
+    if (u < key_decimal_pow10[d]) d--;
+    else if (d < 19 && u >= key_decimal_pow10[d + 1]) d++;
+    return d + 1;
 }
 
-static void key_write_digits(char *dst, uint64_t u, int n) {
-    for (int i = n; i-- > 0;) {
-        dst[i] = (char)('0' + u % 10);
-        u /= 10;
+static void key_write_digits(char *dst, uint64_t u, int nd) {
+    char *w = dst + nd;
+    while (u >= 100) {
+        unsigned r = (unsigned)(u % 100);
+        u /= 100;
+        w -= 2;
+        memcpy(w, key_decimal_pairs + r * 2, 2);
+    }
+    if (u >= 10) {
+        w -= 2;
+        memcpy(w, key_decimal_pairs + u * 2, 2);
+    } else {
+        *--w = (char)('0' + u);
     }
 }
 
@@ -1364,14 +1392,13 @@ static void key_write_digits(char *dst, uint64_t u, int n) {
 static bool key_text_num_bytes(Value text, Value num, char *out, size_t cap,
                                uint32_t *out_len, uint64_t *out_hash,
                                bool *out_ascii, uint32_t *out_cplen, size_t *out_nlen) {
-    char xbuf[8];
     const char *xdata;
     uint32_t xlen;
     bool xascii;
     uint32_t xcplen;
     if (is_sstr(text)) {
-        xlen = sstr_put_bytes(text, xbuf);
-        xdata = xbuf;
+        xlen = sstr_put_bytes(text, out);
+        xdata = out;
         xascii = sstr_is_ascii(text);
         xcplen = xascii ? xlen : STR_CPLEN_UNKNOWN;
     } else if (is_str(text)) {
@@ -1395,7 +1422,7 @@ static bool key_text_num_bytes(Value text, Value num, char *out, size_t cap,
     size_t nlen = (size_t)ndigits + (negative ? 1u : 0u);
     size_t len = (size_t)xlen + nlen;
     if (len > cap) return false;
-    memcpy(out, xdata, xlen);
+    if (xdata != out) memcpy(out, xdata, xlen);
     char *w = out + xlen;
     if (negative) *w++ = '-';
     key_write_digits(w, u, ndigits);
