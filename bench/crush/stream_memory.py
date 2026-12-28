@@ -28,18 +28,22 @@ crush.compressFile(argv[0], argv[1]);
 
 
 def make_input(path, size):
-    chunk = (b"crush streaming memory: a line that repeats, 0123456789 abcdefghij\n" * 100)[:4096]
+    # Deterministic LCG bytes: incompressible enough that the BWT gate never
+    # fires, so the measurement is about memory, not compressor speed.
+    buf = bytearray(65536)
+    x = 123456789
+    for i in range(len(buf)):
+        x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+        buf[i] = (x >> 16) & 0xFF
     with open(path, "wb") as f:
         left = size
-        n = 0
+        step = 0
         while left:
-            piece = chunk[: min(len(chunk), left)]
-            f.write(piece)
-            left -= len(piece)
-            n += 1
-            if n % 64 == 0 and left > 0:
-                f.write(bytes([n & 0xFF]))
-                left -= 1
+            piece = buf[step % len(buf) :] + buf[: step % len(buf)] if step else buf
+            piece = bytes(piece)
+            f.write(piece[:left])
+            left -= min(left, len(piece))
+            step += 1
     return os.path.getsize(path)
 
 
