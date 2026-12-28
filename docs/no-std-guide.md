@@ -96,7 +96,11 @@ from `main`, as the echo program does when `writeByte` fails.
 Measured on beasted with `TANDEM_CC=/usr/bin/clang-23` on 28 Dec 2026 using
 `tools/measure-core-io.sh` (`tandem build --no-std`, no runtime objects):
 
-<!-- core-io-size-table -->
+| program | binary bytes | tandem_ symbols |
+| --- | ---: | ---: |
+| hello | 15,816 | 0 |
+| echo | 15,896 | 0 |
+| upper | 15,896 | 0 |
 
 The hello program is the guide's first program; echo and upper are the raw
 stdin/stdout programs (upper is the case that upper-cases ASCII while echoing).
