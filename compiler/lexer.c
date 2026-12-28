@@ -21,6 +21,10 @@ static const char *const OPERATORS[] = {
 
 static const char PUNCTUATION[] = "(){}[];,.:?";
 
+// The keyword table, for a reader that enumerates the language's words rather
+// than parsing them: the REPL completes them.
+const char *const *lexer_keywords(void) { return KEYWORDS; }
+
 static bool is_digit(int c) { return c >= '0' && c <= '9'; }
 static bool is_ident_start(int c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';

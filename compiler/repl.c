@@ -15,6 +15,9 @@
 // replayed to rebuild the environment.
 
 #include "ast.h"
+#include "builtins.h"
+#include <termios.h>
+#include <dirent.h>
 
 int build_fast(const char *path, const char *out_path, const char *opt);
 
@@ -220,15 +223,504 @@ static bool evaluate(Session *s, const char *body, bool as_expression) {
     return true;
 }
 
+// ---- the history file ---------------------------------------------------
+//
+// Every command a terminal accepted is appended to a history file, and the
+// next session reads it back so the arrows walk it. Nothing is written when
+// input is not a terminal or when there is nowhere to write: a script that
+// drives the REPL has its own history.
+
+#define HISTORY_MAX 1000
+
+typedef struct {
+    char **items; // oldest first
+    int len, cap;
+    const char *path; // the file, or NULL when there is none
+} History;
+
+// $TANDEM_HISTORY when set, else the XDG state directory.
+static const char *history_path(void) {
+    const char *env = getenv("TANDEM_HISTORY");
+    if (env && *env) return arena_strdup(env);
+    const char *xdg = getenv("XDG_STATE_HOME");
+    if (xdg && *xdg) return str_fmt("%s/tandem/repl-history", xdg);
+    const char *home = getenv("HOME");
+    if (!home || !*home) return NULL;
+    return str_fmt("%s/.local/state/tandem/repl-history", home);
+}
+
+static void history_push(History *h, const char *line) {
+    if (h->len == h->cap) {
+        h->cap = h->cap ? h->cap * 2 : 32;
+        h->items = (char **)realloc(h->items, (size_t)h->cap * sizeof *h->items);
+        if (!h->items) fatal_error("out of memory");
+    }
+    h->items[h->len++] = arena_strdup(line);
+}
+
+static void history_load(History *h, const char *path) {
+    h->path = path;
+    if (!path) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t n;
+    while ((n = getline(&line, &cap, f)) >= 0) {
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+        if (n > 0) history_push(h, line);
+    }
+    free(line);
+    fclose(f);
+    // The newest HISTORY_MAX entries are the ones a session walks.
+    if (h->len > HISTORY_MAX) {
+        int drop = h->len - HISTORY_MAX;
+        memmove(h->items, h->items + drop, (size_t)HISTORY_MAX * sizeof *h->items);
+        h->len = HISTORY_MAX;
+    }
+}
+
+static void make_parent_dirs(const char *path) {
+    char *copy = arena_strdup(path);
+    for (char *p = copy + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = 0;
+        mkdir(copy, 0755);
+        *p = '/';
+    }
+}
+
+// Records a command that ran: in memory for this session, and appended to the
+// file for the next one. A command equal to the newest entry is not written
+// twice.
+static void history_record(History *h, const char *line) {
+    if (!*line) return;
+    if (h->len > 0 && strcmp(h->items[h->len - 1], line) == 0) return;
+    history_push(h, line);
+    if (!h->path) return;
+    make_parent_dirs(h->path);
+    FILE *f = fopen(h->path, "a");
+    if (!f) return;
+    fputs(line, f);
+    fputc('\n', f);
+    fclose(f);
+}
+
+// ---- the terminal line editor -------------------------------------------
+//
+// On a terminal a line is read in raw mode and redrawn as keys arrive, so the
+// cursor keys, tab completion, Ctrl-C and the arrow keys over history work.
+// Off a terminal (a pipe, a script, a test) lines are read as they always
+// were: straight from getline.
+
+enum {
+    KEY_UP = 0x100,
+    KEY_DOWN,
+    KEY_LEFT,
+    KEY_RIGHT,
+    KEY_HOME,
+    KEY_END,
+    KEY_DELETE,
+};
+
+typedef struct {
+    char *text; // NUL-terminated, len bytes before the terminator
+    size_t len, cap, cursor;
+} Line;
+
+static void line_clear(Line *l) {
+    l->len = 0;
+    l->cursor = 0;
+    if (l->text) l->text[0] = 0;
+}
+
+static void line_set(Line *l, const char *s) {
+    size_t n = strlen(s);
+    if (n + 1 > l->cap) {
+        l->cap = n + 16;
+        l->text = (char *)realloc(l->text, l->cap);
+        if (!l->text) fatal_error("out of memory");
+    }
+    memcpy(l->text, s, n + 1);
+    l->len = n;
+    l->cursor = n;
+}
+
+static void line_free(Line *l) {
+    free(l->text);
+    l->text = NULL;
+    l->len = l->cap = l->cursor = 0;
+}
+
+static void line_insert(Line *l, char c) {
+    if (l->len + 2 > l->cap) {
+        l->cap = l->cap ? l->cap * 2 : 64;
+        l->text = (char *)realloc(l->text, l->cap);
+        if (!l->text) fatal_error("out of memory");
+    }
+    memmove(l->text + l->cursor + 1, l->text + l->cursor, l->len - l->cursor);
+    l->text[l->cursor++] = c;
+    l->len++;
+    l->text[l->len] = 0;
+}
+
+// Removes the character before the cursor.
+static void line_backspace(Line *l) {
+    if (l->cursor == 0) return;
+    memmove(l->text + l->cursor - 1, l->text + l->cursor, l->len - l->cursor);
+    l->cursor--;
+    l->len--;
+    l->text[l->len] = 0;
+}
+
+// Removes the character under the cursor.
+static void line_delete(Line *l) {
+    if (l->cursor >= l->len) return;
+    memmove(l->text + l->cursor, l->text + l->cursor + 1, l->len - l->cursor);
+    l->len--;
+    l->text[l->len] = 0;
+}
+
+static void redraw(const char *prompt, const Line *l) {
+    Buf b;
+    buf_init(&b);
+    buf_str(&b, "\r");
+    buf_str(&b, prompt);
+    buf_add(&b, l->text ? l->text : "", l->len);
+    buf_str(&b, "\x1b[K");
+    if (l->cursor < l->len) buf_printf(&b, "\x1b[%zuD", l->len - l->cursor);
+    fwrite(b.data ? b.data : "", 1, b.len, stdout);
+    fflush(stdout);
+    free(b.data);
+}
+
+// One key from the terminal: a byte, or one of the KEY_* codes when the byte
+// was the start of an escape sequence. Returns -1 when the terminal closed.
+static int read_key(int fd) {
+    unsigned char c;
+    ssize_t n;
+    do n = read(fd, &c, 1);
+    while (n < 0 && errno == EINTR);
+    if (n != 1) return -1;
+    if (c != 0x1b) return c;
+    unsigned char b;
+    do n = read(fd, &b, 1);
+    while (n < 0 && errno == EINTR);
+    if (n != 1) return 0x1b;
+    if (b != '[' && b != 'O') return 0x1b;
+    char param[8] = {0};
+    int pn = 0;
+    unsigned char f = 0;
+    for (;;) {
+        do n = read(fd, &f, 1);
+        while (n < 0 && errno == EINTR);
+        if (n != 1) return -1;
+        if ((f >= 'A' && f <= 'Z') || f == '~') break;
+        if (pn < 7) param[pn++] = (char)f;
+    }
+    switch (f) {
+    case 'A': return KEY_UP;
+    case 'B': return KEY_DOWN;
+    case 'C': return KEY_RIGHT;
+    case 'D': return KEY_LEFT;
+    case 'H': return KEY_HOME;
+    case 'F': return KEY_END;
+    case '~':
+        if (!strcmp(param, "1") || !strcmp(param, "7")) return KEY_HOME;
+        if (!strcmp(param, "4") || !strcmp(param, "8")) return KEY_END;
+        if (!strcmp(param, "3")) return KEY_DELETE;
+        break;
+    }
+    return 0;
+}
+
+// ---- tab completion -----------------------------------------------------
+//
+// The word before the cursor is completed from what the session could mean by
+// it: identifiers and keywords the session and this line already contain, the
+// builtins and host namespaces the analyzer would resolve, or, when the word
+// looks like a path (a slash, a leading . or ~, or inside a string literal),
+// the files and directories it names. One match completes; several complete
+// their longest common prefix, and a Tab with nothing more to add lists them.
+
+typedef struct {
+    char **items;
+    int len, cap;
+} Names;
+
+static void names_add(Names *ns, const char *s) {
+    if (!s || !*s) return;
+    for (int i = 0; i < ns->len; i++)
+        if (strcmp(ns->items[i], s) == 0) return;
+    if (ns->len == ns->cap) {
+        ns->cap = ns->cap ? ns->cap * 2 : 32;
+        ns->items = (char **)realloc(ns->items, (size_t)ns->cap * sizeof *ns->items);
+        if (!ns->items) fatal_error("out of memory");
+    }
+    ns->items[ns->len++] = arena_strdup(s);
+}
+
+static int names_cmp(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static bool is_ident_char(int c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           c == '_' || c == '$';
+}
+
+static bool is_path_char(int c) {
+    return is_ident_char(c) || c == '/' || c == '.' || c == '-' || c == '~';
+}
+
+// Every identifier-shaped run of characters in `text`.
+static void add_words(Names *ns, const char *text) {
+    if (!text) return;
+    for (const char *p = text; *p;) {
+        if (!is_ident_char((unsigned char)*p)) {
+            p++;
+            continue;
+        }
+        const char *start = p;
+        while (is_ident_char((unsigned char)*p)) p++;
+        names_add(ns, arena_strndup(start, (size_t)(p - start)));
+    }
+}
+
+// Replaces the bytes [start, end) of the line with `with` and leaves the
+// cursor after the inserted text.
+static void line_replace(Line *l, size_t start, size_t end, const char *with) {
+    size_t wl = strlen(with);
+    size_t newlen = l->len - (end - start) + wl;
+    if (newlen + 1 > l->cap) {
+        l->cap = newlen + 16;
+        l->text = (char *)realloc(l->text, l->cap);
+        if (!l->text) fatal_error("out of memory");
+    }
+    memmove(l->text + start + wl, l->text + end, l->len - end);
+    memcpy(l->text + start, with, wl);
+    l->len = newlen;
+    l->cursor = start + wl;
+    l->text[l->len] = 0;
+}
+
+// Whether the cursor sits inside a double-quoted string literal: an odd number
+// of unescaped quotes precedes it.
+static bool inside_string(const Line *l) {
+    bool open = false;
+    for (size_t i = 0; i < l->cursor; i++) {
+        if (l->text[i] == '\\' && i + 1 < l->cursor) {
+            i++;
+            continue;
+        }
+        if (l->text[i] == '"') open = !open;
+    }
+    return open;
+}
+
+// Offers sorted `matches` for the word [ws, cursor): inserts the one match,
+// extends to the longest common prefix when that is longer than the word, and
+// otherwise lists them. A completed file or identifier is followed by a space
+// when `space` says the cursor is in running code rather than in a string.
+static void offer(Line *l, size_t ws, Names *matches, bool space) {
+    if (matches->len == 0) return;
+    qsort(matches->items, (size_t)matches->len, sizeof *matches->items, names_cmp);
+    if (matches->len == 1) {
+        const char *m = matches->items[0];
+        size_t n = strlen(m);
+        if (space && (n == 0 || m[n - 1] != '/')) line_replace(l, ws, l->cursor, str_fmt("%s ", m));
+        else line_replace(l, ws, l->cursor, m);
+        return;
+    }
+    size_t common = strlen(matches->items[0]);
+    for (int i = 1; i < matches->len; i++) {
+        size_t j = 0;
+        while (j < common && matches->items[i][j] == matches->items[0][j]) j++;
+        common = j;
+    }
+    if (common > l->cursor - ws) {
+        line_replace(l, ws, l->cursor, arena_strndup(matches->items[0], common));
+        return;
+    }
+    fputs("\r\n", stdout);
+    for (int i = 0; i < matches->len; i++)
+        printf("%s%s", i ? "  " : "", matches->items[i]);
+    fputs("\r\n", stdout);
+    fflush(stdout);
+}
+
+// Completes a path-shaped word: directories get a trailing slash, so the next
+// Tab continues inside them.
+static void complete_path(Line *l, size_t ws, const char *word, bool quoted) {
+    const char *slash = strrchr(word, '/');
+    const char *dir = slash ? arena_strndup(word, (size_t)(slash - word) + 1) : "";
+    const char *base = slash ? slash + 1 : word;
+    char *open = *dir ? arena_strdup(dir) : arena_strdup(".");
+    size_t ol = strlen(open);
+    while (ol > 1 && open[ol - 1] == '/') open[--ol] = 0;
+    DIR *d = opendir(open);
+    if (!d) return;
+    size_t blen = strlen(base);
+    Names matches;
+    memset(&matches, 0, sizeof matches);
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (base[0] != '.' && e->d_name[0] == '.') continue;
+        if (strncmp(e->d_name, base, blen) != 0) continue;
+        struct stat st;
+        bool isdir = stat(str_fmt("%s/%s", open, e->d_name), &st) == 0 && S_ISDIR(st.st_mode);
+        names_add(&matches, str_fmt("%s%s%s", dir, e->d_name, isdir ? "/" : ""));
+    }
+    closedir(d);
+    offer(l, ws, &matches, !quoted);
+    free(matches.items);
+}
+
+// Offers the word under the cursor.
+static void complete(Line *l, const char *session) {
+    size_t ws = l->cursor;
+    while (ws > 0 && is_path_char((unsigned char)l->text[ws - 1])) ws--;
+    char *word = arena_strndup(l->text + ws, l->cursor - ws);
+    size_t wlen = strlen(word);
+    if (wlen == 0) return;
+
+    if (inside_string(l) || strchr(word, '/') || word[0] == '.' || word[0] == '~') {
+        complete_path(l, ws, word, inside_string(l));
+        return;
+    }
+
+    Names ns;
+    memset(&ns, 0, sizeof ns);
+    add_words(&ns, session);
+    add_words(&ns, l->text);
+    for (const char *const *k = lexer_keywords(); *k; k++) names_add(&ns, *k);
+    for (const char *const *k = builtin_host_names(); *k; k++) names_add(&ns, *k);
+    for (int i = 0; i < N_BUILTINS; i++) names_add(&ns, BUILTINS[i].name);
+
+    Names matches;
+    memset(&matches, 0, sizeof matches);
+    for (int i = 0; i < ns.len; i++)
+        if (strncmp(ns.items[i], word, wlen) == 0 && strlen(ns.items[i]) > wlen)
+            names_add(&matches, ns.items[i]);
+    free(ns.items);
+    offer(l, ws, &matches, true);
+    free(matches.items);
+}
+
+// Reads one line on the terminal. Returns its length, -2 when the line was
+// abandoned with Ctrl-C, -1 at end of input, and -3 when the terminal could
+// not be put into raw mode (the caller falls back to plain reading). Up and
+// down walk the history: `at` starts past the newest entry, on the new line.
+static int edit_line(const char *prompt, History *h, const char *session, Line *l) {
+    int at = h->len;
+    struct termios saved;
+    if (tcgetattr(0, &saved) != 0) return -3;
+    struct termios raw = saved;
+    raw.c_iflag &= ~(tcflag_t)(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
+    raw.c_cflag |= CS8;
+    raw.c_lflag &= ~(tcflag_t)(ECHO | ICANON | IEXTEN | ISIG);
+    raw.c_cc[VMIN] = 1;
+    raw.c_cc[VTIME] = 0;
+    tcsetattr(0, TCSAFLUSH, &raw);
+
+    line_clear(l);
+    redraw(prompt, l);
+    int result = 0;
+    for (;;) {
+        int k = read_key(0);
+        if (k < 0) {
+            result = -1;
+            break;
+        }
+        if (k == '\r' || k == '\n') {
+            fputs("\r\n", stdout);
+            fflush(stdout);
+            result = (int)l->len;
+            break;
+        }
+        if (k == 3) { // Ctrl-C: abandon this line, keep the session
+            fputs("^C\r\n", stdout);
+            fflush(stdout);
+            line_clear(l);
+            result = -2;
+            break;
+        }
+        if (k == 4) { // Ctrl-D: end of input on an empty line, else delete
+            if (l->len == 0) {
+                result = -1;
+                break;
+            }
+            line_delete(l);
+            redraw(prompt, l);
+            continue;
+        }
+        if (k == 127 || k == 8) {
+            line_backspace(l);
+        } else if (k == KEY_LEFT) {
+            if (l->cursor > 0) l->cursor--;
+        } else if (k == KEY_RIGHT) {
+            if (l->cursor < l->len) l->cursor++;
+        } else if (k == KEY_HOME || k == 1) {
+            l->cursor = 0;
+        } else if (k == KEY_END || k == 5) {
+            l->cursor = l->len;
+        } else if (k == KEY_DELETE) {
+            line_delete(l);
+        } else if (k == 11) { // Ctrl-K: kill to the end of the line
+            l->len = l->cursor;
+            l->text[l->len] = 0;
+        } else if (k == 21) { // Ctrl-U: kill to the start of the line
+            memmove(l->text, l->text + l->cursor, l->len - l->cursor);
+            l->len -= l->cursor;
+            l->cursor = 0;
+            l->text[l->len] = 0;
+        } else if (k == 23) { // Ctrl-W: delete the word before the cursor
+            size_t c = l->cursor;
+            while (c > 0 && (l->text[c - 1] == ' ' || l->text[c - 1] == '\t')) c--;
+            while (c > 0 && l->text[c - 1] != ' ' && l->text[c - 1] != '\t') c--;
+            memmove(l->text + c, l->text + l->cursor, l->len - l->cursor);
+            l->len -= l->cursor - c;
+            l->cursor = c;
+            l->text[l->len] = 0;
+        } else if (k == 12) { // Ctrl-L: clear the screen and redraw
+            fputs("\x1b[H\x1b[2J", stdout);
+        } else if (k == KEY_UP || k == 16) {
+            if (at > 0) {
+                at--;
+                line_set(l, h->items[at]);
+            }
+        } else if (k == KEY_DOWN || k == 14) {
+            if (at < h->len) {
+                at++;
+                line_set(l, at == h->len ? "" : h->items[at]);
+            }
+        } else if (k == '\t') {
+            complete(l, session);
+        } else if (k >= 32 && k < 256) {
+            line_insert(l, (char)k);
+        }
+        redraw(prompt, l);
+    }
+    tcsetattr(0, TCSAFLUSH, &saved);
+    return result;
+}
+
 static const char *REPL_HELP =
-    ":help    this message\n"
-    ":reset   forget every declaration so far\n"
-    ":quit    leave the session\n"
+    ":help     this message\n"
+    ":reset    forget every declaration so far\n"
+    ":reload   rebuild the cached session program from its source\n"
+    ":history  list the commands of this session\n"
+    ":quit     leave the session\n"
     "\n"
     "Each line is compiled together with everything before it, so declarations\n"
     "persist and an expression's value is printed. Side effects outside the\n"
     "process are repeated on later lines, because the session is replayed to\n"
-    "rebuild the environment; keep them out of initialisers.\n";
+    "rebuild the environment; keep them out of initialisers.\n"
+    "\n"
+    "On a terminal: Tab completes identifiers and file paths, up and down walk\n"
+    "the history (kept in ~/.local/state/tandem/repl-history), and Ctrl-C\n"
+    "abandons the line being typed.\n";
 
 int repl_command(void) {
     const char *tmp = getenv("TMPDIR");
@@ -242,33 +734,74 @@ int repl_command(void) {
     Session s;
     memset(&s, 0, sizeof s);
     buf_init(&s.session);
+    History hist;
+    memset(&hist, 0, sizeof hist);
     bool interactive = isatty(0);
+    if (interactive) history_load(&hist, history_path());
     if (interactive) fputs("tandem repl -- :help for commands, :quit to leave\n", stdout);
 
     char *line = NULL;
     size_t cap = 0;
+    Line edited;
+    memset(&edited, 0, sizeof edited);
     for (;;) {
+        char *body;
         if (interactive) {
-            fputs(s.lines ? "> " : "> ", stdout);
-            fflush(stdout);
+            int got = edit_line("> ", &hist, s.session.data ? s.session.data : "", &edited);
+            if (got == -1) break;
+            if (got == -3) { // not a terminal after all: read plain lines
+                interactive = false;
+                continue;
+            }
+            if (got < 0) continue; // Ctrl-C abandoned the line
+            body = edited.text;
+        } else {
+            ssize_t got = getline(&line, &cap, stdin);
+            if (got < 0) break;
+            while (got > 0 && (line[got - 1] == '\n' || line[got - 1] == '\r')) line[--got] = 0;
+            body = line;
         }
-        ssize_t got = getline(&line, &cap, stdin);
-        if (got < 0) break;
-        while (got > 0 && (line[got - 1] == '\n' || line[got - 1] == '\r')) line[--got] = 0;
 
         // Trim leading space only: the line is otherwise taken as typed.
-        char *body = line;
         while (*body == ' ' || *body == '\t') body++;
         if (!*body) continue;
 
         if (strcmp(body, ":quit") == 0 || strcmp(body, ":q") == 0) break;
+        // :quit is the one command that is not remembered: the next session
+        // would recall it first, and no one means to re-run it.
+        if (interactive) history_record(&hist, body);
         if (strcmp(body, ":help") == 0 || strcmp(body, ":h") == 0) {
             fputs(REPL_HELP, stdout);
+            continue;
+        }
+        if (strcmp(body, ":history") == 0) {
+            for (int i = 0; i < hist.len; i++)
+                printf("%4d  %s\n", i + 1, hist.items[i]);
             continue;
         }
         if (strcmp(body, ":reset") == 0) {
             s.session.len = 0;
             s.lines = 0;
+            continue;
+        }
+        if (strcmp(body, ":reload") == 0) {
+            // Rebuild the session's program from its source: the cached binary
+            // every line runs is removed and compiled again from what the
+            // session has accepted, so a failure here is the session's state
+            // reported before it is needed.
+            if (s.lines == 0) {
+                fputs("nothing to reload\n", stdout);
+                continue;
+            }
+            unlink(g_binary_path);
+            Buf source;
+            buf_init(&source);
+            buf_add(&source, s.session.data ? s.session.data : "", s.session.len);
+            buf_char(&source, 0);
+            int rc = compile_session(source.data, false);
+            free(source.data);
+            if (rc == 0)
+                printf("reloaded %d line%s\n", s.lines, s.lines == 1 ? "" : "s");
             continue;
         }
         if (body[0] == ':') {
@@ -288,6 +821,8 @@ int repl_command(void) {
         s.lines++;
     }
     free(line);
+    line_free(&edited);
+    free(hist.items);
     free(s.session.data);
     unlink(g_source_path);
     unlink(g_binary_path);

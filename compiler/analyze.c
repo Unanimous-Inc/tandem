@@ -393,6 +393,18 @@ static void declare_builtin_classes(Resolver *R, Scope *root) {
     }
 }
 
+// The host namespace names declare_builtins installs: one list for the
+// analyzer and for a reader that lists the names it would resolve.
+static const char *const HOST_NAMES[] = {"Math", "JSON", "Promise",
+                                         "terminal", "base64", "gzip",
+                                         "zlib", "stream", "tar", "zip", "lz4", "snappy", "zstd", "xz", "crush", "csv", "toml", "cbor", "msgpack", "yaml", "proto", "md", "TOON", "image", "canvas", "crypto",
+                                         "memory", "log", "unicode", "sqlite", "tui",
+                                         "net", "http", "ws", "h2", "fs",                                             "os", "path", "url", "process", "dns",
+                                         "Object", "Array", "env", "argv", "dyn",
+                                         "Map", "Set", "URLSearchParams", NULL};
+
+const char *const *builtin_host_names(void) { return HOST_NAMES; }
+
 static void declare_builtins(Resolver *R, Scope *root) {
     for (int i = 0; i < N_BUILTINS; i++) {
         const BuiltinInfo *info = &BUILTINS[i];
@@ -401,13 +413,6 @@ static void declare_builtins(Resolver *R, Scope *root) {
         s->ty = ty_fn(NULL, 0, info->ret(), false, false);
         s->isConst = true;
     }
-    static const char *const HOST_NAMES[] = {"Math", "JSON", "Promise",
-                                             "terminal", "base64", "gzip",
-                                             "zlib", "stream", "tar", "zip", "lz4", "snappy", "zstd", "xz", "crush", "csv", "toml", "cbor", "msgpack", "yaml", "proto", "md", "TOON", "image", "canvas", "crypto",
-                                             "memory", "log", "unicode", "sqlite", "tui",
-                                             "net", "http", "ws", "h2", "fs",                                             "os", "path", "url", "process", "dns",
-                                             "Object", "Array", "env", "argv", "dyn",
-                                             "Map", "Set", "URLSearchParams", NULL};
     for (int i = 0; HOST_NAMES[i]; i++) {
         Sym *s = sym_add(R, HOST_NAMES[i], SYM_HOST, NULL, -1, root, 0, 0);
         s->hostName = arena_strdup(HOST_NAMES[i]);
