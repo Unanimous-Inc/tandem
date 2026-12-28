@@ -41,3 +41,23 @@ tui.stop();
 ```
 
 `tui.start()` enters raw mode and the alternate screen and answers `false` when the program has no terminal. Each loop iteration clears the frame, draws the box and two labels at explicit cells, calls `tui.present()` to write only the cells that changed, and waits for one key event. `tui.stop()` restores the terminal; it also runs at exit.
+
+## Run it
+
+```bash
+bin/tandem run counter.tdm
+```
+
+The screen before any key is pressed:
+
+```text
+┌────────────────────────────────────┐
+│ count: 0                           │
+│                                    │
+│ press + or - to change, q to quit  │
+│                                    │
+│                                    │
+└────────────────────────────────────┘
+```
+
+Press `+` or `-` to change the number; pressing `q` leaves the alternate screen and restores the shell. Colours are 256-colour indexes (`4` for the border, `15` for the count, `8` for the prompt), and the count label carries the bold attribute `b`.
