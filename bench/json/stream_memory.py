@@ -16,7 +16,7 @@ import tempfile
 import time
 
 STREAM_SRC = """\
-const target = Number(argv[1]);
+const target = Number(argv[0]);
 const fd = fs.openSync("/dev/null", "w");
 const payload = "a\\"b\\\\c\\n".repeat(8192);
 const w = JSON.writer();
@@ -49,7 +49,7 @@ println(written.toString());
 """
 
 WHOLE_SRC = """\
-const target = Number(argv[1]);
+const target = Number(argv[0]);
 const fd = fs.openSync("/dev/null", "w");
 const payload = "a\\"b\\\\c\\n".repeat(8192);
 const rows: any[] = [];
