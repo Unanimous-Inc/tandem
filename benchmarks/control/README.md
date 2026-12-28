@@ -104,6 +104,7 @@ through the object model against a struct offset.
 | `json-parse` | parse a document of 120,000 three-field objects into a DOM, then checksum | `n` |
 | `hashmap` | insert 800k string keys, then look up all of them | `n` |
 | `sort-1m` | sort a million integers | `n` |
+| `str-sort` | sort 300k words built from a 12-word vocabulary with the default compare | `n` |
 | `array-reduce` | sum and max over 4M doubles, 16 passes | `n passes` |
 | `field-access` | ten passes over 1M two-field objects, then a sum | `n` |
 | `string-concat` | build 500k fresh strings, fold each length into a hash, drop it | `n` |
