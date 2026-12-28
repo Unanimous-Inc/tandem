@@ -82,7 +82,7 @@ const created = http.post(base + "/entries",
   "message=hello+there&who=ada&_csrf=" + encodeURIComponent(csrf), {
     "content-type": "application/x-www-form-urlencoded",
     cookie: cookie,
-  });
+  }, { redirect: 0 });
 assert(created.status === 303);
 assert(created.headers["location"] === "/");
 const page = http.get(base + "/", { cookie: cookie });
