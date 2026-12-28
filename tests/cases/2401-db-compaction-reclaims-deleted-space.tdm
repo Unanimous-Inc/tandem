@@ -1,0 +1,55 @@
+//! stdout: ^db compaction reclaims space ok$
+// Compaction after a large delete rebuilds the database file in place: the
+// file gets smaller, the saved-byte count matches the two sizes, the surviving
+// rows reopen intact, and a second compaction is harmless.
+
+import * as db from "../../lib/db/db.tdm";
+import * as snap from "../../lib/db/snapshot.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-compact-");
+const path = dir + "/app.db";
+const conn = sql.open(path, { durable: true });
+conn.exec('CREATE TABLE "blobs"("id" INTEGER PRIMARY KEY, "payload" TEXT NOT NULL)', []);
+
+const payload = "x".repeat(1000);
+const ins = conn.prepare('INSERT INTO "blobs"("payload") VALUES (?)');
+conn.transaction(() => {
+  for (let i = 0; i < 2000; i++) {
+    ins.bind([payload + "-" + String(i)]);
+    ins.step();
+  }
+});
+ins.finalize();
+
+const table = db.table(conn, "blobs");
+assert(table.find().length === 2000);
+assert(table.remove({ where: { id: { gte: 11 } } }) === 1990);
+assert(table.find().length === 10);
+
+const fileBefore = fs.statSync(path).size;
+const result = snap.compact(conn);
+assert(result.beforeBytes === fileBefore, "before bytes: " + String(result.beforeBytes));
+assert(result.afterBytes === fs.statSync(path).size);
+assert(result.savedBytes === result.beforeBytes - result.afterBytes);
+assert(result.afterBytes < result.beforeBytes,
+  "compaction did not shrink: " + String(result.beforeBytes) + " -> " + String(result.afterBytes));
+assert(result.savedBytes > 0);
+
+// A second compaction keeps the data and does not grow the file.
+const again = snap.compact(conn);
+assert(again.afterBytes <= result.afterBytes, "second compaction grew the file");
+assert(table.find().length === 10);
+assert(conn.integrityCheck() === "ok");
+conn.close();
+
+const reopened = sql.open(path, { durable: true });
+assert(reopened.integrityCheck() === "ok");
+const rows = db.table(reopened, "blobs").find({ order: [{ by: "id" }] });
+assert(rows.length === 10, "rows after reopen: " + String(rows.length));
+assert(rows[0]["id"] === 1 && rows[9]["id"] === 10);
+assert(String(rows[0]["payload"]).startsWith("xxx"));
+reopened.close();
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("db compaction reclaims space ok");
