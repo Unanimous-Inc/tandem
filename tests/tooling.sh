@@ -1131,6 +1131,32 @@ TDM
         bad run-keep "got [$k1], want second"
     fi
 
+    # `tandem build` keeps the binary it linked under the same content key:
+    # the second build of the same program with the same flags is served from
+    # the cache, and the output path is the caller's own file each time.
+    bcache="$work/level/bcache"
+    mkdir -p "$bcache" "$work/level/bout"
+    runs=0
+    rb=0
+    for d in "$bcache"/tandem/build-*; do [ -x "$d/prog" ] && rb=$((rb + 1)); done
+    printf 'println("built");\n' >"$work/level/b.tdm"
+    if ! XDG_CACHE_HOME="$bcache" "$tandem" build "$work/level/b.tdm" \
+            -o "$work/level/bout/one" >"$work/level/b1.err" 2>&1; then
+        bad build-cache-cold "$(tr '\n' '|' <"$work/level/b1.err")"
+    elif ! XDG_CACHE_HOME="$bcache" "$tandem" build "$work/level/b.tdm" \
+            -o "$work/level/bout/two" >"$work/level/b2.err" 2>&1; then
+        bad build-cache-warm "$(tr '\n' '|' <"$work/level/b2.err")"
+    else
+        o1=$("$work/level/bout/one" 2>&1)
+        o2=$("$work/level/bout/two" 2>&1)
+        for d in "$bcache"/tandem/build-*; do [ -x "$d/prog" ] && runs=$((runs + 1)); done
+        if [ "$o1" = "built" ] && [ "$o2" = "built" ] && [ "$runs" -eq 1 ]; then
+            ok build-cache-hit
+        else
+            bad build-cache-hit "printed [$o1] [$o2] with $runs build entries, want built built with 1"
+        fi
+    fi
+
 fi
 
 # ---------------------------------------------------------------- toolchain
