@@ -101,3 +101,35 @@ fn validated(migrations: any): any[] {
   }
   return sorted;
 }
+
+// ---- the record table ---------------------------------------------------
+
+fn ensureTable(conn: sql.Connection): void {
+  conn.exec('CREATE TABLE IF NOT EXISTS "schema_migrations" ("version" INTEGER PRIMARY KEY, "name" TEXT NOT NULL, "applied_at" INTEGER NOT NULL)', []);
+}
+
+fn readApplied(conn: sql.Connection): sql.Row[] {
+  ensureTable(conn);
+  return conn.query('SELECT "version", "name" FROM "schema_migrations" ORDER BY "version"', []);
+}
+
+fn appliedVersions(rows: sql.Row[]): f64[] {
+  const out: f64[] = [];
+  for (let i = 0; i < rows.length; i++) out.push(rows[i][0] as f64);
+  return out;
+}
+
+// What the database has applied and what the supplied list still has pending.
+export fn status(conn: sql.Connection, migrations: any): MigrationStatus {
+  const list = validated(migrations);
+  const applied = appliedVersions(readApplied(conn));
+  const pending: f64[] = [];
+  for (let i = 0; i < list.length; i++) {
+    let seen = false;
+    for (let j = 0; j < applied.length; j++) {
+      if (applied[j] === list[i].version) seen = true;
+    }
+    if (!seen) pending.push(list[i].version);
+  }
+  return { applied: applied, pending: pending };
+}
