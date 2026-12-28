@@ -159,8 +159,31 @@ SELECT "dept", COUNT(*) AS "rows", SUM("amount") AS "total", MIN("amount") AS "l
 When `columns` is omitted, the projection is the grouped columns followed by
 the aggregates; an aggregate list with no `groupBy` aggregates the whole table
 and answers one row. `where` runs before the group and `order`, `limit` and
-`offset` after it. `groupBy` on its own answers the distinct groups. There is
-no `HAVING` in this cut; filter the rows before grouping instead.
+`offset` after it. `groupBy` on its own answers the distinct groups.
+
+`having` filters groups after `where` and before `order`, using the same closed
+filter shape. Its keys are grouped columns or aggregate aliases; an aggregate
+alias is expanded to its aggregate expression in the SQL, so the statement also
+works on PostgreSQL, where `HAVING` cannot see the `SELECT` alias. A `having`
+with no `groupBy` or `aggregates` is refused.
+
+```tandem
+const big = sales.find({
+  groupBy: ["dept"],
+  aggregates: [{ fn: "count", as: "rows" }, { fn: "sum", column: "amount", as: "total" }],
+  having: { rows: { atLeast: 2 }, total: { gt: 100 } },
+  order: [{ by: "total", desc: true }],
+});
+```
+
+```sql
+SELECT "dept", COUNT(*) AS "rows", SUM("amount") AS "total" FROM "sales" GROUP BY "dept" HAVING COUNT(*) >= ? AND SUM("amount") > ? ORDER BY "total" DESC
+```
+
+SQL's aggregate NULL rules apply: `COUNT(column)` skips NULL values,
+`COUNT(*)` counts the group's rows, and `SUM` over only NULL values is NULL. A
+`total` comparison therefore excludes that group unless the predicate tests for
+NULL (`{ not: null }`).
 
 A `columns` entry may also be `{ column, as }` to rename its result key, with
 `as` checked as a bare identifier.
