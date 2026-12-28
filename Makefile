@@ -45,7 +45,7 @@ bin/tandem: $(COMPILER_OBJS) runtime/version.h
 	@mkdir -p bin
 	$(CC) $(CFLAGS) $(LLD) -o $@ $(COMPILER_OBJS) -lm
 
-compiler/main.o compiler/dynlib.o: compiler/version.h
+compiler/main.o compiler/dynlib.o compiler/build.o: compiler/version.h
 
 compiler/%.o: compiler/%.c
 	$(CC) $(CFLAGS) -DTANDEM_RUNTIME_DIR=\"$(RUNTIME_DIR)\" -MMD -MP -c -o $@ $<
