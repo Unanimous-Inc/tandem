@@ -87,3 +87,30 @@ export fn verifySnapshot(path: string): SnapshotCheck {
     copy.close();
   }
 }
+
+// Rebuild the live database file in place, returning the space deletes left
+// behind. The WAL is checkpointed before and after so the two sizes describe
+// the database file rather than a log that has not landed yet.
+export fn compact(conn: sql.Connection): CompactResult {
+  requireSqlite(conn);
+  const anyConn: any = conn;
+  if (kind anyConn.path !== "function") {
+    throw refused("compact needs a SQLite connection that reports its file path");
+  }
+  const source = String(anyConn.path());
+  if (source === "" || source === ":memory:") {
+    throw refused("compact needs a file database, not " +
+      (source === "" ? "an unnamed connection" : ":memory:"));
+  }
+  conn.exec("PRAGMA wal_checkpoint(TRUNCATE)", []);
+  const before = fs.statSync(source).size;
+  conn.exec("VACUUM", []);
+  conn.exec("PRAGMA wal_checkpoint(TRUNCATE)", []);
+  const after = fs.statSync(source).size;
+  const answer: CompactResult = {
+    beforeBytes: before,
+    afterBytes: after,
+    savedBytes: before - after,
+  };
+  return answer;
+}
