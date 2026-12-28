@@ -9,4 +9,4 @@ import * as notes from "./app.tdm";
 const app = notes.createApp("examples/web/notes");
 const server = app.createServer({ port: 3000 });
 println("notes listening on http://127.0.0.1:" + String(server.port));
-server.start();
+await server.start();
