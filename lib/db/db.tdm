@@ -69,6 +69,10 @@ export interface UpdateOptions {
   where?: any;
 }
 
+export interface IndexOptions {
+  unique?: boolean;
+}
+
 export interface RemoveOptions {
   where?: any;
 }
@@ -781,7 +785,55 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {},
   return { sql: text, params: b.params };
 }
 
-export fn compileUpdate(driver: string, table: string, patch: Record<string, any>,
+export fn createIndexColumns(columns: any): string {
+  if (!Array.isArray(columns)) throw refused("db: index columns must be a list of column names");
+  const items = columns as any[];
+  if (items.length === 0) throw refused("db: index columns is empty; name at least one column");
+  const seen: string[] = [];
+  let out = "";
+  for (let i = 0; i < items.length; i++) {
+    const quoted = quotedIdentifier("column", items[i]);
+    const name = String(items[i]);
+    if (listHas(seen, name)) {
+      throw refused("db: index column '" + name + "' is named twice");
+    }
+    seen.push(name);
+    if (i > 0) out += ", ";
+    out += quoted;
+  }
+  return out;
+}
+
+fn indexIsUnique(options: any): boolean {
+  if (options === undefined || options === null) return false;
+  if (kind options !== "object" || Array.isArray(options)) {
+    throw refused("db: index options must be an object { unique }");
+  }
+  if (options.unique !== undefined && kind options.unique !== "boolean") {
+    throw refused("db: index unique must be true or false");
+  }
+  return options.unique === true;
+}
+
+export fn compileCreateIndex(driver: string, table: string, name: string, columns: any,
+                             options: IndexOptions = {}): Compiled {
+  dialectOf(driver);
+  const tableSql = quotedIdentifier("table", table);
+  const indexSql = quotedIdentifier("index", name);
+  const list = createIndexColumns(columns);
+  const uniqueSql = indexIsUnique(options) ? "UNIQUE " : "";
+  return {
+    sql: "CREATE " + uniqueSql + "INDEX " + indexSql + " ON " + tableSql + " (" + list + ")",
+    params: [],
+  };
+}
+
+export fn compileDropIndex(driver: string, name: string): Compiled {
+  dialectOf(driver);
+  return { sql: "DROP INDEX " + quotedIdentifier("index", name), params: [] };
+}
+
+fn compileUpdate(driver: string, table: string, patch: Record<string, any>,
                         options: UpdateOptions): Compiled {
   const b = new Builder(driver);
   const tableSql = quotedIdentifier("table", table);
