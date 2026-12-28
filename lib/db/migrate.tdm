@@ -148,12 +148,20 @@ export fn migrate(conn: sql.Connection, migrations: any): MigrateResult {
     const m = list[i];
     const version = m.version as f64;
     const name = m.name as string;
-    const runUp: any = m.up;
-    conn.transaction(() => {
-      runUp(conn);
-      conn.exec('INSERT INTO "schema_migrations" ("version", "name", "applied_at") VALUES (?, ?, ?)', [version, name, Date.now()]);
-    });
-    applied.push(version);
+    let done = false;
+    for (let r = 0; r < rows.length; r++) {
+      if (rows[r][0] === version) done = true;
+    }
+    if (done) {
+      skipped.push(version);
+    } else {
+      const runUp: any = m.up;
+      conn.transaction(() => {
+        runUp(conn);
+        conn.exec('INSERT INTO "schema_migrations" ("version", "name", "applied_at") VALUES (?, ?, ?)', [version, name, Date.now()]);
+      });
+      applied.push(version);
+    }
   }
   return { applied: applied, skipped: skipped };
 }
