@@ -1,0 +1,41 @@
+//! stdout: ^db index refusals ok$
+// Index DDL refusals before the engine: names, column lists, options, drivers.
+
+import * as db from "../../lib/db/db.tdm";
+
+fn refusal(body: () => void): string {
+  try {
+    body();
+  } catch (err) {
+    if (err is Error) return err.message;
+    return "not an Error";
+  }
+  return "accepted";
+}
+
+fn has(text: string, part: string): boolean {
+  return text.includes(part);
+}
+
+const badName = refusal(() => db.compileCreateIndex("bsqlite", "users", "bad name", ["code"]));
+assert(has(badName, "index name 'bad name' is not a bare identifier"), badName);
+
+const badDrop = refusal(() => db.compileDropIndex("bsqlite", "1idx"));
+assert(has(badDrop, "index name '1idx' is not a bare identifier"), badDrop);
+
+const badTable = refusal(() => db.compileCreateIndex("bsqlite", "bad table", "idx", ["code"]));
+assert(has(badTable, "table name 'bad table' is not a bare identifier"), badTable);
+
+const badColumns = refusal(() => db.compileCreateIndex("bsqlite", "users", "idx", "code"));
+assert(has(badColumns, "index columns must be a list of column names"), badColumns);
+
+const emptyColumns = refusal(() => db.compileCreateIndex("bsqlite", "users", "idx", []));
+assert(has(emptyColumns, "index columns is empty"), emptyColumns);
+
+const badColumn = refusal(() => db.compileCreateIndex("bsqlite", "users", "idx", [42]));
+assert(has(badColumn, "column name must be a string"), badColumn);
+
+const twice = refusal(() => db.compileCreateIndex("bsqlite", "users", "idx", ["code", "code"]));
+assert(has(twice, "index column 'code' is named twice"), twice);
+
+println("db index refusals ok");
