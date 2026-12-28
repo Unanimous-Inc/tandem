@@ -419,20 +419,38 @@ fn allowOrderColumn(allowed: string[], name: string): void {
   allowed.push(name);
 }
 
-fn checkOrderColumns(order: any, allowed: string[]): void {
+fn listHas(names: string[], name: string): boolean {
+  for (let i = 0; i < names.length; i++) {
+    if (names[i] === name) return true;
+  }
+  return false;
+}
+
+fn checkOrderColumns(order: any, allowed: string[], known: string[], grouped: boolean, joined: boolean): void {
   if (!Array.isArray(order)) return;
+  if (!grouped && known.length === 0) return;
   const items = order as any[];
+  const names: string[] = [];
+  for (let i = 0; i < allowed.length; i++) names.push(allowed[i]);
+  for (let i = 0; i < known.length; i++) {
+    if (!listHas(names, known[i])) names.push(known[i]);
+  }
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item === null || kind item !== "object" || Array.isArray(item)) continue;
     if (kind item.by !== "string") continue;
-    let ok = false;
-    for (let j = 0; j < allowed.length; j++) {
-      if (allowed[j] === item.by) ok = true;
+    let ok = listHas(allowed, item.by);
+    if (!ok && !grouped && known.length > 0) {
+      let bare = item.by;
+      if (joined) {
+        const at = item.by.indexOf(".");
+        if (at >= 0) bare = item.by.slice(at + 1);
+      }
+      ok = listHas(known, bare);
     }
     if (!ok) {
       throw refused("db: order column '" + item.by + "' is not in this query's columns (" +
-        allowed.join(", ") + ")");
+        names.join(", ") + ")");
     }
   }
 }
@@ -517,7 +535,8 @@ export fn compileCreateMany(driver: string, table: string, rows: Record<string, 
   return { sql: "INSERT INTO " + tableSql + " (" + columnList + ") VALUES " + groups, params: b.params };
 }
 
-export fn compileFind(driver: string, table: string, options: FindOptions = {}): Compiled {
+export fn compileFind(driver: string, table: string, options: FindOptions = {},
+                      known: string[] = []): Compiled {
   const b = new Builder(driver);
   const tableSql = quotedIdentifier("table", table);
   const opts: any = options === undefined || options === null ? {} : options;
@@ -621,8 +640,8 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
   if (opts.where !== undefined) text += " WHERE " + compileFilter(b, opts.where, joined, table, joinTable);
   if (groupSql !== "") text += " GROUP BY " + groupSql;
   if (opts.order !== undefined) {
-    const known = opts.columns !== undefined || opts.groupBy !== undefined || opts.aggregates !== undefined;
-    if (known) checkOrderColumns(opts.order, allowed);
+    const grouped = opts.groupBy !== undefined || opts.aggregates !== undefined;
+    checkOrderColumns(opts.order, allowed, known, grouped, joined);
     let tiebreak = "";
     if (b.dialect === "bsqlite" && !joined &&
         opts.groupBy === undefined && opts.aggregates === undefined) {
