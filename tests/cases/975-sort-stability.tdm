@@ -51,4 +51,36 @@ const words: string[] = ["bb", "aa", "bb", "aa", "cc"];
 words.sort();
 assert(words.join(",") === "aa,aa,bb,bb,cc", "default sort is wrong: " + words.join(","));
 
+// The default sort over strings has its own key sort: short strings (bytes
+// carried in the value), long ones on the heap, and one word of prefix
+// compare before the byte scan. Sorting a mix must agree with byte order.
+const mixed: string[] = ["ab", "abcdefghij", "abcdef", "a", "", "abc",
+                         "abcdefg", "ab", "abcdefghij0", "abcdefghij1"];
+mixed.sort();
+assert(mixed.join("|") === "|a|ab|ab|abc|abcdef|abcdefg|abcdefghij|abcdefghij0|abcdefghij1",
+       "mixed-length string sort is wrong: " + mixed.join("|"));
+
+// Equal first eight bytes fall through to the bytes after them.
+const prefixed: string[] = ["prefix-a", "prefix-b", "prefix-aa", "prefix-ab",
+                            "prefix-a", "prefix"];
+prefixed.sort();
+assert(prefixed.join(",") === "prefix,prefix-a,prefix-a,prefix-aa,prefix-ab,prefix-b",
+       "common-prefix sort is wrong: " + prefixed.join(","));
+
+// Already ordered input takes the early return and keeps its order.
+const ordered: string[] = [];
+for (let i = 0; i < 60; i++) ordered.push("k" + (i < 10 ? "0" : "") + String(i));
+const before = ordered.join(",");
+ordered.sort();
+assert(ordered.join(",") === before, "an already ordered string array was reordered");
+
+// More than one small block, reversed, lands in byte order.
+const reversed: string[] = [];
+for (let i = 59; i >= 0; i--) {
+  reversed.push("k" + String(i) + (i % 5 === 0 ? "z" : ""));
+}
+reversed.sort();
+for (let i = 1; i < reversed.length; i++)
+  assert(reversed[i - 1] <= reversed[i], "a 60-element string sort is out of order");
+
 println("stable");
