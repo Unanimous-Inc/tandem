@@ -54,7 +54,7 @@ let approx = 0;
 let i = 0;
 while (approx < target) {
   rows.push({ i: i, text: payload + i.toString(), ok: true });
-  approx += payload.length + 48;
+  approx += payload.length * 3 / 2 + 48;
   i++;
 }
 const text: any = JSON.stringify(rows);
