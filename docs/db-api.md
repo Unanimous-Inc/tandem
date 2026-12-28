@@ -434,6 +434,13 @@ A snapshot sees every transaction committed before it, including frames still
 in the write-ahead log, and never sees writes committed after it. The
 destination is bound as a parameter, so a path is never pasted into SQL.
 
+Measured on beasted with a 100,000-row `events` table (200-byte payload per
+row, 90,000 rows deleted, `tandem build -O1`): `compact` reduced the file
+from 21,622,784 bytes to 2,174,976 bytes (19,447,808 bytes saved, 15.03 ms),
+and `snapshot` wrote the same 2,174,976-byte compacted copy in 4.02 ms with
+`integrity=ok`. Those are one machine's numbers for that table, not standing
+figures.
+
 ## Refusals
 
 Every refusal is a thrown `DbError` (`sql.SqlError` from the value check)
