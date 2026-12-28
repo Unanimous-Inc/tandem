@@ -5,6 +5,7 @@
 // The C runtime is compiled once and cached by a hash of its sources.
 
 #include "ast.h"
+#include "version.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -1459,15 +1460,19 @@ int emit_assembly(const char *path, const char *opt, Buf *out) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
-// The content hash a `tandem run` binary is cached under: every source the
-// program is made of, the flags that shape the binary, and the compiler's own
-// identity. An entry is only served to the compiler that would have produced
-// it, so a rebuilt or upgraded compiler starts cold. Returns false when the
-// program has syntax errors: those have been reported and `build` reports them
-// the way it always has.
-static bool run_cache_key(const char *path, const char *opt, bool debug, uint64_t *out) {
+// The content hash a binary built from `path` is cached under: every source the
+// program is made of, the flags that shape the binary, what the compiler says
+// it is, and the compiler's own bytes. An entry is only served to the compiler
+// that would have produced it, so a rebuilt or upgraded compiler starts cold.
+// `fast` marks the runtime-from-objects build `run` uses, which is a different
+// binary from the merged-IR one `build` makes. Returns false when the program
+// has syntax errors: those have been reported and `build` reports them the way
+// it always has.
+static bool program_cache_key(const char *path, const char *opt, bool debug, bool fast,
+                              uint64_t *out) {
     uint64_t h = 1469598103934665603ULL;
-    hash_bytes(&h, "tandem-run-v1", 14);
+    hash_bytes(&h, "tandem-program-v2", 17);
+    hash_bytes(&h, TANDEM_VERSION, strlen(TANDEM_VERSION));
     char exe[PATH_MAX];
     if (tandem_exe_path(exe, sizeof exe)) {
         size_t len = 0;
@@ -1479,6 +1484,7 @@ static bool run_cache_key(const char *path, const char *opt, bool debug, uint64_
     }
     hash_bytes(&h, opt, strlen(opt));
     if (debug) hash_bytes(&h, "-g", 2);
+    if (fast) hash_bytes(&h, "fast", 4);
     hash_bytes(&h, cc_name(), strlen(cc_name()));
     hash_bytes(&h, runtime_dir(), strlen(runtime_dir()));
     for (int i = 0; i < cli_libs.len; i++) {
@@ -1522,7 +1528,7 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
     uint64_t key = 0;
     char *pubdir = NULL;
     char *pub_bin = NULL;
-    if (!keep && run_cache_key(path, opt, debug, &key)) {
+    if (!keep && program_cache_key(path, opt, debug, true, &key)) {
         char *root = cache_root();
         mkdir_p(root);
         pubdir = str_fmt("%s/run-%016" PRIx64, root, key);
@@ -1570,3 +1576,4 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
     free(child);
     return status;
 }
+
