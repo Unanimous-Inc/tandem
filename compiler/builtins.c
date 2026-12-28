@@ -655,6 +655,7 @@ static const MethodInfo CRUSH_METHODS[] = {
     {"extract", M_CRUSH_EXTRACT, FAM_HOST, ret_unknown_array, false},
     {"extractTo", M_CRUSH_EXTRACT_TO, FAM_HOST, ret_number, false},
     {"compressFile", M_CRUSH_COMPRESS_FILE, FAM_HOST, ret_number, false},
+    {"extractFiles", M_CRUSH_EXTRACT_FILES, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
