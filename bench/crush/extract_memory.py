@@ -34,18 +34,11 @@ print(String(crush.extractFiles(argv[0], argv[1])));
 
 
 def make_input(path, size):
-    buf = bytearray(65536)
-    x = 123456789
-    for i in range(len(buf)):
-        x = (x * 1103515245 + 12345) & 0x7FFFFFFF
-        buf[i] = (x >> 16) & 0xFF
-    data = bytes(buf)
+    # A fixed-seed byte stream: every block differs, so the archive has to
+    # carry all of it and the whole-archive path really pays for the size.
+    import random
     with open(path, "wb") as f:
-        left = size
-        while left:
-            step = min(left, len(data))
-            f.write(data[:step])
-            left -= step
+        f.write(random.Random(123456789).randbytes(size))
     return os.path.getsize(path)
 
 
