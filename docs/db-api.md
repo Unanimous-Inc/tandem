@@ -582,6 +582,12 @@ one joined table:
   partial indexes, no covering-index clause, no index hints, no `IF NOT EXISTS`
   and no concurrent builds; the planner stays the engine's own and `explain`
   exposes it.
+- **statistics and auto-index are explicit**: `analyze` is the only writer of
+  `db_stats` (a reserved table name), the statistics are row counts and
+  distinct-value counts rather than histograms, and column statistics are
+  introspected on SQLite (PostgreSQL records the row count). `autoIndex` covers
+  equality predicates on base-table columns only, not join keys, ranges, `LIKE`
+  or other operators.
 - **no schema language and no migrations**: tables are created by `CREATE
   TABLE` through `conn.exec`; the handle only addresses a table that exists.
 - **no relations, no lazy loading, no identity map**: `find` answers plain
