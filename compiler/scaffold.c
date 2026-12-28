@@ -351,7 +351,7 @@ int new_command(int argc, char **argv) {
                  "\n"
                  "const server = app.createServer({ port: 3000 });\n"
                  "println(\"webapp listening on http://127.0.0.1:\" + String(server.port));\n"
-                 "server.start();\n",
+                 "await server.start();\n",
                  rel) < 0) {
         fprintf(stderr, "tandem new webapp: out of memory\n");
         free(rel);
