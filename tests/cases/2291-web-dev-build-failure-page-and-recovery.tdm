@@ -42,7 +42,6 @@ assert(failed.status === 500);
 assert(failed.body.indexOf("Build failed") >= 0);
 assert(failed.body.indexOf("EventSource(\"/__tandem/reload\")") >= 0);
 
-fs.writeFile(app, "println(\"fixed\");\n");
 const sse = net.connect("127.0.0.1", port);
 net.send(sse, "GET /__tandem/reload HTTP/1.1\r\nHost: x\r\n\r\n");
 let head = "";
@@ -52,6 +51,7 @@ while (head.indexOf("\r\n\r\n") < 0) {
   head += chunk;
 }
 assert(head.indexOf("text/event-stream") >= 0);
+fs.writeFile(app, "println(\"fixed\");\n");
 let signal = "";
 const fixStart = Date.now();
 while (Date.now() - fixStart < 180000) {
