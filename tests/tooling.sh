@@ -1211,6 +1211,7 @@ TDM
     else
         bad build-keep "expected kept.merged.bc beside the output: $(tr '\n' '|' <"$work/level/b6.err")"
     fi
+
 fi
 
 # ---------------------------------------------------------------- toolchain

@@ -320,6 +320,20 @@ the AUR package) for pacman, and a note to download the new file for an
 AppImage. `TANDEM_UPDATE_SITE` points the command at a mirror laid out like
 GitHub's release page.
 
+## `tandem run` and `tandem build` — a cached build
+
+Both commands keep the binary they linked under a key of everything that shaped
+it: the compiler's version and its own bytes, the program's sources, the flags,
+`-g`, the C compiler and the runtime directory. Run or build the same program
+again with the same flags and the cached binary is used — `run` runs it, `build`
+copies it to the path you asked for — so editing a source, changing `-O2` to
+`-O3`, upgrading the compiler or rebuilding it from a new tree is a new entry
+and a new compile. Quoted arguments are the program's, as below.
+
+`--keep` always compiles, because it asks for the merged runtime beside the
+output, and `--shared`, `tandem wasm` and `tandem ir` are not cached. The cache
+is one directory per user: `$XDG_CACHE_HOME/tandem`, else `~/.cache/tandem`.
+
 ## `tandem run` — the program's own arguments
 
 Everything after the script path belongs to the program; `--` ends the driver's
