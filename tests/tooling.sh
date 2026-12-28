@@ -1181,6 +1181,27 @@ TDM
         fi
     fi
 
+    # A changed compiler is a different key: a copy of the compiler with one
+    # byte added builds into an entry of its own instead of reusing the one
+    # the real compiler wrote.
+    cp "$tandem" "$work/level/tandem-copy"
+    printf '\0' >>"$work/level/tandem-copy"
+    chmod 755 "$work/level/tandem-copy"
+    printf 'println("rebuilt");\n' >"$work/level/b.tdm"
+    if ! XDG_CACHE_HOME="$bcache" "$work/level/tandem-copy" build "$work/level/b.tdm" \
+            -o "$work/level/bout/copy" >"$work/level/b5.err" 2>&1; then
+        bad build-cache-rebuilt "$(tr '\n' '|' <"$work/level/b5.err")"
+    else
+        n=0
+        for d in "$bcache"/tandem/build-*; do [ -x "$d/prog" ] && n=$((n + 1)); done
+        oc=$("$work/level/bout/copy" 2>&1)
+        if [ "$n" -eq 4 ] && [ "$oc" = "rebuilt" ]; then
+            ok build-cache-rebuilt
+        else
+            bad build-cache-rebuilt "printed [$oc] with $n entries, want rebuilt with 4"
+        fi
+    fi
+
 fi
 
 # ---------------------------------------------------------------- toolchain
