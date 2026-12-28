@@ -1,0 +1,21 @@
+//! exit: 0
+//! env: ROOT=$ROOT
+//! timeout: 180
+// A failing app build makes `tandem web build` exit 1 with the compiler
+// diagnostic once and leaves no deployable public output.
+const base = "/tmp/tandem-case-2386";
+fs.rm(base, { recursive: true, force: true });
+fs.mkdir(base + "/root", { recursive: true });
+const app = base + "/bad.tdm";
+const out = base + "/dist";
+fs.writeFile(app, "fn broken( {\n");
+fs.writeFile(base + "/root/index.html", "<h1>no</h1>");
+
+const built = process.wait(process.spawn(os.getenv("ROOT") + "/bin/tandem",
+  ["web", "build", app, "--root", base + "/root", "--out", out]));
+assert(built.code === 1, "expected exit 1, got " + String(built.code));
+assert(built.stderr.indexOf("tandem web build: build failed") >= 0, built.stderr);
+assert(built.stderr.split("tandem web build: build failed").length === 2, built.stderr);
+assert(built.stdout.indexOf("tandem web build: wrote") < 0, built.stdout);
+assert(fs.existsSync(out + "/public") === false);
+println("web build failure ok");

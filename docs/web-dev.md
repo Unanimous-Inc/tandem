@@ -42,6 +42,45 @@ HTML responses carry `Cache-Control: no-store`. The SSE endpoint is served even
 while the build is failing, so a fixed source file reloads the browser back to
 the working page.
 
+
+## Production builds (`tandem web build`)
+
+`tandem web build` compiles the app into a deployable out directory and
+fingerprints its static assets:
+
+```sh
+tandem web build app.tdm --root public --out dist
+```
+
+The out directory has two entries:
+
+| path | contents |
+| --- | --- |
+| `dist/server` | the app compiled with `tandem build` |
+| `dist/public/` | static files from `--root`; non-HTML files are copied as `<name>.<8hex>.<ext>` using an FNV-1a hash of their bytes, and the HTML files at their original paths have those references rewritten |
+
+For example `public/style.css` and `public/app.js` become
+`public/style.<hash>.css` and `public/app.<hash>.js`, while `index.html` still
+has `href="style.<hash>.css"` and `src="app.<hash>.js"`. Root-relative
+(`/style.css`), dot-relative (`./style.css`) and path-relative references to a
+fingerprinted file are rewritten. The standard `std/web/assets` handler treats
+a content-hashed name as `public, max-age=31536000, immutable` and an
+unhashed HTML page as `public, max-age=3600`, so no separate header table is
+needed.
+
+| option | default | meaning |
+| --- | --- | --- |
+| `--root <dir>` | app folder | static files to fingerprint |
+| `--out <dir>` | `<root>/dist` | deployable output directory (must differ from `--root`) |
+| `--watch` | off | rebuild when the app or static root changes |
+| `--interval <ms>` | `150` | watch polling interval |
+
+The default is a one-shot build: it exits `0` on success and `1` when the
+compiler fails. With `--watch`, the command keeps the last successful output,
+rebuilds on each change, and prints `rebuilt` or `build failed; waiting for
+changes`. The watcher is the same tree signature the dev server uses, with the
+out directory skipped so a build never triggers itself.
+
 ## Build failures
 
 A failed build prints the compiler diagnostics and a short
