@@ -35,7 +35,7 @@ const pid = process.spawn(out + "/server", [String(port)], { cwd: out });
 await delay(1000);
 const base = "http://127.0.0.1:" + String(port);
 
-const page = http.get(base + "/");
+const page = http.get(base + "/index.html");
 assert(page.status === 200);
 assert(page.headers["cache-control"] === "public, max-age=3600");
 assert(page.body.indexOf(css[0]) >= 0);
