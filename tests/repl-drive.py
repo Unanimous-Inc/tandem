@@ -19,7 +19,8 @@ import subprocess
 import sys
 import time
 
-PROMPT = b"> "
+# The editor redraws the prompt as "\r> " and erases to the end of the line.
+PROMPT = b"> \x1b[K"
 
 
 def unescape(step):
