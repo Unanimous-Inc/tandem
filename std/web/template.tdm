@@ -13,7 +13,10 @@
 //
 // See docs/web-template.md for the specification and the error format.
 
+import * as bytes from "../net/bytes.tdm";
+
 const MAX_TEMPLATE_DEPTH = 128;
+const HEX_DIGITS = "0123456789ABCDEF";
 
 export class TemplateError extends Error {
   code: string = "TPL_SYNTAX";
@@ -48,6 +51,94 @@ export fn escapeHtml(text: string): string {
     else out.append(ch);
   }
   return out.toString();
+}
+
+// An attribute value: the five HTML characters plus the ones that can end an
+// unquoted value or start something new in a quoted one.
+export fn escapeAttr(text: string): string {
+  const out = new Builder();
+  for (const ch of text) {
+    if (ch === "&") out.append("&amp;");
+    else if (ch === "<") out.append("&lt;");
+    else if (ch === ">") out.append("&gt;");
+    else if (ch === "\"") out.append("&quot;");
+    else if (ch === "'") out.append("&#39;");
+    else if (ch === "`") out.append("&#96;");
+    else if (ch === "=") out.append("&#61;");
+    else if (ch === " ") out.append("&#32;");
+    else if (ch === "\t") out.append("&#9;");
+    else if (ch === "\n") out.append("&#10;");
+    else if (ch === "\r") out.append("&#13;");
+    else if (ch === "\f") out.append("&#12;");
+    else {
+      const cp = ch.codePointAt(0) as f64;
+      if (cp < 32 || cp === 127) out.append("&#" + String(cp) + ";");
+      else out.append(ch);
+    }
+  }
+  return out.toString();
+}
+
+fn percentByte(byte: f64, out: Builder): void {
+  const hi = Math.floor(byte / 16);
+  const lo = byte - hi * 16;
+  out.append("%" + HEX_DIGITS.charAt(hi) + HEX_DIGITS.charAt(lo));
+}
+
+// One URL component: percent-encode every UTF-8 byte outside the RFC 3986
+// unreserved set, in upper-case hex.
+export fn escapeUrl(text: string): string {
+  const out = new Builder();
+  for (const byte of bytes.fromText(text)) {
+    const b = byte as f64;
+    if ((b >= 65 && b <= 90) || (b >= 97 && b <= 122) || (b >= 48 && b <= 57) ||
+        b === 45 || b === 46 || b === 95 || b === 126) {
+      out.append(String.fromCharCode(b));
+    } else {
+      percentByte(b, out);
+    }
+  }
+  return out.toString();
+}
+
+fn jsHex4(cp: f64): string {
+  const out = new Builder();
+  const d1 = Math.floor(cp / 4096);
+  const r1 = cp - d1 * 4096;
+  const d2 = Math.floor(r1 / 256);
+  const r2 = r1 - d2 * 256;
+  const d3 = Math.floor(r2 / 16);
+  const d4 = r2 - d3 * 16;
+  out.append("\\u" + HEX_DIGITS.charAt(d1) + HEX_DIGITS.charAt(d2) +
+             HEX_DIGITS.charAt(d3) + HEX_DIGITS.charAt(d4));
+  return out.toString();
+}
+
+// The content of a JavaScript string literal (quotes are written by the
+// surrounding template): quotes, backslash, the three HTML-significant
+// characters and the control/line-separator code points are escaped.
+export fn escapeJs(text: string): string {
+  const out = new Builder();
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) as f64;
+    if (ch === "\\") out.append("\\\\");
+    else if (ch === "\"") out.append("\\\"");
+    else if (ch === "'") out.append("\\'");
+    else if (ch === "<") out.append("\\u003C");
+    else if (ch === ">") out.append("\\u003E");
+    else if (ch === "&") out.append("\\u0026");
+    else if (cp < 32 || cp === 127 || cp === 8232 || cp === 8233) out.append(jsHex4(cp));
+    else out.append(ch);
+  }
+  return out.toString();
+}
+
+export fn escapeIn(context: string, value: string): string {
+  if (context === "html" || context === "text") return escapeHtml(value);
+  if (context === "attr" || context === "attribute") return escapeAttr(value);
+  if (context === "url") return escapeUrl(value);
+  if (context === "js" || context === "script") return escapeJs(value);
+  throw new Error("template: unknown escape context '" + context + "'; use \"html\", \"attr\", \"url\" or \"js\"");
 }
 
 // ---- paths ---------------------------------------------------------------
@@ -146,6 +237,240 @@ fn parsePath(expr: string, template: string, line: f64, column: f64, context: st
   return path;
 }
 
+// ---- expressions and filters ---------------------------------------------
+
+class Filter {
+  name: string = "";
+  hasArg: boolean = false;
+  argKind: string = "";
+  argText: string = "";
+  argNumber: f64 = 0;
+  argBool: boolean = false;
+  argPath: Path | null = null;
+}
+
+class Expr {
+  path: Path;
+  filters: Filter[] = [];
+  escapeKind: string = "";
+  template: string = "";
+  line: f64 = 0;
+  column: f64 = 0;
+
+  constructor(self: Expr, path: Path) {
+    self.path = path;
+  }
+}
+
+fn isEscapeFilterName(name: string): boolean {
+  return name === "attr" || name === "url" || name === "js";
+}
+
+fn isKnownFilterName(name: string): boolean {
+  return name === "upper" || name === "lower" || name === "length" || name === "default" ||
+         name === "date" || name === "attr" || name === "url" || name === "js";
+}
+
+fn isDateFormatName(name: string): boolean {
+  return name === "iso" || name === "date" || name === "time" || name === "long" || name === "datetime";
+}
+
+fn splitPipes(text: string, template: string, line: f64, column: f64): string[] {
+  const parts: string[] = [];
+  let start = 0;
+  let i = 0;
+  let quote = "";
+  while (i < text.length) {
+    const ch = text[i];
+    if (quote.length > 0) {
+      if (ch === "\\" && i + 1 < text.length) {
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = "";
+      i++;
+    } else if (ch === "\"" || ch === "'") {
+      quote = ch;
+      i++;
+    } else if (ch === "|") {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+      i++;
+    } else {
+      i++;
+    }
+  }
+  if (quote.length > 0) {
+    throw fail(template, line, column,
+      "unterminated string literal in expression '" + text + "'; close it before the end of the tag");
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+fn isNumberLiteral(text: string): boolean {
+  if (text.length === 0) return false;
+  let i = 0;
+  if (text[0] === "-") i = 1;
+  let digits = 0;
+  let dots = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (isDigit(ch)) digits++;
+    else if (ch === ".") {
+      dots++;
+      if (dots > 1) return false;
+    } else {
+      return false;
+    }
+    i++;
+  }
+  return digits > 0 && text[text.length - 1] !== ".";
+}
+
+fn parseFilterArg(text: string, filterName: string, template: string, line: f64, column: f64): Filter {
+  const f = new Filter();
+  f.hasArg = true;
+  const first = text[0];
+  if (first === "\"" || first === "'") {
+    let out = "";
+    let i = 1;
+    let closed = false;
+    while (i < text.length) {
+      const ch = text[i];
+      if (ch === "\\") {
+        if (i + 1 >= text.length) {
+          throw fail(template, line, column,
+            "unterminated string literal in filter '" + filterName + "'; close it with " + first);
+        }
+        const esc = text[i + 1];
+        if (esc === "n") out += "\n";
+        else if (esc === "t") out += "\t";
+        else if (esc === "r") out += "\r";
+        else out += esc;
+        i += 2;
+      } else if (ch === first) {
+        closed = true;
+        i++;
+        break;
+      } else {
+        out += ch;
+        i++;
+      }
+    }
+    if (!closed) {
+      throw fail(template, line, column,
+        "unterminated string literal in filter '" + filterName + "'; close it with " + first);
+    }
+    if (text.slice(i).trim().length > 0) {
+      throw fail(template, line, column,
+        "filter '" + filterName + "' takes one value (got '" + text + "'); remove the extra text");
+    }
+    f.argKind = "string";
+    f.argText = out;
+    return f;
+  }
+  if (text === "true" || text === "false") {
+    f.argKind = "boolean";
+    f.argBool = text === "true";
+    return f;
+  }
+  if (text === "null") {
+    f.argKind = "null";
+    return f;
+  }
+  if (isNumberLiteral(text)) {
+    f.argKind = "number";
+    f.argNumber = Number(text);
+    return f;
+  }
+  if (text.indexOf(" ") >= 0 || text.indexOf("\t") >= 0 || text.indexOf("\n") >= 0) {
+    throw fail(template, line, column,
+      "filter '" + filterName + "' takes one value (got '" + text + "'); quote a string with spaces or remove the extra words");
+  }
+  f.argKind = "path";
+  f.argPath = parsePath(text, template, line, column, "filter '" + filterName + "' argument", "fallback");
+  return f;
+}
+
+fn parseFilter(text: string, raw: string, template: string, line: f64, column: f64): Filter {
+  const piece = text.trim();
+  if (piece.length === 0) {
+    throw fail(template, line, column,
+      "empty filter after '|' in '" + raw + "'; name a filter such as upper or default");
+  }
+  let i = 0;
+  while (i < piece.length && piece[i] !== " " && piece[i] !== "\t" && piece[i] !== "\n" && piece[i] !== "\r") i++;
+  const name = piece.slice(0, i);
+  const rest = piece.slice(i).trim();
+  if (!isKnownFilterName(name)) {
+    throw fail(template, line, column,
+      "unknown filter '" + name + "'; use upper, lower, length, default, date, attr, url or js");
+  }
+  if (name !== "default" && name !== "date") {
+    if (rest.length > 0) {
+      throw fail(template, line, column,
+        "filter '" + name + "' takes no arguments; write {{ name | " + name + " }}");
+    }
+  }
+  if (name === "default" && rest.length === 0) {
+    throw fail(template, line, column,
+      "filter 'default' needs one value; write {{ name | default \"Guest\" }}");
+  }
+  if (rest.length === 0) return parseFilterArgNoArg(name);
+  const f = parseFilterArg(rest, name, template, line, column);
+  f.name = name;
+  if (name === "date") {
+    if (f.argKind === "string") {
+      if (!isDateFormatName(f.argText)) {
+        throw fail(template, line, column,
+          "date filter has unknown format '" + f.argText + "'; use \"iso\", \"date\", \"time\", \"long\" or \"datetime\"");
+      }
+    } else if (f.argKind !== "path") {
+      throw fail(template, line, column,
+        "date filter needs a quoted format name; use \"iso\", \"date\", \"time\", \"long\" or \"datetime\"");
+    }
+  }
+  return f;
+}
+
+fn parseFilterArgNoArg(name: string): Filter {
+  const f = new Filter();
+  f.name = name;
+  return f;
+}
+
+fn parseExpr(expr: string, template: string, line: f64, column: f64, context: string, example: string): Expr {
+  const raw = expr.trim();
+  if (raw.length === 0) {
+    throw fail(template, line, column, context + " needs a value path; write " + example);
+  }
+  const parts = splitPipes(raw, template, line, column);
+  const pathText = parts[0].trim();
+  if (pathText.length === 0) {
+    throw fail(template, line, column,
+      "missing value before '|' in " + context + " '" + raw + "'; write " + example);
+  }
+  const first = parsePath(pathText, template, line, column, context, example);
+  const out = new Expr(first);
+  out.template = template;
+  out.line = line;
+  out.column = column;
+  for (let i = 1; i < parts.length; i++) {
+    const f = parseFilter(parts[i], raw, template, line, column);
+    if (isEscapeFilterName(f.name) && i !== parts.length - 1) {
+      throw fail(template, line, column,
+        "escape filter '" + f.name + "' must be the last filter in the pipeline; move it after the filters that change the value");
+    }
+    out.filters.push(f);
+  }
+  if (out.filters.length > 0) {
+    const last = out.filters[out.filters.length - 1];
+    if (isEscapeFilterName(last.name)) out.escapeKind = last.name;
+  }
+  return out;
+}
+
 // ---- context lookup ------------------------------------------------------
 
 class Scope {
@@ -227,6 +552,100 @@ fn asText(value: any): string {
   return String(value);
 }
 
+fn filterArgValue(scope: Scope, f: Filter): any {
+  if (f.argKind === "string") return f.argText;
+  if (f.argKind === "number") return f.argNumber;
+  if (f.argKind === "boolean") return f.argBool;
+  if (f.argKind === "null") return null;
+  if (f.argKind === "path") return lookup(scope, f.argPath as Path);
+  return undefined;
+}
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"];
+
+fn pad2(value: f64): string {
+  return value < 10 ? "0" + String(value) : String(value);
+}
+
+fn pad4(value: f64): string {
+  let text = String(value);
+  while (text.length < 4) text = "0" + text;
+  return text;
+}
+
+fn dateObject(value: any): any {
+  if (value === null || value === undefined) return null;
+  if (value is Date) {
+    const given = value as Date;
+    if (Number.isNaN(given.getTime())) return null;
+    return given;
+  }
+  if (kind value === "number") {
+    const given = new Date(value as f64);
+    if (Number.isNaN(given.getTime())) return null;
+    return given;
+  }
+  if (kind value === "string") {
+    const ms = Date.parse(value as string);
+    if (Number.isNaN(ms)) return null;
+    return new Date(ms);
+  }
+  return null;
+}
+
+fn dateText(value: any, format: string, expr: Expr): string {
+  if (!isDateFormatName(format)) {
+    throw fail(expr.template, expr.line, expr.column,
+      "date filter has unknown format '" + format + "'; use \"iso\", \"date\", \"time\", \"long\" or \"datetime\"", "TPL_RENDER");
+  }
+  const parsed = dateObject(value);
+  if (parsed === null) return "";
+  const d = parsed as Date;
+  const year = pad4(d.getUTCFullYear());
+  const monthIndex = d.getUTCMonth();
+  const dayNumber = d.getUTCDate();
+  const datePart = year + "-" + pad2(monthIndex + 1) + "-" + pad2(dayNumber);
+  const timePart = pad2(d.getUTCHours()) + ":" + pad2(d.getUTCMinutes());
+  if (format === "iso") return d.toISOString();
+  if (format === "date") return datePart;
+  if (format === "time") return timePart;
+  if (format === "datetime") return datePart + " " + timePart;
+  return String(dayNumber) + " " + (MONTH_NAMES[monthIndex] as string) + " " + year;
+}
+
+fn lengthOf(value: any): f64 {
+  if (value === null || value === undefined) return 0;
+  if (kind value === "string") return (value as string).length;
+  if (Array.isArray(value)) return (value as any[]).length;
+  if (value is Map) return (value as any).size;
+  if (kind value === "object") return Object.keys(value).length;
+  return 0;
+}
+
+fn evalExpr(scope: Scope, expr: Expr): any {
+  let value: any = lookup(scope, expr.path);
+  for (const f of expr.filters) {
+    if (f.name === "upper") {
+      value = asText(value).toUpperCase();
+    } else if (f.name === "lower") {
+      value = asText(value).toLowerCase();
+    } else if (f.name === "length") {
+      value = lengthOf(value);
+    } else if (f.name === "default") {
+      if (value === undefined || value === null ||
+          (kind value === "string" && (value as string).length === 0)) {
+        value = filterArgValue(scope, f);
+      }
+    } else if (f.name === "date") {
+      let format = "iso";
+      if (f.hasArg) format = asText(filterArgValue(scope, f));
+      value = dateText(value, format, expr);
+    }
+  }
+  return value;
+}
+
 fn kindOf(value: any): string {
   if (value === null) return "null";
   if (kind value === "string") return "string";
@@ -241,10 +660,10 @@ fn kindOf(value: any): string {
 // ---- parsed tree ---------------------------------------------------------
 
 class Branch {
-  cond: Path;
+  cond: Expr;
   body: Node[] = [];
 
-  constructor(self: Branch, cond: Path, body: Node[]) {
+  constructor(self: Branch, cond: Expr, body: Node[]) {
     self.cond = cond;
     self.body = body;
   }
@@ -257,8 +676,8 @@ class Node {
   column: f64 = 0;
   text: string = "";
   raw: boolean = false;
-  path: Path | null = null;
-  source: Path | null = null;
+  path: Expr | null = null;
+  source: Expr | null = null;
   varName: string = "";
   indexName: string = "";
   name: string = "";
@@ -352,7 +771,7 @@ fn parseInterpolation(c: Cursor): Node {
   node.line = line;
   node.column = column;
   node.raw = triple;
-  node.path = parsePath(inner, c.template, line, column, "interpolation", "{{ user.name }}");
+  node.path = parseExpr(inner, c.template, line, column, "interpolation", "{{ user.name }}");
   return node;
 }
 
@@ -382,7 +801,7 @@ fn unexpectedStop(template: string, stop: Stop, open: string, close: string): Te
 class ForHeader {
   varName: string = "";
   indexName: string = "";
-  source: Path | null = null;
+  source: Expr | null = null;
 }
 
 fn scanIdent(text: string, start: f64): f64 {
@@ -431,7 +850,7 @@ fn parseForHeader(inner: string, template: string, line: f64, column: f64): ForH
     throw fail(template, line, column,
       "for needs a list path after 'in' (got '" + inner + "'); write {% for item in items %}");
   }
-  header.source = parsePath(rest.slice(i), template, line, column, "for source", "{% for item in items %}");
+  header.source = parseExpr(rest.slice(i), template, line, column, "for source", "{% for item in items %}");
   return header;
 }
 
@@ -480,7 +899,7 @@ fn parseBlock(c: Cursor, name: string, line: f64, column: f64, depth: f64): Node
   return node;
 }
 
-fn parseIf(c: Cursor, firstCond: Path, line: f64, column: f64, depth: f64): Node {
+fn parseIf(c: Cursor, firstCond: Expr, line: f64, column: f64, depth: f64): Node {
   const node = new Node();
   node.kind = "if";
   node.template = c.template;
@@ -498,7 +917,7 @@ fn parseIf(c: Cursor, firstCond: Path, line: f64, column: f64, depth: f64): Node
     }
     if (at.kind === "elseif") {
       node.branches.push(new Branch(cond, chunk.nodes));
-      cond = parsePath(at.arg, c.template, at.line, at.column, "if condition", "{% if user.active %}");
+      cond = parseExpr(at.arg, c.template, at.line, at.column, "if condition", "{% if user.active %}");
       continue;
     }
     if (at.kind === "else") {
@@ -612,9 +1031,10 @@ fn parseNodes(c: Cursor, topLevel: boolean, depth: f64): Chunk {
           chunk.stop = stop;
           return chunk;
         }
-        if (words.length === 3 && words[1] === "if") {
+        if (words.length >= 3 && words[1] === "if") {
           stop.kind = "elseif";
-          stop.arg = words[2];
+          const atIf = inner.indexOf("if", 4);
+          stop.arg = inner.slice(atIf + 2).trim();
           chunk.nodes = nodes;
           chunk.stop = stop;
           return chunk;
@@ -623,11 +1043,12 @@ fn parseNodes(c: Cursor, topLevel: boolean, depth: f64): Chunk {
           "else takes one value path after 'else if' (got '" + inner + "'); write {% else %} or {% else if name %}");
       }
       if (keyword === "if") {
-        if (words.length !== 2) {
+        const condText = inner.slice(2).trim();
+        if (condText.length === 0) {
           throw fail(c.template, line, column,
             "if needs one value path (got '" + inner + "'); write {% if name %}");
         }
-        const cond = parsePath(words[1], c.template, line, column, "if condition", "{% if user.active %}");
+        const cond = parseExpr(condText, c.template, line, column, "if condition", "{% if user.active %}");
         nodes.push(parseIf(c, cond, line, column, depth));
         continue;
       }
@@ -833,8 +1254,8 @@ export class Template {
 }
 
 fn renderFor(node: Node, scope: Scope, out: Builder): void {
-  const source = node.source as Path;
-  const list = lookup(scope, source);
+  const source = node.source as Expr;
+  const list = evalExpr(scope, source);
   if (list === null || list === undefined) return;
   if (Array.isArray(list)) {
     const arr = list as any[];
@@ -862,7 +1283,7 @@ fn renderFor(node: Node, scope: Scope, out: Builder): void {
     return;
   }
   throw fail(node.template, node.line, node.column,
-    "loop source '" + source.source + "' is a " + kindOf(list) +
+    "loop source '" + source.path.source + "' is a " + kindOf(list) +
     "; loop over an array, a Map or a string, or guard it with {% if %}", "TPL_RENDER");
 }
 
@@ -878,14 +1299,18 @@ fn renderNodes(nodes: Node[], scope: Scope, out: Builder): void {
     if (node.kind === "text") {
       out.append(node.text);
     } else if (node.kind === "var") {
-      const value = lookup(scope, node.path as Path);
+      const expr = node.path as Expr;
+      const value = evalExpr(scope, expr);
       const text = asText(value);
-      if (node.raw) out.append(text);
+      if (expr.escapeKind === "attr") out.append(escapeAttr(text));
+      else if (expr.escapeKind === "url") out.append(escapeUrl(text));
+      else if (expr.escapeKind === "js") out.append(escapeJs(text));
+      else if (node.raw) out.append(text);
       else out.append(escapeHtml(text));
     } else if (node.kind === "if") {
       let taken = false;
       for (const branch of node.branches) {
-        if (lookup(scope, branch.cond)) {
+        if (evalExpr(scope, branch.cond)) {
           renderNodes(branch.body, scope, out);
           taken = true;
           break;
