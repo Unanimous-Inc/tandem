@@ -231,14 +231,29 @@ would report it.
 
 ---
 
-## `tandem run` — a cached build
+## `tandem run` and `tandem build` — a cached build
 
 `tandem run file.tdm` compiles the program and runs it. The binary is kept in
-the cache under a key of everything that shaped it: the source of the program
-and of every module it imports, the flags, the C compiler and the tandem
-compiler's own bytes. Running the same program again with the same flags runs
-that binary directly, and editing any of those inputs is a new key and a new
-compile.
+the cache under a key of everything that shaped it: the version the compiler
+reports, the compiler's own bytes, the source of the program and of every
+module it imports, the optimisation flags, `-g`, the C compiler and the
+runtime directory. A rebuilt compiler is different bytes and an upgraded one
+is a different version, so neither ever serves a binary the other built;
+running the same program again with the same flags runs the cached binary
+directly, and editing any of those inputs is a new key and a new compile.
+
+`tandem build file.tdm` uses the same key and the same cache. The binary it
+links is kept under `build-<key>` and copied to the path asked for, so a
+second build of an unchanged program with the same flags writes the output
+almost at once and never runs clang. The copy is the caller's file: deleting
+or overwriting the output leaves the cache entry alone, and `--keep` — which
+asks for the merged runtime beside the output — always compiles. `--shared`,
+`tandem wasm` and `tandem ir` are not cached.
+
+The cache is one directory per user: `$XDG_CACHE_HOME/tandem`, else
+`~/.cache/tandem`. `run` and `build` entry names carry different prefixes, and
+`run`'s key carries the fast tier, so the two builds of one program (runtime
+objects linked in, runtime IR merged in) are separate entries.
 
 On a miss, `run` links the runtime from its cached objects at the level asked
 instead of merging the runtime's IR into the program. The merge is `tandem
