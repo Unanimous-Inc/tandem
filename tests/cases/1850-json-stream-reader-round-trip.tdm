@@ -103,11 +103,19 @@ assert(rebuilt.items.length === 2 && rebuilt.items[1].tags[1] === "y", "items di
 
 // ---- every chunk size produces the same events and value ----
 const sizes: number[] = [2, 3, 5, 7, 13, 64, 4096];
-const refTypes = refEvents.map((e: any) => e.type).join(",");
+let refTypes = "";
+for (let k = 0; k < refEvents.length; k++) {
+  if (k > 0) refTypes += ",";
+  refTypes += refEvents[k].type;
+}
 for (let s = 0; s < sizes.length; s++) {
   const evs = streamEvents(sample, sizes[s]);
   assert(evs.length === refEvents.length, "event count at chunk " + sizes[s]);
-  const types = evs.map((e: any) => e.type).join(",");
+  let types = "";
+  for (let k = 0; k < evs.length; k++) {
+    if (k > 0) types += ",";
+    types += evs[k].type;
+  }
   assert(types === refTypes, "event types differ at chunk " + sizes[s]);
   const val = eventsToValue(evs);
   assert(JSON.stringify(val) === JSON.stringify(whole),
