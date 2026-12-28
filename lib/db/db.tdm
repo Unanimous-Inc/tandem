@@ -412,6 +412,31 @@ fn noteName(names: string[], name: string, what: string): void {
   names.push(name);
 }
 
+fn allowOrderColumn(allowed: string[], name: string): void {
+  for (let i = 0; i < allowed.length; i++) {
+    if (allowed[i] === name) return;
+  }
+  allowed.push(name);
+}
+
+fn checkOrderColumns(order: any, allowed: string[]): void {
+  if (!Array.isArray(order)) return;
+  const items = order as any[];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item === null || kind item !== "object" || Array.isArray(item)) continue;
+    if (kind item.by !== "string") continue;
+    let ok = false;
+    for (let j = 0; j < allowed.length; j++) {
+      if (allowed[j] === item.by) ok = true;
+    }
+    if (!ok) {
+      throw refused("db: order column '" + item.by + "' is not in this query's columns (" +
+        allowed.join(", ") + ")");
+    }
+  }
+}
+
 fn groupList(groupBy: any, joined: boolean, left: string, right: string): string {
   if (!Array.isArray(groupBy)) throw refused("db: groupBy must be a list of column names");
   const items = groupBy as any[];
@@ -526,6 +551,7 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
   let aggSql = "";
   if (opts.aggregates !== undefined) aggSql = aggregateList(opts.aggregates, joined, table, joinTable);
   const names: string[] = [];
+  const allowed: string[] = [];
   let selectList = "";
   if (opts.columns !== undefined) {
     if (!Array.isArray(opts.columns)) throw refused("db: columns must be a list of column names");
@@ -538,6 +564,8 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
       if (i > 0) selectList += ", ";
       if (kind entry === "string") {
         noteName(names, outputKey(entry, joined), "output column");
+        allowOrderColumn(allowed, outputKey(entry, joined));
+        allowOrderColumn(allowed, entry);
         selectList += quotedRef("column", entry, joined, table, joinTable);
       } else if (entry !== null && kind entry === "object" && !Array.isArray(entry)) {
         if (kind entry.column !== "string") {
@@ -547,6 +575,8 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
           throw refused("db: column item " + String(i) + " needs an 'as' name");
         }
         noteName(names, entry.as, "output column");
+        allowOrderColumn(allowed, entry.as);
+        allowOrderColumn(allowed, entry.column);
         selectList += quotedRef("column", entry.column, joined, table, joinTable) + " AS " +
           quotedIdentifier("column", entry.as);
       } else {
@@ -557,16 +587,29 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
     const groupItems = opts.groupBy as any[];
     for (let i = 0; i < groupItems.length; i++) {
       noteName(names, outputKey(groupItems[i], joined), "output column");
+      allowOrderColumn(allowed, outputKey(groupItems[i], joined));
+      allowOrderColumn(allowed, groupItems[i]);
     }
     selectList = groupSql;
+  }
+  if (groupSql !== "" && opts.columns !== undefined) {
+    const explicitGroups = opts.groupBy as any[];
+    for (let i = 0; i < explicitGroups.length; i++) {
+      allowOrderColumn(allowed, explicitGroups[i]);
+      allowOrderColumn(allowed, outputKey(explicitGroups[i], joined));
+    }
   }
   if (aggSql !== "") {
     const aggItems = opts.aggregates as any[];
     for (let i = 0; i < aggItems.length; i++) {
       noteName(names, aggItems[i].as, "aggregate result");
+      allowOrderColumn(allowed, aggItems[i].as);
     }
     if (selectList !== "") selectList += ", ";
     selectList += aggSql;
+  }
+  if (!joined && opts.groupBy === undefined && opts.aggregates === undefined) {
+    allowOrderColumn(allowed, "rowid");
   }
   if (selectList === "") {
     if (joined) {
@@ -578,6 +621,8 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
   if (opts.where !== undefined) text += " WHERE " + compileFilter(b, opts.where, joined, table, joinTable);
   if (groupSql !== "") text += " GROUP BY " + groupSql;
   if (opts.order !== undefined) {
+    const known = opts.columns !== undefined || opts.groupBy !== undefined || opts.aggregates !== undefined;
+    if (known) checkOrderColumns(opts.order, allowed);
     let tiebreak = "";
     if (b.dialect === "bsqlite" && !joined &&
         opts.groupBy === undefined && opts.aggregates === undefined) {
