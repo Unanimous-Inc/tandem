@@ -2212,27 +2212,9 @@ static char *cur_string(Cur *c, size_t *len_out) {
     return s;
 }
 
-static const char *crush_archive_open(const unsigned char *buf, size_t n, CrushArchive *a) {
-    memset(a, 0, sizeof *a);
-    a->archive_len = n;
-    crush_crc_init();
-    static const unsigned char magic[6] = {'C', 'R', 'U', 'S', 'H', 1};
-    if (n < 12 + 32 || memcmp(buf, magic, 6) != 0) return "not a crush archive";
-    if (crush_crc32c(buf, 8) != store_u32_le(buf + 8))
-        return "header checksum does not match";
-    const unsigned char *t = buf + (n - 32);
-    if (memcmp(t, "CRZE", 4) != 0) return "not a crush archive";
-    uint64_t index_off = load_u64_le(t + 4);
-    uint32_t index_len = store_u32_le(t + 12);
-    uint32_t index_crc = store_u32_le(t + 16);
-    a->content_len = load_u64_le(t + 20);
-    a->content_crc = store_u32_le(t + 28);
-    if (index_off < 12 || index_off > n - 32 || index_len > n - 32 - index_off)
-        return "the index is outside the archive";
-    const unsigned char *idx = buf + index_off;
-    if (crush_crc32c(idx, index_len) != index_crc)
-        return "the index checksum does not match";
-
+// Parses the index bytes of an already-located index; shared by the in-memory
+// and the file-backed openers.
+static const char *crush_parse_index(CrushArchive *a, const unsigned char *idx, size_t index_len) {
     Cur c = {idx, index_len, 0, false};
     if (cur_u8(&c) != 1) return "unsupported index version";
     uint64_t nfiles = cur_varint(&c);
@@ -2327,26 +2309,134 @@ static const char *crush_archive_open(const unsigned char *buf, size_t n, CrushA
     return NULL;
 }
 
+static const char *crush_archive_open(const unsigned char *buf, size_t n, CrushArchive *a) {
+    memset(a, 0, sizeof *a);
+    a->archive_len = n;
+    crush_crc_init();
+    static const unsigned char magic[6] = {'C', 'R', 'U', 'S', 'H', 1};
+    if (n < 12 + 32 || memcmp(buf, magic, 6) != 0) return "not a crush archive";
+    if (crush_crc32c(buf, 8) != store_u32_le(buf + 8))
+        return "header checksum does not match";
+    const unsigned char *t = buf + (n - 32);
+    if (memcmp(t, "CRZE", 4) != 0) return "not a crush archive";
+    uint64_t index_off = load_u64_le(t + 4);
+    uint32_t index_len = store_u32_le(t + 12);
+    uint32_t index_crc = store_u32_le(t + 16);
+    a->content_len = load_u64_le(t + 20);
+    a->content_crc = store_u32_le(t + 28);
+    if (index_off < 12 || index_off > n - 32 || index_len > n - 32 - index_off)
+        return "the index is outside the archive";
+    const unsigned char *idx = buf + index_off;
+    if (crush_crc32c(idx, index_len) != index_crc)
+        return "the index checksum does not match";
+
+    return crush_parse_index(a, idx, index_len);
+}
+
+// Opens an archive held in a file, reading only the header, the trailer and the
+// index; block records are read one at a time as they are decoded.
+static const char *crush_archive_open_file(FILE *fp, CrushArchive *a) {
+    memset(a, 0, sizeof *a);
+    crush_crc_init();
+    static const unsigned char magic[6] = {'C', 'R', 'U', 'S', 'H', 1};
+    if (fseek(fp, 0, SEEK_END) != 0) return "cannot read the archive";
+    long end = ftell(fp);
+    if (end < 0) return "cannot read the archive";
+    uint64_t n = (uint64_t)end;
+    a->archive_len = (size_t)n;
+    if (n < 12 + 32) return "not a crush archive";
+    unsigned char hdr[12];
+    if (fseek(fp, 0, SEEK_SET) != 0 || fread(hdr, 1, sizeof hdr, fp) != sizeof hdr)
+        return "cannot read the archive";
+    if (memcmp(hdr, magic, 6) != 0) return "not a crush archive";
+    if (crush_crc32c(hdr, 8) != store_u32_le(hdr + 8))
+        return "header checksum does not match";
+    unsigned char t[32];
+    if (fseek(fp, (long)(n - 32), SEEK_SET) != 0 || fread(t, 1, sizeof t, fp) != sizeof t)
+        return "cannot read the archive";
+    if (memcmp(t, "CRZE", 4) != 0) return "not a crush archive";
+    uint64_t index_off = load_u64_le(t + 4);
+    uint32_t index_len = store_u32_le(t + 12);
+    uint32_t index_crc = store_u32_le(t + 16);
+    a->content_len = load_u64_le(t + 20);
+    a->content_crc = store_u32_le(t + 28);
+    if (index_off < 12 || index_off > n - 32 || index_len > n - 32 - index_off)
+        return "the index is outside the archive";
+    unsigned char *idx = (unsigned char *)malloc(index_len ? index_len : 1);
+    if (!idx) return "out of memory decompressing";
+    if (fseek(fp, (long)index_off, SEEK_SET) != 0 || fread(idx, 1, index_len, fp) != index_len) {
+        free(idx);
+        return "cannot read the archive";
+    }
+    if (crush_crc32c(idx, index_len) != index_crc) {
+        free(idx);
+        return "the index checksum does not match";
+    }
+    const char *err = crush_parse_index(a, idx, index_len);
+    free(idx);
+    return err;
+}
+
+// Where the bytes of an archive come from: a string in memory or a file read
+// one block record at a time.
+typedef struct {
+    const unsigned char *buf;
+    size_t n;
+    FILE *fp;
+} CrushSrc;
+
 // One block, references resolved: the record's checksum of the original bytes
 // is checked here so a caller never receives bytes an archive disagrees with.
-static const char *crush_decode_block(const unsigned char *buf, size_t n, const CrushArchive *a,
-                                      uint64_t id, CBuf *out) {
+static const char *crush_decode_block_src(const CrushSrc *src, const CrushArchive *a,
+                                          uint64_t id, CBuf *out) {
+    unsigned char *rec = NULL;
     for (int hop = 0; hop < 8; hop++) {
-        if (id >= a->nblocks) return "block id outside the index";
+        if (id >= a->nblocks) {
+            free(rec);
+            return "block id outside the index";
+        }
         const BlockRec *b = &a->blocks[id];
-        if (b->off > n - 32 || b->rec_len > n - 32 - b->off || b->rec_len < 7)
-            return "block record is outside the archive";
-        Cur rc = {buf + b->off, (size_t)b->rec_len, 0, false};
+        free(rec);
+        rec = NULL;
+        const unsigned char *rp;
+        size_t rlen;
+        if (src->fp) {
+            if (b->rec_len < 7 || b->rec_len > (1ull << 26)) return "block record is outside the archive";
+            if (b->off > a->archive_len - 32 || b->rec_len > a->archive_len - 32 - b->off)
+                return "block record is outside the archive";
+            rec = (unsigned char *)malloc((size_t)b->rec_len);
+            if (!rec) return "out of memory decompressing";
+            if (fseek(src->fp, (long)b->off, SEEK_SET) != 0 ||
+                fread(rec, 1, (size_t)b->rec_len, src->fp) != (size_t)b->rec_len) {
+                free(rec);
+                return "cannot read the archive";
+            }
+            rp = rec;
+            rlen = (size_t)b->rec_len;
+        } else {
+            if (b->off > src->n - 32 || b->rec_len > src->n - 32 - b->off || b->rec_len < 7)
+                return "block record is outside the archive";
+            rp = src->buf + b->off;
+            rlen = (size_t)b->rec_len;
+        }
+        Cur rc = {rp, rlen, 0, false};
         unsigned rkind = cur_u8(&rc);
         uint64_t rraw = cur_varint(&rc);
         uint64_t renc = cur_varint(&rc);
         uint32_t rcrc = cur_u32(&rc);
         uint64_t target = 0;
         if (rkind == CRUSH_KIND_REF) target = cur_varint(&rc);
-        if (rc.bad || renc > (uint64_t)(rc.len - rc.pos)) return "truncated block record";
-        if (rraw != b->raw_len || rkind != b->kind)
+        if (rc.bad || renc > (uint64_t)(rc.len - rc.pos)) {
+            free(rec);
+            return "truncated block record";
+        }
+        if (rraw != b->raw_len || rkind != b->kind) {
+            free(rec);
             return "the index disagrees with the block record";
+        }
         if (rkind == CRUSH_KIND_REF) {
+            free(rec);
+            rec = NULL;
             id = target;
             continue;
         }
@@ -2380,6 +2470,8 @@ static const char *crush_decode_block(const unsigned char *buf, size_t n, const 
         } else {
             err = "unknown block engine";
         }
+        free(rec);
+        rec = NULL;
         if (!err && raw.len != rraw) err = "block decoded to the wrong length";
         if (!err && crush_crc32c(raw.data, raw.len) != rcrc)
             err = "block checksum does not match";
@@ -2394,7 +2486,17 @@ static const char *crush_decode_block(const unsigned char *buf, size_t n, const 
         free(raw.data);
         return NULL;
     }
+    free(rec);
     return "reference chain runs too deep";
+}
+
+static const char *crush_decode_block(const unsigned char *buf, size_t n, const CrushArchive *a,
+                                      uint64_t id, CBuf *out) {
+    CrushSrc src;
+    src.buf = buf;
+    src.n = n;
+    src.fp = NULL;
+    return crush_decode_block_src(&src, a, id, out);
 }
 
 static const char *crush_file_data(const unsigned char *buf, size_t n, const CrushArchive *a,
@@ -2574,10 +2676,14 @@ static bool crush_write_fd(int fd, const unsigned char *data, size_t n) {
     return true;
 }
 
-static const char *crush_extract_to_impl(const unsigned char *buf, size_t n, const char *dir,
-                                         size_t *files_out) {
+static const char *crush_extract_to_impl(const unsigned char *buf, size_t n, FILE *fp,
+                                         const char *dir, size_t *files_out) {
     CrushArchive a;
-    const char *err = crush_archive_open(buf, n, &a);
+    CrushSrc src;
+    src.buf = buf;
+    src.n = n;
+    src.fp = fp;
+    const char *err = fp ? crush_archive_open_file(fp, &a) : crush_archive_open(buf, n, &a);
     if (err) {
         crush_archive_free(&a);
         return err;
@@ -2632,7 +2738,7 @@ static const char *crush_extract_to_impl(const unsigned char *buf, size_t n, con
             CBuf block;
             memset(&block, 0, sizeof block);
             block.ok = true;
-            err = crush_decode_block(buf, n, &a, f->ids[j], &block);
+            err = crush_decode_block_src(&src, &a, f->ids[j], &block);
             if (!err && !crush_write_fd(fd, block.data, block.len))
                 err = "cannot write an output file";
             if (!err) {
@@ -2745,11 +2851,51 @@ static Value crush_extract_to(Value blob, Value dirv) {
         return V_UNDEF;
     }
     size_t files = 0;
-    const char *err = crush_extract_to_impl((const unsigned char *)s->data, s->len, dir, &files);
+    const char *err = crush_extract_to_impl((const unsigned char *)s->data, s->len, NULL, dir, &files);
     free(dir);
     if (err) {
         char msg[220];
         snprintf(msg, sizeof msg, "crush.extractTo: %s", err);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    return from_double((double)files);
+}
+
+static Value crush_extract_files(Value pathv, Value dirv) {
+    if (!is_str(pathv)) {
+        tandem_throw(tandem_error_new("Type error: crush.extractFiles expects an archive path"));
+        return V_UNDEF;
+    }
+    if (!is_str(dirv)) {
+        tandem_throw(tandem_error_new("Type error: crush.extractFiles expects a directory path"));
+        return V_UNDEF;
+    }
+    Str *ps = str_view(tandem_str_from_value(pathv));
+    Str *ds = str_view(tandem_str_from_value(dirv));
+    char *path = crush_strdup_n(ps->data, ps->len);
+    char *dir = crush_strdup_n(ds->data, ds->len);
+    if (!path || !dir) {
+        free(path);
+        free(dir);
+        tandem_throw(tandem_error_new("crush.extractFiles: out of memory"));
+        return V_UNDEF;
+    }
+    FILE *fp = fopen(path, "rb");
+    if (!fp) {
+        free(path);
+        free(dir);
+        tandem_throw(tandem_error_new("crush.extractFiles: cannot open the archive file"));
+        return V_UNDEF;
+    }
+    size_t files = 0;
+    const char *err = crush_extract_to_impl(NULL, 0, fp, dir, &files);
+    fclose(fp);
+    free(path);
+    free(dir);
+    if (err) {
+        char msg[220];
+        snprintf(msg, sizeof msg, "crush.extractFiles: %s", err);
         tandem_throw(tandem_error_new(msg));
         return V_UNDEF;
     }
@@ -2921,6 +3067,8 @@ Value tandem_crush_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
         return crush_extract_to(a0, a1);
     case M_CRUSH_COMPRESS_FILE:
         return crush_compress_file(a0, a1, a2);
+    case M_CRUSH_EXTRACT_FILES:
+        return crush_extract_files(a0, a1);
     default:
         tandem_throw(tandem_error_new("crush: unknown method"));
         return V_UNDEF;
