@@ -125,33 +125,35 @@ The `DELETE` on `/users/7` is the `405` path: the route exists for `GET` (and
 its `HEAD` fallback), so the answer names the methods the path does have. The
 percent-encoded parameter `a%20b` is decoded once to `a b`.
 
-## What the web stack does not do yet
+## What the web stack does today
 
-The framework audit against `std/` and the runtime records what a
-server-rendered web framework still needs after routing, sessions and assets.
-Present today: cookies, sessions (`std/web/session`), static files
-(`std/web/assets`), urlencoded and JSON body parsing, and error answers that
-keep an `HttpError` status. The gaps:
-
-- **Multipart.** `Uploads.put` refuses `multipart/` with a 415, and
-  `Request.form()` reads urlencoded bodies only. A form with a file input is
-  the next thing to hit this.
-- **Templating.** There is no HTML template engine and no HTML escape helper
-  in `std/`; `md.toHtml` is a Markdown renderer, and template literals
-  interpolate without escaping.
-- **WebSocket upgrade on the HTTP server.** The runtime primitives for
-  `ws.connect accept send recv close` exist, but `std/net/http` has no upgrade
-  hook, and the connection loop has already consumed the handshake.
-- **Request body streaming.** Responses stream, but `readBody` buffers the
-  whole request body under a 1 MiB limit, so a large upload or a slow request
-  holds the value in memory. There is no SSE helper.
-- **TLS and HTTP/2 on the std server.** The runtime has both on `http.listen`
-  and `serveOnce`; the `std/net/http` server is HTTP/1.1 over a plain socket.
-
-The full table and the order of the remaining units are in
+The audit against `std/` and the runtime is kept current in
 [`docs/web-framework-audit.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/web-framework-audit.md).
-Routing and middleware are also documented in
-[`docs/web-router.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/web-router.md).
+The pieces a server-rendered site needs are present:
+
+- **Routing and middleware**: this router.
+- **Sessions, CSRF and cookies**: `std/web/session`, with cookie and server
+  modes, stores and constant-time token checks.
+- **Templates and layouts**: `std/web/template`, escaping by default with
+  `{{{ ... }}}` for trusted markup and compile-time includes/layouts.
+- **Static files and uploads**: `std/web/assets`, with ETags, ranges,
+  compression and content-hash cache policy.
+- **Multipart forms**: `Request.multipart()` parses `multipart/form-data` in
+  `std/net/http`.
+- **WebSocket upgrade**: `http.upgradeWebSocket` and the server's upgrade
+  branch.
+- **Request streaming and response gzip**: `streaming: true` bodies and the
+  optional `gzip` response compression.
+- **Application layer**: `std/web/app` gathers routes, middleware, error
+  pages, static mounts, session/CSRF wiring, form/JSON/TOON body parsing,
+  templates with layouts, redirects and cookie helpers behind an `App`
+  (`docs/web-framework.md`, cases 2360-2366).
+
+Still open: **TLS and HTTP/2 on the std server** (the runtime has both on
+`http.listen`/`serveOnce`, while the std server is HTTP/1.1 over a plain
+socket), and a **dev server with reload / scaffold** over the App layer. The
+full table and the order of remaining units are in
+[`docs/web-framework-audit.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/web-framework-audit.md).
 
 ## See also
 
