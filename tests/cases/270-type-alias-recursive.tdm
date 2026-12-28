@@ -1,4 +1,4 @@
-//! expect: 270-type-alias-recursive\.tdm:5:1: Type alias 'Loop' refers to itself
+//! expect: Type alias 'Loop' refers to itself; spell out the type directly, or wrap the recursion in a class or interface
 // An alias is expanded where it is used, so one that names itself never
 // bottoms out. It is rejected when it is declared.
 

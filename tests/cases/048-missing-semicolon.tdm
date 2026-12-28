@@ -1,2 +1,2 @@
-//! expect: Expected ';' after let declaration but found end of input
+//! expect: Expected ';' after let declaration but found end of input; add ';' after the let declaration
 let x = 1

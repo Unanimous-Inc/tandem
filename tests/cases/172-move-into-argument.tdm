@@ -1,4 +1,4 @@
-//! expect: Use after move
+//! expect: Use after move: 'a' has already been moved; remove the earlier move, or clone the value
 fn take(buf: any): void { memory.free(buf); }
 const a = memory.alloc(8);
 take(a);

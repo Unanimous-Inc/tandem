@@ -1,2 +1,2 @@
-//! expect: Unterminated block comment
+//! expect: Unterminated block comment: expected '\*/' before the end of the file; add '\*/' to close the comment
 /* never closed

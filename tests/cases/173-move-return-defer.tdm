@@ -1,4 +1,4 @@
-//! expect: Use after move
+//! expect: Use after move: 'a' has already been moved; remove the earlier move, or clone the value
 // The buffer is moved out by the return, then the defer tries to free it.
 fn f(): any {
   const a = memory.alloc(8);

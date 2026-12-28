@@ -1,4 +1,4 @@
-//! expect: mutably borrowed
+//! expect: Cannot use 'a': it is mutably borrowed; finish the borrow before reading it
 const a = memory.alloc(8);
 const x = &mut a;
 const y = &mut a;
