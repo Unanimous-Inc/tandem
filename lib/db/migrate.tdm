@@ -133,3 +133,27 @@ export fn status(conn: sql.Connection, migrations: any): MigrationStatus {
   }
   return { applied: applied, pending: pending };
 }
+
+// ---- applying -----------------------------------------------------------
+
+// Apply every step in version order. Each step and its record are one
+// transaction, so a failing step leaves neither its schema change nor its row
+// behind.
+export fn migrate(conn: sql.Connection, migrations: any): MigrateResult {
+  const list = validated(migrations);
+  const rows = readApplied(conn);
+  const applied: f64[] = [];
+  const skipped: f64[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    const version = m.version as f64;
+    const name = m.name as string;
+    const runUp: any = m.up;
+    conn.transaction(() => {
+      runUp(conn);
+      conn.exec('INSERT INTO "schema_migrations" ("version", "name", "applied_at") VALUES (?, ?, ?)', [version, name, Date.now()]);
+    });
+    applied.push(version);
+  }
+  return { applied: applied, skipped: skipped };
+}
