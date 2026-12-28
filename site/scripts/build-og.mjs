@@ -66,6 +66,15 @@ const VARIANTS = [
     foot: 'Linux x86-64 · macOS arm64 · macOS x86_64',
   },
   {
+    file: 'og-releases.png',
+    sheet: '07',
+    eyebrow: 'Construction sheet · Releases',
+    title: 'Releases',
+    size: 146,
+    subtitle: 'The latest release, every asset, the install commands and earlier releases.',
+    foot: 'Linux x86-64 · macOS arm64 · macOS x86_64 · Rolling release',
+  },
+  {
     file: 'og-sponsors.png',
     sheet: '05',
     eyebrow: 'Construction sheet · Supporters',

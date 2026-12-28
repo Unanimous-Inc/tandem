@@ -3,8 +3,9 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "astro dev",
-    "build": "astro build",
+    "releases": "bun scripts/build-releases.mjs",
+    "dev": "bun scripts/build-releases.mjs && astro dev",
+    "build": "bun scripts/build-releases.mjs && astro build",
     "preview": "astro preview",
     "audit": "bun scripts/qa-audit.mjs",
     "check": "bun run build && bun run audit",
