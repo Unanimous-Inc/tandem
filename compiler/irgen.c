@@ -2824,7 +2824,6 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             int shadows_before = f->nshadows;
             hoist_string_headers(g, f, st);
             whole_var_push(f, st);
-            shadow_var_push(g, f, st);
             // One test of the whole loop's range in place of one per element,
             // with the untested body behind it and the original body on the
             // other branch. See loop_guard.
@@ -3402,6 +3401,8 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
     // bound is converted once here, in the preheader of the guarded copy; the
     // guard proved it whole and in range.
     int iv = loop_sym ? int_var_find(f, loop_sym) : -1;
+    int shadows_before = f->nshadows;
+    if (iv < 0) shadow_var_push(g, f, st);
     char *int_bound = NULL;
     const char *int_pred = NULL;
     char *cond_slot = NULL;
@@ -3513,6 +3514,7 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
     }
     if (st->as.forLoop.update) emit_expr(g, f, st->as.forLoop.update);
     if (loop_sym) shadow_step(g, f, loop_sym);
+    f->nshadows = shadows_before;
     f->nstrlens = strlens_before;
     br(f, cond);
 }
