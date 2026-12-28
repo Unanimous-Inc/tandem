@@ -180,7 +180,7 @@ static __attribute__((noinline)) size_t arena_limit_bytes(void) {
     return arena_limit = limit;
 }
 
-static __attribute__((noinline)) void arena_limit_oom(void) {
+static __attribute__((noinline, noreturn)) void arena_limit_oom(void) {
     fprintf(stderr, "Tandem: out of memory: arena limit reached (%zu bytes)\n",
             arena_limit_bytes());
     exit(1);
@@ -813,7 +813,7 @@ static __attribute__((noinline)) bool arena_new_chunk(size_t want) {
 }
 
 // Reuses a freed block, splitting it when the remainder is worth keeping.
-static void *free_take(size_t want) {
+static __attribute__((always_inline)) inline void *free_take(size_t want) {
     if (want <= GC_EXACT_MAX) {
         size_t bin = want / 8;
         assert(bin < GC_EXACT_BINS);
@@ -864,6 +864,22 @@ static void *free_take(size_t want) {
     return NULL;
 }
 
+// The slow side of tandem_alloc: grow a chunk for `total`, or when the
+// arena budget refuses the growth, collect once and try a freed block. Kept
+// out of line so the allocation fast path keeps its lean prologue.
+static __attribute__((noinline)) void *arena_grow_or_reuse(size_t total, size_t size) {
+    if (arena_new_chunk(total)) return NULL;
+    if (gc_enabled) {
+        gc_collect();
+        void *reused = free_take(size);
+        if (reused) {
+            gc_allocated += size;
+            return reused;
+        }
+    }
+    arena_limit_oom();
+}
+
 void *tandem_alloc(size_t size) {
     size = (size + 7u) & ~(size_t)7u;
     if (size == 0) size = 8;
@@ -882,17 +898,8 @@ void *tandem_alloc(size_t size) {
         // Record the old chunk's usage before arena_ptr moves to the new one.
         Chunk *cur = chunks;
         size_t used = cur ? (size_t)(arena_ptr - cur->base) : 0;
-        if (!arena_new_chunk(total)) {
-            if (gc_enabled) {
-                gc_collect();
-                void *reused = free_take(size);
-                if (reused) {
-                    gc_allocated += size;
-                    return reused;
-                }
-            }
-            arena_limit_oom();
-        }
+        void *reused = arena_grow_or_reuse(total, size);
+        if (reused) return reused;
         if (cur) cur->used = used;
     }
     Block *b = (Block *)arena_ptr;
