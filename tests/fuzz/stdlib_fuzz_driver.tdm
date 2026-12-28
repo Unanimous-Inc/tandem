@@ -1,0 +1,62 @@
+import * as bytes from "../../std/net/bytes.tdm";
+import * as web from "../../std/net/http.tdm";
+import * as tpl from "../../std/web/template.tdm";
+import * as routing from "../../std/web/router.tdm";
+import * as session from "../../std/web/session.tdm";
+
+const inputPath = process.argv[1];
+const raw = fs.readFileBytes(inputPath);
+const input = bytes.text(raw);
+
+tpl.escapeHtml(input);
+
+try {
+  tpl.compile(input, "fuzz.tdm");
+} catch (e) {}
+
+http.urlDecodeComponent(input);
+http.urlDecode(input);
+try { decodeURIComponent(input); } catch (e) {}
+try { decodeURI(input); } catch (e) {}
+
+const lines = input.split("\n");
+let pattern = lines.length > 0 ? lines[0] : "";
+let routePath = lines.length > 1 ? lines[1] : pattern;
+if (pattern.length === 0 || pattern[0] !== "/") pattern = "/" + pattern;
+if (routePath.length === 0 || routePath[0] !== "/") routePath = "/" + routePath;
+
+const router = new routing.Router();
+try {
+  router.get(pattern, () => "hit");
+} catch (e) {}
+const wild = new routing.Router();
+try {
+  wild.get("/*rest", () => "wild");
+} catch (e) {}
+const param = new routing.Router();
+try {
+  param.get("/:id", () => "param");
+} catch (e) {}
+const req = new web.Request();
+req.method = "GET";
+req.path = routePath;
+req.headers.set("cookie", input);
+req.headers.set("x-fuzz", input);
+req.query = input;
+try { router.handle(req); } catch (e) {}
+try { wild.handle(req); } catch (e) {}
+try { param.handle(req); } catch (e) {}
+try { req.cookie("sid"); } catch (e) {}
+try { req.cookie(input); } catch (e) {}
+try { req.header(input); } catch (e) {}
+
+http.parseCookie(input);
+http.parseSetCookie(input);
+http.header(req.headers, "cookie");
+
+const key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+const store = new session.MemoryStore();
+const serverSessions = new session.Sessions({ mode: "server", cookie: { secure: false } }, key, store);
+const cookieSessions = new session.Sessions({ mode: "cookie", cookie: { secure: false } }, key, null);
+try { session.open(serverSessions, req); } catch (e) {}
+try { session.open(cookieSessions, req); } catch (e) {}
