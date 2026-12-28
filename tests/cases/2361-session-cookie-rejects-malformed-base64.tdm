@@ -1,0 +1,27 @@
+//! exit: 0
+// A client-controlled cookie must be refused, not crash the server: a
+// malformed body used to reach base64.decode, which aborts on invalid input.
+import * as web from "../../std/net/http.tdm";
+import * as session from "../../std/web/session.tdm";
+
+const key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+const sessions = new session.Sessions({ mode: "cookie", cookie: { secure: false } }, key, null);
+const cookies = [
+  "abc.def",
+  "!!!!.tag",
+  "a.bb",
+  "A.B",
+  "abcd.ef",
+  "a=b.c",
+  "a_b-c.def",
+  ".x",
+  "x.",
+  "A".repeat(1001) + ".tag",
+];
+for (const bad of cookies) {
+  const req = new web.Request();
+  req.headers.set("cookie", "sid=" + bad);
+  const s = session.open(sessions, req);
+  assert(s.id.length > 0);
+}
+assert(sessions.refused === cookies.length, "every malformed cookie was refused");

@@ -320,6 +320,17 @@ jobs:
           TANDEM_FRONT_FUZZ_ROUNDS: 500
         run: make test-front-fuzz
 
+  stdlib-fuzz:
+    name: stdlib text fuzz
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Sanitized stdlib text-surface fuzz
+        env:
+          TANDEM_STDLIB_FUZZ_ROUNDS: 500
+        run: make test-stdlib-fuzz
+
   # The gate every other workflow and log reader looks for, kept under its old
   # name so nothing downstream has to learn the shard names. It is a pure
   # fan-in: it runs no tests itself, and it is red exactly when a dependency is
@@ -327,7 +338,7 @@ jobs:
   # disagree with. `!cancelled()` so a superseded run skips instead of failing.
   build-and-test:
     name: build + test
-    needs: [cases, tooling, docs, plugins, negative, differential, gc-and-guard, front-fuzz, site]
+    needs: [cases, tooling, docs, plugins, negative, differential, gc-and-guard, front-fuzz, stdlib-fuzz, site]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

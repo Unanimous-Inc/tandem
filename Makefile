@@ -118,6 +118,12 @@ test-fuzz: bin/tandem
 test-front-fuzz: compiler/version.h
 	./tests/front-fuzz.sh
 
+# The standard-library text surfaces under AddressSanitizer and
+# UndefinedBehaviorSanitizer: HTML escaping, URL decoding, router matching and
+# session cookie parsing on adversarial bytes.
+test-stdlib-fuzz: compiler/version.h runtime/version.h
+	./tests/stdlib-fuzz.sh
+
 # Dynamic libraries: a host loading compiled plugins at run time. Builds its own
 # libraries with `--shared`, so it runs clang several times.
 test-plugins: bin/tandem
