@@ -27,34 +27,14 @@ primitives.
 | error answers | **present** | `Server.handle` catches handler errors: `HttpError` keeps its status, anything else is a 500; the router lets the same errors reach the server. |
 | TLS and HTTP/2 | **partial** | the runtime has both on `http.listen`/`serveOnce` (`alpn`, `h2.connect request read close`, cases 158, 160, 153); the `std/net/http` server is HTTP/1.1 over a plain socket (`docs/net-http.md`). |
 
+## What remains
 
-## In the order a framework cannot start without
+1. **TLS and HTTP/2 on the std server** — the runtime listener has certificates
+   and ALPN, but `std/net/http` is still plain HTTP/1.1; a deployment puts TLS
+   in front of it.
+2. **Server-sent events** — a streaming response exists, but there is no SSE
+   helper in `std/`.
 
-1. **Routing** — every framework above the raw handler is a route table: a
-   method and a path pattern to a handler. Nothing in `std/` does this yet.
-   `std/web/router.tdm` now lands the first slice: literal and `:param` and
-   trailing `*wildcard` patterns, method dispatch with `HEAD` fallback, a `405`
-   with `Allow`, `OPTIONS` 204, a custom not-found handler, and middleware
-   layers `(req, next)`. Case 2240 exercises it and runs it on the real server.
-2. **Middleware** — closed with routing above, because a router without a place
-   to run session loading, logging and CSRF checks around the handler is only
-   half a frame.
-3. **Multipart** — every browser form with a file input is
-   `multipart/form-data`; today `uploads.put` answers 415. Next unit on the list.
-4. **Templating** — closed by `std/web/template` and its spec
-   (`docs/web-template.md`): a module over strings rather than a compiler
-   feature, escaping on by default with an explicit raw escape, paths into a
-   Map or object context, loops and conditionals, compile-time includes and
-   layouts, and a `Template` parsed once and rendered many times. Cases
-   2260-2264 pin the behaviour and the diagnostics. `md.toHtml` is not it.
-5. **WebSocket upgrade on the HTTP server** — landed: `std/net/http`'s
-   `upgradeWebSocket` with the runtime's `ws.acceptRequest`, subprotocol
-   selection, handshake refusals, buffered-frame handoff and router dispatch
-   (cases 2241-2243, `docs/net-http.md`).
-6. **Request streaming** — landed: `std/net/http` hands the body to the
-   handler as a bounded `BodyStream` (`streaming: true`) with fixed-length and
-   chunked framing, plus optional response gzip (cases 2245-2248,
-   `docs/net-http.md`).
 
 ## Estimates for the rest
 
