@@ -139,6 +139,9 @@ which is steadier than `make bench` when the machine is busy.
 | `TANDEM_TOOLCHAIN` | the bundled toolchain directory, when it is not beside the compiler |
 | `TANDEM_WORKERS` | sizes the runtime's native worker pool (`auto` by default, or `1`..`64`) |
 | `TANDEM_WORKERS_MAX` | caps the automatic pool size |
+| `TANDEM_GC_OFF` / `TANDEM_GC_STRESS` | disable collection, or collect on every allocation |
+| `TANDEM_WASI_SYSROOT` / `TANDEM_WASI_RESOURCE_DIR` | WASI sysroot and wasm32 compiler-rt resource directory for `tandem wasm` |
+| `TANDEM_UPDATE_SITE` | mirror used by `tandem update` |
 
 See [`docs/tooling.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/tooling.md)
 for the source tools' options and [`docs/worker-pool.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/worker-pool.md)
