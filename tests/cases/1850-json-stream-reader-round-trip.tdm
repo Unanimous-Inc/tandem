@@ -6,7 +6,7 @@
 // nested containers and empty containers; expected.json is the reference
 // value in compact form.
 
-function streamEvents(text: string, chunk: number): any[] {
+fn streamEvents(text: string, chunk: f64): any[] {
   const r = JSON.reader();
   const out: any[] = [];
   let i = 0;
@@ -32,7 +32,7 @@ function streamEvents(text: string, chunk: number): any[] {
   return out;
 }
 
-function eventsToValue(events: any[]): any {
+fn eventsToValue(events: any[]): any {
   const stack: any[] = [];
   const roots: any[] = [];
   for (let i = 0; i < events.length; i++) {
@@ -102,7 +102,7 @@ assert(Object.keys(rebuilt.nested.empty).length === 0, "empty nested object");
 assert(rebuilt.items.length === 2 && rebuilt.items[1].tags[1] === "y", "items differ");
 
 // ---- every chunk size produces the same events and value ----
-const sizes: number[] = [2, 3, 5, 7, 13, 64, 4096];
+const sizes: f64[] = [2, 3, 5, 7, 13, 64, 4096];
 let refTypes = "";
 for (let k = 0; k < refEvents.length; k++) {
   if (k > 0) refTypes += ",";

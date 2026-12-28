@@ -550,8 +550,9 @@ static int js_next(JStream *j, Value *out) {
                     js_error(j, "expected a value");
                     return -1;
                 }
-                j->state[top] = 1;
-                return js_value(j, out);
+                int r = js_value(j, out);
+                if (r == 1) j->state[top] = 1;
+                return r;
             }
             // st == 1: after a value, expect ',' or ']'
             if (j->pos >= j->len) {
@@ -633,8 +634,9 @@ static int js_next(JStream *j, Value *out) {
                 js_error(j, "expected a value");
                 return -1;
             }
-            j->state[top] = 3;
-            return js_value(j, out);
+            int r = js_value(j, out);
+            if (r == 1) j->state[top] = 3;
+            return r;
         }
         // st == 3: after a value, expect ',' or '}'
         if (j->pos >= j->len) {

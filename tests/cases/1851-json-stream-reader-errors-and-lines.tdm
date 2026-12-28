@@ -1,7 +1,7 @@
 // json-stream: sequences of documents, the reader's refusals, and the reader
 // protocol at end of input.
 
-function streamRoots(text: string): any[] {
+fn streamRoots(text: string): any[] {
   const r = JSON.reader();
   let docEnds = 0;
   const stack: any[] = [];
@@ -76,7 +76,7 @@ function streamRoots(text: string): any[] {
 }
 
 // ---- the strict grammar and the closed-input error ----
-function caughtFor(text: string): string {
+fn caughtFor(text: string): string {
   const r = JSON.reader();
   let caught = "";
   try {
