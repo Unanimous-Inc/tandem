@@ -1478,3 +1478,32 @@ fails against the C twin (about 0.03 ms median at the same repeat). The old
 `tandem_builder_lit_begin/cursor/end` cursor helpers are now unused and were
 removed; the emitter calls `tandem_builder_lit_fill` only.
 
+
+## Paired measurement: arena limit out of the allocation fast path (28 December 2026)
+
+The re-time above left `bintree` 16 x4 as the one passing row with a delta
+above the 2% gate: +10.0% against `b5281b97` (IQR +5.4% to +15.5%) on the
+31-round re-measurement. Bisecting the landings between `b5281b97` and
+`d2f9356` with `icount` on `benchmarks/bintree.tdm` (depth 16, 4 rounds)
+traced it to #706 (`lang/nostd-heap-cost`): the arena-limit code was inlined
+into `tandem_alloc`, so every allocation carried a wider prologue and a stack
+canary. Retired instructions:
+
+| tree | retired instructions | delta |
+| --- | ---: | ---: |
+| `b5281b97` | 167,154,207 | base |
+| #704 and #705 | 167,161,418 | +0.0% |
+| #706 (`lang/nostd-heap-cost`) | 179,741,095 | +7.5% |
+| current main `d2f9356` | 179,748,656 | +7.5% |
+| fix | 166,105,507 | -0.6% vs `b5281b97`, -7.6% vs `d2f9356` |
+
+The fix keeps `arena_limit_bytes`, `arena_new_chunk`, `arena_limit_oom` and the
+whole slow allocation path out of line, keeps `free_take` inlined, and lets the
+fast path match its pre-#706 shape; the slow path still runs the
+collection-and-retry on the arena budget as documented in `docs/no-std.md`.
+Paired wall check of the fixed binary against `d2f9356` on `taskset -c 0`,
+501 alternating rounds, load 12.17-12.91: **40.847 ms -> 39.202 ms, paired
+median -4.11% (IQR -8.04% to -0.13%)**. Against `b5281b97` the fixed build
+retires 0.63% fewer instructions; the 1001-round wall run under load 13.10-19.23
+read +3.49% (IQR +0.61% to +7.08%), inside the box's scatter. The row remains
+a pass.
