@@ -97,6 +97,27 @@ left behind. The archive is byte-identical to the in-memory writer's.
 `tools/crush-stream.tdm` is the matching CLI wrapper
 (`crush-stream <input> <output.cr> [name]`).
 
+### Streaming writer memory
+
+Measured on beasted (Intel i7-7600U, Linux, 27 December 2026) with
+`bench/crush/stream_memory.py --tandem bin/tandem --size 33554432`: a
+33,554,432-byte LCG binary input (128 blocks of 256 KiB), one child per path,
+peak RSS from `wait4`'s `ru_maxrss`, load around 4. The two paths wrote the
+same archive (8,518,235 vs 8,518,240 bytes; the five bytes are the stored
+names when `compress` defaults to `data` and the stream defaults to
+`input.bin`).
+
+| path | input | blocks | peak RSS | time | archive bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `crush.compress(fs.readFileSync(...))` | 33,554,432 | 128 | 73,160 KiB | 35.18 s | 8,518,235 |
+| `crush.compressFile(...)` | 33,554,432 | 128 | 17,000 KiB | 28.76 s | 8,518,240 |
+
+The whole-file path pays for the input string, the archive buffer and the
+output copy; the streaming path stays at one block plus its per-block
+metadata and the index, so the ceiling does not grow with the file.
+`tools/crush-stream.tdm` is the matching CLI wrapper over the same call, and
+a streamed archive passes the reference CLI's `crush t` and `crush x`.
+
 Kind 3 (BWT) is read and written: a block is cut into pieces of at most 1 MiB,
 each piece suffix-sorted, move-to-front coded, zero runs written as RUNA/RUNB
 in bijective base 2, and coded with a four-context rANS (258 symbols, scale
