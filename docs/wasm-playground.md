@@ -225,13 +225,13 @@ worker threads on wasm.
 playground/index.html          editor + output pane, calls /compile, instantiates wasm
 playground/wasi-shim.js        wasi_snapshot_preview1 imports for the browser
 playground/server.mjs          serves the page, runs `tandem wasm` on POST /compile
-playground/examples/*.tdm      starter programs (language core only)
+playground/examples/*.tdm      starter programs (language core, TOON, async, memory and fetch/stream)
 compiler/build.c               build_wasm(): retarget IR, compile runtime subset, link
 runtime/wasm.c                 program entry point + stubs for absent subsystems
 runtime/core.c, tandem.h ...   wasm32 portability edits
 ```
 
-The runtime subset linked into every wasm module is `core.c`, `builtins.c`,
+The std runtime subset linked into a wasm module is `core.c`, `builtins.c`,
 `objects.c`, `regex.c`, `unicode.c`, `path.c`, `guard.c` (no-op on wasm),
 `toon.c`, `coro.c` and `wasm.c`. Every host object `builtins.c` dispatches to must either
 be in that list or have a stub in `wasm.c`; `tests/tooling.sh` checks the list

@@ -293,13 +293,15 @@ fn objectKeys(value: any, what: string, emptyMessage: string): string[] {
   return keys;
 }
 
-fn orderClause(b: Builder, order: any, joined: boolean, left: string, right: string): string {
+fn orderClause(b: Builder, order: any, joined: boolean, left: string, right: string,
+                tiebreak: string): string {
   if (!Array.isArray(order)) throw refused("db: order takes a list of { by, desc }");
   const items = order as any[];
   if (items.length === 0) {
     throw refused("db: order is empty; name at least one column or omit it");
   }
   let out = "ORDER BY ";
+  let hasRowid = false;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     if (item === null || kind item !== "object" || Array.isArray(item)) {
@@ -311,11 +313,13 @@ fn orderClause(b: Builder, order: any, joined: boolean, left: string, right: str
     if (item.desc !== undefined && kind item.desc !== "boolean") {
       throw refused("db: order item " + String(i) + " desc must be true or false");
     }
+    if (item.by === "rowid") hasRowid = true;
     if (i > 0) out += ", ";
     out += quotedRef("column", item.by, joined, left, right);
     if (item.desc === true) out += " DESC";
     else out += " ASC";
   }
+  if (tiebreak !== "" && !hasRowid) out += ", " + tiebreak + " ASC";
   return out;
 }
 
@@ -408,6 +412,49 @@ fn noteName(names: string[], name: string, what: string): void {
   names.push(name);
 }
 
+fn allowOrderColumn(allowed: string[], name: string): void {
+  for (let i = 0; i < allowed.length; i++) {
+    if (allowed[i] === name) return;
+  }
+  allowed.push(name);
+}
+
+fn listHas(names: string[], name: string): boolean {
+  for (let i = 0; i < names.length; i++) {
+    if (names[i] === name) return true;
+  }
+  return false;
+}
+
+fn checkOrderColumns(order: any, allowed: string[], known: string[], grouped: boolean, joined: boolean): void {
+  if (!Array.isArray(order)) return;
+  if (!grouped && known.length === 0) return;
+  const items = order as any[];
+  const names: string[] = [];
+  for (let i = 0; i < allowed.length; i++) names.push(allowed[i]);
+  for (let i = 0; i < known.length; i++) {
+    if (!listHas(names, known[i])) names.push(known[i]);
+  }
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item === null || kind item !== "object" || Array.isArray(item)) continue;
+    if (kind item.by !== "string") continue;
+    let ok = listHas(allowed, item.by);
+    if (!ok && !grouped && known.length > 0) {
+      let bare = item.by;
+      if (joined) {
+        const at = item.by.indexOf(".");
+        if (at >= 0) bare = item.by.slice(at + 1);
+      }
+      ok = listHas(known, bare);
+    }
+    if (!ok) {
+      throw refused("db: order column '" + item.by + "' is not in this query's columns (" +
+        names.join(", ") + ")");
+    }
+  }
+}
+
 fn groupList(groupBy: any, joined: boolean, left: string, right: string): string {
   if (!Array.isArray(groupBy)) throw refused("db: groupBy must be a list of column names");
   const items = groupBy as any[];
@@ -488,7 +535,8 @@ export fn compileCreateMany(driver: string, table: string, rows: Record<string, 
   return { sql: "INSERT INTO " + tableSql + " (" + columnList + ") VALUES " + groups, params: b.params };
 }
 
-export fn compileFind(driver: string, table: string, options: FindOptions = {}): Compiled {
+export fn compileFind(driver: string, table: string, options: FindOptions = {},
+                      known: string[] = []): Compiled {
   const b = new Builder(driver);
   const tableSql = quotedIdentifier("table", table);
   const opts: any = options === undefined || options === null ? {} : options;
@@ -522,6 +570,7 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
   let aggSql = "";
   if (opts.aggregates !== undefined) aggSql = aggregateList(opts.aggregates, joined, table, joinTable);
   const names: string[] = [];
+  const allowed: string[] = [];
   let selectList = "";
   if (opts.columns !== undefined) {
     if (!Array.isArray(opts.columns)) throw refused("db: columns must be a list of column names");
@@ -534,6 +583,8 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
       if (i > 0) selectList += ", ";
       if (kind entry === "string") {
         noteName(names, outputKey(entry, joined), "output column");
+        allowOrderColumn(allowed, outputKey(entry, joined));
+        allowOrderColumn(allowed, entry);
         selectList += quotedRef("column", entry, joined, table, joinTable);
       } else if (entry !== null && kind entry === "object" && !Array.isArray(entry)) {
         if (kind entry.column !== "string") {
@@ -543,6 +594,8 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
           throw refused("db: column item " + String(i) + " needs an 'as' name");
         }
         noteName(names, entry.as, "output column");
+        allowOrderColumn(allowed, entry.as);
+        allowOrderColumn(allowed, entry.column);
         selectList += quotedRef("column", entry.column, joined, table, joinTable) + " AS " +
           quotedIdentifier("column", entry.as);
       } else {
@@ -553,16 +606,29 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
     const groupItems = opts.groupBy as any[];
     for (let i = 0; i < groupItems.length; i++) {
       noteName(names, outputKey(groupItems[i], joined), "output column");
+      allowOrderColumn(allowed, outputKey(groupItems[i], joined));
+      allowOrderColumn(allowed, groupItems[i]);
     }
     selectList = groupSql;
+  }
+  if (groupSql !== "" && opts.columns !== undefined) {
+    const explicitGroups = opts.groupBy as any[];
+    for (let i = 0; i < explicitGroups.length; i++) {
+      allowOrderColumn(allowed, explicitGroups[i]);
+      allowOrderColumn(allowed, outputKey(explicitGroups[i], joined));
+    }
   }
   if (aggSql !== "") {
     const aggItems = opts.aggregates as any[];
     for (let i = 0; i < aggItems.length; i++) {
       noteName(names, aggItems[i].as, "aggregate result");
+      allowOrderColumn(allowed, aggItems[i].as);
     }
     if (selectList !== "") selectList += ", ";
     selectList += aggSql;
+  }
+  if (!joined && opts.groupBy === undefined && opts.aggregates === undefined) {
+    allowOrderColumn(allowed, "rowid");
   }
   if (selectList === "") {
     if (joined) {
@@ -573,9 +639,21 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
   let text = "SELECT " + selectList + " FROM " + tableSql + joinClause;
   if (opts.where !== undefined) text += " WHERE " + compileFilter(b, opts.where, joined, table, joinTable);
   if (groupSql !== "") text += " GROUP BY " + groupSql;
-  if (opts.order !== undefined) text += " " + orderClause(b, opts.order, joined, table, joinTable);
+  if (opts.order !== undefined) {
+    const grouped = opts.groupBy !== undefined || opts.aggregates !== undefined;
+    checkOrderColumns(opts.order, allowed, known, grouped, joined);
+    let tiebreak = "";
+    if (b.dialect === "bsqlite" && !joined &&
+        opts.groupBy === undefined && opts.aggregates === undefined) {
+      tiebreak = "\"rowid\"";
+    }
+    text += " " + orderClause(b, opts.order, joined, table, joinTable, tiebreak);
+  }
   if (opts.limit !== undefined) text += " LIMIT " + boundCount(b, "limit", opts.limit);
-  if (opts.offset !== undefined) text += " OFFSET " + boundCount(b, "offset", opts.offset);
+  if (opts.offset !== undefined) {
+    if (opts.limit === undefined && b.dialect === "bsqlite") text += " LIMIT -1";
+    text += " OFFSET " + boundCount(b, "offset", opts.offset);
+  }
   return { sql: text, params: b.params };
 }
 
@@ -603,18 +681,54 @@ export fn compileRemove(driver: string, table: string, options: RemoveOptions): 
   return { sql: "DELETE FROM " + tableSql + " WHERE " + clause, params: b.params };
 }
 
+// The column names a table answers, read from one prepared no-row statement.
+// Used to check an order column against the real table when a query does not
+// project it.
+fn readColumns(conn: sql.Connection, name: string): string[] {
+  const tableSql = quotedIdentifier("table", name);
+  const stmt = conn.prepare("SELECT * FROM " + tableSql + " LIMIT 0");
+  try {
+    const cols = stmt.columns();
+    const out: string[] = [];
+    for (let i = 0; i < cols.length; i++) out.push(cols[i].name);
+    return out;
+  } finally {
+    stmt.finalize();
+  }
+}
+
 // ---- the table handle ---------------------------------------------------
 
 export class Table {
   private conn: sql.Connection;
   private name: string;
   private driver: string;
+  private known: any = null;
 
   constructor(self: Table, conn: sql.Connection, name: string) {
     self.conn = conn;
     self.name = name;
     self.driver = dialectOf(conn.driver());
     quotedIdentifier("table", name);
+  }
+
+  private knownFor(self: Table, options: FindOptions): string[] {
+    if (self.known === null) self.known = readColumns(self.conn, self.name);
+    const out: string[] = [];
+    const cached = self.known as string[];
+    for (let i = 0; i < cached.length; i++) out.push(cached[i]);
+    const opts: any = options;
+    if (opts !== undefined && opts !== null && opts.join !== undefined) {
+      const join = opts.join;
+      if (join !== null && kind join === "object" && !Array.isArray(join) &&
+          kind join.table === "string") {
+        const other = readColumns(self.conn, join.table);
+        for (let i = 0; i < other.length; i++) {
+          if (!listHas(out, other[i])) out.push(other[i]);
+        }
+      }
+    }
+    return out;
   }
 
   // One row, keys in the object's insertion order.
@@ -631,7 +745,7 @@ export class Table {
 
   // Every matching row, keyed by the selected column names.
   find(self: Table, options: FindOptions = {}): DynRow[] {
-    const c = compileFind(self.driver, self.name, options);
+    const c = compileFind(self.driver, self.name, options, self.knownFor(options));
     const stmt = self.conn.prepare(c.sql);
     try {
       stmt.bind(c.params);
@@ -657,7 +771,7 @@ export class Table {
       if (options.offset !== undefined) opts.offset = options.offset;
     }
     opts.limit = 1;
-    const c = compileFind(self.driver, self.name, opts);
+    const c = compileFind(self.driver, self.name, opts, self.knownFor(options));
     const stmt = self.conn.prepare(c.sql);
     try {
       stmt.bind(c.params);

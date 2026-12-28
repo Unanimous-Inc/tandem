@@ -1,11 +1,9 @@
 # HTML templates (`std/web/template`)
 
-The web audit (`docs/web-framework-audit.md`) names templating as the next
-missing piece after routing: a server-rendered page has to turn Tandem values
-into HTML with **escaping on by default**, and a page that is rendered on every
-request should be **parsed once**. `std/web/template` is that engine, written
-in Tandem and sitting beside `std/web/router`, `std/web/session` and
-`std/web/assets`.
+A server-rendered page has to turn Tandem values into HTML with **escaping on
+by default**, and a page that is rendered on every request should be **parsed
+once**. `std/web/template` is that engine, written in Tandem and sitting beside
+`std/web/router`, `std/web/session` and `std/web/assets`.
 
 It is a module over strings, not a compiler feature: a template is text with
 tags that read values from a context. Expressions are paths, not arbitrary
@@ -56,7 +54,7 @@ in both quoted attribute forms:
 | `'` | `&#39;` |
 
 ```tandem
-import * as tpl from "../std/web/template.tdm";
+import * as tpl from "../../std/web/template.tdm";
 
 tpl.escapeHtml("5 < 6 & \"quoted\" 'single'");
 // 5 &lt; 6 &amp; &quot;quoted&quot; &#39;single&#39;
@@ -76,6 +74,8 @@ the context and descends through keys:
 // {{ user.name }} reads ctx.get("user") then that value's "name"
 // {{ items[0].title }} reads the first element of "items"
 // {{ items.length }} reads the length of an array, string or Map
+import * as tpl from "../../std/web/template.tdm";
+
 const ctx = new Map<string, any>();
 ctx.set("user", { name: "Ada" });
 ctx.set("items", [{ title: "First" }]);
@@ -168,7 +168,7 @@ as an exported function for a handler and as a terminal filter for a template:
 | JavaScript string literal content | `escapeJs` | `js` | backslash, both quotes, `<`, `>` and `&` are escaped (the angle/ampersand as `\uXXXX`), and control characters, `U+2028` and `U+2029` become `\uXXXX` |
 
 ```tandem
-import * as tpl from "../std/web/template.tdm";
+import * as tpl from "../../std/web/template.tdm";
 
 tpl.escapeAttr("a b=c");          // a&#32;b&#61;c
 tpl.escapeUrl("a b&c");           // a%20b%26c
@@ -250,6 +250,8 @@ handler.
 `Templates` is a named registry:
 
 ```tandem
+import * as tpl from "../../std/web/template.tdm";
+
 const templates = new tpl.Templates();
 templates.add("layout", "<main>{% block content %}{% endblock %}</main>");
 templates.add("card", "<article>{{ title }}</article>");
@@ -287,10 +289,12 @@ caches the compiled template, so repeated requests for the same page pay
 nothing to parse it again.
 
 ```tandem
-import * as tpl from "../std/web/template.tdm";
-import * as http from "../std/net/http.tdm";
+import * as tpl from "../../std/web/template.tdm";
+import * as http from "../../std/net/http.tdm";
+import * as routing from "../../std/web/router.tdm";
 
 const page = tpl.compile("<h1>{{ title }}</h1>", "home.tdm");
+const app = new routing.Router();
 app.get("/", () => http.Response.html(page.render({ title: "Home" })));
 ```
 

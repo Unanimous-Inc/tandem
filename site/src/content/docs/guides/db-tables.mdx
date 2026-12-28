@@ -110,6 +110,43 @@ operator is chosen from the table above, and every value is a `sql.SqlValue`
 a sentence saying to narrow it, and a statement that touches every row must be
 written as raw SQL through `conn.exec`.
 
+## Order, limit and offset
+
+`order` is a non-empty list of `{ by, desc? }` in priority order. Each key is
+`ASC` unless `desc: true`. On SQLite a single-table, ungrouped query appends
+`"rowid" ASC` after the caller's keys so equal keys come back in insertion
+order; naming `rowid` itself uses it in place and is not doubled. PostgreSQL
+has no rowid, and grouped or joined queries are ordered by their named keys
+only.
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+
+const c = db.compileFind("bsqlite", "events", {
+  columns: ["id", "kind", "seq"],
+  order: [{ by: "kind" }, { by: "seq", desc: true }],
+  limit: 2,
+  offset: 2,
+});
+println(c.sql);
+println(c.params.join("|"));
+```
+
+Output:
+
+```text
+SELECT "id", "kind", "seq" FROM "events" ORDER BY "kind" ASC, "seq" DESC, "rowid" ASC LIMIT ? OFFSET ?
+2|2
+```
+
+`limit` and `offset` are bound whole numbers. SQLite requires LIMIT before
+OFFSET, so an offset with no limit emits `LIMIT -1 OFFSET ?`; PostgreSQL emits
+`OFFSET $1` alone. A table handle reads its table's columns as well as a joined
+table's, so an order key may be any real column, a selected alias, a grouped
+column, an aggregate alias or `rowid`; a grouped query may only order by its
+grouped columns and aggregate aliases. An unknown name is refused with the list
+that exists.
+
 ## The closed shape and what it refuses
 
 Every refusal is a thrown error naming the thing to fix, before any statement
@@ -122,6 +159,8 @@ reaches the engine. Refusals are `DbError` (`code = "DB_REFUSED"`), with
 - an unknown aggregate function, an aggregate without a column where one is
   required, an empty `aggregates` or `groupBy` list, a result named twice or an
   alias that is not a bare identifier;
+- an order key that is not a real column of the query's table (or joined
+  table), a selected alias, a grouped column or an aggregate alias;
 - a malformed join, a self-join, a join with no named columns, or a qualified
   name whose table is not one of the query's two tables;
 - a value that is not a `sql.SqlValue`, naming the parameter position;
@@ -297,8 +336,9 @@ join:
 
 - one inner join per query on one column pair: no self-join, no outer or cross
   join, no multiple joins and no table aliases;
-- no subqueries, CTEs, set operations, `HAVING`, window functions or
-  `DISTINCT`, and no aggregate beyond `count`, `sum`, `min` and `max`; a query
+- no subqueries, CTEs, set operations, `HAVING`, window functions,
+  `DISTINCT` or `NULLS FIRST`/`NULLS LAST`, and no aggregate beyond `count`,
+  `sum`, `min` and `max`; a query
   that needs one is written as SQL through `sql.Connection`;
 - no schema language and no migrations: tables are created by `CREATE TABLE`
   through `conn.exec`;

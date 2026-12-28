@@ -90,6 +90,7 @@ const server = web.create((req) => {
   }
   return web.Response.json({ total: total });
 }, { port: 8080, streaming: true, limits: { body: 16 * 1024 * 1024 } });
+server.start();
 ```
 
 In streaming mode the request head is still parsed first, but the body is
@@ -344,6 +345,7 @@ const server = web.create((req) => {
     }
   }, { protocols: ["chat"] });
 }, { port: 8080 });
+server.start();
 ```
 
 The std connection loop has already read the request head when the handler

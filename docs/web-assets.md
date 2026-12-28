@@ -6,6 +6,7 @@ does not trust what the client says its file is.
 
 ```tandem
 import * as assets from "../../std/web/assets.tdm";
+import * as web from "../../std/net/http.tdm";
 
 const statics = new assets.Assets({
   root: "public",
