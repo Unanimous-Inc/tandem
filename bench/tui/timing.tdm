@@ -1,0 +1,150 @@
+// Frame timing for the tui framebuffer, without a terminal.
+//
+//   bin/tandem run bench/tui/timing.tdm [--frames N]
+//
+// Two full frames a real TUI draws: a 10,000-line log scrolled a line a frame
+// and a 200-row table scrolled a row a frame. Each frame clears the grid,
+// draws every line or row of the data (the viewport clips what is off-screen),
+// and presents the diff. Prints one JSON object per scenario with the median
+// and p95 wall time of a frame in milliseconds.
+
+const COLS = 100;
+const ROWS = 30;
+
+let frameBudget = 60;
+let argi = 1;
+while (argi < process.argv.length) {
+  if (process.argv[argi] === "--frames") {
+    frameBudget = Number(process.argv[argi + 1]);
+    argi = argi + 1;
+  }
+  argi = argi + 1;
+}
+
+const lines: string[] = [];
+for (let i = 0; i < 10000; i++) {
+  const secs = i % 60;
+  const ms = (i * 7) % 1000;
+  lines.push(
+    "2026-12-28 12:00:" + pad2(secs) + "." + pad3(ms) + "  INFO  worker " + pad2(i % 16) + "  request " + i + " finished in " + (i % 90 + 1) + " ms"
+  );
+}
+
+const rows: string[] = [];
+const names = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"];
+for (let i = 0; i < 200; i++) {
+  rows.push(names[i % names.length] + "-" + pad3(i));
+}
+
+fn pad2(n: f64): string {
+  const s = String(n);
+  return n < 10 ? "0" + s : s;
+}
+
+fn pad3(n: f64): string {
+  const s = String(n);
+  if (n < 10) return "00" + s;
+  if (n < 100) return "0" + s;
+  return s;
+}
+
+fn hrtimeNs(): f64[] {
+  return os.hrtime();
+}
+
+fn deltaMs(a: f64[], b: f64[]): f64 {
+  return ((b[0] - a[0]) * 1000000000 + (b[1] - a[1])) / 1000000;
+}
+
+fn sorted(values: f64[]): f64[] {
+  const out = values.slice();
+  for (let i = 1; i < out.length; i++) {
+    const v = out[i];
+    let j = i - 1;
+    while (j >= 0 && out[j] > v) {
+      out[j + 1] = out[j];
+      j = j - 1;
+    }
+    out[j + 1] = v;
+  }
+  return out;
+}
+
+fn percentile(sortedValues: f64[], p: f64): f64 {
+  const n = sortedValues.length;
+  const rank = Math.ceil(p * n);
+  const i = rank < 1 ? 0 : (rank > n ? n - 1 : rank - 1);
+  return sortedValues[i];
+}
+
+fn report(name: string, times: f64[], bytes: f64, frames: f64): void {
+  const s = sorted(times);
+  const median = percentile(s, 0.5);
+  const p95 = percentile(s, 0.95);
+  const worst = s[s.length - 1];
+  println(
+    "{\"scenario\":\"" + name + "\",\"frames\":" + String(frames) + ",\"median_ms\":" + median.toFixed(3) + ",\"p95_ms\":" + p95.toFixed(3) + ",\"max_ms\":" + worst.toFixed(3) + ",\"bytes_per_frame\":" + String(Math.round(bytes / frames)) + "}"
+  );
+}
+
+tui.resize(COLS, ROWS);
+
+// ---- a 10,000-line log scrolled one line a frame -------------------------
+const logTimes: f64[] = [];
+let logBytes = 0;
+let logOffset = 0;
+for (let f = 0; f < frameBudget; f++) {
+  const t0 = hrtimeNs();
+  tui.clear();
+  tui.text(0, 0, " tandem", 15, 24, "b");
+  tui.text(8, 0, "app.log  -  10,000 lines", 15, 24);
+  tui.text(COLS - 12, 0, "line " + pad3(logOffset % 1000), 8, 24);
+  for (let i = 0; i < 10000; i++) {
+    const line = lines[(i + logOffset) % 10000];
+    const colour = i % 5 === 0 ? 12 : (i % 7 === 0 ? 8 : 7);
+    tui.text(1, 1 + i, line, colour, 0);
+  }
+  tui.text(1, ROWS - 1, " streaming  -  q quit", 8, 0, "d");
+  const bytes = tui.present();
+  logBytes = logBytes + bytes.length;
+  const t1 = hrtimeNs();
+  logTimes.push(deltaMs(t0, t1));
+  logOffset = logOffset + 1;
+}
+report("log-10000", logTimes, logBytes, frameBudget);
+
+// ---- a 200-row table scrolled one row a frame ----------------------------
+const tableTimes: f64[] = [];
+let tableBytes = 0;
+let tableOffset = 0;
+for (let f = 0; f < frameBudget; f++) {
+  const t0 = hrtimeNs();
+  tui.clear();
+  tui.box(0, 0, COLS, ROWS, 24);
+  tui.text(2, 1, "#", 8);
+  tui.text(8, 1, "name", 8);
+  tui.text(24, 1, "state", 8);
+  tui.text(40, 1, "cpu", 8);
+  tui.text(52, 1, "memory", 8);
+  tui.text(68, 1, "uptime", 8);
+  tui.text(84, 1, "owner", 8);
+  for (let r = 0; r < 200; r++) {
+    const i = (r + tableOffset) % 200;
+    const y = 2 + r;
+    const rowColour = i === tableOffset ? 15 : 7;
+    tui.text(2, y, pad3(i), 8, -1);
+    tui.text(8, y, rows[i], rowColour, -1);
+    tui.text(24, y, i % 3 === 0 ? "running" : "idle", i % 3 === 0 ? 10 : 8, -1);
+    tui.text(40, y, String((i * 13) % 100) + "%", 7, -1);
+    tui.text(52, y, String(100 + (i * 37) % 4000) + " MB", 7, -1);
+    tui.text(68, y, String(i % 24) + "h " + pad2((i * 7) % 60) + "m", 7, -1);
+    tui.text(84, y, names[i % names.length], 7, -1);
+  }
+  tui.text(2, ROWS - 2, " 200 rows  -  j/k scroll", 8, -1, "d");
+  const bytes = tui.present();
+  tableBytes = tableBytes + bytes.length;
+  const t1 = hrtimeNs();
+  tableTimes.push(deltaMs(t0, t1));
+  tableOffset = (tableOffset + 1) % 200;
+}
+report("table-200", tableTimes, tableBytes, frameBudget);
