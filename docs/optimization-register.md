@@ -94,13 +94,13 @@ verified and what happened. "Done" means code + test + docs in this tree.
   default. `bintree 14 2` reached +5.4% in the noisy 25-round gate, but its
   generated IR is identical to main except for the path constant and a focused
   101-round paired run gave +0.3% (6.079 -> 6.097 ms, IQR 5.626-6.938 to
-  5.740-7.082). Case 2384 pins the single-subscript counter.
+  5.740-7.082). Case 2560 pins the single-subscript counter.
 - **A single-subscript whole loop counter keeps its integer mirror** — 27
   December 2026. The whole-counter mirror was kept only when the counter
   appeared in at least two subscripts; nbody's outer loop uses it in one, so
   the threshold is now one. The mirror steps beside the double counter and the
   subscript reads the i64, removing a conversion per address; it is skipped
-  when the loop already runs the counter as i64 from a guarded range. Case 2384 pins
+  when the loop already runs the counter as i64 from a guarded range. Case 2560 pins
   the sum, an in-place update, nested loops, a fractional limit and the final
   value. **Measured** with the host target in place: instructions 98.95M ->
   99.95M, cycles ~82.5M -> ~81.8M against C's ~81.0M; a 21-round direct
