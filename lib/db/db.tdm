@@ -350,28 +350,28 @@ fn compileAggregate(item: any, index: f64, joined: boolean, left: string, right:
   if (kind item.fn !== "string") {
     throw refused("db: aggregate " + String(index) + " needs an 'fn' name");
   }
-  const fn = item.fn;
+  const func = item.fn;
   let sqlFn = "";
-  if (fn === "count") sqlFn = "COUNT";
-  else if (fn === "sum") sqlFn = "SUM";
-  else if (fn === "min") sqlFn = "MIN";
-  else if (fn === "max") sqlFn = "MAX";
+  if (func === "count") sqlFn = "COUNT";
+  else if (func === "sum") sqlFn = "SUM";
+  else if (func === "min") sqlFn = "MIN";
+  else if (func === "max") sqlFn = "MAX";
   else {
-    throw refused("db: unknown aggregate function '" + fn + "'; the functions are " + AGGREGATE_NAMES);
+    throw refused("db: unknown aggregate function '" + func + "'; the functions are " + AGGREGATE_NAMES);
   }
   if (kind item.as !== "string") {
     throw refused("db: aggregate " + String(index) + " needs an 'as' result name");
   }
   const alias = quotedIdentifier("column", item.as);
   let arg = "";
-  if (fn === "count" && (item.column === undefined || item.column === "*")) {
+  if (func === "count" && (item.column === undefined || item.column === "*")) {
     arg = "*";
   } else {
     if (item.column === undefined || item.column === null) {
-      throw refused("db: aggregate '" + fn + "' needs a column name");
+      throw refused("db: aggregate '" + func + "' needs a column name");
     }
     if (item.column === "*") {
-      throw refused("db: aggregate '" + fn + "' needs a column name, not *");
+      throw refused("db: aggregate '" + func + "' needs a column name, not *");
     }
     arg = quotedRef("column", item.column, joined, left, right);
   }
