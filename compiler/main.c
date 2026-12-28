@@ -64,6 +64,7 @@ static const char *USAGE =
     "  pkg      resolve a local package directory (see `tandem pkg -h`)\n"
     "  test     run the case files (see `tandem test --watch`)\n"
     "  web dev  build and live-reload a web app on 127.0.0.1\n"
+    "  web build  emit a deployable out dir with fingerprinted assets\n"
     "  update   install a release over this install (see `tandem update -h`)\n"
     "  version  print the version a release is tagged with\n"
     "\n"
