@@ -92,7 +92,8 @@ export fn stats(conn: sql.Connection, table: string = ""): StatRow[] {
     const tbl = row[0] === null ? "" : String(row[0]);
     const idx = row[1] === null ? "" : String(row[1]);
     const stat = row[2] === null ? "" : String(row[2]);
-    out.push({ table: tbl, index: idx, stat: stat });
+    const item: StatRow = { table: tbl, index: idx, stat: stat };
+    out.push(item);
   }
   return out;
 }
@@ -108,7 +109,8 @@ fn explainSql(conn: sql.Connection, text: string, params: sql.SqlValue[]): PlanS
       const id = stmt.int(0);
       const parent = stmt.int(1);
       const detail = stmt.text(3);
-      out.push({ id: id, parent: parent, detail: detail });
+      const step: PlanStep = { id: id, parent: parent, detail: detail };
+      out.push(step);
     }
     return out;
   } finally {
@@ -207,7 +209,8 @@ export fn ensureIndex(conn: sql.Connection, table: string, columns: any,
   }
   text += ")";
   conn.exec(text, []);
-  return { name: name, unique: unique, columns: cols };
+  const answer: IndexInfo = { name: name, unique: unique, columns: cols };
+  return answer;
 }
 
 // Every index SQLite reports on a table, with its column list in key order.
@@ -228,7 +231,8 @@ export fn indexes(conn: sql.Connection, table: string): IndexInfo[] {
       const col = info[j][2];
       if (col !== null) cols.push(String(col));
     }
-    out.push({ name: name, unique: unique, columns: cols });
+    const entry: IndexInfo = { name: name, unique: unique, columns: cols };
+    out.push(entry);
   }
   return out;
 }
