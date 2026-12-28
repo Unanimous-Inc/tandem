@@ -3398,6 +3398,7 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
     int iv = loop_sym ? int_var_find(f, loop_sym) : -1;
     char *int_bound = NULL;
     const char *int_pred = NULL;
+    char *cond_slot = NULL;
     if (iv >= 0 && st->as.forLoop.cond &&
         st->as.forLoop.cond->kind == N_BINARY &&
         st->as.forLoop.cond->as.binary.left &&
@@ -3414,15 +3415,64 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
             int_bound = tmp(f);
             emit(f, "%s = fptosi double %s to i64", int_bound, bd);
             int_pred = pred;
+            cond_slot = f->intvars[iv].slot;
+        }
+    }
+    // The whole-counter mirror is kept for a single-subscript loop too. Let
+    // the condition read it: an integer compare is enough when the bound is
+    // rounded to the integer edge the double test would have stopped at.
+    if (!cond_slot && loop_sym && st->as.forLoop.cond &&
+        st->as.forLoop.cond->kind == N_BINARY &&
+        st->as.forLoop.cond->as.binary.left &&
+        st->as.forLoop.cond->as.binary.left->kind == N_NAME &&
+        st->as.forLoop.cond->as.binary.left->as.name.sym == loop_sym) {
+        int si = -1;
+        for (int i = f->nshadows - 1; i >= 0; i--)
+            if (f->shadows[i].sym == loop_sym) { si = i; break; }
+        Node *cn = st->as.forLoop.cond;
+        bool ordered = false;
+        const char *pred = int_cmp_pred(cn->as.binary.op, &ordered);
+        if (si >= 0 && pred && ordered && cn->as.binary.right) {
+            Node *rhs = cn->as.binary.right;
+            Val bv = emit_expr(g, f, rhs);
+            char *bd = unbox(g, f, bv, rhs->t ? rhs->t : T_f64, rhs->line,
+                             rhs->col);
+            declare(g, "llvm.ceil.f64", "double (double)");
+            declare(g, "llvm.floor.f64", "double (double)");
+            char *rounded = tmp(f);
+            emit(f, "%s = call double @llvm.%s.f64(double %s)", rounded,
+                 strcmp(pred, "slt") == 0 ? "ceil" : "floor", bd);
+            char *ib = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", ib, rounded);
+            char *hi = tmp(f);
+            emit(f, "%s = fcmp ogt double %s, %s", hi, bd,
+                 double_lit(9000000000000000000.0));
+            char *lo = tmp(f);
+            emit(f, "%s = fcmp olt double %s, %s", lo, bd,
+                 double_lit(-9000000000000000000.0));
+            char *ord = tmp(f);
+            emit(f, "%s = fcmp ord double %s, %s", ord, bd, bd);
+            char *v1 = tmp(f);
+            emit(f, "%s = select i1 %s, i64 9223372036854775807, i64 %s", v1,
+                 hi, ib);
+            char *v2 = tmp(f);
+            emit(f, "%s = select i1 %s, i64 -9223372036854775808, i64 %s", v2,
+                 lo, v1);
+            int_bound = tmp(f);
+            emit(f, "%s = select i1 %s, i64 %s, i64 -9223372036854775808",
+                 int_bound, ord, v2);
+            int_pred = pred;
+            cond_slot = f->shadows[si].slot;
+            f->shadows[si].used = 1;
         }
     }
     br(f, cond);
     label_line(f, cond);
     if (st->as.forLoop.cond) {
         char *c;
-        if (int_pred) {
+        if (cond_slot) {
             char *jv = tmp(f);
-            emit(f, "%s = load i64, ptr %s, align 8", jv, f->intvars[iv].slot);
+            emit(f, "%s = load i64, ptr %s, align 8", jv, cond_slot);
             c = tmp(f);
             emit(f, "%s = icmp %s i64 %s, %s", c, int_pred, jv, int_bound);
         } else {
