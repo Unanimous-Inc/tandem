@@ -10,7 +10,7 @@ const root = base + "/root";
 const out = base + "/dist";
 fs.mkdir(root, { recursive: true });
 const body = "<p>a long repeated paragraph for compression</p>".repeat(40);
-fs.writeFile(root + "/index.html", "<!doctype html><html><body>" + body + "</body></html>");
+fs.writeFile(root + "/index.html", "<!doctype html><html><head><link rel=\"stylesheet\" href=\"style.css\"></head><body>" + body + "</body></html>");
 fs.writeFile(root + "/style.css", "body { color: red; }\n");
 
 const built = process.wait(process.spawn(os.getenv("ROOT") + "/bin/tandem",
@@ -31,7 +31,7 @@ const pid = process.spawn(out + "/server", [String(port)], { cwd: out });
 await delay(1000);
 const url = "http://127.0.0.1:" + String(port) + "/index.html";
 
-const plain = http.get(url);
+const plain = http.get(url, { "accept-encoding": "identity" });
 assert(plain.status === 200 && plain.body === html);
 assert(plain.headers["content-type"] === "text/html; charset=utf-8");
 assert(plain.headers["cache-control"] === "public, max-age=3600");
