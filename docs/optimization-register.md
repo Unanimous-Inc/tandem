@@ -551,7 +551,7 @@ first appears in; the release note follows the tag.
   `512 46` 215.4M -> 232.9M with branch misses 339,459 -> 40,784. The rows do
   not reach 1.00x (4.79x, 4.30x, 2.84x, 1.93x, 2.16x against C): the remaining
   gap is the matrix construction, where the C twin stays in 32-bit ints in one
-  `malloc` while the language keeps doubles in a row per line. Cases 2372-2375.
+  `malloc` while the language keeps doubles in a row per line. Cases 2384-2387.
   The full 22-row table is in `docs/benchmark-results.md`.
 
 ## Measured and not shipped
