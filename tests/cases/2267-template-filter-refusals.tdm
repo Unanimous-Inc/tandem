@@ -74,7 +74,9 @@ const numericFormat = refusal(() => tpl.compile("{{ when | date 5 }}", "page.tdm
 assert(numericFormat.message.includes("date filter needs a quoted format name"), numericFormat.message);
 
 const openString = refusal(() => tpl.compile("{{ name | default \"Guest }}", "page.tdm"));
-assert(openString.message.includes("unterminated string literal in filter 'default'"), openString.message);
+assert(openString.message ===
+  "page.tdm:1:1: unterminated string literal in expression 'name | default \"Guest'; close it before the end of the tag",
+  openString.message);
 
 const malformedArg = refusal(() => tpl.compile("{{ name | default a + b }}", "page.tdm"));
 assert(malformedArg.message.includes("filter 'default' takes one value (got 'a + b')"), malformedArg.message);
