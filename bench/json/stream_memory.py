@@ -66,17 +66,6 @@ println(text.length.toString());
 """
 
 
-def run_peak(cmd):
-    start = time.monotonic()
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    out, err = proc.communicate()
-    elapsed = time.monotonic() - start
-    # communicate() has reaped the child, so read its rusage through wait4 on
-    # the exit status we already hold via a second run is not possible; the
-    # script re-execs the binary under os.wait4 instead.
-    return proc.returncode, out.decode().strip(), err.decode(errors="replace"), elapsed
-
-
 def run_peak_rusage(cmd):
     start = time.monotonic()
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
