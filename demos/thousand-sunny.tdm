@@ -1214,14 +1214,6 @@ interface HudStats {
   mode: string;
 }
 
-fn joined(...pieces: (string | f64)[]): string {
-  let out = "";
-  for (const piece of pieces) {
-    out = out + piece;
-  }
-  return out;
-}
-
 const HUD_DIM = "\e[38;5;244m";
 const HUD_FAINT = "\e[38;5;240m";
 const HUD_NAME = "\e[1;38;5;220m";
