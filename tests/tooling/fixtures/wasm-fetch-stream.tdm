@@ -1,0 +1,29 @@
+// Wasm tooling case: a streamed response body arrives in chunks through the
+// suspending fetch imports. The test server sends 8 x 16 KiB pieces; the
+// callback sees each chunk as it arrives, and a stream that cannot connect
+// raises a catchable error.
+let chunks = 0;
+let total = 0;
+let firstLen = 0;
+const res = http.get("/stream", undefined, {
+  onChunk: (s) => {
+    chunks = chunks + 1;
+    total = total + s.length;
+    if (chunks === 1) firstLen = s.length;
+  },
+});
+assert(res.status === 200, "status is " + String(res.status));
+assert(res.streamed === true, "streamed flag is not set");
+assert(res.body === "", "streamed response should not buffer body");
+assert(chunks > 1, "expected several chunks, got " + String(chunks));
+assert(total === 131072, "total is " + String(total));
+assert(firstLen > 0, "first chunk was empty");
+
+let failed = "";
+try {
+  http.get("http://127.0.0.1:1/nope", undefined, { onChunk: (s) => {} });
+} catch (e) {
+  failed = String(e);
+}
+assert(failed.includes("fetch:"), "unreachable host gave: " + failed);
+println("stream ok chunks=" + String(chunks) + " total=" + String(total));

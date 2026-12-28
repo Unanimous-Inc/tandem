@@ -1,0 +1,11 @@
+// Streaming fetch through the wasm host bridge: /stream sends about 128 KiB
+// in pieces, and onChunk receives each piece as it arrives.
+let chunks = 0;
+let total = 0;
+const res = http.get("/stream", undefined, {
+  onChunk: (s) => {
+    chunks = chunks + 1;
+    total = total + s.length;
+  },
+});
+println("GET /stream -> " + String(res.status) + " in " + String(chunks) + " chunks, " + String(total) + " bytes");

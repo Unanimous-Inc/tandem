@@ -33,6 +33,8 @@ async function load(wasmBytes) {
       'run it in Node 26 or a browser with JSPI enabled');
   }
   const state = { instance: null, flows: new Map(), started: new Set(), flowError: null, origin: 'http://127.0.0.1', args: ['tandem'] };
+  const streams = new Map();
+  let nextStream = 1;
   state.fail = (e) => { if (!state.flowError) state.flowError = e; };
 
   // Coroutine flows. Every coroutine (and the scheduler, key 0) is a separate
@@ -104,6 +106,109 @@ async function load(wasmBytes) {
       out.set(textBytes, bodyBytes.length + errBytes.length);
       return ptr;
     }),
+    // Streaming fetch: open keeps the response reader in the host and returns
+    // [status, handle, errLen, textLen, err..., text...]. next pulls one chunk
+    // through a suspending import, decoding UTF-8 across chunk boundaries, and
+    // returns [done, chunkLen, errLen, chunk..., err...]. close cancels it.
+    tandem_wasm_fetch_open: new WebAssembly.Suspending(async (methodPtr, methodLen, urlPtr, urlLen, bodyPtr, bodyLen) => {
+      const method = decoder.decode(bytesAt(methodPtr, methodLen));
+      const rawUrl = decoder.decode(bytesAt(urlPtr, urlLen));
+      const body = bodyLen > 0 ? decoder.decode(bytesAt(bodyPtr, bodyLen)) : undefined;
+      let status = 0;
+      let statusText = '';
+      let error = '';
+      let handle = 0;
+      try {
+        const url = new URL(rawUrl, state.origin).toString();
+        const res = await fetch(url, { method, body });
+        status = res.status;
+        statusText = res.statusText || '';
+        handle = nextStream++;
+        streams.set(handle, {
+          reader: res.body ? res.body.getReader() : null,
+          decoder: new TextDecoder(),
+        });
+      } catch (e) {
+        error = (e && e.message) ? e.message : String(e);
+      }
+      const errBytes = encoder.encode(error);
+      const textBytes = encoder.encode(statusText);
+      const total = 16 + errBytes.length + textBytes.length;
+      const ptr = state.instance.exports.tandem_wasm_fetch_alloc(total);
+      if (!ptr) return 0;
+      const view = memory(state.instance);
+      view.setInt32(ptr, status, true);
+      view.setInt32(ptr + 4, handle, true);
+      view.setInt32(ptr + 8, errBytes.length, true);
+      view.setInt32(ptr + 12, textBytes.length, true);
+      const out = new Uint8Array(state.instance.exports.memory.buffer, ptr + 16, total - 16);
+      out.set(errBytes, 0);
+      out.set(textBytes, errBytes.length);
+      return ptr;
+    }),
+    tandem_wasm_fetch_next: new WebAssembly.Suspending(async (handle) => {
+      const s = streams.get(handle);
+      let done = 1;
+      let error = '';
+      let bytes = new Uint8Array(0);
+      if (s) {
+        try {
+          if (s.reader) {
+            const r = await s.reader.read();
+            if (r.done) {
+              const tail = s.decoder.decode();
+              if (tail) bytes = encoder.encode(tail);
+              done = 1;
+            } else {
+              const piece = r.value instanceof Uint8Array ? r.value : new Uint8Array(r.value);
+              const text = s.decoder.decode(piece, { stream: true });
+              bytes = encoder.encode(text);
+              done = 0;
+              if (bytes.length === 0) {
+                // A partial UTF-8 character can decode to nothing; pull again
+                // in the host rather than reporting an empty chunk as done.
+                const more = await s.reader.read();
+                if (more.done) {
+                  const rest = s.decoder.decode();
+                  bytes = encoder.encode(rest);
+                  done = 1;
+                } else {
+                  const p2 = more.value instanceof Uint8Array ? more.value : new Uint8Array(more.value);
+                  bytes = encoder.encode(s.decoder.decode(p2, { stream: true }));
+                }
+              }
+            }
+          } else {
+            done = 1;
+          }
+        } catch (e) {
+          error = (e && e.message) ? e.message : String(e);
+          done = 1;
+        }
+      } else {
+        error = 'stream is closed';
+      }
+      if (done) streams.delete(handle);
+      const errBytes = encoder.encode(error);
+      const total = 12 + bytes.length + errBytes.length;
+      const ptr = state.instance.exports.tandem_wasm_fetch_alloc(total);
+      if (!ptr) return 0;
+      const view = memory(state.instance);
+      view.setInt32(ptr, done ? 1 : 0, true);
+      view.setInt32(ptr + 4, bytes.length, true);
+      view.setInt32(ptr + 8, errBytes.length, true);
+      const out = new Uint8Array(state.instance.exports.memory.buffer, ptr + 12, total - 12);
+      out.set(bytes, 0);
+      out.set(errBytes, bytes.length);
+      return ptr;
+    }),
+    tandem_wasm_fetch_close: (handle) => {
+      const s = streams.get(handle);
+      if (s) {
+        streams.delete(handle);
+        if (s.reader) s.reader.cancel().catch(() => {});
+      }
+    },
   };
 
   const impl = {

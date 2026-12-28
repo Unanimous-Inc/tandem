@@ -28,6 +28,19 @@ int32_t tandem_wasm_fetch(const char *method, int32_t method_len,
                           const char *url, int32_t url_len,
                           const char *body, int32_t body_len);
 
+// Streaming: open a response (headers returned, body left in the host's
+// reader), then pull chunks one suspending import at a time until a call says
+// done. Open's buffer is [status, handle, errLen, textLen, err..., text...];
+// next's is [done, chunkLen, errLen, chunk..., err...].
+__attribute__((import_module("tandem"), import_name("tandem_wasm_fetch_open")))
+int32_t tandem_wasm_fetch_open(const char *method, int32_t method_len,
+                               const char *url, int32_t url_len,
+                               const char *body, int32_t body_len);
+__attribute__((import_module("tandem"), import_name("tandem_wasm_fetch_next")))
+int32_t tandem_wasm_fetch_next(int32_t handle);
+__attribute__((import_module("tandem"), import_name("tandem_wasm_fetch_close")))
+void tandem_wasm_fetch_close(int32_t handle);
+
 __attribute__((export_name("tandem_wasm_fetch_alloc")))
 void *tandem_wasm_fetch_alloc(int32_t n) { return malloc((size_t)n); }
 
@@ -41,7 +54,112 @@ static Str *wasm_str_arg(Value v, const char *what) {
     return str_view(v);
 }
 
-static Value wasm_fetch_call(const char *method, Value url_v, Value body_v) {
+static Value wasm_fetch_on_chunk(Value options) {
+    if (!is_objmap(options) || !tandem_objmap_has(options, "onChunk"))
+        return V_UNDEF;
+    return tandem_objmap_get(options, "onChunk", 0, 0);
+}
+
+static Value wasm_fetch_stream_call(const char *method, Value url_v, Value body_v,
+                                    Value on_chunk) {
+    Str *url = wasm_str_arg(url_v, "get");
+    const char *body = NULL;
+    size_t body_len = 0;
+    if (body_v != V_UNDEF) {
+        Str *b = wasm_str_arg(body_v, "post");
+        body = b->data;
+        body_len = b->len;
+    }
+    int32_t res = tandem_wasm_fetch_open(method, (int32_t)strlen(method),
+                                         url->data, (int32_t)url->len,
+                                         body, (int32_t)body_len);
+    if (!res) {
+        tandem_throw(tandem_error_new("fetch: the host returned no response"));
+        return V_UNDEF;
+    }
+    unsigned char *p = (unsigned char *)(uintptr_t)res;
+    int32_t status = 0, handle = 0, err_len = 0, text_len = 0;
+    memcpy(&status, p, 4);
+    memcpy(&handle, p + 4, 4);
+    memcpy(&err_len, p + 8, 4);
+    memcpy(&text_len, p + 12, 4);
+    Value err_value = V_UNDEF;
+    char *err_msg = NULL;
+    if (err_len > 0) {
+        err_msg = (char *)malloc((size_t)err_len + 8);
+        if (err_msg) {
+            memcpy(err_msg, "fetch: ", 7);
+            memcpy(err_msg + 7, (const char *)(p + 16), (size_t)err_len);
+            err_msg[7 + err_len] = 0;
+        }
+        free(p);
+        if (err_msg) {
+            err_value = tandem_error_new(err_msg);
+            free(err_msg);
+        }
+        tandem_throw(err_value != V_UNDEF ? err_value
+                                          : tandem_error_new("fetch: host error"));
+        return V_UNDEF;
+    }
+    Value out = tandem_objmap_new();
+    tandem_objmap_set(out, "status", from_double((double)status));
+    tandem_objmap_set(out, "statusText",
+                      tandem_str_new((const char *)(p + 16 + err_len), (size_t)text_len));
+    tandem_objmap_set(out, "headers", tandem_objmap_new());
+    tandem_objmap_set(out, "body", tandem_str_new("", 0));
+    tandem_objmap_set(out, "streamed", V_TRUE);
+    free(p);
+    double chunks = 0;
+    for (;;) {
+        int32_t next = tandem_wasm_fetch_next(handle);
+        if (!next) {
+            tandem_wasm_fetch_close(handle);
+            tandem_throw(tandem_error_new("fetch: the host returned no chunk"));
+            return V_UNDEF;
+        }
+        unsigned char *q = (unsigned char *)(uintptr_t)next;
+        int32_t done = 0, chunk_len = 0, chunk_err = 0;
+        memcpy(&done, q, 4);
+        memcpy(&chunk_len, q + 4, 4);
+        memcpy(&chunk_err, q + 8, 4);
+        if (chunk_err > 0) {
+            char *msg = (char *)malloc((size_t)chunk_err + 8);
+            if (msg) {
+                memcpy(msg, "fetch: ", 7);
+                memcpy(msg + 7, (const char *)(q + 12), (size_t)chunk_err);
+                msg[7 + chunk_err] = 0;
+            }
+            free(q);
+            tandem_wasm_fetch_close(handle);
+            Value e = msg ? tandem_error_new(msg) : tandem_error_new("fetch: stream error");
+            free(msg);
+            tandem_throw(e);
+            return V_UNDEF;
+        }
+        if (chunk_len > 0) {
+            Value arg = tandem_str_new((const char *)(q + 12), (size_t)chunk_len);
+            free(q);
+            chunks += 1;
+            Value argv[1] = {arg};
+            tandem_call(on_chunk, 1, argv, 0, 0);
+            if (tandem_exception_flag) {
+                tandem_wasm_fetch_close(handle);
+                return V_UNDEF;
+            }
+        } else {
+            free(q);
+        }
+        if (done) break;
+    }
+    tandem_objmap_set(out, "chunks", from_double(chunks));
+    return out;
+}
+
+static Value wasm_fetch_call(const char *method, Value url_v, Value body_v,
+                             Value options) {
+    Value on_chunk = wasm_fetch_on_chunk(options);
+    if (on_chunk != V_UNDEF)
+        return wasm_fetch_stream_call(method, url_v, body_v, on_chunk);
     Str *url = wasm_str_arg(url_v, "get");
     const char *body = NULL;
     size_t body_len = 0;
@@ -128,12 +246,13 @@ Value tandem_http_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Va
     switch (id) {
         case M_HTTP_REQUEST: {
             Str *method = wasm_str_arg(a0, "request");
-            return wasm_fetch_call(method->data, a1, argc >= 4 ? a3 : V_UNDEF);
+            return wasm_fetch_call(method->data, a1, argc >= 4 ? a3 : V_UNDEF,
+                                   argc >= 5 ? a4 : V_UNDEF);
         }
         case M_HTTP_GET:
-            return wasm_fetch_call("GET", a0, V_UNDEF);
+            return wasm_fetch_call("GET", a0, V_UNDEF, argc >= 3 ? a2 : V_UNDEF);
         case M_HTTP_POST:
-            return wasm_fetch_call("POST", a0, a1);
+            return wasm_fetch_call("POST", a0, a1, argc >= 4 ? a3 : V_UNDEF);
         case M_HTTP_STATUS_TEXT: {
             // The bridge reads status text off the response when it can, and
             // the small shared phrase table is already in the language core.

@@ -310,6 +310,8 @@ Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
   (`gc ok runs=... live=... wasm=...`); then compiles and runs
   `wasm-fetch.tdm` against the local HTTP server `run-wasm.mjs` starts and
   checks `fetch ok` for a GET, a POST and a catchable connection failure;
+  `wasm-fetch-stream.tdm` reads a 128 KiB `/stream` body in chunks through
+  `onChunk` and checks `stream ok chunks=8 total=131072`;
   `wasm-args.tdm` checks that extra `run-wasm.mjs` arguments reach `argv`
   (`args ok 12,two`). It needs
   `node` with JSPI and a wasi-sysroot (`TANDEM_WASI_SYSROOT`, or
