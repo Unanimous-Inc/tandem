@@ -526,6 +526,12 @@ How that holds:
   mutated valid programs (`tests/front-fuzz.sh`, `make test-front-fuzz`). Every
   input must end in a normal diagnostic or a controlled error, never a crash,
   leak or out-of-bounds read.
+- **Standard-library text surfaces.** HTML escaping in all four contexts, URL
+  component decoding, router pattern matching and signed session cookie
+  parsing are fuzzed under the same sanitizers with adversarial bytes and
+  malformed cookies (`tests/stdlib-fuzz.sh`, `make test-stdlib-fuzz`). A
+  malformed input is refused or kept as data; it never aborts the process or
+  reads past a buffer.
 
 The guarantee stops at exactly one place: **the `unsafe { }` block.** Inside
 it, calling a C function or converting through `cstr`/`cstrText`/`cstrFree`
