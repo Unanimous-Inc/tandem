@@ -318,3 +318,4 @@ Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
   `node` with JSPI and a wasi-sysroot (`TANDEM_WASI_SYSROOT`, or
   `~/.local/opt/wasi/wasi-sysroot-35.0+m`) and skips cleanly when either is
   absent.
+| 2355-2356 | `tests/cases`, core-tier raw I/O: 2355 reads stdin and writes it to stdout byte by byte through readByte/writeByte, and 2356 upper-cases ASCII on the same raw syscall path (claimed for case 2355, cases 2355-2356 used) |
