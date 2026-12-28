@@ -43,6 +43,7 @@ const ROUTES = [
   '/docs/tooling/benchmarks/',
   '/docs/tooling/architecture/',
   '/install',
+  '/releases',
   '/sponsors',
   '/__qa-missing__',
   '/AGENTS.md',
