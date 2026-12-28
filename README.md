@@ -66,13 +66,18 @@ against the compiler.
 ## Zed
 
 The [zed-tandem](https://github.com/Unanimous-Inc/zed-tandem) extension adds
-Tandem highlighting, an outline, snippets, diagnostics and formatting through
-`tdm-lsp`. This repository ships `.zed/tasks.json` with project tasks for
+Tandem highlighting, brackets, folds, indentation, an outline, snippets,
+diagnostics, quick fixes, hover, go-to-definition, references, document
+symbols, signature help, inlay hints, rename, document highlights, completion,
+document links and formatting through `tdm-lsp`, plus a gutter run button next
+to `fn main`. This repository ships `.zed/tasks.json` with project tasks for
 building the compiler, running, building, checking, formatting and linting the
-current file, and running the test suites, examples and benchmarks. Open the
-checkout in Zed and run the `task: spawn` action (`alt-shift-t` on Linux by
-default); [docs/zed.md](docs/zed.md) lists every task and shows how to copy the
-file tasks into your own project.
+current file, and running the test suites, examples and benchmarks; the
+`tandem: run current file` task carries the `tandem-run` tag the run button
+uses. Open the checkout in Zed and run the `task: spawn` action (`alt-shift-t`
+on Linux by default); [docs/zed.md](docs/zed.md) lists every task, the
+extension's features and settings, and shows how to copy the file tasks into
+your own project.
 
 ## Documentation
 
