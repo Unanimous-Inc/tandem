@@ -362,11 +362,16 @@ naming the thing to fix, before any statement reaches the engine:
 - an unknown aggregate function, naming `count, sum, min, max`; an aggregate
   missing its `fn` or `as`; `sum`, `min` or `max` with no column or with `*`;
   an empty `aggregates` or `groupBy` list;
+- a `having` with no `groupBy` or `aggregates`, an empty `having`, or a
+  `having` key that is not a grouped column or aggregate alias, naming the ones
+  that exist;
 - a result named twice, or an alias that is not a bare identifier;
 - an order column that is not among a projected, grouped or joined query's
   columns, with the list of names that exist;
 - a malformed join (not an object, a bad table name, a self-join, a missing
-  `on`, a missing or bad `on.left`/`on.right`), a join with no named columns;
+  `on`, a missing or bad `on.left`/`on.right`), an unknown join `type` (only
+  `inner` and `left`), a join `filter` that is not an object or is empty, or a
+  join with no named columns;
 - a qualified name whose table is not one of the query's two tables, or a name
   with more than one dot, or any dotted name in a query with no join;
 - a value that is not a `sql.SqlValue`, naming the parameter position;
@@ -386,15 +391,17 @@ naming the thing to fix, before any statement reaches the engine:
 
 ## Out of scope in the first cut
 
-The implementation is deliberately one statement over one table or one inner
-join:
+The implementation is deliberately one statement over one table with at most
+one joined table:
 
-- **one inner join per query, on one column pair**: no self-join, no `LEFT`,
-  `RIGHT`, `FULL` or `CROSS` join, no multiple joins and no table aliases.
-- **no subqueries, CTEs, set operations, `HAVING`, window functions,
-  `DISTINCT` or `NULLS FIRST`/`NULLS LAST`**, and no aggregate function beyond
-  `count`, `sum`, `min` and `max`. A query that needs one of those is written as SQL through
-  `sql.Connection` and read by a person.
+- **one join per query, on one column pair with an optional `ON` filter**:
+  `INNER` or `LEFT` only; no self-join, no `RIGHT`, `FULL` or `CROSS` join, no
+  multiple joins and no table aliases.
+- **no subqueries, CTEs, set operations, window functions, `DISTINCT` or
+  `NULLS FIRST`/`NULLS LAST`**, and no aggregate function beyond `count`,
+  `sum`, `min` and `max`. A `HAVING` uses only the closed filter shape over
+  grouped columns and aggregate aliases; a query that needs more is written as
+  SQL through `sql.Connection` and read by a person.
 - **no schema language and no migrations**: tables are created by `CREATE
   TABLE` through `conn.exec`; the handle only addresses a table that exists.
 - **no relations, no lazy loading, no identity map**: `find` answers plain
