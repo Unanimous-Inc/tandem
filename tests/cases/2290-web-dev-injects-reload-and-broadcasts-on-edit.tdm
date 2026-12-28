@@ -1,0 +1,72 @@
+//! exit: 0
+// `tandem web dev` serves the static root on 127.0.0.1, injects the live-reload
+// client into HTML, and broadcasts an SSE reload event when a source file is
+// edited and the app is rebuilt.
+const root = "/tmp/tandem-case-2290";
+fs.rm(root, { recursive: true, force: true });
+fs.mkdir(root, { recursive: true });
+const app = root + "/app.tdm";
+fs.writeFile(app, "println(\"app ok\");\n");
+fs.writeFile(root + "/index.html", "<!doctype html><html><body><h1>first</h1></body></html>");
+
+const probe = net.listen(0);
+const port = net.localPort(probe);
+net.close(probe);
+
+const tandem = os.getenv("ROOT") + "/bin/tandem";
+const pid = process.spawn(tandem, ["web", "dev", app, "--root", root,
+  "--port", String(port), "--interval", "60"]);
+
+let startup = "";
+let ready = false;
+const start = Date.now();
+while (Date.now() - start < 15000) {
+  const p = process.poll(pid);
+  if (p.stdout !== undefined) startup += p.stdout;
+  if (startup.indexOf("tandem web dev: http") >= 0) {
+    ready = true;
+    break;
+  }
+  await delay(25);
+}
+assert(ready, "dev server did not start: " + startup);
+
+const first = http.get("http://127.0.0.1:" + String(port) + "/");
+assert(first.status === 200);
+assert(first.body.indexOf("<h1>first</h1>") >= 0);
+assert(first.body.indexOf("EventSource(\"/__tandem/reload\")") >= 0);
+
+const sse = net.connect("127.0.0.1", port);
+net.send(sse, "GET /__tandem/reload HTTP/1.1\r\nHost: x\r\n\r\n");
+let head = "";
+while (head.indexOf("\r\n\r\n") < 0) {
+  const chunk = net.recv(sse, 4096);
+  if (chunk.length === 0) break;
+  head += chunk;
+}
+assert(head.indexOf("text/event-stream") >= 0);
+
+fs.writeFile(root + "/index.html", "<!doctype html><html><body><h1>second</h1></body></html>");
+
+let signal = "";
+const editStart = Date.now();
+while (Date.now() - editStart < 15000) {
+  if (net.available(sse) > 0) {
+    const chunk = net.recv(sse, 4096);
+    if (chunk.length === 0) break;
+    signal += chunk;
+    if (signal.indexOf("event: reload") >= 0) break;
+  } else {
+    await delay(25);
+  }
+}
+assert(signal.indexOf("event: reload") >= 0, "no reload event: " + signal);
+net.close(sse);
+
+let second = http.get("http://127.0.0.1:" + String(port) + "/");
+assert(second.status === 200);
+assert(second.body.indexOf("<h1>second</h1>") >= 0);
+
+process.kill(pid, "SIGTERM");
+process.wait(pid);
+println("web dev reload ok");
