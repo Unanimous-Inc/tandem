@@ -36,9 +36,8 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
    in front of it.
 2. **Server-sent events** — a streaming response exists, but there is no SSE
    helper in `std/`.
-3. **Framework follow-ups** — a dev server with reload, a scaffold command or
-   loki package template, and one full blog or todo example with forms and a
-   database over `std/web/app`.
+3. **Framework follow-ups** — a scaffold command or loki package template, and
+   one full blog or todo example with forms and a database over `std/web/app`.
 
 ## Landed in this stack
 
@@ -70,4 +69,4 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
 | --- | --- | --- |
 | TLS/HTTP/2 on the std server | runtime listener with certificate and h2, `Server` options and an ALPN branch; tests with the existing test certificate | one PR, C + std |
 | SSE helper | a small chunked `text/event-stream` writer over `Response.streamWith` and `Writer` | small |
-| framework follow-ups | dev server with reload; scaffold command or loki package template; a full blog or todo example with forms and a database, with tests | three PRs over `std/web/app` |
+| framework follow-ups | scaffold command or loki package template; a full blog or todo example with forms and a database, with tests | two PRs over `std/web/app` |

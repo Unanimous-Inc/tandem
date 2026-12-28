@@ -192,7 +192,8 @@ module's plain 404 (`not found`, `Cache-Control: no-cache`).
 
 ## Limits
 
-- One process, one server; no built-in dev reload or scaffold yet. Those are
+- One process, one server; \`tandem web dev\` ([\`docs/web-dev.md\`](web-dev.md)) is
+  the development server with live reload. A scaffold and a full sample app are
   later units over this layer.
 - Multipart forms are parsed by `req.multipart()`/`std/net/http`; `ctx` reads
   urlencoded, JSON and TOON bodies, and `ctx.body()` refuses the rest with 415.
