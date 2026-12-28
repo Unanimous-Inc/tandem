@@ -1,5 +1,5 @@
-//! expect: Expected a property name but found ';'
-//! names: Expected a property name but found ';'
+//! expect: Expected a property name but found ';'; write a property name
+//! names: Expected a property name but found ';'; write a property name
 //! line: 11
 //
 // The dot after a run of digits belongs to member access, not to the number,

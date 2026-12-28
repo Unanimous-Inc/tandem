@@ -1,5 +1,5 @@
-//! expect: Expected ';' after let declaration but found 'e'
-//! names: Expected ';' after let declaration but found 'e'
+//! expect: Expected ';' after let declaration but found 'e'; add ';' after the let declaration
+//! names: Expected ';' after let declaration but found 'e'; add ';' after the let declaration
 //! line: 9
 //
 // An exponent continues the number only when a digit follows the `e`, so `1e`

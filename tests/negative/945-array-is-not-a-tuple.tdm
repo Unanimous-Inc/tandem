@@ -1,5 +1,5 @@
-//! expect: an array's length is not part of its type
-//! names: an array's length is not part of its type
+//! expect: Type error: 't' expects \[f64, f64\] but got array: an array's length is not part of its type; build the value as a literal, or declare the type as an array
+//! names: Type error: 't' expects [f64, f64] but got array: an array's length is not part of its type; build the value as a literal, or declare the type as an array
 //! line: 8
 // A `number[]` satisfied `[number, number]` with no check at all: the element
 // types agree, and nothing looked at how many elements there were. A variable
