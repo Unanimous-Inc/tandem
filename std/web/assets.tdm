@@ -254,7 +254,7 @@ export class Assets {
     const name = filePath.slice(filePath.lastIndexOf("/") + 1);
     const type = contentTypeFor(filePath);
     const immutable = isImmutableName(name);
-    const etag = "\"" + stats.size.toString(16) + "-" + Math.floor(stats.mtimeMs).toString(16) + "\"";
+    const etag = "\"" + crypto.sha256(fs.readFile(filePath)) + "\"";
     const lastModified = new Date(Math.floor(stats.mtimeMs));
 
     const res = new http.Response(200);
