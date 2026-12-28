@@ -24,7 +24,7 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
 | streaming | **present** | responses stream: `Response.streamWith`, `Writer` with chunked framing, assets stream in 64 KiB windows (`docs/web-assets.md:30`). Requests stream with `streaming: true`: `req.bodyStream` (`BodyStream.read/readAll/text/discard`) de-frames fixed-length and chunked bodies under the `limits.body` cap in `uploadChunk` pieces (`docs/net-http.md`, cases 2245-2248), and the std server can gzip buffered responses. No SSE helper. |
 | body parsing | **present** | urlencoded `Request.form()` (`http.tdm:152`), `Request.json()` (`http.tdm:169`), query `Request.queryParam` with percent-decoding (`http.tdm:173`), byte/string conversion in `std/net/bytes`. Multipart is the gap. |
 | error answers | **present** | `Server.handle` catches handler errors: `HttpError` keeps its status, anything else is a 500 (`http.tdm:783-785,841`). The App layer adds clean 404/405/500 pages with JSON negotiation (`std/web/app.tdm`). |
-| application layer | **present** | `std/web/app`: an `App` owns routes and a middleware chain over `std/web/router`, error pages, static mounts, session and CSRF wiring, form/JSON/TOON body parsing, template rendering with layouts, redirects and cookie helpers (`docs/web-framework.md`; cases 2372-2376). |
+| application layer | **present** | `std/web/app`: an `App` owns routes and a middleware chain over `std/web/router`, error pages, static mounts, session and CSRF wiring, form/JSON/TOON body parsing, template rendering with layouts, redirects and cookie helpers (`docs/web-framework.md`; cases 2372-2378). |
 | TLS and HTTP/2 | **partial** | the runtime has both on `http.listen`/`serveOnce` (`SPEC.md:531` `alpn`, `h2` `connect request read close` at `SPEC.md:533`, cases 158, 160, 153); the `std/net/http` server is HTTP/1.1 over a plain socket (`docs/net-http.md:112`). |
 
 ## In the order a framework cannot start without
@@ -58,7 +58,7 @@ and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
    `docs/web-framework.md`: an `App` with routes and middleware, clean error
    pages, static mounts, session/CSRF wiring, form/JSON/TOON bodies, templates
    with layouts, redirects and cookies, plus the `examples/web-app` demo.
-   Cases 2372-2376. A dev server with reload, a scaffold/loki template and a
+   Cases 2372-2378. A dev server with reload, a scaffold/loki template and a
    full blog/todo example are the follow-up units over this layer.
 
 ## Estimates for the rest
