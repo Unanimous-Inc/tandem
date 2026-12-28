@@ -293,8 +293,10 @@ nothing to parse it again.
 ```tandem
 import * as tpl from "../../std/web/template.tdm";
 import * as http from "../../std/net/http.tdm";
+import * as routing from "../../std/web/router.tdm";
 
 const page = tpl.compile("<h1>{{ title }}</h1>", "home.tdm");
+const app = new routing.Router();
 app.get("/", () => http.Response.html(page.render({ title: "Home" })));
 ```
 
