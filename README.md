@@ -87,8 +87,9 @@ your own project.
   [string semantics](docs/string-semantics.md) and
   [collections](docs/collections.md) to [networking](docs/net-http.md),
   [filesystem](docs/filesystem.md), [tooling](docs/tooling.md) and
-  [formats](docs/formats.md) (TOON, the preferred default, beside JSON and
-  the rest of the document family), the [db table API](docs/db-api.md) over
+  [formats](docs/formats.md) (TOON, the preferred default, beside JSON, the
+  [streaming JSON reader](docs/json-stream.md) and the rest of the document
+  family), the [db table API](docs/db-api.md) over
   SQLite and PostgreSQL and [durable connections](docs/durability.md),
   [HTML templates](docs/web-template.md) for
   server-rendered pages, the [development server](docs/web-dev.md) (`tandem web dev`),
