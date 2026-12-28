@@ -223,12 +223,15 @@ stable order.
 clause order. SQLite requires a LIMIT before OFFSET, so an `offset` with no
 `limit` emits `LIMIT -1 OFFSET ?`; PostgreSQL emits `OFFSET $1` on its own.
 
-When the query names its columns (an explicit `columns`, a `groupBy` or an
-aggregate list), every order key must be one of those columns, a selected
-alias, a grouped column, an aggregate alias or `rowid`; an unknown name is
-refused with the list of names that exist. An unprojected `find` has no column
-list to check at compile time, so an unknown name there is the engine's own
-refusal.
+Order keys are checked before a statement reaches the engine. A table handle
+supplies the real columns of its table (and of a joined table), so an order key
+may be any column the table has, even one the query does not project, as well
+as a selected alias, a grouped column, an aggregate alias or `rowid`. A grouped
+query may only order by its grouped columns and aggregate aliases. An unknown
+name is refused with the list of names that exist. The pure `compileFind` has
+no connection to read a schema from, so without its optional known-column list
+it checks only grouped queries and lets an unprojected query's order key reach
+the engine.
 
 ## How it compiles
 

@@ -141,9 +141,11 @@ SELECT "id", "kind", "seq" FROM "events" ORDER BY "kind" ASC, "seq" DESC, "rowid
 
 `limit` and `offset` are bound whole numbers. SQLite requires LIMIT before
 OFFSET, so an offset with no limit emits `LIMIT -1 OFFSET ?`; PostgreSQL emits
-`OFFSET $1` alone. In a projected, grouped or joined query an order key must be
-one of the query's columns, aliases, grouped columns or aggregate aliases, and
-an unknown name is refused with the list that exists.
+`OFFSET $1` alone. A table handle reads its table's columns as well as a joined
+table's, so an order key may be any real column, a selected alias, a grouped
+column, an aggregate alias or `rowid`; a grouped query may only order by its
+grouped columns and aggregate aliases. An unknown name is refused with the list
+that exists.
 
 ## The closed shape and what it refuses
 
@@ -157,8 +159,8 @@ reaches the engine. Refusals are `DbError` (`code = "DB_REFUSED"`), with
 - an unknown aggregate function, an aggregate without a column where one is
   required, an empty `aggregates` or `groupBy` list, a result named twice or an
   alias that is not a bare identifier;
-- an order key that is not among a projected, grouped or joined query's
-  columns;
+- an order key that is not a real column of the query's table (or joined
+  table), a selected alias, a grouped column or an aggregate alias;
 - a malformed join, a self-join, a join with no named columns, or a qualified
   name whose table is not one of the query's two tables;
 - a value that is not a `sql.SqlValue`, naming the parameter position;
