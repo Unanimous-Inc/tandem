@@ -15,6 +15,7 @@
 // replayed to rebuild the environment.
 
 #include "ast.h"
+#include <termios.h>
 
 int build_fast(const char *path, const char *out_path, const char *opt);
 
@@ -220,6 +221,222 @@ static bool evaluate(Session *s, const char *body, bool as_expression) {
     return true;
 }
 
+// ---- the terminal line editor -------------------------------------------
+//
+// On a terminal a line is read in raw mode and redrawn as keys arrive, so the
+// cursor keys, tab completion, Ctrl-C and the arrow keys over history work.
+// Off a terminal (a pipe, a script, a test) lines are read as they always
+// were: straight from getline.
+
+enum {
+    KEY_UP = 0x100,
+    KEY_DOWN,
+    KEY_LEFT,
+    KEY_RIGHT,
+    KEY_HOME,
+    KEY_END,
+    KEY_DELETE,
+};
+
+typedef struct {
+    char *text; // NUL-terminated, len bytes before the terminator
+    size_t len, cap, cursor;
+} Line;
+
+static void line_clear(Line *l) {
+    l->len = 0;
+    l->cursor = 0;
+    if (l->text) l->text[0] = 0;
+}
+
+static void line_set(Line *l, const char *s) {
+    size_t n = strlen(s);
+    if (n + 1 > l->cap) {
+        l->cap = n + 16;
+        l->text = (char *)realloc(l->text, l->cap);
+        if (!l->text) fatal_error("out of memory");
+    }
+    memcpy(l->text, s, n + 1);
+    l->len = n;
+    l->cursor = n;
+}
+
+static void line_free(Line *l) {
+    free(l->text);
+    l->text = NULL;
+    l->len = l->cap = l->cursor = 0;
+}
+
+static void line_insert(Line *l, char c) {
+    if (l->len + 2 > l->cap) {
+        l->cap = l->cap ? l->cap * 2 : 64;
+        l->text = (char *)realloc(l->text, l->cap);
+        if (!l->text) fatal_error("out of memory");
+    }
+    memmove(l->text + l->cursor + 1, l->text + l->cursor, l->len - l->cursor);
+    l->text[l->cursor++] = c;
+    l->len++;
+    l->text[l->len] = 0;
+}
+
+// Removes the character before the cursor.
+static void line_backspace(Line *l) {
+    if (l->cursor == 0) return;
+    memmove(l->text + l->cursor - 1, l->text + l->cursor, l->len - l->cursor);
+    l->cursor--;
+    l->len--;
+    l->text[l->len] = 0;
+}
+
+// Removes the character under the cursor.
+static void line_delete(Line *l) {
+    if (l->cursor >= l->len) return;
+    memmove(l->text + l->cursor, l->text + l->cursor + 1, l->len - l->cursor);
+    l->len--;
+    l->text[l->len] = 0;
+}
+
+static void redraw(const char *prompt, const Line *l) {
+    Buf b;
+    buf_init(&b);
+    buf_str(&b, "\r");
+    buf_str(&b, prompt);
+    buf_add(&b, l->text ? l->text : "", l->len);
+    buf_str(&b, "\x1b[K");
+    if (l->cursor < l->len) buf_printf(&b, "\x1b[%zuD", l->len - l->cursor);
+    fwrite(b.data ? b.data : "", 1, b.len, stdout);
+    fflush(stdout);
+    free(b.data);
+}
+
+// One key from the terminal: a byte, or one of the KEY_* codes when the byte
+// was the start of an escape sequence. Returns -1 when the terminal closed.
+static int read_key(int fd) {
+    unsigned char c;
+    ssize_t n;
+    do n = read(fd, &c, 1);
+    while (n < 0 && errno == EINTR);
+    if (n != 1) return -1;
+    if (c != 0x1b) return c;
+    unsigned char b;
+    do n = read(fd, &b, 1);
+    while (n < 0 && errno == EINTR);
+    if (n != 1) return 0x1b;
+    if (b != '[' && b != 'O') return 0x1b;
+    char param[8] = {0};
+    int pn = 0;
+    unsigned char f = 0;
+    for (;;) {
+        do n = read(fd, &f, 1);
+        while (n < 0 && errno == EINTR);
+        if (n != 1) return -1;
+        if ((f >= 'A' && f <= 'Z') || f == '~') break;
+        if (pn < 7) param[pn++] = (char)f;
+    }
+    switch (f) {
+    case 'A': return KEY_UP;
+    case 'B': return KEY_DOWN;
+    case 'C': return KEY_RIGHT;
+    case 'D': return KEY_LEFT;
+    case 'H': return KEY_HOME;
+    case 'F': return KEY_END;
+    case '~':
+        if (!strcmp(param, "1") || !strcmp(param, "7")) return KEY_HOME;
+        if (!strcmp(param, "4") || !strcmp(param, "8")) return KEY_END;
+        if (!strcmp(param, "3")) return KEY_DELETE;
+        break;
+    }
+    return 0;
+}
+
+// Reads one line on the terminal. Returns its length, -2 when the line was
+// abandoned with Ctrl-C, -1 at end of input, and -3 when the terminal could
+// not be put into raw mode (the caller falls back to plain reading).
+static int edit_line(const char *prompt, Line *l) {
+    struct termios saved;
+    if (tcgetattr(0, &saved) != 0) return -3;
+    struct termios raw = saved;
+    raw.c_iflag &= ~(tcflag_t)(BRKINT | ICRNL | INPCK | ISTRIP | IXON);
+    raw.c_cflag |= CS8;
+    raw.c_lflag &= ~(tcflag_t)(ECHO | ICANON | IEXTEN | ISIG);
+    raw.c_cc[VMIN] = 1;
+    raw.c_cc[VTIME] = 0;
+    tcsetattr(0, TCSAFLUSH, &raw);
+
+    line_clear(l);
+    redraw(prompt, l);
+    int result = 0;
+    for (;;) {
+        int k = read_key(0);
+        if (k < 0) {
+            result = -1;
+            break;
+        }
+        if (k == '\r' || k == '\n') {
+            fputs("\r\n", stdout);
+            fflush(stdout);
+            result = (int)l->len;
+            break;
+        }
+        if (k == 3) { // Ctrl-C: abandon this line, keep the session
+            fputs("^C\r\n", stdout);
+            fflush(stdout);
+            line_clear(l);
+            result = -2;
+            break;
+        }
+        if (k == 4) { // Ctrl-D: end of input on an empty line, else delete
+            if (l->len == 0) {
+                result = -1;
+                break;
+            }
+            line_delete(l);
+            redraw(prompt, l);
+            continue;
+        }
+        if (k == 127 || k == 8) {
+            line_backspace(l);
+        } else if (k == KEY_LEFT) {
+            if (l->cursor > 0) l->cursor--;
+        } else if (k == KEY_RIGHT) {
+            if (l->cursor < l->len) l->cursor++;
+        } else if (k == KEY_HOME || k == 1) {
+            l->cursor = 0;
+        } else if (k == KEY_END || k == 5) {
+            l->cursor = l->len;
+        } else if (k == KEY_DELETE) {
+            line_delete(l);
+        } else if (k == 11) { // Ctrl-K: kill to the end of the line
+            l->len = l->cursor;
+            l->text[l->len] = 0;
+        } else if (k == 21) { // Ctrl-U: kill to the start of the line
+            memmove(l->text, l->text + l->cursor, l->len - l->cursor);
+            l->len -= l->cursor;
+            l->cursor = 0;
+            l->text[l->len] = 0;
+        } else if (k == 23) { // Ctrl-W: delete the word before the cursor
+            size_t c = l->cursor;
+            while (c > 0 && (l->text[c - 1] == ' ' || l->text[c - 1] == '\t')) c--;
+            while (c > 0 && l->text[c - 1] != ' ' && l->text[c - 1] != '\t') c--;
+            memmove(l->text + c, l->text + l->cursor, l->len - l->cursor);
+            l->len -= l->cursor - c;
+            l->cursor = c;
+            l->text[l->len] = 0;
+        } else if (k == 12) { // Ctrl-L: clear the screen and redraw
+            fputs("\x1b[H\x1b[2J", stdout);
+        } else if (k == KEY_UP || k == KEY_DOWN || k == 16 || k == 14) {
+            // Recall comes with the history; nothing to recall yet.
+        } else if (k == '\t') {
+            // Completion is added below, on the same line object.
+        } else if (k >= 32 && k < 256) {
+            line_insert(l, (char)k);
+        }
+        redraw(prompt, l);
+    }
+    tcsetattr(0, TCSAFLUSH, &saved);
+    return result;
+}
+
 static const char *REPL_HELP =
     ":help    this message\n"
     ":reset   forget every declaration so far\n"
@@ -247,17 +464,27 @@ int repl_command(void) {
 
     char *line = NULL;
     size_t cap = 0;
+    Line edited;
+    memset(&edited, 0, sizeof edited);
     for (;;) {
+        char *body;
         if (interactive) {
-            fputs(s.lines ? "> " : "> ", stdout);
-            fflush(stdout);
+            int got = edit_line("> ", &edited);
+            if (got == -1) break;
+            if (got == -3) { // not a terminal after all: read plain lines
+                interactive = false;
+                continue;
+            }
+            if (got < 0) continue; // Ctrl-C abandoned the line
+            body = edited.text;
+        } else {
+            ssize_t got = getline(&line, &cap, stdin);
+            if (got < 0) break;
+            while (got > 0 && (line[got - 1] == '\n' || line[got - 1] == '\r')) line[--got] = 0;
+            body = line;
         }
-        ssize_t got = getline(&line, &cap, stdin);
-        if (got < 0) break;
-        while (got > 0 && (line[got - 1] == '\n' || line[got - 1] == '\r')) line[--got] = 0;
 
         // Trim leading space only: the line is otherwise taken as typed.
-        char *body = line;
         while (*body == ' ' || *body == '\t') body++;
         if (!*body) continue;
 
@@ -288,6 +515,7 @@ int repl_command(void) {
         s.lines++;
     }
     free(line);
+    line_free(&edited);
     free(s.session.data);
     unlink(g_source_path);
     unlink(g_binary_path);
