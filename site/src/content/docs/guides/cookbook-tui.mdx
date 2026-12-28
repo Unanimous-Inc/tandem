@@ -61,3 +61,10 @@ The screen before any key is pressed:
 ```
 
 Press `+` or `-` to change the number; pressing `q` leaves the alternate screen and restores the shell. Colours are 256-colour indexes (`4` for the border, `15` for the count, `8` for the prompt), and the count label carries the bold attribute `b`.
+
+## What to change next
+
+- Size the box from `tui.size()` instead of the fixed `38` by `7` dimensions.
+- Handle more keys: `key.name` names the arrows (`up`, `down`, `left`, `right`), `return`, `escape`, the function keys and printable characters, and `key.ctrl` reports control letters.
+- Add pointer input with `tui.mouse(true)` and read events whose `name` is `"mouse"`, with `button`, `x` and `y` counted from 1. The call answers `true` only when the terminal installed the mode.
+- Add another panel by naming more cell positions. Layout, hit-testing and widget state are layers to build on top; the grid itself has none of them.
