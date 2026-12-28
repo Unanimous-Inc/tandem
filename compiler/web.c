@@ -564,6 +564,7 @@ static int write_html_assets(const AssetMap *map, const char *root, const char *
         int rc = write_file_data(dst, rewritten, out_len);
         free(rewritten);
         if (rc != 0) return -1;
+        write_gzip_sibling(dst);
     }
     return 0;
 }
