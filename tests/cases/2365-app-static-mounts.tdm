@@ -1,0 +1,80 @@
+//! exit: 0
+// Static mounts in the App: a prefix is served by assets.Assets before
+// middleware and sessions, the bare prefix redirects to its slash, a directory
+// serves its index, the path is restored afterwards, and duplicate mounts on
+// one prefix are refused.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+fn request(method: string, path: string): web.Request {
+  const req = new web.Request();
+  req.method = method;
+  req.path = path;
+  return req;
+}
+
+fn textOf(res: web.Response): string {
+  return bytes.text(res.body);
+}
+
+// Static files under a prefix, answered before middleware and sessions.
+const root = "/tmp/tandem-case-2363-static";
+fs.rm(root, { recursive: true, force: true });
+fs.mkdir(root + "/docs", { recursive: true });
+fs.writeFile(root + "/style.css", "body { color: red; }");
+fs.writeFile(root + "/index.html", "<h1>index</h1>");
+fs.writeFile(root + "/docs/readme.txt", "read me");
+const statics = new appkit.App();
+const reached: string[] = [];
+statics.use((ctx, next) => {
+  reached.push(ctx.path);
+  return next();
+});
+statics.get("/", (req, ctx) => "app home");
+statics.static("/static", { root: root });
+statics.static("/assets/", { root: root });
+
+const css = await statics.handle(request("GET", "/static/style.css")) as web.Response;
+assert(css.status === 200);
+assert(css.get("content-type") === "text/css; charset=utf-8");
+assert(textOf(css) === "body { color: red; }");
+assert(css.get("etag") !== null);
+// The request path is restored after the mount answers.
+const cssReq = request("GET", "/static/style.css");
+cssReq.headers.set("if-none-match", css.get("etag"));
+const cached = await statics.handle(cssReq) as web.Response;
+assert(cached.status === 304);
+assert(reached.length === 0);
+
+// The mount's bare prefix redirects to its slash; the slash serves the index.
+const bare = await statics.handle(request("GET", "/static")) as web.Response;
+assert(bare.status === 301 && bare.get("location") === "/static/");
+const index = await statics.handle(request("GET", "/static/")) as web.Response;
+assert(index.status === 200 && textOf(index) === "<h1>index</h1>");
+const nested = await statics.handle(request("GET", "/static/docs/readme.txt")) as web.Response;
+assert(nested.status === 200 && textOf(nested) === "read me");
+const missing = await statics.handle(request("GET", "/static/absent.txt")) as web.Response;
+assert(missing.status === 404);
+const wrongMethod = await statics.handle(request("POST", "/static/style.css")) as web.Response;
+assert(wrongMethod.status === 405 && wrongMethod.get("allow") === "GET, HEAD");
+// A second mount answers its normalized prefix.
+const asset = await statics.handle(request("GET", "/assets/style.css")) as web.Response;
+assert(asset.status === 200);
+// The app route still reaches middleware, with its own path.
+const appHome = await statics.handle(request("GET", "/")) as web.Response;
+assert(textOf(appHome) === "app home");
+assert(reached.length === 1 && reached[0] === "/");
+
+// Duplicate mounts are refused by name.
+fn refused(f: fn): boolean {
+  try {
+    f();
+  } catch (e) {
+    return e is Error;
+  }
+  return false;
+}
+assert(refused(() => statics.static("/static", { root: root })));
+assert(refused(() => statics.static("/assets", { root: root })));
+
