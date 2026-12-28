@@ -40,7 +40,7 @@ fn readFrame(fd: f64): any {
   return { opcode: b0 & 0x0f, rsv1: (b0 & 0x40) !== 0, payload: len > 0 ? readN(fd, len) : [] as f64[] };
 }
 
-fn handshake(port: f64, offer: boolean): string {
+fn handshake(port: f64, offer: boolean): f64 {
   const fd = net.connect("127.0.0.1", port);
   let req =
     "GET /deflate HTTP/1.1\r\n" +
