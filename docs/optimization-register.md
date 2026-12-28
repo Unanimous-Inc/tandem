@@ -534,6 +534,26 @@ first appears in; the release note follows the tag.
   `tandem_builder_lit_begin/cursor/end` helpers are removed. Cases 2346-2349
   cover every tail boundary and a fill after existing text.
 
+
+- **Edit-distance matrix: packed small arrays, zero fill and the mismatch
+  weight** — 28 December 2026 (open PR). Four changes aimed at the five
+  `levenshtein-matrix` rows. A packed small array (pinned `i64` payload, no
+  descriptor walk) is allocated by bumping the arena, and `tandem_array_fill_zero`
+  fills a `row.push(0)` loop's range in one call instead of a push per element
+  with its all-strings test. The all-strings check on a value store is an inline
+  predictable test, and the DP cell `a[i] === b[j] ? 0 : 1` reads its weight
+  from a 256-entry mismatch table indexed by the exclusive-or of the two codes
+  (a boolean converted to a double any other way folds back into a branch).
+  Paired gate at `1708cb7` against main `2c16aec`, 25 interleaved rounds, load
+  6.5-11: `8 4000` -21.2%, `512 1` -11.0%, `2048 1` -13.8%, `32 300` +5.3%,
+  `128 20` +4.6%; the same five read +3.1%, +3.4%, +17.4%, +21.8% and -4.6% one
+  head earlier, so only the longer rows are outside the scatter. Instructions on
+  `512 46` 215.4M -> 232.9M with branch misses 339,459 -> 40,784. The rows do
+  not reach 1.00x (4.79x, 4.30x, 2.84x, 1.93x, 2.16x against C): the remaining
+  gap is the matrix construction, where the C twin stays in 32-bit ints in one
+  `malloc` while the language keeps doubles in a row per line. Cases 2355-2358.
+  The full 22-row table is in `docs/benchmark-results.md`.
+
 ## Measured and not shipped
 
 Work that was built, measured, and left out because the number did not earn its

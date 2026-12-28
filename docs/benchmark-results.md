@@ -1507,3 +1507,55 @@ median -4.11% (IQR -8.04% to -0.13%)**. Against `b5281b97` the fixed build
 retires 0.63% fewer instructions; the 1001-round wall run under load 13.10-19.23
 read +3.49% (IQR +0.61% to +7.08%), inside the box's scatter. The row remains
 a pass.
+## Paired measurement: edit-distance matrix, packed small arrays and the mismatch weight (28 December 2026)
+
+Branch `perf/levenshtein-matrix-parity` at `1708cb7` against clean main
+`2c16aec`, 25 interleaved rounds per row, `taskset -c 0`, load 6.5-11.0,
+beasted. Every row runs `BENCH_REPEAT=<repeat>` around its usual
+arguments, so the timed region is the median millisecond figure
+divided by the repeat; the C twin is `clang -O2` of the same `.c`.
+
+| row | size | repeat | base ms | branch ms | C ms | base/C | branch/C | delta |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| levenshtein-matrix | 32 300 | 37 | 3.959 | 4.169 | 0.969 | 4.086 | 4.302 | +5.3% |
+| levenshtein-matrix | 128 20 | 48 | 2.912 | 3.045 | 1.074 | 2.711 | 2.835 | +4.6% |
+| levenshtein-matrix | 512 1 | 46 | 1.843 | 1.640 | 0.849 | 2.171 | 1.932 | -11.0% |
+| levenshtein-matrix | 2048 1 | 3 | 46.170 | 39.782 | 18.437 | 2.504 | 2.158 | -13.8% |
+| levenshtein-rows | 8 4000 | 67 | 2.603 | 2.304 | 1.029 | 2.530 | 2.239 | -11.5% |
+| levenshtein-rows | 32 300 | 76 | 4.922 | 2.653 | 1.722 | 2.858 | 1.541 | -46.1% |
+| levenshtein-rows | 128 20 | 73 | 4.918 | 2.554 | 1.761 | 2.793 | 1.450 | -48.1% |
+| levenshtein-rows | 512 1 | 59 | 3.891 | 1.891 | 1.334 | 2.917 | 1.418 | -51.4% |
+| levenshtein-rows | 2048 1 | 4 | 63.605 | 30.676 | 24.646 | 2.581 | 1.245 | -51.8% |
+| levenshtein-batch | one run | 33 | 6.333 | 3.264 | 2.661 | 2.380 | 1.227 | -48.4% |
+| nbody | 200000 | 3 | 66.940 | 68.868 | 54.409 | 1.230 | 1.266 | +2.9% |
+| nbody | 1000000 | 1 | 326.143 | 332.309 | 239.996 | 1.359 | 1.385 | +1.9% |
+| bintree | 14 2 | 26 | 9.704 | 9.405 | 14.748 | 0.658 | 0.638 | -3.0% |
+| bintree | 16 4 | 3 | 67.398 | 71.444 | 121.232 | 0.556 | 0.589 | +5.9% |
+| collection | 20000 | 215 | 1.343 | 1.501 | 1.042 | 1.289 | 1.440 | +11.7% |
+| collection | 50000 | 79 | 2.407 | 2.510 | 1.874 | 1.284 | 1.339 | +4.3% |
+| collection | 100000 | 34 | 8.426 | 8.474 | 5.653 | 1.491 | 1.499 | +0.5% |
+| collection | 200000 | 20 | 14.179 | 15.581 | 10.989 | 1.290 | 1.418 | +9.9% |
+| collection | 1000000 | 3 | 86.166 | 88.858 | 58.984 | 1.461 | 1.506 | +3.1% |
+| string-parts | one run | 212 | 0.209 | 0.209 | 0.092 | 2.272 | 2.272 | +0.0% |
+| map-set | one run | 1 | 2138.430 | 2051.954 | 1332.345 | 1.605 | 1.540 | -4.0% |
+
+The five matrix rows the unit targets, in the same run: `8 4000`
+-21.2% (5.225 -> 4.116 ms, 4.79x C), `32 300` +5.3% (3.959 -> 4.169,
+4.30x), `128 20` +4.6% (2.912 -> 3.045, 2.84x), `512 1` -11.0% (1.843 ->
+1.640, 1.93x), `2048 1` -13.8% (46.170 -> 39.782, 2.16x). None of the
+five reaches the 1.00x line, and the two shortest-row deltas sit inside
+the run-to-run scatter of this box: the same gate one head earlier, at
+`af9405e`, read +3.1%, +3.4%, +17.4%, +21.8% and -4.6% for the same five,
+and the untouched `collection` rows swung by 25% between the two passes
+(load 6.4-11 and 6.5-11). The deterministic diagnostic is the retired
+count: on `levenshtein-matrix 512 46` the branch cut branch misses from
+339,459 to 40,784 and instructions from 215.4M to 232.9M (+8%), the
+load from the 256-entry mismatch table costing two instructions more a
+cell than the `cmp`/`je` it replaces.
+
+The neighbouring rows that share the cell: `levenshtein-rows` -46% to
+-52% on the four longer shapes, `levenshtein-batch` -48.4%. Passing
+rows: `bintree 14 2` -3.0% and `bintree 16 4` +5.9% in this pass, the
+latter against -0.1% in the pass before, with no commit between them
+touching that benchmark; the scatter on this box is larger than the
+effect, and the gate is reread once quiet before merge.
