@@ -1,0 +1,42 @@
+---
+title: "Cookbook: a JSON API server"
+description: "A complete small JSON API server on std/net/http and std/web/router with a path parameter, a JSON request body and a curl call that returns JSON."
+section: "Library"
+order: 10
+---
+
+## What you are building
+
+A JSON API server for a single resource, `items`, listening on `127.0.0.1:8080`. It has a health route, a route that reads one item by id, and a `POST` route that reads a JSON body and answers with JSON. The connection loop is `std/net/http`; routing, path parameters and method dispatch are `std/web/router`.
+
+The pattern grammar, `405` answers and middleware are covered in [Router and middleware](/docs/guides/web-router). The connection loop, body limits and handler answers are covered in [Networking: sockets, HTTP, TLS, WebSockets, DNS and OAuth](/docs/guides/networking).
+
+## The program
+
+Save this as `api.tdm` in the root of a Tandem checkout so that the `./std/` import paths resolve beside it:
+
+```tandem
+import * as web from "./std/net/http.tdm";
+import * as routing from "./std/web/router.tdm";
+
+const app = new routing.Router();
+
+app.get("/health", () => web.Response.json({ ok: true }));
+
+app.get("/items/:id", (req, ctx) => {
+  const id = ctx.params.get("id");
+  return web.Response.json({ id: id });
+});
+
+app.post("/items/:id", (req, ctx) => {
+  const id = ctx.params.get("id");
+  const input = JSON.parse(req.text());
+  return web.Response.json({ id: id, item: input, saved: true });
+});
+
+const server = web.create(app.handler(), { port: 8080 });
+println("listening on http://127.0.0.1:" + String(server.port));
+await server.start();
+```
+
+`req.text()` decodes the request body as UTF-8, `JSON.parse` turns that text into a value, and `web.Response.json` serialises the answer with `JSON.stringify` and sets `content-type: application/json; charset=utf-8`.
