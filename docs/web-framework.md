@@ -232,8 +232,8 @@ module's plain 404 (`not found`, `Cache-Control: no-cache`).
 | `tests/cases/2388-app-live-server-end-to-end.tdm` | views + layout + server sessions + CSRF form + 303 redirect + JSON route + static + 404 over a live socket |
 | `tests/cases/2389-app-static-mounts.tdm` | static prefix serving, ETag/304, bare-prefix redirect, index, path restoration, duplicate refusal |
 | `tests/cases/2378-router-resolve-match-table.tdm` | `Router.resolve` exact/HEAD/wildcard/405 table without running layers or handlers |
-| `tests/cases/2391-notes-example-end-to-end-form-post.tdm` | the `examples/web/notes` app over a live socket: CSRF form post, db-layer list/detail, JSON API, static mount, delete and 404 |
-| `tests/cases/2392-notes-example-refusals-and-ordering.tdm` | the notes example's 422/403 refusals, JSON 404s, oldest-first API order and delete behaviour |
+| `tests/cases/2580-notes-example-end-to-end-form-post.tdm` | the `examples/web/notes` app over a live socket: CSRF form post, db-layer list/detail, JSON API, static mount, delete and 404 |
+| `tests/cases/2581-notes-example-refusals-and-ordering.tdm` | the notes example's 422/403 refusals, JSON 404s, oldest-first API order and delete behaviour |
 
 Two examples ship in the tree: [`examples/web-app/`](../examples/web-app/) is a
 small guestbook and [`examples/web/notes/`](../examples/web/notes/) is the full

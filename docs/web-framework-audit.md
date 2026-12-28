@@ -63,7 +63,7 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
 - **Scaffold and full example** — `tandem new webapp <dir>` writes a working
   project with a relative std import; `examples/web/notes` is a full app with a
   `lib/db` table over in-memory SQLite, CSRF form posts, create/detail/delete
-  routes and a JSON API; cases 2391-2392; `docs/web-framework.md`.
+  routes and a JSON API; cases 2580-2581; `docs/web-framework.md`.
 
 ## Estimates for the rest
 
