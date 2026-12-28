@@ -2453,13 +2453,16 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
         char *slow = label(f, "fillslow");
         char *done = label(f, "filldone");
         if (zero) {
-            // The row-of-zeroes fill has its own entry: no value argument and
-            // no generic value path, which is the whole of the array fill in a
-            // Levenshtein matrix row.
-            declare(g, "tandem_array_fill_zero", "i32 (i64, i64, i64, i32)");
-            emit(f, "%s = call i32 @tandem_array_fill_zero(i64 %s, i64 %s, "
-                    "i64 %s, i32 %d)",
-                 res, box(f, arrs[0]), box(f, from), box(f, bound), inclusive);
+            // The row-of-zeroes fill has its own entry: no value argument, no
+            // tagged-value conversion, and no generic value path, which is the
+            // whole of the array fill in a Levenshtein matrix row.
+            declare(g, "tandem_array_fill_zero",
+                    "i32 (i64, double, double, i32)");
+            char *from_d = unbox(g, f, from, T_f64, st->line, st->col);
+            char *bound_d = unbox(g, f, bound, T_f64, st->line, st->col);
+            emit(f, "%s = call i32 @tandem_array_fill_zero(i64 %s, double %s, "
+                    "double %s, i32 %d)",
+                 res, box(f, arrs[0]), from_d, bound_d, inclusive);
         } else {
             declare(g, "tandem_array_fill_loop",
                     "i32 (i64, i64, i64, i64, i32)");
@@ -7851,13 +7854,37 @@ static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
         enode->kind == N_NUM) {
         Val cv = emit_expr(g, f, tcond);
         char *cnd = to_cond(g, f, tcond, cv);
-        // The two arms are constants, but an f64 select of them is not a
-        // constant the backend will keep in registers: it lowers to a branch,
-        // and a data-dependent one (`a[i] === b[j] ? 0 : 1` in an edit distance)
-        // mispredicts on a quarter of the cells. The bit-pattern select is a
-        // conditional move and never branches.
-        char *out = select_double(f, cnd, double_lit(tnode->as.num.value),
-                                  double_lit(enode->as.num.value));
+        double av = tnode->as.num.value, bv = enode->as.num.value;
+        // The two arms are constants, and an f64 select of them -- or the
+        // bit-pattern select the min/max path uses, which InstCombine folds
+        // back into the f64 select -- is lowered to a data-dependent branch
+        // (`a[i] === b[j] ? 0 : 1` in an edit distance mispredicts on a
+        // quarter of the cells). Widen the condition to 0.0/1.0 arithmetically
+        // and pick the arm in the double domain with no select at all. The
+        // affine form is exact for the constant arms; an infinite or NaN arm
+        // (which would make `bv - av` and the product undefined) keeps the
+        // bit-pattern select.
+        double diff = av - bv;
+        bool affine = av == av && bv == bv && diff == diff &&
+                      av > -1e300 && av < 1e300 && bv > -1e300 && bv < 1e300 &&
+                      diff > -1e300 && diff < 1e300;
+        char *out;
+        if (affine) {
+            char *z = tmp(f);
+            emit(f, "%s = zext i1 %s to i32", z, cnd);
+            char *d = tmp(f);
+            emit(f, "%s = uitofp i32 %s to double", d, z);
+            if (av == bv) {
+                out = d;
+            } else {
+                char *t = tmp(f);
+                emit(f, "%s = fmul double %s, %s", t, d, double_lit(diff));
+                out = tmp(f);
+                emit(f, "%s = fadd double %s, %s", out, t, double_lit(bv));
+            }
+        } else {
+            out = select_double(f, cnd, double_lit(av), double_lit(bv));
+        }
         Val v = {out, REP_DOUBLE};
         return v;
     }
