@@ -59,13 +59,14 @@ runtime's documented numeric domain.
 `JSON` remains the ECMAScript-shaped host object: `JSON.stringify(value,
 replacer?, space?)` and `JSON.parse(text, reviver?)`, plus the streaming
 reader `JSON.reader` / `push` / `next` / `end` / `done` / `close` /
-`position` described in [json-stream](json-stream.md). Use it at a JavaScript
+`position` and its writer twin `JSON.writer` / `push` / `end` (with `close`)
+described in [json-stream](json-stream.md). Use it at a JavaScript
 boundary; inside Tandem, reach for TOON first.
 
 | host | methods | what it reads |
 | --- | --- | --- |
 | `TOON` | `parse`, `stringify` | the JSON data model in TOON text (preferred default) |
-| `JSON` | `parse`, `stringify`, `reader`, `push`, `next`, `end`, `done`, `close`, `position` | the JSON data model in JSON text, and the streaming reader over it |
+| `JSON` | `parse`, `stringify`, `reader`, `push`, `next`, `end`, `done`, `close`, `position`, `writer` | the JSON data model in JSON text, and the streaming reader and writer over it |
 | `csv` | `parse`, `stringify` | RFC 4180 records, as rows or objects |
 | `toml` | `parse` | tables, dotted keys, arrays, inline tables |
 | `yaml` | `parse` | the block subset documents are written in |

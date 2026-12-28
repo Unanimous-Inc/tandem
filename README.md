@@ -88,7 +88,7 @@ your own project.
   [collections](docs/collections.md) to [networking](docs/net-http.md),
   [filesystem](docs/filesystem.md), [tooling](docs/tooling.md) and
   [formats](docs/formats.md) (TOON, the preferred default, beside JSON, the
-  [streaming JSON reader](docs/json-stream.md) and the rest of the document
+  [streaming JSON reader and writer](docs/json-stream.md) and the rest of the document
   family), the [db table API](docs/db-api.md) over
   SQLite and PostgreSQL and [durable connections](docs/durability.md),
   [routing and middleware](docs/web-router.md),
