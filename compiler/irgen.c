@@ -7870,15 +7870,26 @@ static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
                       diff > -1e300 && diff < 1e300;
         char *out;
         if (affine) {
+            // The condition becomes 0.0/1.0 by multiplying its bit-pattern
+            // select in the integer domain: InstCombine folds zext/uitofp back
+            // into `select double 0.0, 1.0` and the backend turns that select
+            // into a branch, which an integer multiply is not.
             char *z = tmp(f);
-            emit(f, "%s = zext i1 %s to i32", z, cnd);
-            char *d = tmp(f);
-            emit(f, "%s = uitofp i32 %s to double", d, z);
-            if (av == bv) {
-                out = d;
+            emit(f, "%s = zext i1 %s to i64", z, cnd);
+            char *bits = tmp(f);
+            emit(f, "%s = mul i64 %s, 4607182418800017408", bits, z);
+            char *zd = tmp(f);
+            emit(f, "%s = bitcast i64 %s to double", zd, bits);
+            if (av == 0.0 && bv == 1.0) {
+                out = tmp(f);
+                emit(f, "%s = fsub double 0x3FF0000000000000, %s", out, zd);
+            } else if (av == 1.0 && bv == 0.0) {
+                out = zd;
+            } else if (av == bv) {
+                out = zd;
             } else {
                 char *t = tmp(f);
-                emit(f, "%s = fmul double %s, %s", t, d, double_lit(diff));
+                emit(f, "%s = fmul double %s, %s", t, zd, double_lit(diff));
                 out = tmp(f);
                 emit(f, "%s = fadd double %s, %s", out, t, double_lit(bv));
             }

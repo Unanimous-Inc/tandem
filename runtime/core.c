@@ -2527,6 +2527,11 @@ static Value array_new_typed(size_t cap, bool numbers) {
     return ptr_value(a);
 }
 
+// Both constructors are small enough to inline into their callers and are
+// marked so: a matrix row builds one per row per round, and the call around
+// the bump path was the difference between the fast path and a plain
+// allocation.
+__attribute__((always_inline))
 Value tandem_array_new(size_t cap) {
     Value out;
     if (array_packed_bump(cap, false, &out)) return out;
@@ -2535,6 +2540,7 @@ Value tandem_array_new(size_t cap) {
 
 // The same array for an array the compiler proved holds numbers: its payload is
 // flagged so the collector can skip it.
+__attribute__((always_inline))
 Value tandem_array_new_numbers(size_t cap) {
     Value out;
     if (array_packed_bump(cap, true, &out)) return out;
@@ -2697,26 +2703,26 @@ void tandem_array_push(Value arr, Value v) {
 // value argument, with the reservation tested inline instead of through a
 // call, and the trip count computed without calling the C library for the
 // spans a fill loop uses. A matrix row takes this path once per row.
+__attribute__((always_inline))
 int tandem_array_fill_zero(Value arr, double from, double to, int inclusive) {
     double span = to - from;
-    double count;
-    if (inclusive) {
-        if (span > -1.0 && span < 16777216.0) {
-            long long fl = (long long)span;
-            if ((double)fl > span) fl--;
-            count = (double)fl + 1.0;
-        } else {
-            count = floor(span) + 1.0;
-        }
-    } else if (span >= 0.0 && span < 16777216.0) {
-        long long ce = (long long)span;
-        if ((double)ce < span) ce++;
-        count = (double)ce;
+    long long count;
+    if (span > -1.0 && span < 16777216.0) {
+        // Whole and fractional spans alike, without a call to the C library:
+        // truncate, then correct toward minus infinity (inclusive) or plus
+        // infinity (exclusive) with one comparison.
+        long long k = (long long)span;
+        if (inclusive)
+            count = k + ((double)k > span ? 0 : 1);
+        else
+            count = k + ((double)k < span ? 1 : 0);
+    } else if (inclusive) {
+        count = (long long)(floor(span) + 1.0);
     } else {
-        count = ceil(span);
+        count = (long long)ceil(span);
     }
-    if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
-    if (count > 16777216.0) return 0;
+    if (count <= 0) return 1; // no iterations, and NaN is no iterations
+    if (count > 16777216) return 0;
     Arr *a = as_arr(arr);
     size_t n = (size_t)count;
     size_t start = a->len;
