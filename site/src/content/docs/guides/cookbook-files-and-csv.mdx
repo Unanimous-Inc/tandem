@@ -64,3 +64,10 @@ north,165
 south,105
 east,60
 ```
+
+## What to change next
+
+- Sort the regions by total before writing them, or add a grand total row.
+- Build the output with `csv.stringify` instead of joining strings, so fields containing commas, quotes or newlines are quoted.
+- Read the input with `await fs.readFileAsync(...)` to keep the read on the worker pool.
+- Group by two fields by using a compound string key in the `Map`.
