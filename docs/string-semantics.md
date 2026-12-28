@@ -127,3 +127,17 @@ The buffer's flags are kept per append: an ASCII piece never sets `STR_ASCII`
 back on a non-ASCII buffer, and the code-point count is folded alongside it, so
 `length` and `charCodeAt` on the result are right without a scan. The ASCII rule
 is the same one `string` uses; see the top of this note.
+
+## Sorting a string array
+
+`Array#sort()` with no comparator orders strings by code unit, the same
+`tandem_str_cmp` order any `<` uses. The runtime does not send that case
+through the generic merge with its per-comparison conversions: an all-string
+array is turned into a key array once (first eight bytes as one big-endian
+word, length, value) and quicksorted in place. A key of at most eight bytes
+is fully held by its word; longer keys fall through to `memcmp` from byte
+eight only when the words tie. Equal strings are indistinguishable, so
+stability is not observable there and the path is free to be a quicksort;
+arrays with a comparator or with any non-string element keep the stable merge.
+See the control row `str-sort` in `benchmarks/control/README.md` for the
+measured before and after.
