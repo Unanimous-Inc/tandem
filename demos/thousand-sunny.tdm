@@ -1265,22 +1265,24 @@ class Hud {
     return { knots, cola, log, mode };
   }
 
-  render(self: Hud, frame: f64): string {
+  // The top bar: ship, crew and captain on the left; log clock and speed on
+  // the right, flush with the frame's right edge. The crew drops out on a
+  // narrow terminal so the row never wraps.
+  top(self: Hud, frame: f64): string {
     const s = self.stats(frame);
-    const pieces: (string | f64)[] = [
-      "  ",
-      self.info.name,
-      "  [COLA ",
-      self.bar(s.cola, 10),
-      "] ",
-      s.knots,
-      " kn  LOG ",
-      s.log,
-      "  ",
-      s.mode
-    ];
-    const text = joined(...pieces);
-    return text.length > self.width ? text.slice(0, self.width) : text;
+    const wide = self.width >= 78;
+    let left = "  " + HUD_NAME + self.info.name + HUD_RESET;
+    let plainLeft = "  " + self.info.name;
+    if (wide) {
+      left = left + "  " + HUD_DIM + self.info.crew + HUD_RESET;
+      plainLeft = plainLeft + "  " + self.info.crew;
+    }
+    left = left + "  " + HUD_FAINT + "CAPT. " + self.info.captain + HUD_RESET;
+    plainLeft = plainLeft + "  CAPT. " + self.info.captain;
+    const right = HUD_DIM + "LOG " + HUD_RESET + HUD_VALUE + s.log + HUD_RESET + "   " + HUD_VALUE + `${s.knots}` + HUD_RESET + HUD_DIM + " kn" + HUD_RESET;
+    const plainRight = "LOG " + s.log + "   " + `${s.knots}` + " kn";
+    const gap = self.width - plainLeft.length - plainRight.length;
+    return left + " ".repeat(gap > 1 ? gap : 1) + right;
   }
 }
 
@@ -1311,7 +1313,7 @@ class Director {
     for await (const frame of frames(limit)) {
       self.renderer.draw(frame);
       print("\e[H");
-      println(self.hud.render(frame) + RESET);
+      println(self.hud.top(frame));
       self.renderer.present();
     }
   }
