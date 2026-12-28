@@ -345,6 +345,8 @@ static void handle_request(Dev *d, int fd) {
         return;
     }
     *end = 0;
+    char *query = strchr(path, '?');
+    if (query) *query = 0;
     int head_only = strcmp(method, "HEAD") == 0;
 
     if (strcmp(method, "GET") != 0 && strcmp(method, "HEAD") != 0) {
