@@ -903,6 +903,65 @@ fn indexColumnNames(conn: sql.Connection, driver: string, name: string): string[
   return out;
 }
 
+fn walkFilterColumns(filter: any, all: string[], equality: string[]): void {
+  if (filter === null || kind filter !== "object" || Array.isArray(filter)) return;
+  const keys = Object.keys(filter);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i];
+    const value = filter[key];
+    if (key === "or") {
+      if (Array.isArray(value)) {
+        const items = value as any[];
+        for (let j = 0; j < items.length; j++) walkFilterColumns(items[j], all, equality);
+      }
+    } else if (key === "not") {
+      walkFilterColumns(value, all, equality);
+    } else {
+      if (!listHas(all, key)) all.push(key);
+      let isEq = false;
+      if (value === null) {
+        isEq = false;
+      } else if (Array.isArray(value)) {
+        isEq = true;
+      } else if (kind value === "object") {
+        const ops = Object.keys(value);
+        for (let j = 0; j < ops.length; j++) {
+          if (ops[j] === "eq" || ops[j] === "in") isEq = true;
+        }
+      } else {
+        isEq = true;
+      }
+      if (isEq && !listHas(equality, key)) equality.push(key);
+    }
+  }
+}
+
+fn baseColumnFor(table: string, name: string): string {
+  const at = name.indexOf(".");
+  if (at < 0) return name;
+  if (name.slice(0, at) !== table) return "";
+  return name.slice(at + 1);
+}
+
+fn scanReason(options: FindOptions): string {
+  const opts: any = options;
+  const all: string[] = [];
+  const equality: string[] = [];
+  let joined = false;
+  if (opts !== undefined && opts !== null) {
+    if (opts.where !== undefined) walkFilterColumns(opts.where, all, equality);
+    if (opts.join !== undefined) joined = true;
+  }
+  if (all.length === 0) {
+    if (joined) return "no WHERE equality predicate on the scanned table";
+    return "no WHERE predicate to index";
+  }
+  if (equality.length === 0) {
+    return "no equality predicate on filter columns (" + all.join(", ") + ")";
+  }
+  return "no usable index for equality on (" + equality.join(", ") + ")";
+}
+
 // ---- the table handle ---------------------------------------------------
 
 export class Table {
@@ -1080,6 +1139,58 @@ export class Table {
     }
   }
 
+  // Create an automatic index for an equality predicate on a base-table
+  // column that no current index leads with; answers the created index names.
+  autoIndex(self: Table, options: FindOptions = {}): string[] {
+    const created: string[] = [];
+    const opts: any = options;
+    if (opts === undefined || opts === null || opts.where === undefined) return created;
+    const all: string[] = [];
+    const equality: string[] = [];
+    walkFilterColumns(opts.where, all, equality);
+    if (equality.length === 0) return created;
+
+    const leading: string[] = [];
+    const names = self.indexes();
+    for (let i = 0; i < names.length; i++) {
+      const cols = indexColumnNames(self.conn, self.driver, names[i]);
+      if (cols.length > 0 && !listHas(leading, cols[0])) leading.push(cols[0]);
+    }
+    for (let i = 0; i < equality.length; i++) {
+      const col = baseColumnFor(self.name, equality[i]);
+      if (col === "") continue;
+      if (listHas(leading, col)) continue;
+      const indexName = "idx_auto_" + self.name + "_" + col;
+      self.createIndex(indexName, [col]);
+      created.push(indexName);
+      leading.push(col);
+    }
+    if (created.length > 0) self.analyze();
+    return created;
+  }
+
+  // EXPLAIN QUERY PLAN text for the compiled query, naming the selected index
+  // or a scan with the reason the planner fell back to it. autoIndex runs
+  // first for equality predicates on unindexed base-table columns.
+  plan(self: Table, options: FindOptions = {}): string {
+    self.autoIndex(options);
+    const rows = self.explain(options);
+    let text = "";
+    let hasScan = false;
+    for (let i = 0; i < rows.length; i++) {
+      const d = rows[i]["detail"];
+      if (kind d === "string") {
+        if (text !== "") text += "\n";
+        text += d;
+        if (d.includes("SCAN")) hasScan = true;
+      }
+    }
+    if (text !== "") text += "\n";
+    if (hasScan) text += "reason: " + scanReason(options);
+    else text += "reason: index-backed plan";
+    return text;
+  }
+
   // The engine's plan for the same compiled find and bound parameters.
   // SQLite answers EXPLAIN QUERY PLAN rows with a `detail` column; PostgreSQL
   // answers its EXPLAIN shape.
@@ -1099,6 +1210,7 @@ export class Table {
 
   // Every matching row, keyed by the selected column names.
   find(self: Table, options: FindOptions = {}): DynRow[] {
+    self.autoIndex(options);
     const c = compileFind(self.driver, self.name, options, self.knownFor(options));
     const stmt = self.conn.prepare(c.sql);
     try {
@@ -1126,6 +1238,7 @@ export class Table {
       if (options.offset !== undefined) opts.offset = options.offset;
     }
     opts.limit = 1;
+    self.autoIndex(options);
     const c = compileFind(self.driver, self.name, opts, self.knownFor(options));
     const stmt = self.conn.prepare(c.sql);
     try {
