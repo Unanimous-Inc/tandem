@@ -1008,7 +1008,6 @@ void tandem_array_push(Value arr, Value v);
 int tandem_array_fill_loop(Value arr, Value v, Value from, Value to,
                            int inclusive);
 int tandem_array_fill_zero(Value arr, double from, double to, int inclusive);
-extern uint64_t tandem_unit_bit;
 int tandem_array_reserve_loop(Value arr, Value from, Value to, int inclusive);
 double tandem_str_cp_length_at(Value v, int line, int col);
 Value tandem_array_new_numbers(size_t cap);
