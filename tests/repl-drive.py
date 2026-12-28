@@ -39,31 +39,55 @@ def main():
     out = bytearray()
     tail = bytearray()
 
-    def pump(seconds):
-        deadline = time.time() + seconds
-        while time.time() < deadline:
-            ready, _, _ = select.select([master], [], [], 0.2)
-            if not ready:
-                continue
-            try:
-                data = os.read(master, 65536)
-            except OSError:
-                return False
-            if not data:
-                return False
+    def read_once(timeout):
+        ready, _, _ = select.select([master], [], [], timeout)
+        if not ready:
+            return None
+        try:
+            data = os.read(master, 65536)
+        except OSError:
+            return b""
+        if data:
             out.extend(data)
             tail.extend(data)
+        return data
+
+    def wait_prompt(seconds):
+        """Wait until the editor has drawn a fresh empty prompt."""
+        deadline = time.time() + seconds
+        while time.time() < deadline:
+            data = read_once(0.2)
+            if data == b"":
+                return False
             if tail.endswith(PROMPT):
                 return True
         return False
 
-    ok = pump(30)
+    def wait_echo(seconds):
+        """Wait until the terminal has been quiet for a moment: the keys were
+        echoed (or completed) and the editor is waiting for the next one."""
+        deadline = time.time() + seconds
+        quiet_until = time.time() + 0.3
+        while time.time() < deadline:
+            data = read_once(0.1)
+            if data == b"":
+                return False
+            if data is not None:
+                quiet_until = time.time() + 0.3
+            if time.time() >= quiet_until:
+                return True
+        return False
+
+    ok = wait_prompt(30)
     for step in steps:
         if not ok:
             break
         tail.clear()
         os.write(master, unescape(step))
-        ok = pump(60)
+        if step.endswith("\n") or step.endswith("\r"):
+            ok = wait_prompt(60)
+        else:
+            ok = wait_echo(60)
     try:
         os.write(master, b":quit\n")
     except OSError:
