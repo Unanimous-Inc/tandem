@@ -405,6 +405,7 @@ static const MethodInfo JSON_METHODS[] = {
     {"done", M_JSTREAM_DONE, FAM_HOST, ret_boolean, false},
     {"close", M_JSTREAM_CLOSE, FAM_HOST, ret_undefined, false},
     {"position", M_JSTREAM_POSITION, FAM_HOST, ret_object, false},
+    {"writer", M_JSTREAM_WRITER, FAM_HOST, ret_number, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

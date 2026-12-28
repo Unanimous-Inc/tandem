@@ -3687,7 +3687,7 @@ static const MethodName json_methods[] = {
     {"reader", M_JSTREAM_READER}, {"push", M_JSTREAM_PUSH},
     {"next", M_JSTREAM_NEXT}, {"end", M_JSTREAM_END},
     {"done", M_JSTREAM_DONE}, {"close", M_JSTREAM_CLOSE},
-    {"position", M_JSTREAM_POSITION}, {NULL, 0},
+    {"position", M_JSTREAM_POSITION}, {"writer", M_JSTREAM_WRITER}, {NULL, 0},
 };
 
 static const MethodName object_methods[] = {

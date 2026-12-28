@@ -668,7 +668,10 @@ Value tandem_jstream_method(uint32_t id, int argc, Value a0, Value a1, Value a2)
     switch (id) {
     case M_JSTREAM_READER:
         return js_make_reader(a0);
+    case M_JSTREAM_WRITER:
+        return tandem_jsonwrite_writer(a0);
     case M_JSTREAM_PUSH: {
+        if (tandem_jsonwrite_is_handle(a0)) return tandem_jsonwrite_push(a0, a1);
         JStream *j = js_get(a0);
         if (!j) return V_UNDEF;
         return js_push(j, a1);
@@ -683,6 +686,7 @@ Value tandem_jstream_method(uint32_t id, int argc, Value a0, Value a1, Value a2)
         return out;
     }
     case M_JSTREAM_END: {
+        if (tandem_jsonwrite_is_handle(a0)) return tandem_jsonwrite_end(a0);
         JStream *j = js_get(a0);
         if (!j) return V_UNDEF;
         j->closed_input = true;
@@ -694,6 +698,7 @@ Value tandem_jstream_method(uint32_t id, int argc, Value a0, Value a1, Value a2)
         return (j->closed_input && j->pos == j->len) ? V_TRUE : V_FALSE;
     }
     case M_JSTREAM_CLOSE: {
+        if (tandem_jsonwrite_is_handle(a0)) return tandem_jsonwrite_close(a0);
         JStream *j = js_get(a0);
         if (!j) return V_UNDEF;
         free(j->buf);

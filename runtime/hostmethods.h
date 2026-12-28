@@ -660,6 +660,7 @@
     X(M_JSTREAM_DONE, 3344) \
     X(M_JSTREAM_CLOSE, 3345) \
     X(M_JSTREAM_POSITION, 3346) \
+    X(M_JSTREAM_WRITER, 3347) \
     X(M_JSTREAM_MAX, 3359) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
