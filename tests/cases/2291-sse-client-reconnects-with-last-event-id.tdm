@@ -3,11 +3,16 @@
 // last event id as Last-Event-ID so the next stream resumes at event 3.
 import * as web from "../../std/net/http.tdm";
 
-const seen: string[] = [];
+let requests = 0;
+let firstLast = "unset";
+let secondLast = "unset";
 const server = web.create((req) => {
   if (req.path !== "/events") return new web.Response(404, "no");
   const last = req.header("last-event-id");
-  seen.push(last === null ? "" : last);
+  const id = last === null ? "" : last;
+  if (requests === 0) firstLast = id;
+  else secondLast = id;
+  requests++;
   const res = new web.Response(200)
     .set("content-type", "text/event-stream")
     .set("cache-control", "no-cache");
@@ -39,9 +44,9 @@ assert(a.data === "one" && a.id === "1");
 assert(b.data === "two" && b.id === "2");
 assert(c.data === "three" && c.id === "3");
 assert(d.data === "four" && d.id === "4");
-assert(seen.length === 2);
-assert(seen[0] === "");
-assert(seen[1] === "2");
+assert(requests === 2);
+assert(firstLast === "");
+assert(secondLast === "2");
 assert(sse.lastEventId() === "4");
 
 sse.close();
