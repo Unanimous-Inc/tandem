@@ -124,19 +124,20 @@ wasm target, and the page receives the module bytes and runs them with the
 WASI shim. The server only parses and compiles, never runs the program
 server-side.
 
-On the tree this page was written against, `bin/tandem wasm` fails at the link
-step:
+## The fetch bridge
 
-```text
-wasm-ld: error: .../wasm-builtins-....o: undefined symbol: tandem_toon_method
-clang: error: linker command failed with exit code 1 (use -v to see invocation)
-tandem: wasm build failed
-```
+`http.get`, `http.post` and `http.request` work on wasm through one suspending
+host import, `tandem_wasm_fetch(method, url, body)`: the shim calls the host's
+`fetch`, awaits it (JSPI suspends the Tandem coroutine while it is in flight),
+copies the result into linear memory, and the runtime returns
+`{ status, statusText, headers: {}, body }`. Relative URLs resolve against the
+page origin; transport failures raise a catchable `Error` (`fetch: ...`) rather
+than hanging. The bridge does not cover request or response headers, streaming
+bodies, sockets, WebSocket, DNS, or `http.listen`/`serve`; there are no worker
+threads on wasm.
 
-`runtime/builtins.c` calls `tandem_toon_method`, which is defined in
-`runtime/toon.c`; `toon.c` is not in the wasm runtime source list in
-`compiler/build.c` yet. Every wasm link carries that reference, so no module
-is produced until the TOON codec is added to the subset.
+The wasm group in `tests/tooling.sh` compiles and runs the TOON, async,
+fetch-bridge, GC, args and tier fixtures through `playground/run-wasm.mjs`.
 
 ## The browser playground
 
