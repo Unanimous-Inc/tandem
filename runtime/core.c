@@ -4639,7 +4639,7 @@ Value tandem_call(Value fn, int argc, Value *argv, int line, int col) {
 
 // ---- builtin function values -------------------------------------------
 
-#define BUILTIN_CACHE 32
+#define BUILTIN_CACHE 64
 
 static Value builtin_cache[BUILTIN_CACHE];
 
