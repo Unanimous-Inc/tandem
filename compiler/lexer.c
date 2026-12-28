@@ -170,7 +170,7 @@ static void lex_escape(Lexer *lx, Buf *b) {
                 if (hi >= 0) advance(lx, 1);
                 free(b->data);
                 compile_error(lx->line, lx->col,
-                              "\\x needs two hex digits, but %s is not one",
+                              "\\x needs two hex digits, but %s is not one; write two hex digits, as in \\x41",
                               seen_char(lx, seen, sizeof seen));
             }
             advance(lx, 2);
@@ -190,7 +190,7 @@ static void lex_escape(Lexer *lx, Buf *b) {
                 if (digits == 0 || digits > 6 || peek(lx, 0) != '}') {
                     free(b->data);
                     compile_error(lx->line, lx->col,
-                                  "\\u{...} needs one to six hex digits and a closing '}'");
+                                  "\\u{...} needs one to six hex digits and a closing '}'; write a code point like \\u{41}");
                 }
                 advance(lx, 1);
             } else {
@@ -205,7 +205,7 @@ static void lex_escape(Lexer *lx, Buf *b) {
                     advance(lx, bad);
                     free(b->data);
                     compile_error(lx->line, lx->col,
-                                  "\\u needs four hex digits, but %s is not one",
+                                  "\\u needs four hex digits, but %s is not one; write four hex digits, as in \\u0041",
                                   seen_char(lx, seen, sizeof seen));
                 }
                 peek_hex4(lx, 0, &cp);
@@ -224,8 +224,8 @@ static void lex_escape(Lexer *lx, Buf *b) {
                 free(b->data);
                 compile_error(esc_line, esc_col,
                               cp > 0x10FFFF
-                                  ? "Invalid code point U+%04X in a \\u escape"
-                                  : "U+%04X is half a surrogate pair in a \\u escape",
+                                  ? "Invalid code point U+%04X in a \\u escape; write a code point up to U+10FFFF"
+                                  : "U+%04X is half a surrogate pair in a \\u escape; write the full pair as two \\u escapes, or one code point with \\u{...}",
                               (unsigned)cp);
             }
             buf_utf8(b, cp);
@@ -289,7 +289,7 @@ static void lex_regex(Lexer *lx, TokenVec *out) {
         if (lx->pos >= lx->len || ch == '\n' || ch == '\r') {
             free(b.data);
             compile_error(start_line, start_col,
-                          "Unterminated regular expression literal");
+                          "Unterminated regular expression literal; add the closing \'/\'");
         }
         if (ch == '\\') {
             buf_char(&b, '\\');
@@ -297,7 +297,7 @@ static void lex_regex(Lexer *lx, TokenVec *out) {
             if (lx->pos >= lx->len) {
                 free(b.data);
                 compile_error(start_line, start_col,
-                              "Unterminated regular expression literal");
+                              "Unterminated regular expression literal; add the closing \'/\'");
             }
             buf_char(&b, (char)peek(lx, 0));
             advance(lx, 1);
@@ -330,7 +330,7 @@ static void lex_separator(Lexer *lx, int digits, int base) {
     int line = lx->line, col = lx->col;
     int next = hex_digit(peek(lx, 1));
     if (digits == 0 || lx->src[lx->pos - 1] == '_' || next < 0 || next >= base)
-        compile_error(line, col, "A numeric separator must sit between two digits");
+        compile_error(line, col, "A numeric separator must sit between two digits; put the \'_\' between two digits, as in 1_000");
     advance(lx, 1);
 }
 
@@ -376,7 +376,7 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
                 for (;;) {
                     if (lx->pos >= lx->len)
                         compile_error(start_line, start_col,
-                                      "Unterminated block comment: expected '*/' before the end of the file");
+                                      "Unterminated block comment: expected '*/' before the end of the file; add '*/' to close the comment");
                     if (peek(lx, 0) == '*' && peek(lx, 1) == '/') {
                         advance(lx, 2);
                         break;
@@ -445,7 +445,7 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
                 }
                 if (digits == 0)
                     compile_error(start_line, start_col,
-                                  "Expected digits after the base prefix");
+                                  "Expected digits after the base prefix; write at least one digit after the prefix, as in 0xFF");
                 char *text = number_text(lx->src + start, lx->pos - start);
                 push(out, TOK_NUM, text, strlen(text), (double)v, start_line,
                      start_col);
@@ -508,8 +508,8 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
                 if (lx->pos >= lx->len) {
                     free(b.data);
                     compile_error(start_line, start_col,
-                                  quote == '"' ? "Unterminated string: expected a closing '\"' before the end of the file"
-                                               : "Unterminated string: expected a closing \"'\" before the end of the file");
+                                  quote == '"' ? "Unterminated string: expected a closing '\"' before the end of the file; add the closing quote"
+                                               : "Unterminated string: expected a closing \"'\" before the end of the file; add the closing quote");
                 }
                 int ch = (unsigned char)lx->src[lx->pos];
                 if (ch == quote) {
@@ -521,7 +521,7 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
                     if (lx->pos >= lx->len) {
                         free(b.data);
                         compile_error(start_line, start_col,
-                                      "Unterminated string: the backslash at the end of the file escapes nothing");
+                                      "Unterminated string: the backslash at the end of the file escapes nothing; remove the trailing backslash, or escape the character after it");
                     }
                     lex_escape(lx, &b);
                     continue;
@@ -563,7 +563,7 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
                     (out->len == 1 || before_last_token_an_expression_could_start(out));
                 if (star_where_an_operand_belongs)
                     compile_error(prev->line, prev->col,
-                                  "Unexpected '*/': no block comment is open");
+                                  "Unexpected '*/': no block comment is open; remove the stray '*/', or add an opening '/*'");
             }
             lex_regex(lx, out);
             continue;
@@ -596,8 +596,8 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
         }
 
         if (c >= 32 && c < 127)
-            compile_error(start_line, start_col, "Unexpected character '%c'", c);
-        compile_error(start_line, start_col, "Unexpected character 0x%02X", c);
+            compile_error(start_line, start_col, "Unexpected character '%c'; remove it, or write it inside a string", c);
+        compile_error(start_line, start_col, "Unexpected character 0x%02X; remove it, or write it inside a string", c);
     }
 }
 
@@ -617,7 +617,7 @@ static void lex_template(Lexer *lx, TokenVec *out) {
         if (lx->pos >= lx->len) {
             free(b.data);
             compile_error(start_line, start_col,
-                          "Unterminated template literal: expected a closing '`' before the end of the file");
+                          "Unterminated template literal: expected a closing '`' before the end of the file; add the closing backtick");
         }
         int ch = (unsigned char)lx->src[lx->pos];
         if (ch == '`') {
@@ -640,7 +640,7 @@ static void lex_template(Lexer *lx, TokenVec *out) {
             lex_code(lx, out, 1);
             if (lx->pos >= lx->len || lx->src[lx->pos] != '}')
                 compile_error(start_line, start_col,
-                              "Unterminated template literal: expected a closing '`' before the end of the file");
+                              "Unterminated template literal: expected a closing '`' before the end of the file; add the closing backtick");
             advance(lx, 1);
             push(out, TOK_TPL_EXPR_END, (char *)"}", 1, 0, lx->line, lx->col);
             chunk_line = lx->line;
@@ -652,7 +652,7 @@ static void lex_template(Lexer *lx, TokenVec *out) {
             if (lx->pos >= lx->len) {
                 free(b.data);
                 compile_error(start_line, start_col,
-                              "Unterminated template literal: expected a closing '`' before the end of the file");
+                              "Unterminated template literal: expected a closing '`' before the end of the file; add the closing backtick");
             }
             lex_escape(lx, &b);
             continue;
