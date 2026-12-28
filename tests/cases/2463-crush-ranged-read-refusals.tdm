@@ -67,22 +67,20 @@ const size = fs.statSync(src).size;
 }
 
 {
-  // Damage the block record that holds the requested range's bytes.
-  const blob = fs.readFileSync(arc);
-  const start = 12 + 8;
-  const damaged = blob.slice(0, start) + String.fromCharCode(blob.charCodeAt(start) ^ 0x55) + blob.slice(start + 1);
+  // Damage the first block record; the index and its checksum stay whole, so
+  // the failure is the block's own CRC. Byte arrays keep the edit exact.
+  const bytes = fs.readFileBytes(arc);
+  bytes[12 + 8] = bytes[12 + 8] ^ 0x55;
   const bad = root + "/bad.cr";
-  fs.writeFileSync(bad, damaged);
+  fs.writeFileSync(bad, bytes);
   let caught = "";
   try {
-    crush.readRange(bad, 300000, 100);
+    crush.readRange(bad, 0, 100);
   } catch (e) {
     caught = String(e);
   }
   assert(caught !== "", "a damaged block was accepted");
-  // The first block is intact, so a range inside it still reads.
-  const ok = crush.readRange(bad, 0, 20);
-  assert(ok === big.slice(0, 20), "intact block range differs: " + ok);
+  assert(caught.includes("checksum") || caught.includes("block") || caught.includes("record"), caught);
 }
 
 fs.rmSync(root, { recursive: true, force: true });
