@@ -23,7 +23,7 @@ const w = JSON.writer();
 let written = 0;
 let i = 0;
 while (written < target) {
-  let c = JSON.push(w, { type: "begin-object" });
+  let c: any = JSON.push(w, { type: "begin-object" });
   fs.writeSync(fd, c); written += c.length;
   c = JSON.push(w, { type: "key", value: "i" });
   fs.writeSync(fd, c); written += c.length;
@@ -60,7 +60,7 @@ while (approx < target) {
   approx += payload.length + 48;
   i++;
 }
-const text = JSON.stringify(rows);
+let text: any = JSON.stringify(rows);
 fs.writeSync(fd, text);
 println(text.length.toString());
 """
