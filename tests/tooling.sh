@@ -2073,6 +2073,14 @@ if wanted new; then
         bad "new (generated app typechecks)" "$(printf '%s' "$out" | tr '\n' ' ')"
     fi
 
+    if grep -q 'middleware.requestLogger()' "$work/scaffold/app.tdm" &&
+        grep -q 'middleware.cors(' "$work/scaffold/app.tdm" &&
+        grep -q 'middleware.bodyLimit(' "$work/scaffold/app.tdm"; then
+        ok "new (generated app wires the middleware chain)"
+    else
+        bad "new (generated app wires the middleware chain)" "expected requestLogger, cors and bodyLimit in $work/scaffold/app.tdm"
+    fi
+
     if out=$("$tandem" new webapp "$work/scaffold" --std "$root/std" 2>&1); then rc=0; else rc=$?; fi
     if [ "$rc" != 0 ] && printf '%s' "$out" | grep -q 'is not empty'; then
         ok "new (refuses a non-empty target)"
