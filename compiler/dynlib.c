@@ -17,6 +17,7 @@
 #include "ast.h"
 #include "../runtime/hostmethods.h"
 #include "version.h"
+#include <ctype.h>
 
 struct DynExport {
     const char *name;  // the exported name
@@ -180,12 +181,15 @@ char *dyn_manifest_in_file(const char *path) {
     size_t got = fread(raw, 1, (size_t)size, f);
     fclose(f);
     raw[got] = 0;
-    size_t magic_len = strlen(TDM_DYN_MAGIC);
+    const char *magics[2] = {TDM_DYN_MAGIC, TDM_CABI_MAGIC};
     char *found = NULL;
-    for (size_t i = 0; i + magic_len <= got; i++) {
-        if (raw[i] == TDM_DYN_MAGIC[0] && memcmp(raw + i, TDM_DYN_MAGIC, magic_len) == 0) {
-            found = raw + i;
-            break;
+    for (int m = 0; m < 2 && !found; m++) {
+        size_t magic_len = strlen(magics[m]);
+        for (size_t i = 0; i + magic_len <= got; i++) {
+            if (raw[i] == magics[m][0] && memcmp(raw + i, magics[m], magic_len) == 0) {
+                found = raw + i;
+                break;
+            }
         }
     }
     char *out = NULL;
@@ -235,3 +239,317 @@ const char *dyn_export_sig(DynExport *e) { return e->sig; }
 FnNode *dyn_export_fn(DynExport *e) { return e->fn; }
 Sym *dyn_export_sym(DynExport *e) { return e->sym; }
 bool dyn_export_is_fn(DynExport *e) { return e->is_fn; }
+
+// ---- the C-ABI surface (docs/c-abi-modules.md) ---------------------------
+//
+// `tandem build --c-shared foo.tdm -o libfoo.so` exports the entry module's
+// functions under plain C types. This is the same manifest idea as the
+// Tandem-ABI surface above, with its own magic (`TDMCAB1`), a C symbol per
+// export, and a check that the declared Tandem type has a C spelling at all.
+
+struct CAbiExport {
+    char *name;
+    char *symbol;
+    FnNode *fn;
+    char *sig;
+    CAbiKind ret;
+    CAbiKind retElem;
+    CAbiKind *params;
+    CAbiKind *paramElems;
+    int nparams;
+};
+
+struct CAbiSurface {
+    CAbiExport *items;
+    int len;
+    int cap;
+    const char *module_name;
+};
+
+static const char *cabi_kind_type(CAbiKind k, int *ok) {
+    *ok = 1;
+    switch (k) {
+        case CABIK_I8: return "int8_t";
+        case CABIK_U8: return "uint8_t";
+        case CABIK_I16: return "int16_t";
+        case CABIK_U16: return "uint16_t";
+        case CABIK_I32: return "int32_t";
+        case CABIK_U32: return "uint32_t";
+        case CABIK_I64: return "int64_t";
+        case CABIK_U64: return "uint64_t";
+        case CABIK_F64: return "double";
+        case CABIK_BOOL: return "_Bool";
+        case CABIK_CHAR: return "uint32_t";
+        case CABIK_VOID: return "void";
+        case CABIK_STRING: return "tdm_str";
+        case CABIK_CSTRING: return "char *";
+        case CABIK_PTR: return "void *";
+        default: *ok = 0; return "?";
+    }
+}
+
+static const char *cabi_elem_name(CAbiKind k) {
+    switch (k) {
+        case CABIK_I8: return "i8";
+        case CABIK_U8: return "u8";
+        case CABIK_I16: return "i16";
+        case CABIK_U16: return "u16";
+        case CABIK_I32: return "i32";
+        case CABIK_U32: return "u32";
+        case CABIK_I64: return "i64";
+        case CABIK_U64: return "u64";
+        case CABIK_F64: return "f64";
+        case CABIK_BOOL: return "bool";
+        case CABIK_CHAR: return "char";
+        default: return "?";
+    }
+}
+
+// The C ABI kind of one Tandem annotation, or -1 when it has none.
+static int cabi_kind_of(TypeAnn *ann, CAbiKind *elem) {
+    if (!ann || ann->kind != ANN_PRIM && ann->kind != ANN_ARRAY) return -1;
+    if (ann->kind == ANN_ARRAY) {
+        TypeAnn *of = ann->as.array.of;
+        if (!of || of->kind != ANN_PRIM) return -1;
+        CAbiKind e;
+        switch (of->as.prim) {
+            case PRIM_I8: e = CABIK_I8; break;
+            case PRIM_U8: e = CABIK_U8; break;
+            case PRIM_I16: e = CABIK_I16; break;
+            case PRIM_U16: e = CABIK_U16; break;
+            case PRIM_I32: e = CABIK_I32; break;
+            case PRIM_U32: e = CABIK_U32; break;
+            case PRIM_I64: e = CABIK_I64; break;
+            case PRIM_U64: e = CABIK_U64; break;
+            case PRIM_F64: e = CABIK_F64; break;
+            case PRIM_BOOLEAN: e = CABIK_BOOL; break;
+            case PRIM_CHAR: e = CABIK_CHAR; break;
+            default: return -1;
+        }
+        if (elem) *elem = e;
+        return CABIK_SLICE;
+    }
+    *elem = -1;
+    switch (ann->as.prim) {
+        case PRIM_I8: return CABIK_I8;
+        case PRIM_U8: return CABIK_U8;
+        case PRIM_I16: return CABIK_I16;
+        case PRIM_U16: return CABIK_U16;
+        case PRIM_I32: return CABIK_I32;
+        case PRIM_U32: return CABIK_U32;
+        case PRIM_I64: return CABIK_I64;
+        case PRIM_U64: return CABIK_U64;
+        case PRIM_F64: return CABIK_F64;
+        case PRIM_BOOLEAN: return CABIK_BOOL;
+        case PRIM_CHAR: return CABIK_CHAR;
+        case PRIM_STRING: return CABIK_STRING;
+        case PRIM_CSTRING: return CABIK_CSTRING;
+        case PRIM_PTR: return CABIK_PTR;
+        case PRIM_VOID: return CABIK_VOID;
+        default: return -1;
+    }
+}
+
+int cabi_kind_ann(TypeAnn *ann, CAbiKind *elem) {
+    return cabi_kind_of(ann, elem);
+}
+
+char *cabi_fn_sig(FnNode *fn) {
+    Buf b;
+    buf_init(&b);
+    buf_char(&b, '(');
+    for (int i = 0; i < fn->params.len; i++) {
+        Param *p = fn->params.data[i];
+        if (i) buf_str(&b, ", ");
+        buf_str(&b, p->ann ? ann_to_string(p->ann) : "any");
+    }
+    buf_str(&b, ") => ");
+    buf_str(&b, fn->ret ? ann_to_string(fn->ret) : "void");
+    return b.data ? b.data : arena_strdup("() => void");
+}
+
+static void cabi_surface_add(CAbiSurface *s, CAbiExport e) {
+    if (s->len == s->cap) {
+        s->cap = s->cap ? s->cap * 2 : 8;
+        CAbiExport *grown = realloc(s->items, (size_t)s->cap * sizeof *grown);
+        if (!grown) fatal_error("out of memory");
+        s->items = grown;
+    }
+    s->items[s->len++] = e;
+}
+
+static char *cabi_sanitize_name(const char *base) {
+    size_t n = strlen(base);
+    char *out = (char *)arena_alloc(n + 1);
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)base[i];
+        out[i] = (isalnum(c) || c == '_') ? (char)c : '_';
+    }
+    out[n] = 0;
+    return out;
+}
+
+CAbiSurface *cabi_surface(Analyzed *a) {
+    CAbiSurface *s = (CAbiSurface *)calloc(1, sizeof *s);
+    if (!s) fatal_error("out of memory");
+    Module *m = a->prog->mainModule;
+    const char *base = module_basename(m);
+    char *name = arena_strdup(base);
+    char *dot = strrchr(name, '.');
+    if (dot && dot != name) *dot = 0;
+    char *mod = cabi_sanitize_name(name);
+    if (!*mod)
+        compile_error(m->body.len ? m->body.data[0]->line : 1, 1,
+                      "A C ABI module needs a name that spells a C identifier; this file's "
+                      "name has none");
+    s->module_name = mod;
+    for (int i = 0; i < m->nsExports.len; i++) {
+        ExportEntry *e = &m->nsExports.data[i];
+        Sym *sym = e->sym;
+        if (!(sym->kind == SYM_FN && sym->fn)) {
+            compile_error(e->line, e->col,
+                          "Exported '%s' cannot be part of a C ABI module's surface: only "
+                          "functions cross this boundary",
+                          e->name);
+            continue;
+        }
+        FnNode *fn = sym->fn;
+        if (fn->isAsync || fn->isGenerator)
+            compile_error(fn->line, fn->col,
+                          "Exported '%s' cannot be a C ABI export: a coroutine has no C "
+                          "calling convention",
+                          e->name);
+        if (fn->tparams.len)
+            compile_error(fn->line, fn->col,
+                          "Exported '%s' cannot be a C ABI export: a generic function has "
+                          "no C spelling",
+                          e->name);
+        if (fn->params.len > 6)
+            compile_error(fn->line, fn->col,
+                          "Exported '%s' has more than six parameters; the first C ABI cut "
+                          "passes at most six",
+                          e->name);
+        if (!fn->ret)
+            compile_error(fn->line, fn->col,
+                          "Exported '%s' needs a return type annotation: it is part of the "
+                          "module's C ABI surface",
+                          e->name);
+        CAbiExport item;
+        memset(&item, 0, sizeof item);
+        item.name = e->name;
+        item.symbol = str_fmt("tdm_%s_%s", mod, e->name);
+        item.fn = fn;
+        item.sig = cabi_fn_sig(fn);
+        item.nparams = fn->params.len;
+        item.params = fn->params.len
+                          ? (CAbiKind *)calloc((size_t)fn->params.len, sizeof(CAbiKind))
+                          : NULL;
+        item.paramElems = fn->params.len
+                              ? (CAbiKind *)calloc((size_t)fn->params.len, sizeof(CAbiKind))
+                              : NULL;
+        for (int p = 0; p < fn->params.len; p++) {
+            Param *par = fn->params.data[p];
+            if (par->rest)
+                compile_error(par->line, par->col,
+                              "A rest parameter cannot cross a C ABI boundary: the C "
+                              "signature has a fixed arity");
+            CAbiKind elem = -1;
+            int k = par->ann ? cabi_kind_of(par->ann, &elem) : -1;
+            if (k < 0 || k == CABIK_VOID)
+                compile_error(par->line, par->col,
+                              "Parameter '%s' of exported '%s' has type %s, which has no C "
+                              "ABI spelling here; the C ABI passes i8..u64, f64, boolean, "
+                              "char, string, cstring, ptr and scalar arrays",
+                              par->name, e->name,
+                              par->ann ? ann_to_string(par->ann) : "unannotated");
+            item.params[p] = (CAbiKind)k;
+            item.paramElems[p] = elem;
+        }
+        CAbiKind relem = -1;
+        int rk = cabi_kind_of(fn->ret, &relem);
+        if (rk < 0)
+            compile_error(fn->line, fn->col,
+                          "Exported '%s' returns %s, which has no C ABI spelling here; the "
+                          "C ABI returns i8..u64, f64, boolean, char, string, cstring, ptr, "
+                          "scalar arrays or void",
+                          e->name, ann_to_string(fn->ret));
+        item.ret = (CAbiKind)rk;
+        item.retElem = relem;
+        cabi_surface_add(s, item);
+    }
+    return s;
+}
+
+void cabi_surface_manifest(CAbiSurface *s, Buf *out) {
+    buf_printf(out, "%s\n", TDM_CABI_MAGIC);
+    buf_printf(out, "name %s\n", s->module_name);
+    buf_printf(out, "abi %d\n", TDM_CABI);
+    buf_printf(out, "runtime %s\n", TANDEM_VERSION);
+    buf_printf(out, "exports %d\n", s->len);
+    for (int i = 0; i < s->len; i++)
+        buf_printf(out, "fn %s %s %s\n", s->items[i].name, s->items[i].symbol,
+                   s->items[i].sig);
+}
+
+int cabi_write_header(CAbiSurface *s, const char *path) {
+    FILE *f = fopen(path, "w");
+    if (!f) return 1;
+    fprintf(f, "/* Generated by tandem from %s's C ABI manifest. */\n", s->module_name);
+    fprintf(f, "#ifndef TDM_%s_H\n#define TDM_%s_H\n#include <stddef.h>\n"
+               "#include <stdint.h>\n\n",
+            s->module_name, s->module_name);
+    fprintf(f, "typedef struct { const char *ptr; size_t len; } tdm_str;\n");
+    for (int i = 0; i < s->len; i++) {
+        CAbiExport *e = &s->items[i];
+        for (int p = 0; p < e->nparams; p++) {
+            if (e->params[p] == CABIK_SLICE)
+                fprintf(f, "typedef struct { const void *ptr; size_t len; } tdm_%s_slice;\n",
+                        cabi_elem_name(e->paramElems[p]));
+        }
+        if (e->ret == CABIK_SLICE)
+            fprintf(f, "typedef struct { const void *ptr; size_t len; } tdm_%s_slice;\n",
+                    cabi_elem_name(e->retElem));
+    }
+    fprintf(f, "\n");
+    for (int i = 0; i < s->len; i++) {
+        CAbiExport *e = &s->items[i];
+        int ok = 1;
+        const char *rt = e->ret == CABIK_SLICE
+                             ? str_fmt("tdm_%s_slice", cabi_elem_name(e->retElem))
+                             : cabi_kind_type(e->ret, &ok);
+        fprintf(f, "%s %s(", rt, e->symbol);
+        for (int p = 0; p < e->nparams; p++) {
+            if (p) fprintf(f, ", ");
+            int pok = 1;
+            const char *pt = e->params[p] == CABIK_SLICE
+                                 ? str_fmt("tdm_%s_slice", cabi_elem_name(e->paramElems[p]))
+                                 : cabi_kind_type(e->params[p], &pok);
+            fprintf(f, "%s a%d", pt, p);
+        }
+        fprintf(f, ");\n");
+    }
+    fprintf(f, "\nint tdm_%s_init(void);\nvoid tdm_%s_free(void *p);\n"
+               "const char *tdm_%s_last_error(void);\n\n#endif\n",
+            s->module_name, s->module_name, s->module_name);
+    fclose(f);
+    return 0;
+}
+
+int cabi_surface_len(CAbiSurface *s) { return s->len; }
+CAbiExport *cabi_surface_at(CAbiSurface *s, int i) {
+    return i >= 0 && i < s->len ? &s->items[i] : NULL;
+}
+const char *cabi_export_name(CAbiExport *e) { return e->name; }
+const char *cabi_export_symbol(CAbiExport *e) { return e->symbol; }
+const char *cabi_export_sig(CAbiExport *e) { return e->sig; }
+FnNode *cabi_export_fn(CAbiExport *e) { return e->fn; }
+const char *cabi_surface_module(CAbiSurface *s) { return s->module_name; }
+int cabi_export_nparams(CAbiExport *e) { return e->nparams; }
+CAbiKind cabi_export_ret(CAbiExport *e) { return e->ret; }
+CAbiKind cabi_export_ret_elem(CAbiExport *e) { return e->retElem; }
+CAbiKind cabi_export_param(CAbiExport *e, int i) {
+    return i >= 0 && i < e->nparams ? e->params[i] : CABIK_VOID;
+}
+CAbiKind cabi_export_param_elem(CAbiExport *e, int i) {
+    return i >= 0 && i < e->nparams ? e->paramElems[i] : CABIK_VOID;
+}
