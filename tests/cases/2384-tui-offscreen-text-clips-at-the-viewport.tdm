@@ -1,0 +1,66 @@
+// tui.text clips a run to the grid before it decodes it.
+//
+// A log view draws every line of a 10,000-line log and lets the viewport drop
+// what is off-screen; the cost of a frame should therefore follow the visible
+// rows and the present, not the length of the log. This case pins the clipping
+// output (an off-screen row draws nothing; a run cut by the left or right edge
+// keeps its visible cells) and the cost (20x the off-screen lines must not
+// cost 20x the time).
+
+tui.resize(40, 10);
+
+// Off-screen rows, and a start past the last column, draw nothing at all.
+tui.clear();
+tui.text(0, 20, "below the grid", 7, -1);
+tui.text(0, -3, "above the grid", 7, -1);
+tui.text(40, 4, "past the last column", 7, -1);
+assert(tui.present() === "");
+
+// A run cut by the right edge keeps the cells that fit and sends nothing for
+// the rest.
+tui.clear();
+tui.text(35, 2, "abcdefghij", 7, -1);
+const right = tui.present();
+assert(right.indexOf("abcde") >= 0);
+assert(right.indexOf("fghij") < 0);
+
+// A run cut by the left edge keeps its visible tail.
+tui.clear();
+tui.text(-4, 1, "abcdef", 1, -1);
+const left = tui.present();
+assert(left.indexOf("ef") >= 0);
+assert(left.indexOf("abcd") < 0);
+
+// The frame is the same bytes whether the 10,000 off-screen rows were asked
+// for or not.
+fn offscreenFrame(n: f64): f64 {
+  tui.clear();
+  tui.text(0, 0, "header", 7, -1);
+  for (let i = 0; i < n; i++) {
+    tui.text(1, 1 + i, "2026-12-28 12:00:00 INFO worker 3 request 12345 finished in 12 ms", 7, -1);
+  }
+  return tui.present().length;
+}
+
+const without = offscreenFrame(0);
+const withAll = offscreenFrame(10000);
+assert(without === withAll && without > 0);
+
+// The cost follows the visible frame: 20x the rows must not cost 20x the time.
+fn framesOf(n: f64, count: f64): f64 {
+  const a = os.hrtime();
+  for (let f = 0; f < count; f++) {
+    tui.clear();
+    tui.text(0, 0, "header", 7, -1);
+    for (let i = 0; i < n; i++) {
+      tui.text(1, 1 + i, "2026-12-28 12:00:00 INFO worker 3 request 12345 finished in 12 ms", 7, -1);
+    }
+    tui.present();
+  }
+  const b = os.hrtime();
+  return ((b[0] - a[0]) * 1000000000 + (b[1] - a[1])) / 1000000;
+}
+
+const small = framesOf(500, 5);
+const large = framesOf(10000, 5);
+assert(large < small * 5 + 2);
