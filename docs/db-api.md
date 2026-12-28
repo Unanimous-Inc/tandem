@@ -389,6 +389,14 @@ with neither a `where` filter nor an `order` has nothing to index and returns
 is left alone as well. The `db_auto_` name is deterministic, so it never
 creates a duplicate index.
 
+Measured on beasted with a 100,000-row `events` table (`group_id = i % 1000`,
+30 queries of `group_id = 777` per side, built with `tandem build -O1`):
+before `autoIndex` the planner chose `SCAN events` and the query averaged
+14.879 ms; after it chose `SEARCH events USING INDEX db_auto_events_group_id
+(group_id=?)` and averaged 0.643 ms, a 23.2x speedup on the same rows (100
+returned each query). That is one machine's number for that table and query,
+not a standing figure.
+
 ## Refusals
 
 Every refusal is a thrown `DbError` (`sql.SqlError` from the value check)
