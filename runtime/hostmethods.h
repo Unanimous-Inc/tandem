@@ -649,6 +649,7 @@
     X(M_CRUSH_EXTRACT, 3324) \
     X(M_CRUSH_EXTRACT_TO, 3325) \
     X(M_CRUSH_COMPRESS_FILE, 3326) \
+    X(M_CRUSH_EXTRACT_FILES, 3327) \
     X(M_CRUSH_MAX, 3339) \
     /* jstream: the streaming JSON reader's handle methods. */ \
     /* 3340-3359 follows crush's range. */ \

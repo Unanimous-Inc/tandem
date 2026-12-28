@@ -1,0 +1,57 @@
+// crush: the file-backed reader refuses what the in-memory reader refuses.
+//
+// A file that is not an archive, an archive that is not there, and an archive
+// whose block record was damaged: each raises with its own message, and a
+// damaged archive leaves no file under a stored name.
+
+const root = fs.mkdtempSync(os.tmpdir() + "/tandem-crush-reader-bad-");
+const line = "crush streaming reader refusal: the same line over and over, which crush should make short\n";
+const big = line.repeat(6000);
+const src = root + "/input.txt";
+fs.writeFileSync(src, big);
+const good = root + "/good.cr";
+crush.compressFile(src, good);
+const blob = fs.readFileSync(good);
+
+{
+  const not = root + "/junk.cr";
+  fs.writeFileSync(not, "this is not a crush archive at all, not even close");
+  let caught = "";
+  try {
+    crush.extractFiles(not, root + "/junk-out");
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("not a crush archive"), caught);
+}
+
+{
+  let caught = "";
+  try {
+    crush.extractFiles(root + "/absent.cr", root + "/absent-out");
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("cannot open the archive file"), caught);
+}
+
+{
+  // Flip one byte inside the first block record, after the 12-byte header.
+  const damaged = blob.slice(0, 30) + String.fromCharCode(blob.charCodeAt(30) ^ 0x40) + blob.slice(31);
+  const arc = root + "/damaged.cr";
+  fs.writeFileSync(arc, damaged);
+  const out = root + "/damaged-out";
+  let caught = "";
+  try {
+    crush.extractFiles(arc, out);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught !== "", "the damaged archive was accepted");
+  assert(!fs.existsSync(out + "/input.txt"), "a refused extract left input.txt");
+  const left = fs.existsSync(out) ? fs.readdirSync(out) : [];
+  assert(left.length === 0, "a refused extract left files: " + left.join(","));
+}
+
+fs.rmSync(root, { recursive: true, force: true });
+println("crush streaming extract refusals");
