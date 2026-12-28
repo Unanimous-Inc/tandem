@@ -1190,6 +1190,8 @@ typedef struct {
 VEC_DECL(TokenVec, Token);
 
 void lex(const char *source, const char *file, TokenVec *out);
+// The NULL-terminated keyword table: what completion offers besides names.
+const char *const *lexer_keywords(void);
 // The same tokenizer, keeping comments as TOK_COMMENT tokens and recording the
 // byte range of every literal. Used by `tandem fmt`.
 void lex_format(const char *source, const char *file, TokenVec *out);
@@ -1243,6 +1245,9 @@ char *dyn_manifest_in_file(const char *path);
 int exports_command(const char *path);
 
 void analyze(Program *prog, Analyzed *out);
+// The NULL-terminated host namespace names (`Math`, `fs`, `dyn`, ...): the
+// ones the analyzer declares, asked for by a reader that lists names.
+const char *const *builtin_host_names(void);
 void generate_ir(Analyzed *a, Buf *out);
 // The no-std core tier: a freestanding module with no runtime calls. Refuses
 // anything that needs a tier above `tier`, naming the tier it needs.
