@@ -1,8 +1,8 @@
 //! stdout: ^db order refusals ok$
-// An order clause on a query that names its columns may only use those
-// columns, their aliases, grouped columns or aggregate aliases; an unknown
-// name is refused with the list of names that exist, before it reaches the
-// engine. An unprojected query has no list to check at compile time.
+// An order clause may use a column the table has, a selected alias, a grouped
+// column or an aggregate alias. A name that is neither is refused with the
+// names that exist, before it reaches the engine. The pure compiler only
+// checks grouped queries; the table handle passes the table's real columns.
 
 import * as db from "../../lib/db/db.tdm";
 
@@ -25,7 +25,7 @@ fn has(text: string, part: string): boolean {
 const bad = refusal(() => db.compileFind("bsqlite", "events", {
   columns: ["id"],
   order: [{ by: "missing" }],
-}));
+}, ["id", "kind"]));
 assert(has(bad, "order column 'missing' is not in this query's columns"), bad);
 assert(has(bad, "id"), bad);
 
@@ -42,6 +42,13 @@ const okAlias = db.compileFind("bsqlite", "events", {
 });
 assert(has(okAlias.sql, 'ORDER BY "k" ASC, "rowid" ASC'), okAlias.sql);
 
+// An unprojected column of the real table is a valid key when the schema is known.
+const okOther = db.compileFind("bsqlite", "events", {
+  columns: ["id"],
+  order: [{ by: "kind" }],
+}, ["id", "kind"]);
+assert(has(okOther.sql, 'ORDER BY "kind" ASC, "rowid" ASC'), okOther.sql);
+
 const okRowid = db.compileFind("bsqlite", "events", {
   columns: ["id"],
   order: [{ by: "rowid", desc: true }],
@@ -54,7 +61,7 @@ const badGroup = refusal(() => db.compileFind("bsqlite", "events", {
   groupBy: ["kind"],
   aggregates: [{ fn: "count", as: "n" }],
   order: [{ by: "missing" }],
-}));
+}, ["kind", "seq"]));
 assert(has(badGroup, "order column 'missing' is not in this query's columns"), badGroup);
 assert(has(badGroup, "kind"), badGroup);
 assert(has(badGroup, "n"), badGroup);
@@ -64,7 +71,7 @@ const badAgg = refusal(() => db.compileFind("bsqlite", "events", {
   groupBy: ["kind"],
   aggregates: [{ fn: "sum", column: "seq", as: "total" }],
   order: [{ by: "seq" }],
-}));
+}, ["kind", "seq"]));
 assert(has(badAgg, "order column 'seq' is not in this query's columns"), badAgg);
 
 // An aggregate alias and a grouped column are both valid keys.
@@ -80,7 +87,7 @@ assert(has(okGroup.sql, 'ORDER BY "total" DESC, "kind" ASC'), okGroup.sql);
 const badOnly = refusal(() => db.compileFind("bsqlite", "events", {
   aggregates: [{ fn: "count", as: "n" }],
   order: [{ by: "kind" }],
-}));
+}, ["kind", "seq"]));
 assert(has(badOnly, "order column 'kind' is not in this query's columns"), badOnly);
 assert(has(badOnly, "(n)"), badOnly);
 
@@ -90,7 +97,7 @@ const badJoin = refusal(() => db.compileFind("bsqlite", "users", {
   join: { table: "orders", on: { left: "id", right: "user_id" } },
   columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
   order: [{ by: "orders.nope" }],
-}));
+}, ["id", "name", "user_id", "total"]));
 assert(has(badJoin, "order column 'orders.nope' is not in this query's columns"), badJoin);
 
 // A selected qualified column and its alias are valid keys in a join.
@@ -101,9 +108,14 @@ const okJoin = db.compileFind("bsqlite", "users", {
 });
 assert(has(okJoin.sql, 'ORDER BY "users"."name" ASC, "total" DESC'), okJoin.sql);
 
-// ---- an unprojected find has no column list to refuse against -----------
+// ---- an unprojected query with a known schema ---------------------------
 
-const starQuery = db.compileFind("bsqlite", "events", { order: [{ by: "anything" }] });
-assert(has(starQuery.sql, 'ORDER BY "anything" ASC, "rowid" ASC'), starQuery.sql);
+const badStar = refusal(() => db.compileFind("bsqlite", "events", {
+  order: [{ by: "anything" }],
+}, ["id", "kind"]));
+assert(has(badStar, "order column 'anything' is not in this query's columns"), badStar);
+
+const starQuery = db.compileFind("bsqlite", "events", { order: [{ by: "kind" }] }, ["id", "kind"]);
+assert(has(starQuery.sql, 'ORDER BY "kind" ASC, "rowid" ASC'), starQuery.sql);
 
 println("db order refusals ok");
