@@ -96,3 +96,30 @@ export fn stats(conn: sql.Connection, table: string = ""): StatRow[] {
   }
   return out;
 }
+
+// ---- query plans --------------------------------------------------------
+
+fn explainSql(conn: sql.Connection, text: string, params: sql.SqlValue[]): PlanStep[] {
+  const stmt = conn.prepare("EXPLAIN QUERY PLAN " + text);
+  try {
+    stmt.bind(params);
+    const out: PlanStep[] = [];
+    while (stmt.step()) {
+      const id = stmt.int(0);
+      const parent = stmt.int(1);
+      const detail = stmt.text(3);
+      out.push({ id: id, parent: parent, detail: detail });
+    }
+    return out;
+  } finally {
+    stmt.finalize();
+  }
+}
+
+// The planner's own steps for a find built by db.compileFind, so the options
+// are the same filter, projection and order shape the table handle takes.
+export fn plan(conn: sql.Connection, table: string, options: any = {}): PlanStep[] {
+  requireSqlite(conn);
+  const compiled = db.compileFind(conn.driver(), table, options);
+  return explainSql(conn, compiled.sql, compiled.params);
+}
