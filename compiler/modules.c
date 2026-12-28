@@ -278,7 +278,7 @@ static void scan_tier_attributes(Module *m) {
         }
         if (!(b - a >= 3 && src[a] == '#' && src[a + 1] == '!' && src[a + 2] == '[')) break;
         if (src[b - 1] != ']')
-            compile_error(lineno, (int)(a - at) + 1, "malformed attribute: expected ']' at the end of the line");
+            compile_error(lineno, (int)(a - at) + 1, "malformed attribute: expected ']' at the end of the line; put ']' at the end of the attribute");
         char *body = arena_strndup(src + a + 3, b - a - 4);
         char *p = body;
         while (*p == ' ' || *p == '\t') p++;
@@ -290,23 +290,23 @@ static void scan_tier_attributes(Module *m) {
         } else if (strncmp(p, "tier", 4) == 0) {
             char *q = p + 4;
             while (*q == ' ' || *q == '\t') q++;
-            if (*q != '=') compile_error(lineno, 1, "malformed attribute: expected `tier = \"core|alloc|std\"`");
+            if (*q != '=') compile_error(lineno, 1, "malformed attribute: expected `tier = \"core|alloc|std\"`; write it as '#![tier = \"core\"]'");
             q++;
             while (*q == ' ' || *q == '\t') q++;
-            if (*q != '"') compile_error(lineno, 1, "malformed attribute: expected a quoted tier name");
+            if (*q != '"') compile_error(lineno, 1, "malformed attribute: expected a quoted tier name; write the tier in quotes, as '\"core\"'");
             q++;
             char *close = strchr(q, '"');
-            if (!close) compile_error(lineno, 1, "malformed attribute: unterminated tier name");
+            if (!close) compile_error(lineno, 1, "malformed attribute: unterminated tier name; add the closing quote");
             *close = 0;
             tier = tier_from_name(q);
             if (tier < 0)
-                compile_error(lineno, 1, "unknown tier '%s': use core, alloc or std", q);
-            if (close[1] != 0) compile_error(lineno, 1, "malformed attribute: trailing text after tier name");
+                compile_error(lineno, 1, "unknown tier '%s'; use core, alloc or std", q);
+            if (close[1] != 0) compile_error(lineno, 1, "malformed attribute: trailing text after tier name; remove the text after the closing quote");
         } else {
-            compile_error(lineno, 1, "unknown attribute '#![%s]'", p);
+            compile_error(lineno, 1, "unknown attribute '#![%s]'; use '#![tier = \"core|alloc|std\"]' or '#![no_std]'", p);
         }
         if (m->tierAttr >= 0 && m->tierAttr != tier)
-            compile_error(lineno, 1, "conflicting tier attributes on this module");
+            compile_error(lineno, 1, "conflicting tier attributes on this module; keep one tier attribute per module");
         m->tierAttr = tier;
         for (size_t k = at; k < end; k++) src[k] = ' ';
         at = end < n ? end + 1 : n;
