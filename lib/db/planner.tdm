@@ -150,3 +150,62 @@ export fn planText(steps: PlanStep[]): string {
   }
   return out;
 }
+
+// ---- indexes ------------------------------------------------------------
+
+fn validatedColumns(columns: any): string[] {
+  if (!Array.isArray(columns)) {
+    throw refused("index columns must be a list of column names");
+  }
+  const cols = columns as any[];
+  if (cols.length === 0) {
+    throw refused("index columns is empty; name at least one column");
+  }
+  const out: string[] = [];
+  for (let i = 0; i < cols.length; i++) {
+    db.quoteIdentifier("column", cols[i]);
+    out.push(String(cols[i]));
+  }
+  return out;
+}
+
+// Create an index if it is not already there. The default name is
+// db_idx_<table>_<columns joined by _>; a caller may pass its own `name` and
+// `unique: true`.
+export fn ensureIndex(conn: sql.Connection, table: string, columns: any,
+                       options: any = {}): IndexInfo {
+  requireSqlite(conn);
+  const tableSql = db.quoteIdentifier("table", table);
+  const cols = validatedColumns(columns);
+  const opts: any = options === undefined || options === null ? {} : options;
+  if (kind opts !== "object" || Array.isArray(opts)) {
+    throw refused("ensureIndex options must be an object { name?, unique? }");
+  }
+  let unique = false;
+  if (opts.unique !== undefined) {
+    if (kind opts.unique !== "boolean") {
+      throw refused("ensureIndex unique must be true or false");
+    }
+    unique = opts.unique === true;
+  }
+  let name = "";
+  if (opts.name !== undefined) {
+    if (kind opts.name !== "string") {
+      throw refused("ensureIndex name must be a string");
+    }
+    name = opts.name;
+  } else {
+    name = "db_idx_" + table + "_" + cols.join("_");
+  }
+  const nameSql = db.quoteIdentifier("index", name);
+  let text = "CREATE ";
+  if (unique) text += "UNIQUE ";
+  text += "INDEX IF NOT EXISTS " + nameSql + " ON " + tableSql + " (";
+  for (let i = 0; i < cols.length; i++) {
+    if (i > 0) text += ", ";
+    text += db.quoteIdentifier("column", cols[i]);
+  }
+  text += ")";
+  conn.exec(text, []);
+  return { name: name, unique: unique, columns: cols };
+}
