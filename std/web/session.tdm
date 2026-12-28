@@ -586,6 +586,8 @@ export fn open(sessions: Sessions, req: http.Request): Session {
           return loaded;
         }
         sessions.refused++;
+      } else {
+        sessions.refused++;
       }
     } else {
       const loaded = sessions.store as Store;
