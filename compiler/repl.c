@@ -765,9 +765,11 @@ int repl_command(void) {
         // Trim leading space only: the line is otherwise taken as typed.
         while (*body == ' ' || *body == '\t') body++;
         if (!*body) continue;
-        if (interactive) history_record(&hist, body);
 
         if (strcmp(body, ":quit") == 0 || strcmp(body, ":q") == 0) break;
+        // :quit is the one command that is not remembered: the next session
+        // would recall it first, and no one means to re-run it.
+        if (interactive) history_record(&hist, body);
         if (strcmp(body, ":help") == 0 || strcmp(body, ":h") == 0) {
             fputs(REPL_HELP, stdout);
             continue;
