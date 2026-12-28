@@ -786,6 +786,76 @@ if wanted repl; then
             *:reset*:quit*) ok repl-help ;;
             *) bad repl-help "no help text: $out" ;;
         esac
+
+        # :reload rebuilds the session's program from its source and says how
+        # many lines it holds; an empty session has nothing to rebuild.
+        out=$(printf 'const a = 2;\na * 3\n:reload\n:quit\n' | "$tandem" repl 2>&1)
+        if [ "$out" = "$(printf '6\nreloaded 2 lines')" ]; then
+            ok repl-reload
+        else
+            bad repl-reload "got: $(printf '%s' "$out" | tr '\n' '|')"
+        fi
+        out=$(printf ':reload\n:quit\n' | "$tandem" repl 2>&1)
+        if [ "$out" = "nothing to reload" ]; then
+            ok repl-reload-empty
+        else
+            bad repl-reload-empty "got: $(printf '%s' "$out" | tr '\n' '|')"
+        fi
+
+        # The keys below need a terminal and a pipe is not one: the pty driver
+        # feeds them and the transcript is the evidence.
+        driver="$here/repl-drive.py"
+        if command -v python3 >/dev/null 2>&1 && [ -f "$driver" ]; then
+            mkdir -p "$work/repl-pty/files"
+            : >"$work/repl-pty/history"
+            # Up recalls a command the previous session wrote to the file.
+            TANDEM_HISTORY="$work/repl-pty/history" python3 "$driver" "$tandem" \
+                'const kept = 41;\n' >/dev/null 2>&1
+            TANDEM_HISTORY="$work/repl-pty/history" python3 "$driver" "$tandem" \
+                '\x1b[A' '\n' 'kept + 1\n' >"$work/repl-pty/recall.out" 2>&1
+            if tr -d '\r' <"$work/repl-pty/recall.out" | grep -qx '42'; then
+                ok repl-history-recall
+            else
+                bad repl-history-recall "transcript: $(tr -d '\r' <"$work/repl-pty/recall.out" | tr '\n' '|')"
+            fi
+            # A unique identifier completes on the first Tab.
+            TANDEM_HISTORY="$work/repl-pty/history" python3 "$driver" "$tandem" \
+                'const total = 7;\n' 'tot\t' '\n' >"$work/repl-pty/tab.out" 2>&1
+            if tr -d '\r' <"$work/repl-pty/tab.out" | grep -qx '7'; then
+                ok repl-tab-identifier
+            else
+                bad repl-tab-identifier "transcript: $(tr -d '\r' <"$work/repl-pty/tab.out" | tr '\n' '|')"
+            fi
+            # Several matches extend to their common prefix, then list.
+            TANDEM_HISTORY="$work/repl-pty/history" python3 "$driver" "$tandem" \
+                'const alpha = 1;\n' 'const alpine = 2;\n' 'al\t' '\t' '\x03' \
+                >"$work/repl-pty/list.out" 2>&1
+            if tr -d '\r' <"$work/repl-pty/list.out" | grep -q 'alpha  alpine'; then
+                ok repl-tab-list
+            else
+                bad repl-tab-list "transcript: $(tr -d '\r' <"$work/repl-pty/list.out" | tr '\n' '|')"
+            fi
+            # Inside a string, a path-shaped word completes a file name.
+            : >"$work/repl-pty/files/hello.tdm"
+            ( cd "$work/repl-pty/files" && TANDEM_HISTORY="$work/repl-pty/history" \
+                python3 "$driver" "$tandem" 'const p = "./hel\t' '";\n' 'p\n' ) \
+                >"$work/repl-pty/path.out" 2>&1
+            if tr -d '\r' <"$work/repl-pty/path.out" | grep -qx './hello.tdm'; then
+                ok repl-tab-path
+            else
+                bad repl-tab-path "transcript: $(tr -d '\r' <"$work/repl-pty/path.out" | tr '\n' '|')"
+            fi
+            # Backspace edits the line before it is submitted and :history
+            # lists what earlier sessions ran.
+            TANDEM_HISTORY="$work/repl-pty/history" python3 "$driver" "$tandem" \
+                '12\x7f3\n' ':history\n' >"$work/repl-pty/edit.out" 2>&1
+            if tr -d '\r' <"$work/repl-pty/edit.out" | grep -qx '13' && \
+               tr -d '\r' <"$work/repl-pty/edit.out" | grep -q 'const total = 7;'; then
+                ok repl-edit-line
+            else
+                bad repl-edit-line "transcript: $(tr -d '\r' <"$work/repl-pty/edit.out" | tr '\n' '|')"
+            fi
+        fi
     fi
 fi
 
