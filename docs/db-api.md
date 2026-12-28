@@ -192,6 +192,44 @@ absent. A join with no `columns` (and no `groupBy` or aggregate) is refused:
 single-table ones. There is one join per query, inner only, and no table
 aliases.
 
+## Order, limit and offset
+
+`order` takes a non-empty list of `{ by, desc? }`, applied in the order given:
+
+```tandem
+const page = events.find({
+  columns: ["id", "kind", "seq"],
+  order: [{ by: "kind" }, { by: "seq", desc: true }],
+  limit: 2,
+  offset: 2,
+});
+```
+
+```sql
+SELECT "id", "kind", "seq" FROM "events" ORDER BY "kind" ASC, "seq" DESC, "rowid" ASC LIMIT ? OFFSET ?
+```
+
+`desc: true` emits `DESC`; omitted or `false` emits `ASC`. On SQLite a
+single-table, ungrouped query with an `order` ends with `"rowid" ASC` after the
+keys the caller named, so rows whose sort keys are equal come back in insertion
+order rather than in whatever order the engine chooses. Naming `rowid` yourself
+(`{ by: "rowid" }`) puts it where you wrote it and is not appended twice.
+PostgreSQL has no rowid and gets no tiebreak; a grouped or joined query has no
+single row to tiebreak on and is ordered by its named keys alone. A SQLite
+`WITHOUT ROWID` table also has no rowid; give a unique last key when it needs a
+stable order.
+
+`limit` and `offset` are whole numbers of zero or more bound as placeholders in
+clause order. SQLite requires a LIMIT before OFFSET, so an `offset` with no
+`limit` emits `LIMIT -1 OFFSET ?`; PostgreSQL emits `OFFSET $1` on its own.
+
+When the query names its columns (an explicit `columns`, a `groupBy` or an
+aggregate list), every order key must be one of those columns, a selected
+alias, a grouped column, an aggregate alias or `rowid`; an unknown name is
+refused with the list of names that exist. An unprojected `find` has no column
+list to check at compile time, so an unknown name there is the engine's own
+refusal.
+
 ## How it compiles
 
 The compilation is a pure function from the options to `{ sql, params }`,
@@ -266,6 +304,8 @@ naming the thing to fix, before any statement reaches the engine:
   missing its `fn` or `as`; `sum`, `min` or `max` with no column or with `*`;
   an empty `aggregates` or `groupBy` list;
 - a result named twice, or an alias that is not a bare identifier;
+- an order column that is not among a projected, grouped or joined query's
+  columns, with the list of names that exist;
 - a malformed join (not an object, a bad table name, a self-join, a missing
   `on`, a missing or bad `on.left`/`on.right`), a join with no named columns;
 - a qualified name whose table is not one of the query's two tables, or a name
@@ -292,9 +332,9 @@ join:
 
 - **one inner join per query, on one column pair**: no self-join, no `LEFT`,
   `RIGHT`, `FULL` or `CROSS` join, no multiple joins and no table aliases.
-- **no subqueries, CTEs, set operations, `HAVING`, window functions or
-  `DISTINCT`**, and no aggregate function beyond `count`, `sum`, `min` and
-  `max`. A query that needs one of those is written as SQL through
+- **no subqueries, CTEs, set operations, `HAVING`, window functions,
+  `DISTINCT` or `NULLS FIRST`/`NULLS LAST`**, and no aggregate function beyond
+  `count`, `sum`, `min` and `max`. A query that needs one of those is written as SQL through
   `sql.Connection` and read by a person.
 - **no schema language and no migrations**: tables are created by `CREATE
   TABLE` through `conn.exec`; the handle only addresses a table that exists.
