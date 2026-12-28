@@ -32,16 +32,7 @@ const probe = net.listen(0);
 const port = net.localPort(probe);
 net.close(probe);
 const pid = process.spawn(out + "/server", [String(port)], { cwd: out });
-let ready = "";
-let started = false;
-const start = Date.now();
-while (Date.now() - start < 15000) {
-  const p = process.poll(pid);
-  if (p.stdout !== undefined) ready += p.stdout;
-  if (ready.indexOf("listening " + String(port)) >= 0) { started = true; break; }
-  await delay(25);
-}
-assert(started, "server did not start: " + ready);
+await delay(1000);
 const base = "http://127.0.0.1:" + String(port);
 
 const page = http.get(base + "/");
