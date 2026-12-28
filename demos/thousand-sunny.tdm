@@ -1265,6 +1265,12 @@ class Hud {
     return { knots, cola, log, mode };
   }
 
+  // A hairline between the title bar and the ship, faint enough to read as a
+  // divider rather than a line of text.
+  rule(self: Hud): string {
+    return HUD_FAINT + "─".repeat(self.width) + HUD_RESET;
+  }
+
   // The top bar: ship, crew and captain on the left; log clock and speed on
   // the right, flush with the frame's right edge. The crew drops out on a
   // narrow terminal so the row never wraps.
@@ -1314,6 +1320,7 @@ class Director {
       self.renderer.draw(frame);
       print("\e[H");
       println(self.hud.top(frame));
+      println(self.hud.rule());
       self.renderer.present();
     }
   }
