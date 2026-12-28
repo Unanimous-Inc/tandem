@@ -10,6 +10,7 @@
 #define _GNU_SOURCE
 #include "tandem.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1187,6 +1188,46 @@ static int tmap_find(const TMap *m, Value key) {
     return tmap_find_hash_read(m, key, tmap_hash(key));
 }
 
+// A string key held in a caller's buffer: the lookup half of `"k" + 1` does not
+// allocate a Str it will throw away, and compares the bytes against the stored
+// string keys directly.
+static int tmap_find_hash_bytes(const TMap *m, const char *data, uint32_t len,
+                                uint64_t h) {
+    if (!m->slots) return -1;
+    uint32_t mask = m->slot_cap - 1;
+    uint32_t tag = tmap_tag(h);
+    uint32_t at = (uint32_t)h & mask;
+    for (;;) {
+        TMapSlot slot = m->slots[at];
+        if (slot.at < 0) return -1;
+        if (slot.tag == tag) {
+            Value stored = m->keys[slot.at];
+            if (is_str(stored)) {
+                char buf[8];
+                if (str_val_len(stored) == len &&
+                    memcmp(str_val_bytes(stored, buf), data, len) == 0)
+                    return (int)slot.at;
+            }
+        }
+        at = (at + 1) & mask;
+    }
+}
+
+static uint64_t tmap_hash_num_value(Value v) {
+    double d = to_double(v);
+    if (d == 0) d = 0.0;
+    uint64_t bits;
+    if (d != d) {
+        bits = 0x7ff8000000000000ULL;
+    } else {
+        memcpy(&bits, &d, sizeof bits);
+    }
+    bits ^= bits >> 33;
+    bits *= 0xff51afd7ed558ccdULL;
+    bits ^= bits >> 33;
+    return bits;
+}
+
 static void tmap_reserve(TMap *m, uint32_t want) {
     if (want <= m->cap) return;
     uint32_t cap = m->cap ? m->cap : 4;
@@ -1202,8 +1243,7 @@ static void tmap_reserve(TMap *m, uint32_t want) {
     m->cap = cap;
 }
 
-static void tmap_put(TMap *m, Value key, Value val) {
-    uint64_t h = tmap_hash(key);
+static void tmap_put_hash(TMap *m, Value key, Value val, uint64_t h) {
     int at = tmap_find_hash(m, key, h);
     if (at >= 0) {
         m->vals[at] = val;
@@ -1219,6 +1259,10 @@ static void tmap_put(TMap *m, Value key, Value val) {
     m->keys[m->len] = key;
     m->vals[m->len] = val;
     m->len++;
+}
+
+static void tmap_put(TMap *m, Value key, Value val) {
+    tmap_put_hash(m, key, val, tmap_hash(key));
 }
 
 static bool tmap_delete(TMap *m, Value key) {
@@ -1296,6 +1340,160 @@ uint32_t tandem_objmap_order(ObjMap *o, uint32_t *order) {
 }
 
 static TMap *map_store(Value self) { return as_tmap(as_inst(self)->fields[0]); }
+
+static int key_digit_count(uint64_t u) {
+    int n = 1;
+    while (u >= 10) {
+        u /= 10;
+        n++;
+    }
+    return n;
+}
+
+static void key_write_digits(char *dst, uint64_t u, int n) {
+    for (int i = n; i-- > 0;) {
+        dst[i] = (char)('0' + u % 10);
+        u /= 10;
+    }
+}
+
+// The text half and an integral number, in the same bytes concat_text_number_parts
+// writes, hashed as they are laid down. A non-integral number or a text half
+// longer than the buffer returns false and leaves the caller on the general
+// path, which still builds a Str.
+static bool key_text_num_bytes(Value text, Value num, char *out, size_t cap,
+                               uint32_t *out_len, uint64_t *out_hash,
+                               bool *out_ascii, uint32_t *out_cplen, size_t *out_nlen) {
+    char xbuf[8];
+    const char *xdata;
+    uint32_t xlen;
+    bool xascii;
+    uint32_t xcplen;
+    if (is_sstr(text)) {
+        xlen = sstr_put_bytes(text, xbuf);
+        xdata = xbuf;
+        xascii = sstr_is_ascii(text);
+        xcplen = xascii ? xlen : STR_CPLEN_UNKNOWN;
+    } else if (is_str(text)) {
+        Str *s = (Str *)to_ptr(text);
+        xdata = s->data;
+        xlen = s->len;
+        xascii = (s->cap & STR_ASCII) != 0 ||
+                 (s->cap == 0 && tandem_str_bytes_are_ascii(xdata, xlen));
+        xcplen = xascii ? xlen : s->cplen;
+    } else {
+        return false;
+    }
+    if (!is_num(num)) return false;
+    double d = to_double(num);
+    if (!(fabs(d) < 9007199254740992.0)) return false;
+    int64_t n = (int64_t)d;
+    if ((double)n != d) return false;
+    bool negative = n < 0;
+    uint64_t u = negative ? (uint64_t)(-n) : (uint64_t)n;
+    int ndigits = key_digit_count(u);
+    size_t nlen = (size_t)ndigits + (negative ? 1u : 0u);
+    size_t len = (size_t)xlen + nlen;
+    if (len > cap) return false;
+    memcpy(out, xdata, xlen);
+    char *w = out + xlen;
+    if (negative) *w++ = '-';
+    key_write_digits(w, u, ndigits);
+    uint64_t h = 1469598103934665603ULL;
+    for (size_t i = 0; i < len; i++) {
+        h ^= (uint64_t)(unsigned char)out[i];
+        h *= 1099511628211ULL;
+    }
+    *out_len = (uint32_t)len;
+    *out_hash = h;
+    *out_ascii = xascii;
+    *out_cplen = xcplen;
+    *out_nlen = nlen;
+    return true;
+}
+
+static bool is_plain_map_or_set(Value recv) {
+    if (!is_inst(recv)) return false;
+    Value cls = as_inst(recv)->klass;
+    return cls == tandem_Map_class || cls == tandem_Set_class;
+}
+
+Value tandem_map_has_text_num(Value recv, Value text, Value num, int line, int col) {
+    if (is_plain_map_or_set(recv)) {
+        TMap *m = map_store(recv);
+        char buf[64];
+        uint32_t len;
+        uint64_t hash;
+        bool ascii;
+        uint32_t cplen;
+        size_t nlen;
+        if (key_text_num_bytes(text, num, buf, sizeof buf, &len, &hash, &ascii, &cplen,
+                               &nlen))
+            return tmap_find_hash_bytes(m, buf, len, hash) >= 0 ? V_TRUE : V_FALSE;
+        Value key = tandem_str_concat_text_num(text, num);
+        return tmap_find(m, key) >= 0 ? V_TRUE : V_FALSE;
+    }
+    Value key = tandem_str_concat_text_num(text, num);
+    return tandem_obj_call(recv, "has", 1, &key, line, col);
+}
+
+Value tandem_map_set_text_num(Value recv, Value text, Value num, Value val, int line,
+                              int col) {
+    if (is_inst(recv) && as_inst(recv)->klass == tandem_Map_class) {
+        TMap *m = map_store(recv);
+        char buf[64];
+        uint32_t len;
+        uint64_t hash;
+        bool ascii;
+        uint32_t cplen;
+        size_t nlen;
+        if (key_text_num_bytes(text, num, buf, sizeof buf, &len, &hash, &ascii, &cplen,
+                               &nlen)) {
+            Value key;
+            tandem_census_add(SITE_STRING_CONCAT, len);
+            if (len <= SSTR_MAX) {
+                key = sstr_value(buf, len);
+            } else {
+                Str *s = tandem_str_alloc(len);
+                memcpy(s->data, buf, len);
+                s->data[len] = 0;
+                s->len = len;
+                if (ascii) {
+                    s->cap |= STR_ASCII;
+                    s->cplen = len;
+                } else if (cplen != STR_CPLEN_UNKNOWN) {
+                    s->cplen = cplen + (uint32_t)nlen;
+                }
+                key = ptr_value(s);
+            }
+            tmap_put_hash(m, key, val, hash);
+            return recv;
+        }
+        Value key = tandem_str_concat_text_num(text, num);
+        tmap_put(m, key, val);
+        return recv;
+    }
+    Value key = tandem_str_concat_text_num(text, num);
+    Value argv[2] = {key, val};
+    return tandem_obj_call(recv, "set", 2, argv, line, col);
+}
+
+Value tandem_map_has_num(Value recv, Value key, int line, int col) {
+    if (is_plain_map_or_set(recv) && is_num(key)) {
+        uint64_t h = tmap_hash_num_value(key);
+        return tmap_find_hash_read(map_store(recv), key, h) >= 0 ? V_TRUE : V_FALSE;
+    }
+    return tandem_obj_call(recv, "has", 1, &key, line, col);
+}
+
+Value tandem_set_add_num(Value recv, Value key, int line, int col) {
+    if (is_inst(recv) && as_inst(recv)->klass == tandem_Set_class && is_num(key)) {
+        TMap *m = map_store(recv);
+        tmap_put_hash(m, key, key, tmap_hash_num_value(key));
+        return recv;
+    }
+    return tandem_obj_call(recv, "add", 1, &key, line, col);
+}
 
 static Value map_collect(Value self, int mode) {
     // mode 0 keys, 1 values, 2 [key, value] entries
