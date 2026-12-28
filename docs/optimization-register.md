@@ -64,6 +64,22 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
+- **Keep the arena-budget limit out of the `tandem_alloc` fast path** — 28
+  December 2026. #706 added the arena budget and, with it, inlined the env
+  parse and the collection-and-retry path into `tandem_alloc`; every allocation
+  then paid a wider prologue and a stack canary. That was the +10.0% on the
+  passing `bintree` 16 x4 row (paired 31-round delta against `b5281b97`).
+  Bisecting with `icount` put the regression at #706, not #704 or #705: both of
+  those retire 167,161,418 instructions on `benchmarks/bintree.tdm` (depth 16,
+  4 rounds), #706 retires 179,741,095, and current main `d2f9356` 179,748,656.
+  Moving `arena_limit_bytes`, `arena_new_chunk`, `arena_limit_oom` and the whole
+  slow allocation path out of line, with `free_take` always inlined, restores
+  the fast path to 166,105,507 instructions (-0.63% against `b5281b97`, -7.59%
+  against `d2f9356`). Paired wall check against `d2f9356`, 501 alternating
+  rounds on `taskset -c 0`, load 12.17-12.91: **40.847 ms -> 39.202 ms, median
+  -4.11% (IQR -8.04% to -0.13%)**; the arena limit still collects and retries
+  the free list before the OOM message. Cases 2350 and 2351.
+
 - **Packed small arrays: the header and its payload live in one block** — after
   4.13.0. An array with capacity at most 16 now allocates `sizeof(Arr) + cap *
   sizeof(Value)` bytes in one block; `Arr.flags` marks the payload as following
