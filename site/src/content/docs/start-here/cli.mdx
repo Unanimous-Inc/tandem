@@ -1,6 +1,6 @@
 ---
 title: "The command line"
-description: "Every tandem command — run, build, ir, asm, check, fmt, lint, repl, pkg, test, exports, update — and the full flag table."
+description: "Every tandem command — run, build, ir, wasm, asm, check, fmt, lint, repl, pkg, test, exports, update — and the full flag table."
 section: "Getting started"
 order: 4
 ---
@@ -17,6 +17,7 @@ guard covers the repository docs, not the site.
 | `tandem run file.tdm [-- args]` | compile to a native binary and run it |
 | `tandem build file.tdm [-o out]` | write a native binary |
 | `tandem ir file.tdm` | print the intermediate representation |
+| `tandem wasm file.tdm [-o out.wasm]` | compile to a `wasm32-wasip1` module (default: the input without `.tdm` plus `.wasm`) |
 | `tandem asm file.tdm` | print the assembly |
 | `tandem check file.tdm` | typecheck only; write and link nothing |
 | `tandem fmt [--check] [--strict] [paths]` | rewrite sources canonically |
@@ -26,7 +27,7 @@ guard covers the repository docs, not the site.
 | `tandem test [--watch]` | run the case files |
 | `tandem exports lib.so` | print a built library's surface |
 | `tandem update [--check]` | fetch and install the latest release |
-| `tandem version` | print the version |
+| `tandem version` | print the version (`--version` does the same) |
 
 ## Flags
 
@@ -42,10 +43,25 @@ guard covers the repository docs, not the site.
 | `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
 | `--lib-path <d>` | add a library search directory, recorded in the rpath |
 | `--shared` | `build` writes a loadable library instead of an executable |
+| `--no-std` | build without the standard library (the core tier) |
+| `--tier <t>` | runtime tier: `core`, `alloc` or `std` (default: `std`) |
 | `-h`, `--help` | this message |
 
 `fmt`, `lint`, `pkg` and `test` have flags of their own: `tandem fmt -h` and so
-on print them.
+on print them. `tandem run`, `tandem build` and `tandem check` also accept a
+package directory and use its entry module.
+
+### wasm32 target
+
+`tandem wasm file.tdm [-o out.wasm]` retargets the same IR to WASI preview 1
+(`wasm32-wasip1`) and links the ported runtime subset with clang and a WASI
+sysroot. The output defaults to the input name without `.tdm` plus `.wasm`.
+What runs there, what does not, and the browser playground are covered in
+[Compiling to wasm32](/docs/guides/wasm32). The link needs a WASI sysroot 35 and
+the wasm32 `libclang_rt.builtins.a`: set `TANDEM_WASI_SYSROOT` (default
+`~/.local/opt/wasi/wasi-sysroot-35.0+m`, else `/usr/share/wasi-sysroot`) and
+`TANDEM_WASI_RESOURCE_DIR` when the host clang's own resource directory lacks
+the wasm32 builtins.
 
 ## Common runs
 
@@ -55,6 +71,7 @@ bin/tandem build examples/01-hello.tdm -o hello   # native binary
 ./hello
 
 bin/tandem ir    examples/01-hello.tdm            # print the intermediate representation
+bin/tandem wasm  examples/01-hello.tdm -o hello.wasm # compile to wasm32-wasip1
 bin/tandem asm   examples/01-hello.tdm            # print the assembly
 
 bin/tandem fmt   examples/                        # rewrite sources canonically
@@ -122,6 +139,9 @@ which is steadier than `make bench` when the machine is busy.
 | `TANDEM_TOOLCHAIN` | the bundled toolchain directory, when it is not beside the compiler |
 | `TANDEM_WORKERS` | sizes the runtime's native worker pool (`auto` by default, or `1`..`64`) |
 | `TANDEM_WORKERS_MAX` | caps the automatic pool size |
+| `TANDEM_GC_OFF` / `TANDEM_GC_STRESS` | disable collection, or collect on every allocation |
+| `TANDEM_WASI_SYSROOT` / `TANDEM_WASI_RESOURCE_DIR` | WASI sysroot and wasm32 compiler-rt resource directory for `tandem wasm` |
+| `TANDEM_UPDATE_SITE` | mirror used by `tandem update` |
 
 See [`docs/tooling.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/tooling.md)
 for the source tools' options and [`docs/worker-pool.md`](https://github.com/Unanimous-Inc/tandem/blob/main/docs/worker-pool.md)

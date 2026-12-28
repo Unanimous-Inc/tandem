@@ -39,7 +39,7 @@ println(order.count + " items, total " + order.total);   // 2 items, total 92
 One command for every machine a release builds for:
 
 ```sh
-curl -fsSL https://tandem.artificialx.dev/install.sh | sh
+curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh
 ```
 
 | Platform | Build |
@@ -52,8 +52,7 @@ curl -fsSL https://tandem.artificialx.dev/install.sh | sh
 from the latest release, checks it against the release's `SHA256SUMS`, refuses
 to install on a mismatch, and puts the compiler in `lib/tandem/tandem` beside
 its runtime sources in `lib/tandem/runtime`, with a launcher in `bin/tandem`.
-The site's `/install.sh` serves the same script the repository carries and
-every release attaches.
+The release attaches the same script the repository carries.
 
 The Linux archive carries its own `clang`, `ld.lld` and the LLVM libraries they
 load, and every link `tandem` makes goes through that `ld.lld`. The macOS
@@ -99,7 +98,7 @@ your own project.
 - [docs/zed.md](docs/zed.md) — using Tandem in Zed: the extension, the language
   server, snippets and the project tasks.
 - Benchmarks: against `clang -O2` C over 22 workloads, 2 of 22 rows are at or
-  under 1.00x and the geomean is 2.08x — see
+  under 1.00x and the geomean is 2.03x — see
   [docs/benchmark-results.md](docs/benchmark-results.md).
 - [MANIFESTO.md](MANIFESTO.md) — what Tandem is for. MIT licence, see
   [LICENSE](LICENSE).
