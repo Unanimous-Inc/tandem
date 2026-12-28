@@ -93,8 +93,9 @@ your own project.
   SQLite and PostgreSQL and [durable connections](docs/durability.md),
   [routing and middleware](docs/web-router.md),
   [HTML templates](docs/web-template.md), the
-  [application layer](docs/web-framework.md) and the
-  [development server and production build](docs/web-dev.md) (`tandem web dev`, `tandem web build`) for
+  [application layer](docs/web-framework.md) (`tandem new webapp` scaffold)
+  and the [development server and production build](docs/web-dev.md)
+  (`tandem web dev`, `tandem web build`) for
   server-rendered pages,
   [no-std mode](docs/no-std.md) (core, alloc and std tiers, with the runtime
   left out of a core binary) and its [core-binary guide](docs/no-std-guide.md), and
