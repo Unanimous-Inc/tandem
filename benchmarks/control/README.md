@@ -42,6 +42,15 @@ where one side was optimised harder than the other is not a comparison. Ratio is
 | `regex-match` | 1410 ms | 135 ms | 10.44 | 10.44x slower | POSIX `regexec` |
 | `matmul` | 2882 ms | 665 ms | 4.33 | 4.33x slower | plain `i-j-k` loop |
 
+`str-sort` was added with the runtime's string-array sort path (28 December,
+beasted, `clang 23.1.7`, three rounds, load 12 at start, both sides `-O2`):
+before the change Tandem measured **461 ms** against C's 231 ms (**2.00x
+slower**); after it **187 ms** against C's 248 ms (**0.75, 1.33x faster**). The
+other rows run in the same session — `sort-1m` 554 -> 521 ms, `string-concat`
+161 -> 179, `hashmap` 371 -> 399, `array-reduce` 150 -> 179 — moved with the
+load on both sides rather than with the change, and none of them takes the
+string-array path (`sort-1m` compares numbers through a comparator).
+
 Two rows are Tandem wins, both for the same reason and both worth stating
 plainly rather than hiding:
 
