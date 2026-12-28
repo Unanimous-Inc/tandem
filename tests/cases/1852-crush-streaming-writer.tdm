@@ -1,0 +1,57 @@
+// crush: the streaming writer.
+//
+// crush.compressFile reads the input one 256 KiB block at a time and writes
+// each block record as it goes. The archive it writes is byte-identical to the
+// in-memory writer's (so the reference CLI's `crush t`/`x` read it too), the
+// file name defaults to the input's basename, and an unreadable input leaves
+// no output file behind.
+
+const root = fs.mkdtempSync(os.tmpdir() + "/tandem-crush-writer-");
+const line = "crush streaming writer: the same line over and over, which crush should make short\n";
+const big = line.repeat(6000);
+const src = root + "/input.txt";
+fs.writeFileSync(src, big);
+
+{
+  const out = root + "/input.txt.cr";
+  const written = crush.compressFile(src, out);
+  assert(fs.statSync(out).size === written, "written size: " + written);
+  const blob = fs.readFileSync(out);
+  assert(crush.decompress(blob) === big, "the streamed archive decoded differently");
+  const entries = crush.list(blob);
+  assert(entries.length === 1 && entries[0].path === "input.txt", "default name: " + entries[0].path);
+  assert(entries[0].size === fs.statSync(src).size, "file size: " + entries[0].size);
+  assert(blob === crush.compress(big, "input.txt"), "the streaming archive differs from the in-memory one");
+  assert(fs.statSync(out).size < 5000, "streamed archive length: " + fs.statSync(out).size);
+}
+
+{
+  const out = root + "/named.cr";
+  crush.compressFile(src, out, "custom.txt");
+  const entries = crush.list(fs.readFileSync(out));
+  assert(entries[0].path === "custom.txt", "custom name: " + entries[0].path);
+}
+
+{
+  const empty = root + "/empty.txt";
+  fs.writeFileSync(empty, "");
+  const out = root + "/empty.txt.cr";
+  const written = crush.compressFile(empty, out);
+  assert(written === fs.statSync(out).size, "empty archive size: " + written);
+  assert(crush.decompress(fs.readFileSync(out)) === "", "empty file did not round-trip");
+}
+
+{
+  const out = root + "/missing.cr";
+  let caught = "";
+  try {
+    crush.compressFile(root + "/not-there.txt", out);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("cannot open the input file"), caught);
+  assert(!fs.existsSync(out), "a refused stream left an output file");
+}
+
+fs.rmSync(root, { recursive: true, force: true });
+println("crush streaming writer");

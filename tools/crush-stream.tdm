@@ -1,0 +1,16 @@
+// A one-command streaming crush writer:
+//
+//   tandem build -o /tmp/crush-stream tools/crush-stream.tdm
+//   /tmp/crush-stream <input> <output.cr> [name]
+//
+// It calls crush.compressFile, which reads the input one 256 KiB block at a
+// time and writes each block record as it goes, so the file is never in RAM.
+
+if (argv.length < 2) {
+  println("usage: crush-stream <input> <output.cr> [name]");
+} else {
+  const written = argv.length > 2
+    ? crush.compressFile(argv[0], argv[1], argv[2])
+    : crush.compressFile(argv[0], argv[1]);
+  println("crush-stream " + String(written) + " bytes -> " + argv[1]);
+}
