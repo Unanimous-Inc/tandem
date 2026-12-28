@@ -1,0 +1,70 @@
+---
+title: "Cookbook: a terminal app"
+description: "A complete small TUI in Tandem: raw mode, a boxed frame drawn with tui, a key loop and a clean quit, with the screen it draws."
+section: "Library"
+order: 12
+---
+
+## What you are building
+
+A counter that runs in the terminal's alternate screen. It draws a bordered panel with the current count and a one-line prompt, reads key events with `tui.key()`, updates the count for `+` and `-`, and quits on `q`. The framebuffer, key parsing and raw mode are the `tui` host object; `tui` does no layout, so every position is a cell you name.
+
+The complete API and its limits are in [User interfaces: lib/ui and the tui grid](/docs/guides/ui-and-tui).
+
+## The program
+
+Save this as `counter.tdm`:
+
+```tandem
+if (!tui.start()) {
+  println("this demo wants a terminal");
+  process.exit(1);
+}
+
+let count = 0;
+let running = true;
+while (running) {
+  tui.clear();
+  tui.box(0, 0, 38, 7, 4);
+  tui.text(2, 1, "count: " + String(count), 15, -1, "b");
+  tui.text(2, 3, "press + or - to change, q to quit", 8);
+  tui.present();
+
+  const key = tui.key();
+  if (key === null) continue;
+  if (key.name === "q") running = false;
+  else if (key.name === "+" || key.name === "=") count += 1;
+  else if (key.name === "-") count -= 1;
+}
+
+tui.stop();
+```
+
+`tui.start()` enters raw mode and the alternate screen and answers `false` when the program has no terminal. Each loop iteration clears the frame, draws the box and two labels at explicit cells, calls `tui.present()` to write only the cells that changed, and waits for one key event. `tui.stop()` restores the terminal; it also runs at exit.
+
+## Run it
+
+```bash
+bin/tandem run counter.tdm
+```
+
+The screen before any key is pressed:
+
+```text
+┌────────────────────────────────────┐
+│ count: 0                           │
+│                                    │
+│ press + or - to change, q to quit  │
+│                                    │
+│                                    │
+└────────────────────────────────────┘
+```
+
+Press `+` or `-` to change the number; pressing `q` leaves the alternate screen and restores the shell. Colours are 256-colour indexes (`4` for the border, `15` for the count, `8` for the prompt), and the count label carries the bold attribute `b`.
+
+## What to change next
+
+- Size the box from `tui.size()` instead of the fixed `38` by `7` dimensions.
+- Handle more keys: `key.name` names the arrows (`up`, `down`, `left`, `right`), `return`, `escape`, the function keys and printable characters, and `key.ctrl` reports control letters.
+- Add pointer input with `tui.mouse(true)` and read events whose `name` is `"mouse"`, with `button`, `x` and `y` counted from 1. The call answers `true` only when the terminal installed the mode.
+- Add another panel by naming more cell positions. Layout, hit-testing and widget state are layers to build on top; the grid itself has none of them.

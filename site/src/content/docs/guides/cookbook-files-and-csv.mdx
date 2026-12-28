@@ -1,0 +1,73 @@
+---
+title: "Cookbook: read a CSV, write a report"
+description: "Read a CSV file with fs, parse it with csv.parse, total a column in a Map and write the summary with a Builder and fs.writeFile."
+section: "Library"
+order: 11
+---
+
+## What you are building
+
+A program that reads `sales.csv`, parses it into one object per row with `csv.parse(text, true)`, totals the `amount` column per region in a `Map`, builds a CSV summary with `Builder`, writes it to `report.csv` and prints it.
+
+The `fs` surface is in [Filesystem and processes](/docs/guides/filesystem-and-processes); the record and document codecs are in [Images, BSON and data formats](/docs/guides/images-and-data-formats).
+
+## Sample input
+
+Create `sales.csv` beside the program:
+
+```text
+region,amount
+north,120
+south,80
+north,45
+east,60
+south,25
+```
+
+## The program
+
+Save this as `report.tdm`:
+
+```tandem
+const rows = csv.parse(fs.readFile("sales.csv"), true);
+
+const totals = new Map<string, number>();
+for (const row of rows) {
+  const region = row.region;
+  const amount = Number(row.amount);
+  const previous = totals.get(region);
+  totals.set(region, (previous === undefined ? 0 : previous) + amount);
+}
+
+const out = new Builder();
+out.append("region,total\n");
+for (const [region, total] of totals) {
+  out.append(region + "," + String(total) + "\n");
+}
+fs.writeFile("report.csv", out.toString());
+print(out.toString());
+```
+
+`csv.parse(text, true)` uses the first record as field names and answers the remaining records as objects. `Map` keeps insertion order, so regions appear in the order they were first seen.
+
+## Run it
+
+```bash
+bin/tandem run report.tdm
+```
+
+The output, also written to `report.csv`:
+
+```text
+region,total
+north,165
+south,105
+east,60
+```
+
+## What to change next
+
+- Sort the regions by total before writing them, or add a grand total row.
+- Build the output with `csv.stringify` instead of joining strings, so fields containing commas, quotes or newlines are quoted.
+- Read the input with `await fs.readFileAsync(...)` to keep the read on the worker pool.
+- Group by two fields by using a compound string key in the `Map`.
