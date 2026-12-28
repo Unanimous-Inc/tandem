@@ -1,0 +1,73 @@
+//! stdout: ^notes refusals ok$
+// The notes example's refusal paths and database behaviour: empty and
+// oversized fields are 422 pages, missing and malformed ids are 404s that can
+// answer JSON, a delete of nothing is a 404, and the API keeps oldest-first
+// order across several notes.
+import * as notes from "../../examples/web/notes/app.tdm";
+
+const app = notes.createApp("examples/web/notes");
+const server = app.createServer({ port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const home = http.get(base + "/");
+const cookie = home.headers["set-cookie"].split(";")[0];
+const marker = "name=\"_csrf\" value=\"";
+const at = home.body.indexOf(marker);
+const csrf = home.body.slice(at + marker.length, home.body.indexOf("\"", at + marker.length));
+const form = { "content-type": "application/x-www-form-urlencoded", cookie: cookie };
+const token = "_csrf=" + encodeURIComponent(csrf);
+
+const blank = http.post(base + "/notes", "title=+&body=&" + token, form, { redirect: 0 });
+assert(blank.status === 422);
+assert(blank.body.indexOf("422 Unprocessable Entity") >= 0);
+assert(blank.body.indexOf("a note needs a title") >= 0);
+
+const longTitle = "x".repeat(121);
+const tooLong = http.post(base + "/notes", "title=" + longTitle + "&body=&" + token, form, { redirect: 0 });
+assert(tooLong.status === 422);
+assert(tooLong.body.indexOf("a note title is at most 120 characters") >= 0);
+
+const tooBigBody = "y".repeat(1001);
+const big = http.post(base + "/notes", "title=Big&body=" + tooBigBody + "&" + token, form, { redirect: 0 });
+assert(big.status === 422);
+assert(big.body.indexOf("a note body is at most 1000 characters") >= 0);
+
+const noToken = http.post(base + "/notes", "title=No+token", form, { redirect: 0 });
+assert(noToken.status === 403);
+
+// Two notes are stored in order; the JSON API lists the oldest first.
+for (const title of ["Alpha", "Beta"]) {
+  const answer = http.post(base + "/notes", "title=" + title + "&body=&" + token, form, { redirect: 0 });
+  assert(answer.status === 303);
+}
+const api = JSON.parse(http.get(base + "/api/notes").body);
+assert(api.length === 2);
+assert(api[0].title === "Alpha" && api[1].title === "Beta");
+assert(JSON.parse(http.get(base + "/health").body).notes === 2);
+
+// Unknown and malformed note ids are missing; a JSON client gets the JSON
+// error shape, and deleting one of those is missing too.
+const gone = http.get(base + "/notes/999");
+assert(gone.status === 404);
+const jsonGone = http.get(base + "/notes/999", { accept: "application/json" });
+assert(jsonGone.status === 404);
+const doc = JSON.parse(jsonGone.body);
+assert(doc.status === 404 && doc.error === "note not found");
+assert(http.get(base + "/notes/abc").status === 404);
+
+const deleteGone = http.post(base + "/notes/999/delete", token, form, { redirect: 0 });
+assert(deleteGone.status === 404);
+const deleteBad = http.post(base + "/notes/abc/delete", token, form, { redirect: 0 });
+assert(deleteBad.status === 404);
+
+// Deleting the first note leaves the second one listed and addressable.
+const deleted = http.post(base + "/notes/1/delete", token, form, { redirect: 0 });
+assert(deleted.status === 303);
+const remaining = JSON.parse(http.get(base + "/api/notes").body);
+assert(remaining.length === 1);
+assert(remaining[0].id === 2 && remaining[0].title === "Beta");
+assert(http.get(base + "/notes/2").status === 200);
+
+server.stop();
+println("notes refusals ok");
