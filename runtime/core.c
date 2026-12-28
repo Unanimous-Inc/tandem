@@ -1004,6 +1004,11 @@ static void census_report(void) {
 }
 #endif
 
+// The bit pattern of 1.0, read volatile by generated code that must keep a
+// boolean-to-double conversion in the integer domain: see emit_ternary in
+// compiler/irgen.c. One load per conversion, from a cache line that stays hot.
+uint64_t tandem_unit_bit = 0x3FF0000000000000ULL;
+
 void tandem_gc_start(void *stack_top) {
     stack_high = (char *)stack_top;
     const char *off = getenv("TANDEM_GC_OFF");

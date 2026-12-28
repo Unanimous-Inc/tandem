@@ -7870,14 +7870,20 @@ static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
                       diff > -1e300 && diff < 1e300;
         char *out;
         if (affine) {
-            // The condition becomes 0.0/1.0 by multiplying its bit-pattern
-            // select in the integer domain: InstCombine folds zext/uitofp back
-            // into `select double 0.0, 1.0` and the backend turns that select
-            // into a branch, which an integer multiply is not.
+            // The condition becomes 0.0/1.0 by multiplying it in the integer
+            // domain by a runtime load of the bits of 1.0: InstCombine folds
+            // every constant form (the bit-pattern select, zext/uitofp, and a
+            // multiply by an immediate) back into `select double 0.0, 1.0`,
+            // and the backend lowers that select to a branch that mispredicts
+            // on a quarter of an edit-distance cell. The one operand it cannot
+            // name keeps the multiply and the bitcast, which never branch.
+            add_external_global_once(g, "@tandem_unit_bit");
+            char *one = tmp(f);
+            emit(f, "%s = load volatile i64, ptr @tandem_unit_bit, align 8", one);
             char *z = tmp(f);
             emit(f, "%s = zext i1 %s to i64", z, cnd);
             char *bits = tmp(f);
-            emit(f, "%s = mul i64 %s, 4607182418800017408", bits, z);
+            emit(f, "%s = mul i64 %s, %s", bits, z, one);
             char *zd = tmp(f);
             emit(f, "%s = bitcast i64 %s to double", zd, bits);
             if (av == 0.0 && bv == 1.0) {
