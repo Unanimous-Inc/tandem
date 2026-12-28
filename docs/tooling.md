@@ -270,7 +270,40 @@ expression is printed by `println`, which is the same value formatter the
 language uses — an array, a class instance and a cycle print exactly as they do
 in a program.
 
-Commands: `:help`, `:reset` (forget the session), `:quit`.
+Commands: `:help`, `:reset` (forget the session), `:reload` (rebuild the
+session's cached program from its source), `:history` (list this session's
+commands), `:quit`.
+
+## On a terminal
+
+Piped input is read a line at a time exactly as shown above. On a terminal the
+line is edited as it is typed:
+
+- **The cursor keys, Home/End, Backspace and Delete** move and edit within the
+  line; Ctrl-A and Ctrl-E are Home and End, Ctrl-K and Ctrl-U kill to the end
+  and to the start, Ctrl-W deletes the word behind the cursor, and Ctrl-L
+  clears the screen. Ctrl-C abandons the line being typed without ending the
+  session; Ctrl-D on an empty line leaves.
+- **Up and down recall previous commands.** The history is appended to
+  `$TANDEM_HISTORY` when that is set, else to
+  `$XDG_STATE_HOME/tandem/repl-history`, else to
+  `~/.local/state/tandem/repl-history`, and the next session loads its newest
+  thousand entries. A command equal to the newest entry is not written twice,
+  and piped input never writes the file.
+- **Tab completes** the word before the cursor: identifiers the session or the
+  line already contains, keywords, builtins, and the host namespaces (`fs`,
+  `dyn`, `Math`, ...). A word shaped like a path — a slash in it, a leading `.`
+  or `~`, or sitting inside a string literal — completes files and directories
+  from the current directory instead, and a directory gets a trailing slash so
+  the next Tab continues inside it. One match completes the word; several
+  complete their longest common prefix; a Tab with nothing left to add lists
+  them.
+
+`:reload` is there because the session's program is a compiled binary that the
+lines before this one built. It removes that binary, compiles the accepted
+lines again from their source and prints how many lines it rebuilt (or the
+diagnostics, if it could not); the session is unchanged. `:history` prints the
+session's commands with their numbers.
 
 Two honest limitations, both a consequence of compiling rather than
 interpreting:
