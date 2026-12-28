@@ -16,6 +16,11 @@
 #define TDM_DYN_MAGIC "TDMDBI1"
 #define TDM_DYN_ABI 1
 
+// The C-ABI module contract (docs/c-abi-modules.md), the same shape with its
+// own magic so the two loaders cannot mistake one file for the other.
+#define TDM_CABI_MAGIC "TDMCAB1"
+#define TDM_CABI 1
+
 // One list, expanded three ways: into the enum below, into the name-to-id table
 // tests/hostids.c walks, and into the per-family assertions at the foot of this
 // file. Every name carries its value explicitly, so a number reused by two

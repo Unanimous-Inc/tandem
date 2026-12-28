@@ -275,6 +275,10 @@ typedef struct {
     char *builder_slot;
     int builder_lit_len;
     uint64_t builder_lit_bits;
+    // A C-ABI export stub has a C signature instead of the Tandem calling
+    // convention: the return type and the named parameter list in LLVM IR.
+    const char *cRetType;
+    const char *cParams;
 } FnEmitter;
 
 typedef struct {
@@ -338,6 +342,9 @@ typedef struct {
     // below is what is visible instead.
     bool shared;
     DynSurface *surface;
+    bool cabi;
+    bool cabiRefs;
+    CAbiSurface *cabiSurface;
 } IRGen;
 
 // ---- small helpers -------------------------------------------------------
@@ -4310,6 +4317,313 @@ static Val emit_ffi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args,
     return ffi_result(g, f, fn->cRet, reg);
 }
 
+static const char *cabi_llvm_type(CAbiKind k);
+static bool cabi_is_unsigned(CAbiKind k);
+static int cabi_kind_width(CAbiKind k);
+
+// A call from a Tandem program into a C-ABI module (docs/c-abi-modules.md):
+// open and check the module on first use, resolve the symbol once, convert the
+// arguments to C values, call through the pointer, and turn the module's
+// last-error into an ordinary Tandem throw. Returned strings and slices are
+// copied into Tandem values and the module's buffer is released at once.
+static Val emit_cabi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args, int line,
+                          int col) {
+    ExternModule *em = fn->cabi;
+    g->cabiRefs = true;
+    char *modslot = str_fmt("@cabi_mod_%d", em->id);
+    add_global_once(g, modslot, "ptr", "global", "null");
+    char *names_arr = str_fmt("@cabi_names_%d", em->id);
+    char *sigs_arr = str_fmt("@cabi_sigs_%d", em->id);
+    {
+        Buf nb, sb;
+        buf_init(&nb);
+        buf_init(&sb);
+        buf_str(&nb, "[");
+        buf_str(&sb, "[");
+        for (int j = 0; j < em->nfns; j++) {
+            if (j) {
+                buf_str(&nb, ", ");
+                buf_str(&sb, ", ");
+            }
+            buf_printf(&nb, "ptr @%s", msg_const(g, em->fns[j]->name));
+            buf_printf(&sb, "ptr @%s", msg_const(g, cabi_fn_sig(em->fns[j])));
+        }
+        buf_str(&nb, "]");
+        buf_str(&sb, "]");
+        add_global_once(g, names_arr, str_fmt("[%d x ptr]", em->nfns), "constant", nb.data);
+        add_global_once(g, sigs_arr, str_fmt("[%d x ptr]", em->nfns), "constant", sb.data);
+        free(nb.data);
+        free(sb.data);
+    }
+    int fnidx = -1;
+    for (int j = 0; j < em->nfns; j++)
+        if (em->fns[j] == fn) fnidx = j;
+    char *fnslot = str_fmt("@cabi_fn_%d_%d", em->id, fnidx);
+    add_global_once(g, fnslot, "ptr", "global", "null");
+
+    // Evaluate the arguments and convert them to C values before binding the
+    // module: argument evaluation is ordinary Tandem code.
+    char *cargs[32];
+    int np = fn->params.len;
+    if (np > 32) np = 32;
+    int has_spread = 0;
+    for (int i = 0; i < args->len; i++)
+        if (args->data[i]->kind == N_SPREAD) has_spread = 1;
+    if (has_spread) {
+        // The checker refuses a spread over a declared C-ABI function; a
+        // fallback keeps the IR well-formed if it ever gets here.
+        emit(f, "unreachable");
+        f->terminated = true;
+        return (Val){u64s(V_UNDEF), REP_I64};
+    }
+    for (int i = 0; i < np; i++) {
+        Val v = emit_expr(g, f, args->data[i]);
+        char *val = box(f, v);
+        CAbiKind elem = CABIK_VOID;
+        CAbiKind k = (CAbiKind)cabi_kind_ann(fn->params.data[i]->ann, &elem);
+        switch (k) {
+            case CABIK_I8: case CABIK_U8: case CABIK_I16: case CABIK_U16:
+            case CABIK_I32: case CABIK_U32: case CABIK_I64: case CABIK_U64: {
+                const char *helper = cabi_is_unsigned(k) ? "tandem_cabi_u64_from_value"
+                                                          : "tandem_cabi_i64_from_value";
+                declare(g, helper, "i64 (i64)");
+                char *r = tmp(f);
+                emit(f, "%s = call i64 @%s(i64 %s)", r, helper, val);
+                const char *ty = cabi_llvm_type(k);
+                if (cabi_kind_width(k) < 64) {
+                    char *t = tmp(f);
+                    emit(f, "%s = trunc i64 %s to %s", t, r, ty);
+                    r = t;
+                }
+                cargs[i] = r;
+                break;
+            }
+            case CABIK_F64: {
+                declare(g, "tandem_cabi_f64_from_value", "double (i64)");
+                char *r = tmp(f);
+                emit(f, "%s = call double @tandem_cabi_f64_from_value(i64 %s)", r, val);
+                cargs[i] = r;
+                break;
+            }
+            case CABIK_BOOL: {
+                declare(g, "tandem_cabi_bool_from_value", "i32 (i64)");
+                char *r = tmp(f);
+                emit(f, "%s = call i32 @tandem_cabi_bool_from_value(i64 %s)", r, val);
+                char *t = tmp(f);
+                emit(f, "%s = trunc i32 %s to i1", t, r);
+                cargs[i] = t;
+                break;
+            }
+            case CABIK_CHAR: {
+                declare(g, "tandem_cabi_char_from_value", "i32 (i64)");
+                char *r = tmp(f);
+                emit(f, "%s = call i32 @tandem_cabi_char_from_value(i64 %s)", r, val);
+                cargs[i] = r;
+                break;
+            }
+            case CABIK_STRING: {
+                declare(g, "tandem_cabi_str_from_value", "void (i64, ptr, ptr)");
+                char *pp = alloca_(f, "ptr", str_fmt("cabi_p%d", f->n++));
+                char *ll = alloca_(f, "i64", str_fmt("cabi_l%d", f->n++));
+                emit(f, "call void @tandem_cabi_str_from_value(i64 %s, ptr %s, ptr %s)", val,
+                     pp, ll);
+                char *pv = tmp(f);
+                emit(f, "%s = load ptr, ptr %s, align 8", pv, pp);
+                char *lv = tmp(f);
+                emit(f, "%s = load i64, ptr %s, align 8", lv, ll);
+                char *a = tmp(f);
+                emit(f, "%s = insertvalue %%tdm_str { ptr null, i64 0 }, ptr %s, 0", a, pv);
+                char *r = tmp(f);
+                emit(f, "%s = insertvalue %%tdm_str %s, i64 %s, 1", r, a, lv);
+                cargs[i] = r;
+                break;
+            }
+            case CABIK_CSTRING: {
+                declare(g, "tandem_cabi_cstring_from_value", "ptr (i64)");
+                char *r = tmp(f);
+                emit(f, "%s = call ptr @tandem_cabi_cstring_from_value(i64 %s)", r, val);
+                cargs[i] = r;
+                break;
+            }
+            case CABIK_PTR: {
+                declare(g, "tandem_cabi_ptr_from_value", "ptr (i64)");
+                char *r = tmp(f);
+                emit(f, "%s = call ptr @tandem_cabi_ptr_from_value(i64 %s)", r, val);
+                cargs[i] = r;
+                break;
+            }
+            case CABIK_SLICE: {
+                declare(g, "tandem_cabi_array_to_slice", "void (i64, i32, ptr, ptr)");
+                char *pp = alloca_(f, "ptr", str_fmt("cabi_p%d", f->n++));
+                char *ll = alloca_(f, "i64", str_fmt("cabi_l%d", f->n++));
+                emit(f, "call void @tandem_cabi_array_to_slice(i64 %s, i32 %d, ptr %s, ptr %s)",
+                     val, (int)elem, pp, ll);
+                char *pv = tmp(f);
+                emit(f, "%s = load ptr, ptr %s, align 8", pv, pp);
+                char *lv = tmp(f);
+                emit(f, "%s = load i64, ptr %s, align 8", lv, ll);
+                char *a = tmp(f);
+                emit(f, "%s = insertvalue %%tdm_slice { ptr null, i64 0 }, ptr %s, 0", a, pv);
+                char *r = tmp(f);
+                emit(f, "%s = insertvalue %%tdm_slice %s, i64 %s, 1", r, a, lv);
+                cargs[i] = r;
+                break;
+            }
+            default:
+                cargs[i] = u64s(V_UNDEF);
+                break;
+        }
+    }
+
+    // Open and verify the module once; the declaration's whole list is checked
+    // against its manifest before any of its code runs.
+    declare(g, "tandem_cabi_open", "ptr (ptr, i32, ptr, ptr)");
+    char *h0 = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", h0, modslot);
+    char *isnull = tmp(f);
+    emit(f, "%s = icmp eq ptr %s, null", isnull, h0);
+    char *lopen = label(f, "cabiopen"), *lhave = label(f, "cabihave");
+    cond_br(f, isnull, lopen, lhave);
+    label_line(f, lopen);
+    char *h1 = tmp(f);
+    emit(f, "%s = call ptr @tandem_cabi_open(ptr @%s, i32 %d, ptr %s, ptr %s)", h1,
+         msg_const(g, em->path), em->nfns, names_arr, sigs_arr);
+    emit(f, "store ptr %s, ptr %s, align 8", h1, modslot);
+    br(f, lhave);
+    label_line(f, lhave);
+    char *h = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", h, modslot);
+    emit_call_here(f, line, col);
+    emit_exception_check(g, f);
+
+    // Resolve the function pointer once per declared function.
+    declare(g, "tandem_cabi_sym", "ptr (ptr, ptr)");
+    char *fp0 = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", fp0, fnslot);
+    char *fnull = tmp(f);
+    emit(f, "%s = icmp eq ptr %s, null", fnull, fp0);
+    char *lsym = label(f, "cabisym"), *lcall = label(f, "cabicall");
+    cond_br(f, fnull, lsym, lcall);
+    label_line(f, lsym);
+    char *fp1 = tmp(f);
+    emit(f, "%s = call ptr @tandem_cabi_sym(ptr %s, ptr @%s)", fp1, h,
+         msg_const(g, fn->name));
+    emit(f, "store ptr %s, ptr %s, align 8", fp1, fnslot);
+    emit_call_here(f, line, col);
+    emit_exception_check(g, f);
+    br(f, lcall);
+    label_line(f, lcall);
+    char *fp = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", fp, fnslot);
+
+    Buf argstr;
+    buf_init(&argstr);
+    for (int i = 0; i < np; i++) {
+        if (i) buf_str(&argstr, ", ");
+        buf_printf(&argstr, "%s %s", cabi_llvm_type((CAbiKind)cabi_kind_ann(
+                                               fn->params.data[i]->ann, NULL)),
+                   cargs[i]);
+    }
+    CAbiKind relem = CABIK_VOID;
+    CAbiKind rk = (CAbiKind)cabi_kind_ann(fn->ret, &relem);
+    const char *retty = cabi_llvm_type(rk);
+    char *res = NULL;
+    if (rk == CABIK_VOID) {
+        emit_call_here(f, line, col);
+        emit(f, "call void %s(%s)", fp, argstr.data ? argstr.data : "");
+    } else {
+        res = tmp(f);
+        emit_call_here(f, line, col);
+        emit(f, "%s = call %s %s(%s)", res, retty, fp, argstr.data ? argstr.data : "");
+    }
+    free(argstr.data);
+    declare(g, "tandem_cabi_raise_if_error", "void (ptr)");
+    emit(f, "call void @tandem_cabi_raise_if_error(ptr %s)", h);
+    emit_exception_check(g, f);
+
+    if (rk == CABIK_VOID) return (Val){u64s(V_UNDEF), REP_I64};
+    char *out = NULL;
+    switch (rk) {
+        case CABIK_I8: case CABIK_U8: case CABIK_I16: case CABIK_U16:
+        case CABIK_I32: case CABIK_U32: case CABIK_I64: case CABIK_U64: {
+            const char *helper = cabi_is_unsigned(rk) ? "tandem_cabi_value_from_u64"
+                                                       : "tandem_cabi_value_from_i64";
+            declare(g, helper, "i64 (i64)");
+            char *x = res;
+            if (cabi_kind_width(rk) < 64) {
+                char *e = tmp(f);
+                emit(f, "%s = %s %s %s to i64", e, cabi_is_unsigned(rk) ? "zext" : "sext",
+                     retty, res);
+                x = e;
+            }
+            out = tmp(f);
+            emit(f, "%s = call i64 @%s(i64 %s)", out, helper, x);
+            break;
+        }
+        case CABIK_F64: {
+            declare(g, "tandem_cabi_value_from_f64", "i64 (double)");
+            out = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_value_from_f64(double %s)", out, res);
+            break;
+        }
+        case CABIK_BOOL: {
+            declare(g, "tandem_cabi_value_from_bool", "i64 (i32)");
+            char *z = tmp(f);
+            emit(f, "%s = zext i1 %s to i32", z, res);
+            out = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_value_from_bool(i32 %s)", out, z);
+            break;
+        }
+        case CABIK_CHAR: {
+            declare(g, "tandem_cabi_value_from_char", "i64 (i32)");
+            out = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_value_from_char(i32 %s)", out, res);
+            break;
+        }
+        case CABIK_STRING: {
+            declare(g, "tandem_cabi_str_from_c", "i64 (ptr, i64)");
+            declare(g, "tandem_cabi_free_value", "void (ptr, ptr)");
+            char *p = tmp(f);
+            emit(f, "%s = extractvalue %%tdm_str %s, 0", p, res);
+            char *l = tmp(f);
+            emit(f, "%s = extractvalue %%tdm_str %s, 1", l, res);
+            out = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_str_from_c(ptr %s, i64 %s)", out, p, l);
+            emit(f, "call void @tandem_cabi_free_value(ptr %s, ptr %s)", h, p);
+            break;
+        }
+        case CABIK_SLICE: {
+            declare(g, "tandem_cabi_slice_to_array", "i64 (ptr, i64, i32)");
+            declare(g, "tandem_cabi_free_value", "void (ptr, ptr)");
+            char *p = tmp(f);
+            emit(f, "%s = extractvalue %%tdm_slice %s, 0", p, res);
+            char *l = tmp(f);
+            emit(f, "%s = extractvalue %%tdm_slice %s, 1", l, res);
+            out = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_slice_to_array(ptr %s, i64 %s, i32 %d)", out,
+                 p, l, (int)relem);
+            emit(f, "call void @tandem_cabi_free_value(ptr %s, ptr %s)", h, p);
+            break;
+        }
+        case CABIK_CSTRING: {
+            declare(g, "tandem_cabi_value_from_cstring", "i64 (ptr)");
+            out = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_value_from_cstring(ptr %s)", out, res);
+            break;
+        }
+        case CABIK_PTR: {
+            declare(g, "tandem_cabi_value_from_ptr", "i64 (ptr)");
+            out = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_value_from_ptr(ptr %s)", out, res);
+            break;
+        }
+        default:
+            out = u64s(V_UNDEF);
+            break;
+    }
+    return (Val){out ? out : u64s(V_UNDEF), REP_I64};
+}
+
 static char *emit_direct_call(IRGen *g, FnEmitter *f, FnNode *fn, const char *self,
                               NodeVec *args, bool method_self) {
     if (fn->info->isMem) {
@@ -4755,8 +5069,11 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     if (e->as.call.builtinId && !has_spread && args->len <= 6)
         return emit_builtin_call(g, f, e, e->as.call.builtinId, args);
 
-    if (e->as.call.target && e->as.call.target->isExtern && !has_spread)
+    if (e->as.call.target && e->as.call.target->isExtern && !has_spread) {
+        if (e->as.call.target->cabi)
+            return emit_cabi_call(g, f, e->as.call.target, args, e->line, e->col);
         return emit_ffi_call(g, f, e->as.call.target, args, e->line, e->col);
+    }
 
     bool virtual_call = false;
     if (e->as.call.target && e->as.call.methodSelf &&
@@ -8997,7 +9314,12 @@ static void emit_export_wrapper(IRGen *g, DynExport *e) {
 
 // What a shared build makes visible: the manifest, the loader's entry point,
 // and the wrappers. Everything else the module emits is hidden.
+static void emit_cabi_surface(IRGen *g, Buf *out);
 static void emit_shared_surface(IRGen *g, Buf *out) {
+    if (g->cabi) {
+        emit_cabi_surface(g, out);
+        return;
+    }
     Buf man;
     buf_init(&man);
     dyn_surface_manifest(g->surface, &man);
@@ -9021,6 +9343,370 @@ static void emit_shared_surface(IRGen *g, Buf *out) {
                u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF),
                u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF));
     buf_str(out, "  br label %done\ndone:\n  ret i64 0\n}\n\n");
+}
+
+
+// ---- the C-ABI export surface (docs/c-abi-modules.md) --------------------
+
+static const char *cabi_llvm_type(CAbiKind k) {
+    switch (k) {
+        case CABIK_VOID: return "void";
+        case CABIK_BOOL: return "i1";
+        case CABIK_I8: case CABIK_U8: return "i8";
+        case CABIK_I16: case CABIK_U16: return "i16";
+        case CABIK_I32: case CABIK_U32: case CABIK_CHAR: return "i32";
+        case CABIK_I64: case CABIK_U64: return "i64";
+        case CABIK_F64: return "double";
+        case CABIK_STRING: return "%tdm_str";
+        case CABIK_CSTRING: case CABIK_PTR: return "ptr";
+        case CABIK_SLICE: return "%tdm_slice";
+    }
+    return "i64";
+}
+
+static bool cabi_is_unsigned(CAbiKind k) {
+    return k == CABIK_U8 || k == CABIK_U16 || k == CABIK_U32 || k == CABIK_U64;
+}
+
+static int cabi_kind_width(CAbiKind k) {
+    switch (k) {
+        case CABIK_I8: case CABIK_U8: return 8;
+        case CABIK_I16: case CABIK_U16: return 16;
+        case CABIK_I32: case CABIK_U32: case CABIK_CHAR: return 32;
+        case CABIK_I64: case CABIK_U64: return 64;
+        default: return 0;
+    }
+}
+
+static FnEmitter *cabi_new_emitter(IRGen *g, const char *name) {
+    FnNode *fn = (FnNode *)arena_alloc(sizeof(FnNode));
+    memset(fn, 0, sizeof *fn);
+    fn->name = arena_strdup(name);
+    FnInfo *info = (FnInfo *)arena_alloc(sizeof(FnInfo));
+    memset(info, 0, sizeof *info);
+    info->retTy = T_unknown;
+    fn->info = info;
+    FnEmitter *f = (FnEmitter *)arena_alloc(sizeof(FnEmitter));
+    memset(f, 0, sizeof *f);
+    buf_init(&f->lines);
+    buf_init(&f->allocas);
+    f->fn = fn;
+    f->name = fn->name;
+    f->current = arena_strdup("entry");
+    f->entryBlock = arena_strdup("entry");
+    if (g->nfns == g->capFns) {
+        g->capFns = g->capFns ? g->capFns * 2 : 32;
+        g->fns = (FnEmitter **)realloc(g->fns, (size_t)g->capFns * sizeof(FnEmitter *));
+    }
+    g->fns[g->nfns++] = f;
+    return f;
+}
+
+// One C argument, converted to the Tandem value the module's function expects.
+static char *cabi_stub_arg(IRGen *g, FnEmitter *f, const char *arg, CAbiKind k, CAbiKind elem) {
+    switch (k) {
+        case CABIK_I8: case CABIK_U8: case CABIK_I16: case CABIK_U16:
+        case CABIK_I32: case CABIK_U32: case CABIK_I64: case CABIK_U64: {
+            const char *ty = cabi_llvm_type(k);
+            char *x = (char *)arg;
+            if (cabi_kind_width(k) < 64) {
+                char *ext = tmp(f);
+                emit(f, "%s = %s %s %s to i64", ext, cabi_is_unsigned(k) ? "zext" : "sext", ty,
+                     arg);
+                x = ext;
+            }
+            const char *helper = cabi_is_unsigned(k) ? "tandem_cabi_value_from_u64"
+                                                      : "tandem_cabi_value_from_i64";
+            declare(g, helper, "i64 (i64)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @%s(i64 %s)", v, helper, x);
+            return v;
+        }
+        case CABIK_F64: {
+            declare(g, "tandem_cabi_value_from_f64", "i64 (double)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_value_from_f64(double %s)", v, arg);
+            return v;
+        }
+        case CABIK_BOOL: {
+            declare(g, "tandem_cabi_value_from_bool", "i64 (i32)");
+            char *z = tmp(f);
+            emit(f, "%s = zext i1 %s to i32", z, arg);
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_value_from_bool(i32 %s)", v, z);
+            return v;
+        }
+        case CABIK_CHAR: {
+            declare(g, "tandem_cabi_value_from_char", "i64 (i32)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_value_from_char(i32 %s)", v, arg);
+            return v;
+        }
+        case CABIK_STRING: {
+            declare(g, "tandem_cabi_str_from_c", "i64 (ptr, i64)");
+            char *p = tmp(f);
+            emit(f, "%s = extractvalue %%tdm_str %s, 0", p, arg);
+            char *l = tmp(f);
+            emit(f, "%s = extractvalue %%tdm_str %s, 1", l, arg);
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_str_from_c(ptr %s, i64 %s)", v, p, l);
+            return v;
+        }
+        case CABIK_CSTRING: {
+            declare(g, "tandem_ffi_cstring_view", "i64 (ptr)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_ffi_cstring_view(ptr %s)", v, arg);
+            return v;
+        }
+        case CABIK_PTR: {
+            declare(g, "tandem_ffi_ptr_view", "i64 (ptr)");
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_ffi_ptr_view(ptr %s)", v, arg);
+            return v;
+        }
+        case CABIK_SLICE: {
+            declare(g, "tandem_cabi_slice_to_array", "i64 (ptr, i64, i32)");
+            char *p = tmp(f);
+            emit(f, "%s = extractvalue %%tdm_slice %s, 0", p, arg);
+            char *l = tmp(f);
+            emit(f, "%s = extractvalue %%tdm_slice %s, 1", l, arg);
+            char *v = tmp(f);
+            emit(f, "%s = call i64 @tandem_cabi_slice_to_array(ptr %s, i64 %s, i32 %d)", v, p,
+                 l, (int)elem);
+            return v;
+        }
+        default:
+            return u64s(V_UNDEF);
+    }
+}
+
+static void cabi_stub_zero_return(FnEmitter *f, CAbiKind k) {
+    switch (k) {
+        case CABIK_VOID: emit(f, "ret void"); break;
+        case CABIK_BOOL: emit(f, "ret i1 false"); break;
+        case CABIK_F64: emit(f, "ret double 0.0"); break;
+        case CABIK_STRING: emit(f, "ret %%tdm_str zeroinitializer"); break;
+        case CABIK_SLICE: emit(f, "ret %%tdm_slice zeroinitializer"); break;
+        case CABIK_CSTRING: case CABIK_PTR: emit(f, "ret ptr null"); break;
+        default: emit(f, "ret %s 0", cabi_llvm_type(k)); break;
+    }
+    f->terminated = true;
+}
+
+static void cabi_stub_return(IRGen *g, FnEmitter *f, CAbiKind k, CAbiKind elem,
+                             const char *reg) {
+    char *r;
+    switch (k) {
+        case CABIK_VOID:
+            emit(f, "ret void");
+            break;
+        case CABIK_BOOL: {
+            declare(g, "tandem_cabi_bool_from_value", "i32 (i64)");
+            r = tmp(f);
+            emit(f, "%s = call i32 @tandem_cabi_bool_from_value(i64 %s)", r, reg);
+            char *t = tmp(f);
+            emit(f, "%s = trunc i32 %s to i1", t, r);
+            emit(f, "ret i1 %s", t);
+            break;
+        }
+        case CABIK_I8: case CABIK_U8: case CABIK_I16: case CABIK_U16:
+        case CABIK_I32: case CABIK_U32: case CABIK_I64: case CABIK_U64: {
+            const char *helper = cabi_is_unsigned(k) ? "tandem_cabi_u64_from_value"
+                                                      : "tandem_cabi_i64_from_value";
+            declare(g, helper, "i64 (i64)");
+            r = tmp(f);
+            emit(f, "%s = call i64 @%s(i64 %s)", r, helper, reg);
+            const char *ty = cabi_llvm_type(k);
+            if (cabi_kind_width(k) < 64) {
+                char *t = tmp(f);
+                emit(f, "%s = trunc i64 %s to %s", t, r, ty);
+                r = t;
+            }
+            emit(f, "ret %s %s", ty, r);
+            break;
+        }
+        case CABIK_F64: {
+            declare(g, "tandem_cabi_f64_from_value", "double (i64)");
+            r = tmp(f);
+            emit(f, "%s = call double @tandem_cabi_f64_from_value(i64 %s)", r, reg);
+            emit(f, "ret double %s", r);
+            break;
+        }
+        case CABIK_CHAR: {
+            declare(g, "tandem_cabi_char_from_value", "i32 (i64)");
+            r = tmp(f);
+            emit(f, "%s = call i32 @tandem_cabi_char_from_value(i64 %s)", r, reg);
+            emit(f, "ret i32 %s", r);
+            break;
+        }
+        case CABIK_STRING: {
+            declare(g, "tandem_cabi_str_to_c", "void (i64, ptr, ptr)");
+            char *pp = alloca_(f, "ptr", str_fmt("cabi_p%d", f->n++));
+            char *ll = alloca_(f, "i64", str_fmt("cabi_l%d", f->n++));
+            emit(f, "call void @tandem_cabi_str_to_c(i64 %s, ptr %s, ptr %s)", reg, pp, ll);
+            char *pv = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", pv, pp);
+            char *lv = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", lv, ll);
+            char *a = tmp(f);
+            emit(f, "%s = insertvalue %%tdm_str { ptr null, i64 0 }, ptr %s, 0", a, pv);
+            char *b = tmp(f);
+            emit(f, "%s = insertvalue %%tdm_str %s, i64 %s, 1", b, a, lv);
+            emit(f, "ret %%tdm_str %s", b);
+            break;
+        }
+        case CABIK_CSTRING: {
+            declare(g, "tandem_cabi_cstring_from_value", "ptr (i64)");
+            r = tmp(f);
+            emit(f, "%s = call ptr @tandem_cabi_cstring_from_value(i64 %s)", r, reg);
+            emit(f, "ret ptr %s", r);
+            break;
+        }
+        case CABIK_PTR: {
+            declare(g, "tandem_cabi_ptr_from_value", "ptr (i64)");
+            r = tmp(f);
+            emit(f, "%s = call ptr @tandem_cabi_ptr_from_value(i64 %s)", r, reg);
+            emit(f, "ret ptr %s", r);
+            break;
+        }
+        case CABIK_SLICE: {
+            declare(g, "tandem_cabi_array_to_slice", "void (i64, i32, ptr, ptr)");
+            char *pp = alloca_(f, "ptr", str_fmt("cabi_p%d", f->n++));
+            char *ll = alloca_(f, "i64", str_fmt("cabi_l%d", f->n++));
+            emit(f, "call void @tandem_cabi_array_to_slice(i64 %s, i32 %d, ptr %s, ptr %s)",
+                 reg, (int)elem, pp, ll);
+            char *pv = tmp(f);
+            emit(f, "%s = load ptr, ptr %s, align 8", pv, pp);
+            char *lv = tmp(f);
+            emit(f, "%s = load i64, ptr %s, align 8", lv, ll);
+            char *a = tmp(f);
+            emit(f, "%s = insertvalue %%tdm_slice { ptr null, i64 0 }, ptr %s, 0", a, pv);
+            char *b = tmp(f);
+            emit(f, "%s = insertvalue %%tdm_slice %s, i64 %s, 1", b, a, lv);
+            emit(f, "ret %%tdm_slice %s", b);
+            break;
+        }
+    }
+    f->terminated = true;
+}
+
+// The exported C function for one `export`: converts its C arguments to Tandem
+// values, calls the module's own function through its closure, and converts the
+// answer back. A Tandem throw becomes the module's last-error and the return
+// type's zero value.
+static void emit_cabi_export_stub(IRGen *g, CAbiExport *e) {
+    FnNode *target = cabi_export_fn(e);
+    if (target && !target->info->emitted) {
+        target->info->emitted = true;
+        emit_function(g, target, str_fmt("t_fn_%d", target->info->id));
+    }
+    const char *retty = cabi_llvm_type(cabi_export_ret(e));
+    Buf params;
+    buf_init(&params);
+    int np = cabi_export_nparams(e);
+    for (int i = 0; i < np; i++) {
+        if (i) buf_str(&params, ", ");
+        buf_printf(&params, "%s %%a%d", cabi_llvm_type(cabi_export_param(e, i)), i);
+    }
+    if (!params.data) buf_str(&params, "");
+    FnEmitter *f = cabi_new_emitter(g, cabi_export_symbol(e));
+    f->cRetType = retty;
+    f->cParams = params.data ? params.data : "";
+
+    declare(g, "tandem_cabi_boot", "void ()");
+    declare(g, "tandem_cabi_clear_error", "void ()");
+    declare(g, "tandem_cabi_record_error", "void ()");
+    char *bootname = str_fmt("tdm_%s_boot", cabi_surface_module(g->cabiSurface));
+    emit(f, "call void @tandem_cabi_boot()");
+    emit(f, "call void @tandem_cabi_clear_error()");
+    emit(f, "call void @%s()", bootname);
+    char *flag = tmp(f);
+    emit(f, "%s = load i32, ptr @tandem_exception_flag, align 4", flag);
+    char *pend = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", pend, flag);
+    char *fail1 = label(f, "cabifail"), *ok1 = label(f, "cabiok");
+    cond_br(f, pend, fail1, ok1);
+    label_line(f, fail1);
+    emit(f, "call void @tandem_cabi_record_error()");
+    cabi_stub_zero_return(f, cabi_export_ret(e));
+    label_line(f, ok1);
+
+    char *vals[6];
+    for (int i = 0; i < 6; i++) vals[i] = u64s(V_UNDEF);
+    for (int i = 0; i < np; i++) {
+        char *arg = str_fmt("%%a%d", i);
+        vals[i] = cabi_stub_arg(g, f, arg, cabi_export_param(e, i),
+                                cabi_export_param_elem(e, i));
+    }
+    Val self = make_closure(g, f, target);
+    char *r = tmp(f);
+    emit(f,
+         "%s = call i64 @t_fn_%d(i64 %s, i32 %d, i64 %s, i64 %s, i64 %s, i64 %s, i64 %s, "
+         "i64 %s)",
+         r, target->info->id, self.reg, np, vals[0], vals[1], vals[2], vals[3], vals[4],
+         vals[5]);
+    char *flag2 = tmp(f);
+    emit(f, "%s = load i32, ptr @tandem_exception_flag, align 4", flag2);
+    char *pend2 = tmp(f);
+    emit(f, "%s = icmp ne i32 %s, 0", pend2, flag2);
+    char *fail2 = label(f, "cabifail"), *ok2 = label(f, "cabiok");
+    cond_br(f, pend2, fail2, ok2);
+    label_line(f, fail2);
+    emit(f, "call void @tandem_cabi_record_error()");
+    cabi_stub_zero_return(f, cabi_export_ret(e));
+    label_line(f, ok2);
+    cabi_stub_return(g, f, cabi_export_ret(e), cabi_export_ret_elem(e), r);
+}
+
+static void emit_cabi_surface(IRGen *g, Buf *out) {
+    Buf man;
+    buf_init(&man);
+    cabi_surface_manifest(g->cabiSurface, &man);
+    buf_printf(out, "@tdm_manifest = global [%zu x i8] c\"", man.len + 1);
+    escape_bytes(out, man.data ? man.data : "", man.len);
+    buf_str(out, "\\00\"\n\n");
+    free(man.data);
+
+    const char *mod = cabi_surface_module(g->cabiSurface);
+    buf_str(out, "\n@tdm_loaded = hidden global i64 0\n\n");
+    buf_printf(out,
+               "define hidden void @tdm_%s_boot() {\nentry:\n"
+               "  call void @tandem_cabi_boot()\n"
+               "  %%was = load i64, ptr @tdm_loaded, align 8\n"
+               "  %%seen = icmp ne i64 %%was, 0\n"
+               "  br i1 %%seen, label %%done, label %%run\n"
+               "run:\n"
+               "  store i64 1, ptr @tdm_loaded, align 8\n"
+               "  %%e = call i64 @tandem_entry(i64 %s, i32 0, i64 %s, i64 %s, i64 %s, "
+               "i64 %s, i64 %s, i64 %s)\n"
+               "  br label %%done\n"
+               "done:\n"
+               "  ret void\n}\n\n",
+               mod, u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF),
+               u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF));
+    buf_printf(out,
+               "define i32 @tdm_%s_init() {\nentry:\n"
+               "  call void @tandem_cabi_clear_error()\n"
+               "  call void @tdm_%s_boot()\n"
+               "  %%flag = load i32, ptr @tandem_exception_flag, align 4\n"
+               "  %%pend = icmp ne i32 %%flag, 0\n"
+               "  br i1 %%pend, label %%fail, label %%ok\n"
+               "fail:\n"
+               "  call void @tandem_cabi_record_error()\n"
+               "  ret i32 1\n"
+               "ok:\n"
+               "  ret i32 0\n}\n\n",
+               mod, mod);
+    buf_printf(out,
+               "define ptr @tdm_%s_last_error() {\nentry:\n"
+               "  %%p = call ptr @tandem_cabi_last_error_tls()\n"
+               "  ret ptr %%p\n}\n\n",
+               mod);
+    buf_printf(out,
+               "define void @tdm_%s_free(ptr %%p) {\nentry:\n"
+               "  call void @tandem_cabi_free_ptr(ptr %%p)\n"
+               "  ret void\n}\n\n",
+               mod);
 }
 
 static const char *signature(FnNode *fn) {
@@ -9057,7 +9743,15 @@ static void build_module(IRGen *g, Analyzed *a) {
 
     // A shared build's visible surface, made last: every function it forwards
     // to is already emitted by now.
-    if (g->shared) {
+    if (g->shared && g->cabi) {
+        declare(g, "tandem_cabi_boot", "void ()");
+        declare(g, "tandem_cabi_clear_error", "void ()");
+        declare(g, "tandem_cabi_record_error", "void ()");
+        declare(g, "tandem_cabi_last_error_tls", "ptr ()");
+        declare(g, "tandem_cabi_free_ptr", "void (ptr)");
+        for (int i = 0; i < cabi_surface_len(g->cabiSurface); i++)
+            emit_cabi_export_stub(g, cabi_surface_at(g->cabiSurface, i));
+    } else if (g->shared) {
         for (int i = 0; i < dyn_surface_len(g->surface); i++)
             emit_export_wrapper(g, dyn_surface_at(g->surface, i));
     }
@@ -9357,10 +10051,12 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
 #else
     buf_str(out, "target triple = \"x86_64-pc-linux-gnu\"\n\n");
 #endif
+    if (g->cabi || g->cabiRefs)
+        buf_str(out, "%tdm_str = type { ptr, i64 }\n%tdm_slice = type { ptr, i64 }\n\n");
 
     for (int i = 0; i < g->ngdefs; i++) {
         GlobalDef *d = &g->gdefs[i];
-        if (g->shared && shared_state_global(d->name)) {
+        if (g->shared && !g->cabi && shared_state_global(d->name)) {
             // A library declares the host's state rather than defining its own:
             // the exception in flight, the statement being run and the shadow
             // stack are one thing across the boundary, not one per module.
@@ -9428,6 +10124,17 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
     for (int i = 0; i < g->nfns; i++) {
         if (assign[i] != partition) continue;
         FnEmitter *f = g->fns[i];
+        if (f->cRetType) {
+            // A C-ABI export stub: its signature is C, not the Tandem calling
+            // convention, and it is the visible surface of the module.
+            buf_printf(out, "define %s @%s(%s) {\nentry:\n", f->cRetType, f->name,
+                       f->cParams);
+            buf_add(out, f->allocas.data ? f->allocas.data : "", f->allocas.len);
+            buf_add(out, f->lines.data ? f->lines.data : "", f->lines.len);
+            if (!f->terminated) buf_str(out, "  unreachable\n");
+            buf_str(out, "}\n\n");
+            continue;
+        }
         // The export wrappers are the surface a loader calls, so they are the
         // one thing a shared build leaves visible.
         const char *vis = strncmp(f->name, "tdm_export_", 11) == 0 ? "" : visibility(g);
@@ -9557,6 +10264,23 @@ void generate_library_ir(Analyzed *a, DynSurface *d, Buf *out) {
     memset(&g, 0, sizeof g);
     g.shared = true;
     g.surface = d;
+    build_module(&g, a);
+    check_all_functions_emitted(&g);
+    int *assign = (int *)calloc((size_t)(g.nfns > 0 ? g.nfns : 1), sizeof(int));
+    write_module(&g, out, assign, 0);
+    free(assign);
+}
+
+// The C-ABI library: the module's exports as plain C functions, the TDMCAB1
+// manifest, and the fixed init/free/last_error entries. The runtime is linked
+// into this image (build.c merges its hidden IR), so the module is
+// self-contained.
+void generate_cabi_library_ir(Analyzed *a, CAbiSurface *s, Buf *out) {
+    IRGen g;
+    memset(&g, 0, sizeof g);
+    g.shared = true;
+    g.cabi = true;
+    g.cabiSurface = s;
     build_module(&g, a);
     check_all_functions_emitted(&g);
     int *assign = (int *)calloc((size_t)(g.nfns > 0 ? g.nfns : 1), sizeof(int));

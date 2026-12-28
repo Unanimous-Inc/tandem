@@ -1,0 +1,52 @@
+// A C-ABI module: every export is a plain C function in libgreet.so after
+// `tandem build --c-shared`. The contract is docs/c-abi-modules.md.
+
+let calls = 0;
+
+export fn add(a: i32, b: i32): i32 {
+  return a + b;
+}
+
+export fn half(x: f64): f64 {
+  return x / 2;
+}
+
+export fn negate(b: boolean): boolean {
+  return !b;
+}
+
+export fn samechar(c: char): char {
+  return c;
+}
+
+export fn hello(name: string): string {
+  calls = calls + 1;
+  return "hello, " + name + "!";
+}
+
+export fn check(ok: boolean): string {
+  if (!ok) {
+    throw new Error("module refused the request");
+  }
+  return "accepted";
+}
+
+export fn total(xs: i32[]): i32 {
+  let sum: i32 = 0;
+  let i = 0;
+  while (i < xs.length) {
+    sum = sum + xs[i];
+    i = i + 1;
+  }
+  return sum;
+}
+
+export fn doubled(xs: i32[]): i32[] {
+  let out: i32[] = [];
+  let i = 0;
+  while (i < xs.length) {
+    out.push(xs[i] + xs[i]);
+    i = i + 1;
+  }
+  return out;
+}
