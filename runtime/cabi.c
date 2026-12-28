@@ -90,7 +90,10 @@ void tandem_cabi_record_error(void) {
     Value v = tandem_exception_take();
     char *msg = NULL;
     if (tandem_is_error(v)) {
-        Value text = tandem_error_to_string(v);
+        // Across the boundary an error is its message, without the class
+        // name that String(e) puts in front of it.
+        Value text = tandem_str_from_value(as_inst(v)->fields[0]);
+        if (str_view(text)->len == 0) text = tandem_error_to_string(v);
         Str *s = str_view(text);
         msg = (char *)malloc(s->len + 1);
         if (msg) {
@@ -299,8 +302,11 @@ static char *cabi_manifest_in_file(const char *path, bool *saw_tandem_abi) {
     if (!raw) return NULL;
     size_t magic_len = strlen(TDM_CABI_MAGIC);
     char *found = NULL;
-    for (size_t i = 0; i + magic_len <= len; i++) {
-        if (raw[i] == TDM_CABI_MAGIC[0] && memcmp(raw + i, TDM_CABI_MAGIC, magic_len) == 0) {
+    // The magic is only the start of a manifest when a newline follows it:
+    // the same seven bytes can sit in the runtime's own string data.
+    for (size_t i = 0; i + magic_len < len; i++) {
+        if (raw[i] == TDM_CABI_MAGIC[0] && memcmp(raw + i, TDM_CABI_MAGIC, magic_len) == 0 &&
+            raw[i + magic_len] == '\n') {
             found = raw + i;
             break;
         }
@@ -364,7 +370,6 @@ static void cabi_manifest_free(CabiHandle *h) {
         free(h->entries[i].sig);
     }
     free(h->entries);
-    free(h);
 }
 
 // Parse a TDMCAB1 manifest into a handle's fields. Returns false on a malformed

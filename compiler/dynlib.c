@@ -185,8 +185,9 @@ char *dyn_manifest_in_file(const char *path) {
     char *found = NULL;
     for (int m = 0; m < 2 && !found; m++) {
         size_t magic_len = strlen(magics[m]);
-        for (size_t i = 0; i + magic_len <= got; i++) {
-            if (raw[i] == magics[m][0] && memcmp(raw + i, magics[m], magic_len) == 0) {
+        for (size_t i = 0; i + magic_len < got; i++) {
+            if (raw[i] == magics[m][0] && memcmp(raw + i, magics[m], magic_len) == 0 &&
+                raw[i + magic_len] == '\n') {
                 found = raw + i;
                 break;
             }
@@ -307,7 +308,10 @@ static const char *cabi_elem_name(CAbiKind k) {
 
 // The C ABI kind of one Tandem annotation, or -1 when it has none.
 static int cabi_kind_of(TypeAnn *ann, CAbiKind *elem) {
-    if (!ann || ann->kind != ANN_PRIM && ann->kind != ANN_ARRAY) return -1;
+    CAbiKind dummy;
+    if (!elem) elem = &dummy;
+    *elem = -1;
+    if (!ann || (ann->kind != ANN_PRIM && ann->kind != ANN_ARRAY)) return -1;
     if (ann->kind == ANN_ARRAY) {
         TypeAnn *of = ann->as.array.of;
         if (!of || of->kind != ANN_PRIM) return -1;
