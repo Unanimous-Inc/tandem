@@ -3,7 +3,7 @@
 
 Both paths write about the requested number of bytes to /dev/null. The
 stringify path builds the whole array of records and the whole JSON string in
-memory first; the writer path builds one event at a time and hands each chunk
+memory first; the writer path formats one event at a time and hands each chunk
 straight to the file descriptor.
 
     python3 bench/json/stream_memory.py --tandem bin/tandem --size 104857600
@@ -16,6 +16,12 @@ import tempfile
 import time
 
 STREAM_SRC = """\
+fn emit(w: any, fd: number, ev: any): string {
+  const chunk: any = JSON.push(w, ev);
+  fs.writeSync(fd, chunk);
+  return String(chunk);
+}
+
 const target = Number(argv[0]);
 const fd = fs.openSync("/dev/null", "w");
 const payload = "a\\"b\\\\c\\n".repeat(8192);
@@ -23,29 +29,20 @@ const w = JSON.writer();
 let written = 0;
 let i = 0;
 while (written < target) {
-  let c: any = JSON.push(w, { type: "begin-object" });
-  fs.writeSync(fd, c); written += c.length;
-  c = JSON.push(w, { type: "key", value: "i" });
-  fs.writeSync(fd, c); written += c.length;
-  c = JSON.push(w, { type: "number", value: i });
-  fs.writeSync(fd, c); written += c.length;
-  c = JSON.push(w, { type: "key", value: "text" });
-  fs.writeSync(fd, c); written += c.length;
-  c = JSON.push(w, { type: "string", value: payload });
-  fs.writeSync(fd, c); written += c.length;
-  c = JSON.push(w, { type: "key", value: "ok" });
-  fs.writeSync(fd, c); written += c.length;
-  c = JSON.push(w, { type: "boolean", value: true });
-  fs.writeSync(fd, c); written += c.length;
-  c = JSON.push(w, { type: "end-object" });
-  fs.writeSync(fd, c); written += c.length;
-  c = JSON.push(w, { type: "document-end" });
-  fs.writeSync(fd, c); written += c.length;
+  written += emit(w, fd, { type: "begin-object" }).length;
+  written += emit(w, fd, { type: "key", value: "i" }).length;
+  written += emit(w, fd, { type: "number", value: i }).length;
+  written += emit(w, fd, { type: "key", value: "text" }).length;
+  written += emit(w, fd, { type: "string", value: payload }).length;
+  written += emit(w, fd, { type: "key", value: "ok" }).length;
+  written += emit(w, fd, { type: "boolean", value: true }).length;
+  written += emit(w, fd, { type: "end-object" }).length;
+  written += emit(w, fd, { type: "document-end" }).length;
   i++;
 }
 fs.writeSync(fd, JSON.end(w));
 JSON.close(w);
-println(written.toString());
+println(String(written));
 """
 
 WHOLE_SRC = """\
@@ -60,9 +57,10 @@ while (approx < target) {
   approx += payload.length + 48;
   i++;
 }
-let text: any = JSON.stringify(rows);
-fs.writeSync(fd, text);
-println(text.length.toString());
+const text: any = JSON.stringify(rows);
+const out: string = String(text);
+fs.writeSync(fd, out);
+println(String(out.length));
 """
 
 
