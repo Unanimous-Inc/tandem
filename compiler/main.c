@@ -53,7 +53,8 @@ static const char *USAGE =
     "           --c-shared writes a self-contained C ABI module: its exports\n"
     "           as plain C functions, a TDMCAB1 manifest, and a runtime\n"
     "  exports  print the surface a compiled library offers (`tandem exports\n"
-    "           libfoo.so`), read from the file without loading it\n"
+    "           libfoo.so`), read from the file without loading it; `--json`\n"
+    "           prints it as one JSON object for tooling\n"
     "  ir       print the LLVM IR\n"
     "  wasm     compile to a wasm32-wasip1 module (see playground/)\n"
     "  asm      print the assembly clang would produce\n"
@@ -243,11 +244,18 @@ int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "pkg") == 0) return pkg_command(argc - 2, argv + 2);
     // `exports` reads one file and runs nothing, so it needs no error frame.
     if (argc > 1 && strcmp(argv[1], "exports") == 0) {
-        if (argc != 3) {
-            fprintf(stderr, "usage: tandem exports <library>\n");
+        bool json = false;
+        const char *lib = NULL;
+        for (int i = 2; i < argc; i++) {
+            if (strcmp(argv[i], "--json") == 0 && !json) json = true;
+            else if (!lib) lib = argv[i];
+            else lib = NULL;
+        }
+        if (!lib) {
+            fprintf(stderr, "usage: tandem exports [--json] <library>\n");
             return 2;
         }
-        return exports_command(argv[2]);
+        return exports_command(lib, json);
     }
     if (argc > 1 && strcmp(argv[1], "lint") == 0) {
         ErrFrame top;

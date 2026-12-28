@@ -10,6 +10,11 @@ extern module greet from "./libgreet.so" {
   fn check(ok: boolean): string;
   fn total(xs: i32[]): i32;
   fn doubled(xs: i32[]): i32[];
+  fn echo(name: string): string;
+  fn join(a: string, b: string, sep: string): string;
+  fn blank(): string;
+  fn scale(xs: i32[], k: i32): i32[];
+  fn above(xs: f64[], limit: f64): i32;
 }
 
 unsafe {
@@ -26,8 +31,17 @@ unsafe {
   buf = "changed";
   println("kept=" + out);
 
+  let who = "alice";
+  const echoed = greet.echo(who);
+  who = "changed";
+  println("echo=" + echoed);
+  println("join=" + greet.join("a", "b", "-"));
+  println("blank_len=" + greet.blank().length);
+
   println("total=" + greet.total([1, 2, 3, 4]));
   println("doubled=" + String(greet.doubled([1, 2, 3, 4])));
+  println("scaled=" + String(greet.scale([1, 2, 3, 4], 3)));
+  println("above=" + greet.above([1.5, 2.5, 0.5], 1.0));
 
   let caught = "";
   try {

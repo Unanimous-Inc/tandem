@@ -213,13 +213,167 @@ char *dyn_manifest_in_file(const char *path) {
 // `tandem exports <library>`: what a compiled library offers, and which runtime
 // it belongs with. The answer comes from the file alone, so it works on a
 // library built for another machine and cannot run anything.
-int exports_command(const char *path) {
+//
+// `--json` prints the same surface as one JSON object for tooling: the magic,
+// the kind of library (`c-abi` for TDMCAB1, `tandem-abi` for TDMDBI1), the
+// name, ABI number, runtime and every export with its signature. The C ABI's
+// fixed entries are listed too, so a host generator needs no second source.
+
+typedef struct {
+    const char *kind;
+    const char *name;
+    const char *symbol;
+    const char *sig;
+} ExportLine;
+
+static void json_write_str(FILE *out, const char *s) {
+    fputc('"', out);
+    for (const unsigned char *p = (const unsigned char *)s ? (const unsigned char *)s
+                                                            : (const unsigned char *)"";
+         *p; p++) {
+        switch (*p) {
+            case '"': fputs("\\\"", out); break;
+            case '\\': fputs("\\\\", out); break;
+            case '\n': fputs("\\n", out); break;
+            case '\r': fputs("\\r", out); break;
+            case '\t': fputs("\\t", out); break;
+            default:
+                if (*p < 0x20) fprintf(out, "\\u%04x", *p);
+                else fputc(*p, out);
+        }
+    }
+    fputc('"', out);
+}
+
+// Split the manifest text in place into the header values and export lines.
+// The shape is fixed: magic, name, abi, runtime, exports N, then either
+// `fn <name> <symbol> <sig>` (C ABI), `fn <name> <sig>` / `const <name> <sig>`
+// (Tandem ABI), and for the C ABI the fixed entry lines (init, free, free_str,
+// free_array, last_error).
+static int exports_parse_json(char *text, bool *cabi) {
+    char *name = NULL, *runtime = NULL;
+    int abi = 0, declared = 0;
+    ExportLine entries[4096];
+    int nentries = 0;
+    const char *fixed_keys[] = {"init", "free", "free_str", "free_array", "last_error"};
+    const char *fixed_vals[5] = {NULL, NULL, NULL, NULL, NULL};
+
+    char *at = text;
+    bool first = true;
+    while (at && *at) {
+        char *line = at;
+        char *nl = strchr(at, '\n');
+        if (nl) {
+            *nl = 0;
+            at = nl + 1;
+        } else {
+            at = NULL;
+        }
+        if (first) {
+            first = false;
+            *cabi = strcmp(line, TDM_CABI_MAGIC) == 0;
+            continue;
+        }
+        if (!*line) continue;
+        char *space = strchr(line, ' ');
+        if (!space) continue;
+        *space = 0;
+        char *value = space + 1;
+        if (strcmp(line, "name") == 0) {
+            name = value;
+        } else if (strcmp(line, "abi") == 0) {
+            abi = atoi(value);
+        } else if (strcmp(line, "runtime") == 0) {
+            runtime = value;
+        } else if (strcmp(line, "exports") == 0) {
+            declared = atoi(value);
+        } else if (strcmp(line, "fn") == 0 && nentries < 4096) {
+            ExportLine e = {0};
+            e.kind = "fn";
+            if (*cabi) {
+                char *sp1 = strchr(value, ' ');
+                if (!sp1) continue;
+                *sp1 = 0;
+                char *sp2 = strchr(sp1 + 1, ' ');
+                if (!sp2) continue;
+                *sp2 = 0;
+                e.name = value;
+                e.symbol = sp1 + 1;
+                e.sig = sp2 + 1;
+            } else {
+                char *sp1 = strchr(value, ' ');
+                if (!sp1) continue;
+                *sp1 = 0;
+                e.name = value;
+                e.sig = sp1 + 1;
+            }
+            entries[nentries++] = e;
+        } else if (strcmp(line, "const") == 0 && !*cabi && nentries < 4096) {
+            char *sp1 = strchr(value, ' ');
+            if (!sp1) continue;
+            *sp1 = 0;
+            ExportLine e = {0};
+            e.kind = "const";
+            e.name = value;
+            e.sig = sp1 + 1;
+            entries[nentries++] = e;
+        } else if (*cabi) {
+            for (int i = 0; i < 5; i++)
+                if (strcmp(line, fixed_keys[i]) == 0) fixed_vals[i] = value;
+        }
+    }
+
+    printf("{\n");
+    printf("  \"magic\": \"%s\",\n", *cabi ? TDM_CABI_MAGIC : TDM_DYN_MAGIC);
+    printf("  \"platform\": \"%s\",\n", *cabi ? "c-abi" : "tandem-abi");
+    printf("  \"name\": ");
+    json_write_str(stdout, name ? name : "");
+    printf(",\n");
+    printf("  \"abi\": %d,\n", abi);
+    printf("  \"runtime\": ");
+    json_write_str(stdout, runtime ? runtime : "");
+    printf(",\n");
+    printf("  \"declared\": %d,\n", declared);
+    printf("  \"exports\": [");
+    for (int i = 0; i < nentries; i++) {
+        printf("%s\n    {\"kind\": ", i ? "," : "");
+        json_write_str(stdout, entries[i].kind);
+        printf(", \"name\": ");
+        json_write_str(stdout, entries[i].name ? entries[i].name : "");
+        if (entries[i].symbol) {
+            printf(", \"symbol\": ");
+            json_write_str(stdout, entries[i].symbol);
+        }
+        printf(", \"signature\": ");
+        json_write_str(stdout, entries[i].sig ? entries[i].sig : "");
+        printf("}");
+    }
+    printf("%s],\n", nentries ? "\n  " : "");
+    printf("  \"entries\": {");
+    int emitted = 0;
+    for (int i = 0; i < 5; i++) {
+        if (!fixed_vals[i]) continue;
+        printf("%s\n    ", emitted ? "," : "");
+        json_write_str(stdout, fixed_keys[i]);
+        printf(": ");
+        json_write_str(stdout, fixed_vals[i]);
+        emitted++;
+    }
+    printf("%s}\n}\n", emitted ? "\n  " : "");
+    return 0;
+}
+
+int exports_command(const char *path, bool json) {
     char *text = dyn_manifest_in_file(path);
     if (!text) {
         fprintf(stderr, "tandem: %s is not a Tandem library\n", path);
-        fprintf(stderr, "tandem: it carries no %s manifest (build it with --shared)\n",
-                TDM_DYN_MAGIC);
+        fprintf(stderr, "tandem: it carries no manifest (build it with --shared or "
+                        "--c-shared)\n");
         return 1;
+    }
+    if (json) {
+        bool cabi = false;
+        return exports_parse_json(text, &cabi);
     }
     // The header line is the magic, which the reader has already matched; print
     // what follows it as the description.
@@ -493,6 +647,11 @@ void cabi_surface_manifest(CAbiSurface *s, Buf *out) {
     for (int i = 0; i < s->len; i++)
         buf_printf(out, "fn %s %s %s\n", s->items[i].name, s->items[i].symbol,
                    s->items[i].sig);
+    buf_printf(out, "init tdm_%s_init\n", s->module_name);
+    buf_printf(out, "free tdm_%s_free\n", s->module_name);
+    buf_printf(out, "free_str tdm_%s_free_str\n", s->module_name);
+    buf_printf(out, "free_array tdm_%s_free_array\n", s->module_name);
+    buf_printf(out, "last_error tdm_%s_last_error\n", s->module_name);
 }
 
 int cabi_write_header(CAbiSurface *s, const char *path) {
@@ -503,16 +662,23 @@ int cabi_write_header(CAbiSurface *s, const char *path) {
                "#include <stdint.h>\n\n",
             s->module_name, s->module_name);
     fprintf(f, "typedef struct { const char *ptr; size_t len; } tdm_str;\n");
+    fprintf(f, "typedef struct { const void *ptr; size_t len; } tdm_slice;\n");
+    const char *seen[64];
+    int nseen = 0;
     for (int i = 0; i < s->len; i++) {
         CAbiExport *e = &s->items[i];
-        for (int p = 0; p < e->nparams; p++) {
-            if (e->params[p] == CABIK_SLICE)
-                fprintf(f, "typedef struct { const void *ptr; size_t len; } tdm_%s_slice;\n",
-                        cabi_elem_name(e->paramElems[p]));
+        for (int p = 0; p <= e->nparams; p++) {
+            bool is_ret = p == e->nparams;
+            CAbiKind kind = is_ret ? e->ret : e->params[p];
+            if (kind != CABIK_SLICE) continue;
+            const char *elem = cabi_elem_name(is_ret ? e->retElem : e->paramElems[p]);
+            bool dup = false;
+            for (int k = 0; k < nseen; k++)
+                if (strcmp(seen[k], elem) == 0) dup = true;
+            if (dup) continue;
+            if (nseen < 64) seen[nseen++] = elem;
+            fprintf(f, "typedef tdm_slice tdm_%s_slice;\n", elem);
         }
-        if (e->ret == CABIK_SLICE)
-            fprintf(f, "typedef struct { const void *ptr; size_t len; } tdm_%s_slice;\n",
-                    cabi_elem_name(e->retElem));
     }
     fprintf(f, "\n");
     for (int i = 0; i < s->len; i++) {
@@ -532,9 +698,12 @@ int cabi_write_header(CAbiSurface *s, const char *path) {
         }
         fprintf(f, ");\n");
     }
-    fprintf(f, "\nint tdm_%s_init(void);\nvoid tdm_%s_free(void *p);\n"
-               "const char *tdm_%s_last_error(void);\n\n#endif\n",
-            s->module_name, s->module_name, s->module_name);
+    fprintf(f,
+            "\nint tdm_%s_init(void);\nvoid tdm_%s_free(void *p);\n"
+            "void tdm_%s_free_str(tdm_str s);\nvoid tdm_%s_free_array(tdm_slice s);\n"
+            "const char *tdm_%s_last_error(void);\n\n#endif\n",
+            s->module_name, s->module_name, s->module_name, s->module_name,
+            s->module_name);
     fclose(f);
     return 0;
 }

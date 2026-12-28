@@ -1,0 +1,6 @@
+//! expect: allowed inside an `unsafe { }` block
+// A declared module is called inside an unsafe block, like any other boundary.
+extern module mod from "./absent.so" {
+  fn f(): i32;
+}
+mod.f();

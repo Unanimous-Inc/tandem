@@ -50,3 +50,39 @@ export fn doubled(xs: i32[]): i32[] {
   }
   return out;
 }
+
+// The round-trip exports: a string and an array go in copied, come back
+// owned, and the caller releases each with the module's own free entry.
+export fn echo(name: string): string {
+  return name;
+}
+
+export fn join(a: string, b: string, sep: string): string {
+  return a + sep + b;
+}
+
+export fn blank(): string {
+  return "";
+}
+
+export fn scale(xs: i32[], k: i32): i32[] {
+  let out: i32[] = [];
+  let i = 0;
+  while (i < xs.length) {
+    out.push(xs[i] * k);
+    i = i + 1;
+  }
+  return out;
+}
+
+export fn above(xs: f64[], limit: f64): i32 {
+  let n = 0;
+  let i = 0;
+  while (i < xs.length) {
+    if (xs[i] > limit) {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}

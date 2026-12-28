@@ -4596,19 +4596,19 @@ static Val emit_cabi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args, int
         }
         case CABIK_STRING: {
             declare(g, "tandem_cabi_str_from_c", "i64 (ptr, i64)");
-            declare(g, "tandem_cabi_free_value", "void (ptr, ptr)");
+            declare(g, "tandem_cabi_free_str", "void (ptr, ptr, i64)");
             char *p = tmp(f);
             emit(f, "%s = extractvalue %%tdm_str %s, 0", p, res);
             char *l = tmp(f);
             emit(f, "%s = extractvalue %%tdm_str %s, 1", l, res);
             out = tmp(f);
             emit(f, "%s = call i64 @tandem_cabi_str_from_c(ptr %s, i64 %s)", out, p, l);
-            emit(f, "call void @tandem_cabi_free_value(ptr %s, ptr %s)", h, p);
+            emit(f, "call void @tandem_cabi_free_str(ptr %s, ptr %s, i64 %s)", h, p, l);
             break;
         }
         case CABIK_SLICE: {
             declare(g, "tandem_cabi_slice_to_array", "i64 (ptr, i64, i32)");
-            declare(g, "tandem_cabi_free_value", "void (ptr, ptr)");
+            declare(g, "tandem_cabi_free_array", "void (ptr, ptr, i64)");
             char *p = tmp(f);
             emit(f, "%s = extractvalue %%tdm_slice %s, 0", p, res);
             char *l = tmp(f);
@@ -4616,7 +4616,7 @@ static Val emit_cabi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args, int
             out = tmp(f);
             emit(f, "%s = call i64 @tandem_cabi_slice_to_array(ptr %s, i64 %s, i32 %d)", out,
                  p, l, (int)relem);
-            emit(f, "call void @tandem_cabi_free_value(ptr %s, ptr %s)", h, p);
+            emit(f, "call void @tandem_cabi_free_array(ptr %s, ptr %s, i64 %s)", h, p, l);
             break;
         }
         case CABIK_CSTRING: {
@@ -9836,6 +9836,18 @@ static void emit_cabi_surface(IRGen *g, Buf *out) {
                mod);
     buf_printf(out,
                "define void @tdm_%s_free(ptr %%p) {\nentry:\n"
+               "  call void @tandem_cabi_free_ptr(ptr %%p)\n"
+               "  ret void\n}\n\n",
+               mod);
+    buf_printf(out,
+               "define void @tdm_%s_free_str(%%tdm_str %%s) {\nentry:\n"
+               "  %%p = extractvalue %%tdm_str %%s, 0\n"
+               "  call void @tandem_cabi_free_ptr(ptr %%p)\n"
+               "  ret void\n}\n\n",
+               mod);
+    buf_printf(out,
+               "define void @tdm_%s_free_array(%%tdm_slice %%s) {\nentry:\n"
+               "  %%p = extractvalue %%tdm_slice %%s, 0\n"
                "  call void @tandem_cabi_free_ptr(ptr %%p)\n"
                "  ret void\n}\n\n",
                mod);

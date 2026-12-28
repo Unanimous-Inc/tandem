@@ -42,6 +42,12 @@ typedef struct {
     uint64_t len;
 } TdmSlice;
 
+// The module's own release entries. A returned string or slice is an owned
+// buffer: the caller hands the value it got back to the module, and these free
+// exactly that buffer with the allocator that made it.
+typedef void (*CabiFreeStrFn)(TdmStr);
+typedef void (*CabiFreeArrayFn)(TdmSlice);
+
 // The element kinds a scalar slice can carry. The compiler writes the same
 // numbers (CABI_KIND_* in compiler/dynlib.c) and they are part of the ABI.
 enum {
@@ -353,6 +359,8 @@ typedef struct CabiHandle {
     int nentries;
     int (*init_fn)(void);
     void (*free_fn)(void *);
+    CabiFreeStrFn free_str_fn;
+    CabiFreeArrayFn free_array_fn;
     const char *(*last_error_fn)(void);
     struct CabiHandle *next;
 } CabiHandle;
@@ -671,9 +679,13 @@ static CabiHandle *cabi_load_handle(const char *path, char *manifest_text) {
     }
     char *init_sym = cabi_fmt("tdm_%s_init", probe.name);
     char *free_sym = cabi_fmt("tdm_%s_free", probe.name);
+    char *fstr_sym = cabi_fmt("tdm_%s_free_str", probe.name);
+    char *farr_sym = cabi_fmt("tdm_%s_free_array", probe.name);
     char *lerr_sym = cabi_fmt("tdm_%s_last_error", probe.name);
     probe.init_fn = dlsym(dl, init_sym ? init_sym : "");
     probe.free_fn = dlsym(dl, free_sym ? free_sym : "");
+    probe.free_str_fn = dlsym(dl, fstr_sym ? fstr_sym : "");
+    probe.free_array_fn = dlsym(dl, farr_sym ? farr_sym : "");
     probe.last_error_fn = dlsym(dl, lerr_sym ? lerr_sym : "");
     if (!probe.init_fn) {
         char *msg = cabi_fmt("DynError: '%s' carries no %s; it is not a complete C ABI module",
@@ -682,6 +694,8 @@ static CabiHandle *cabi_load_handle(const char *path, char *manifest_text) {
         free(msg);
         free(init_sym);
         free(free_sym);
+        free(fstr_sym);
+        free(farr_sym);
         free(lerr_sym);
         dlclose(dl);
         cabi_manifest_free(&probe);
@@ -689,6 +703,8 @@ static CabiHandle *cabi_load_handle(const char *path, char *manifest_text) {
     }
     free(init_sym);
     free(free_sym);
+    free(fstr_sym);
+    free(farr_sym);
     free(lerr_sym);
     probe.dl = dl;
     probe.path = dup_rt(path);
@@ -798,4 +814,21 @@ void tandem_cabi_free_value(void *handle, void *p) {
     CabiHandle *h = (CabiHandle *)handle;
     if (h && h->free_fn) h->free_fn(p);
     else free(p);
+}
+
+// The Tandem call glue has already copied the returned bytes/elements into its
+// own value; it releases the module's buffer through the module's own entry for
+// the type it got, so the allocation and the release always pair.
+void tandem_cabi_free_str(void *handle, const char *p, uint64_t len) {
+    if (!p) return;
+    CabiHandle *h = (CabiHandle *)handle;
+    if (h && h->free_str_fn) h->free_str_fn((TdmStr){p, len});
+    else tandem_cabi_free_value(handle, (void *)p);
+}
+
+void tandem_cabi_free_array(void *handle, const void *p, uint64_t len) {
+    if (!p) return;
+    CabiHandle *h = (CabiHandle *)handle;
+    if (h && h->free_array_fn) h->free_array_fn((TdmSlice){p, len});
+    else tandem_cabi_free_value(handle, (void *)p);
 }
