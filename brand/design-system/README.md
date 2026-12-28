@@ -29,7 +29,7 @@ Open `preview.html` to see every token, component and state in one place.
 
 ## Family marks
 
-The eleven Tandem family marks (tandem, loki, hel, crush, spoke, bell, packages, redis-tandem, discord-tdm, editors, tap) share this system. See [`../family/README.md`](../family/README.md) for the marks, the construction rule and the contact sheet.
+The eleven Tandem family marks (tandem, loki, hel, crush, spoke, bell, packages, redis-tandem, discord-tdm, editors, tap) share this system. See [`../family/README.md`](../family/README.md) for the marks, the construction rule and the contact sheet; section 15 of `preview.html` renders every mark with its monochrome twin.
 
 ## The four inks
 
