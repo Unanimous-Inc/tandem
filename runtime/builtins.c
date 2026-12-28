@@ -2899,8 +2899,21 @@ Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
         }
         case M_ARR_SORT: {
             if (len < 2) return self;
-            Value *tmp = (Value *)tandem_alloc((size_t)len * sizeof(Value));
             bool use_cmp = argc >= 1 && a0 != V_UNDEF;
+            if (!use_cmp) {
+                bool all_str = true;
+                for (uint32_t i = 0; i < arr->len; i++) {
+                    if (!is_str(arr->data[i])) {
+                        all_str = false;
+                        break;
+                    }
+                }
+                if (all_str) {
+                    sort_str_keys(arr->data, (size_t)len);
+                    return self;
+                }
+            }
+            Value *tmp = (Value *)tandem_alloc((size_t)len * sizeof(Value));
             merge_sort(arr->data, tmp, (size_t)len, a0, use_cmp);
             return self;
         }
@@ -6915,8 +6928,6 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                 return tandem_toon_method(id, argc, a0, a1, a2);
             if (id >= M_CRUSH_MIN && id <= M_CRUSH_MAX)
                 return tandem_crush_method(id, argc, a0, a1, a2);
-            if (id >= M_JSTREAM_MIN && id <= M_JSTREAM_MAX)
-                return tandem_jstream_method(id, argc, a0, a1, a2);
             if (id >= M_PROCESS_MIN && id <= M_PROCESS_MAX)
                 return tandem_process_method(id, argc, a0, a1, a2, a3, a4, a5);
             if (id >= M_IMAGE_MIN && id <= M_IMAGE_MAX)
