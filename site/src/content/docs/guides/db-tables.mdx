@@ -159,10 +159,14 @@ reaches the engine. Refusals are `DbError` (`code = "DB_REFUSED"`), with
 - an unknown aggregate function, an aggregate without a column where one is
   required, an empty `aggregates` or `groupBy` list, a result named twice or an
   alias that is not a bare identifier;
+- a `having` without `groupBy` or `aggregates`, an empty `having`, or a
+  `having` key that is not a grouped column or aggregate alias;
 - an order key that is not a real column of the query's table (or joined
   table), a selected alias, a grouped column or an aggregate alias;
-- a malformed join, a self-join, a join with no named columns, or a qualified
-  name whose table is not one of the query's two tables;
+- a malformed join, an unknown join `type` (only `inner` and `left`), a join
+  `filter` that is not an object or is empty, a self-join, a join with no
+  named columns, or a qualified name whose table is not one of the query's two
+  tables;
 - a value that is not a `sql.SqlValue`, naming the parameter position;
 - an empty `patch`, an empty `values` object, an empty `columns` list, an empty
   `order` list or an empty `createMany` list;
@@ -210,14 +214,40 @@ SELECT "dept", COUNT(*) AS "rows", SUM("amount") AS "total", MIN("amount") AS "l
 ```
 
 A `columns` entry may be `{ column, as }` to rename its result key. Result
-names must be unique bare identifiers, and there is no `HAVING` in this cut.
+names must be unique bare identifiers.
 
-## Inner join
+`having` filters groups after `where` and before `order`, using the same closed
+filter shape. Its keys are grouped columns or aggregate aliases; an aggregate
+alias is expanded to its aggregate expression, which keeps the SQL portable to
+PostgreSQL, where `HAVING` cannot see the `SELECT` alias. `COUNT(column)`
+skips NULL values while `COUNT(*)` counts the group's rows, and `SUM` over only
+NULLs is NULL.
 
-One `join` option compiles to `INNER JOIN ... ON`. `on.left` is a column of the
-base table and `on.right` a column of the joined table. Inside a joined query a
-column name may be `table.column` with one of the two tables, and a projection
-item may carry an `as` name so two `id` columns stay distinct.
+```tandem
+import * as db from "../lib/db/db.tdm";
+
+const c = db.compileFind("bsqlite", "sales", {
+  groupBy: ["dept"],
+  aggregates: [{ fn: "count", as: "rows" }, { fn: "sum", column: "amount", as: "total" }],
+  having: { rows: { atLeast: 2 }, total: { gt: 100 } },
+  order: [{ by: "total", desc: true }],
+});
+println(c.sql);
+```
+
+Output:
+
+```text
+SELECT "dept", COUNT(*) AS "rows", SUM("amount") AS "total" FROM "sales" GROUP BY "dept" HAVING COUNT(*) >= ? AND SUM("amount") > ? ORDER BY "total" DESC
+```
+
+## Joins
+
+One `join` option adds a second table. `type` is `"inner"` (the default) or
+`"left"`. `on.left` is a column of the base table and `on.right` a column of
+the joined table; inside a joined query a column name may be `table.column`
+with one of the two tables, and a projection item may carry an `as` name so two
+`id` columns stay distinct.
 
 ```tandem
 import * as db from "../lib/db/db.tdm";
@@ -237,9 +267,40 @@ Output:
 SELECT "users"."name" AS "user", "orders"."total" AS "total" FROM "users" INNER JOIN "orders" ON "users"."id" = "orders"."user_id" WHERE "orders"."total" >= ? ORDER BY "orders"."total" DESC
 ```
 
+`type: "left"` keeps every base row. An optional `filter` goes inside the `ON`
+clause, so it restricts the matching joined rows without dropping the base row.
+A bare filter key is qualified with the joined table:
+
+```tandem
+import * as db from "../lib/db/db.tdm";
+
+const c = db.compileFind("bsqlite", "users", {
+  join: {
+    type: "left",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { status: "paid" },
+  },
+  columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
+});
+println(c.sql);
+```
+
+Output:
+
+```text
+SELECT "users"."name" AS "user", "orders"."total" AS "total" FROM "users" LEFT JOIN "orders" ON "users"."id" = "orders"."user_id" AND "orders"."status" = ?
+```
+
+When a left join has no matching row, every joined column is SQL NULL and its
+row key is `null`: `{ "orders.id": null }` emits `IS NULL` to find unmatched
+base rows, `{ "orders.id": { not: null } }` finds matched ones, and
+`COUNT("orders"."id")` skips the NULLs while `COUNT(*)` counts the base row.
+
 A join without named columns (and with no group or aggregate) is refused,
-because `*` would repeat column names. There is one inner join per query, no
-outer joins, no self-join and no table aliases.
+because `*` would repeat column names. There is one join per query, `INNER` or
+`LEFT`, on one equality pair with an optional `ON` filter; no self-join, table
+aliases, `RIGHT`/`FULL`/`CROSS` join or multiple joins.
 
 ## A complete example against SQLite
 
@@ -331,15 +392,17 @@ an unknown driver is refused naming itself.
 
 ## Errors and limits
 
-The implementation is deliberately one statement over one table or one inner
-join:
+The implementation is deliberately one statement over one table with at most
+one joined table:
 
-- one inner join per query on one column pair: no self-join, no outer or cross
-  join, no multiple joins and no table aliases;
-- no subqueries, CTEs, set operations, `HAVING`, window functions,
-  `DISTINCT` or `NULLS FIRST`/`NULLS LAST`, and no aggregate beyond `count`,
-  `sum`, `min` and `max`; a query
-  that needs one is written as SQL through `sql.Connection`;
+- one join per query on one column pair with an optional `ON` filter: `INNER`
+  or `LEFT` only; no self-join, no `RIGHT`/`FULL`/`CROSS` join, no multiple
+  joins and no table aliases;
+- no subqueries, CTEs, set operations, window functions, `DISTINCT` or
+  `NULLS FIRST`/`NULLS LAST`, and no aggregate beyond `count`, `sum`, `min` and
+  `max`; `HAVING` uses only the closed filter shape over grouped columns and
+  aggregate aliases, and a query that needs more is written as SQL through
+  `sql.Connection`;
 - no schema language and no migrations: tables are created by `CREATE TABLE`
   through `conn.exec`;
 - no relations, no lazy loading, no identity map: `find` answers plain rows;

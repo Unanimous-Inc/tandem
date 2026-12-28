@@ -1,0 +1,122 @@
+//! stdout: ^db left join nulls ok$
+// LEFT JOIN against SQLite: an unmatched base row projects SQL NULL for every
+// joined column, a join filter inside ON keeps the base row, NULL tests use IS
+// NULL / IS NOT NULL, and COUNT(column) ignores the NULLs while COUNT(*) counts
+// the row.
+
+import * as db from "../../lib/db/db.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "name" TEXT)', []);
+conn.exec('CREATE TABLE "orders"("id" INTEGER PRIMARY KEY, "user_id" INTEGER, "total" INTEGER, "status" TEXT)', []);
+const users = db.table(conn, "users");
+users.createMany([
+  { name: "Ada" },
+  { name: "Grace" },
+  { name: "Lin" },
+  { name: "Kim" },
+]);
+const orders = db.table(conn, "orders");
+orders.createMany([
+  { user_id: 1, total: 10, status: "paid" },
+  { user_id: 1, total: 20, status: "pending" },
+  { user_id: 2, total: 5, status: "paid" },
+  { user_id: 4, total: 7, status: "pending" },
+]);
+
+const baseJoin = {
+  type: "left",
+  table: "orders",
+  on: { left: "id", right: "user_id" },
+};
+
+const all = users.find({
+  join: baseJoin,
+  columns: [
+    { column: "users.name", as: "user" },
+    { column: "orders.id", as: "order_id" },
+    { column: "orders.total", as: "total" },
+    { column: "orders.status", as: "status" },
+  ],
+  order: [{ by: "user" }, { by: "order_id" }],
+});
+assert(all.length === 5, String(all.length));
+assert(all[0]["user"] === "Ada" && all[0]["total"] === 10);
+assert(all[1]["user"] === "Ada" && all[1]["total"] === 20);
+assert(all[2]["user"] === "Grace" && all[2]["total"] === 5);
+assert(all[3]["user"] === "Kim" && all[3]["total"] === 7);
+assert(all[4]["user"] === "Lin", String(all[4]["user"]));
+assert(all[4]["order_id"] === null, "expected null order id");
+assert(all[4]["total"] === null, "expected null total");
+assert(all[4]["status"] === null, "expected null status");
+
+// A filter in ON restricts only the joined rows; Kim's pending order is
+// excluded but Kim still appears with NULLs, unlike a WHERE filter.
+const paid = users.find({
+  join: {
+    type: "left",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { status: "paid" },
+  },
+  columns: [
+    { column: "users.name", as: "user" },
+    { column: "orders.total", as: "total" },
+  ],
+  order: [{ by: "user" }],
+});
+assert(paid.length === 4, String(paid.length));
+assert(paid[0]["user"] === "Ada" && paid[0]["total"] === 10);
+assert(paid[1]["user"] === "Grace" && paid[1]["total"] === 5);
+assert(paid[2]["user"] === "Kim" && paid[2]["total"] === null);
+assert(paid[3]["user"] === "Lin" && paid[3]["total"] === null);
+
+// NULL tests in the WHERE clause see the missing joined row.
+const missing = users.find({
+  join: baseJoin,
+  columns: ["users.name"],
+  where: { "orders.id": null },
+  order: [{ by: "users.name" }],
+});
+assert(missing.length === 1 && missing[0]["name"] === "Lin");
+
+const matched = users.find({
+  join: baseJoin,
+  columns: ["users.name"],
+  where: { "orders.id": { not: null } },
+  order: [{ by: "users.name" }],
+});
+assert(matched.length === 4, String(matched.length));
+
+// Aggregates over the joined side: COUNT(column) ignores NULL, COUNT(*) counts
+// the base row, SUM of no joined values is NULL, and HAVING filters groups.
+const grouped = users.find({
+  join: baseJoin,
+  groupBy: ["users.name"],
+  aggregates: [
+    { fn: "count", column: "orders.id", as: "orders" },
+    { fn: "count", as: "rows" },
+    { fn: "sum", column: "orders.total", as: "spent" },
+  ],
+  order: [{ by: "users.name" }],
+});
+assert(grouped.length === 4, String(grouped.length));
+assert(grouped[3]["name"] === "Lin");
+assert(grouped[3]["orders"] === 0, String(grouped[3]["orders"]));
+assert(grouped[3]["rows"] === 1, String(grouped[3]["rows"]));
+assert(grouped[3]["spent"] === null, "expected null sum");
+
+const withOrders = users.find({
+  join: baseJoin,
+  groupBy: ["users.name"],
+  aggregates: [{ fn: "count", column: "orders.id", as: "orders" }],
+  having: { orders: { gte: 1 } },
+  order: [{ by: "users.name" }],
+});
+assert(withOrders.length === 3, String(withOrders.length));
+assert(withOrders[0]["name"] === "Ada" && withOrders[0]["orders"] === 2);
+assert(withOrders[1]["name"] === "Grace" && withOrders[1]["orders"] === 1);
+assert(withOrders[2]["name"] === "Kim" && withOrders[2]["orders"] === 1);
+
+println("db left join nulls ok");

@@ -1,0 +1,76 @@
+//! stdout: ^db having join refusals ok$
+// Refusals added with HAVING, LEFT joins and ON filters, before any statement
+// reaches the engine.
+
+import * as db from "../../lib/db/db.tdm";
+
+fn refusal(body: () => void): string {
+  try {
+    body();
+  } catch (err) {
+    if (err is Error) return err.message;
+    return "not an Error";
+  }
+  return "accepted";
+}
+
+fn has(text: string, part: string): boolean {
+  return text.includes(part);
+}
+
+const noGroup = refusal(() => db.compileFind("bsqlite", "sales", {
+  having: { n: { gt: 1 } },
+}));
+assert(has(noGroup, "having needs groupBy or aggregates"), noGroup);
+
+const emptyHaving = refusal(() => db.compileFind("bsqlite", "sales", {
+  groupBy: ["dept"],
+  aggregates: [{ fn: "count", as: "n" }],
+  having: {},
+}));
+assert(has(emptyHaving, "having is empty"), emptyHaving);
+
+const badHaving = refusal(() => db.compileFind("bsqlite", "sales", {
+  groupBy: ["dept"],
+  aggregates: [{ fn: "count", as: "n" }],
+  having: { missing: { gt: 1 } },
+}));
+assert(has(badHaving, "having column 'missing' is not grouped and has no aggregate alias"), badHaving);
+assert(has(badHaving, "n") && has(badHaving, "dept"), badHaving);
+
+const ungrouped = refusal(() => db.compileFind("bsqlite", "sales", {
+  groupBy: ["dept"],
+  aggregates: [{ fn: "count", as: "n" }],
+  having: { amount: { gt: 1 } },
+}));
+assert(has(ungrouped, "having column 'amount' is not grouped"), ungrouped);
+
+const badType = refusal(() => db.compileFind("bsqlite", "users", {
+  join: { type: "right", table: "orders", on: { left: "id", right: "user_id" } },
+  columns: ["users.id"],
+}));
+assert(has(badType, "join type must be 'inner' or 'left'"), badType);
+
+const badFilter = refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" }, filter: "paid" },
+  columns: ["users.id"],
+}));
+assert(has(badFilter, "join filter must be an object"), badFilter);
+
+const emptyFilter = refusal(() => db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" }, filter: {} },
+  columns: ["users.id"],
+}));
+assert(has(emptyFilter, "join filter is empty"), emptyFilter);
+
+const otherTable = refusal(() => db.compileFind("bsqlite", "users", {
+  join: {
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { "other.id": 1 },
+  },
+  columns: ["users.id"],
+}));
+assert(has(otherTable, "names table 'other', which is not in this query"), otherTable);
+
+println("db having join refusals ok");

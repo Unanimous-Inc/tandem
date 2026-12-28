@@ -1,0 +1,100 @@
+//! stdout: ^db having sqlite ok$
+// HAVING on grouped rows against SQLite: aggregate aliases and grouped
+// columns, combinators, aggregate NULL behavior, and paging after the group.
+
+import * as db from "../../lib/db/db.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "sales"("id" INTEGER PRIMARY KEY, "dept" TEXT, "amount" INTEGER)', []);
+const sales = db.table(conn, "sales");
+sales.createMany([
+  { dept: "tools", amount: 10 },
+  { dept: "tools", amount: 20 },
+  { dept: "books", amount: 5 },
+  { dept: "books", amount: null },
+  { dept: "garden", amount: null },
+]);
+
+const shape = {
+  groupBy: ["dept"],
+  aggregates: [
+    { fn: "count", as: "rows" },
+    { fn: "count", column: "amount", as: "priced" },
+    { fn: "sum", column: "amount", as: "total" },
+  ],
+  order: [{ by: "dept" }],
+};
+
+const every = sales.find(shape);
+assert(every.length === 3, String(every.length));
+assert(every[0]["dept"] === "books" && every[0]["total"] === 5);
+assert(every[0]["rows"] === 2 && every[0]["priced"] === 1);
+assert(every[1]["dept"] === "garden" && every[1]["total"] === null);
+assert(every[1]["rows"] === 1 && every[1]["priced"] === 0);
+assert(every[2]["dept"] === "tools" && every[2]["total"] === 30);
+
+const byRows = sales.find({
+  groupBy: ["dept"],
+  aggregates: shape.aggregates,
+  having: { rows: { atLeast: 2 } },
+  order: [{ by: "dept" }],
+});
+assert(byRows.length === 2, String(byRows.length));
+assert(byRows[0]["dept"] === "books" && byRows[1]["dept"] === "tools");
+
+// SUM over only NULL amounts is NULL, so a total comparison excludes it.
+const priced = sales.find({
+  groupBy: ["dept"],
+  aggregates: shape.aggregates,
+  having: { total: { not: null } },
+  order: [{ by: "dept" }],
+});
+assert(priced.length === 2, String(priced.length));
+assert(priced[0]["dept"] === "books" && priced[1]["dept"] === "tools");
+
+const both = sales.find({
+  groupBy: ["dept"],
+  aggregates: shape.aggregates,
+  having: { priced: { gte: 1 }, total: { gt: 5 } },
+  order: [{ by: "dept" }],
+});
+assert(both.length === 1 && both[0]["dept"] === "tools");
+
+const either = sales.find({
+  groupBy: ["dept"],
+  aggregates: shape.aggregates,
+  having: { or: [{ dept: "garden" }, { rows: { atLeast: 2 } }] },
+  order: [{ by: "dept" }],
+});
+assert(either.length === 3, String(either.length));
+
+const notTwo = sales.find({
+  groupBy: ["dept"],
+  aggregates: shape.aggregates,
+  having: { not: { rows: { atLeast: 2 } } },
+  order: [{ by: "dept" }],
+});
+assert(notTwo.length === 1 && notTwo[0]["dept"] === "garden");
+
+// Paging runs after HAVING.
+const page = sales.find({
+  groupBy: ["dept"],
+  aggregates: shape.aggregates,
+  having: { total: { not: null } },
+  order: [{ by: "dept" }],
+  limit: 1,
+  offset: 1,
+});
+assert(page.length === 1 && page[0]["dept"] === "tools");
+
+// findOne carries having through as well.
+const one = sales.findOne({
+  groupBy: ["dept"],
+  aggregates: shape.aggregates,
+  having: { rows: { atLeast: 2 } },
+  order: [{ by: "dept" }],
+});
+assert(one !== null && one["dept"] === "books");
+
+println("db having sqlite ok");

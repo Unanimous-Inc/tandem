@@ -159,15 +159,40 @@ SELECT "dept", COUNT(*) AS "rows", SUM("amount") AS "total", MIN("amount") AS "l
 When `columns` is omitted, the projection is the grouped columns followed by
 the aggregates; an aggregate list with no `groupBy` aggregates the whole table
 and answers one row. `where` runs before the group and `order`, `limit` and
-`offset` after it. `groupBy` on its own answers the distinct groups. There is
-no `HAVING` in this cut; filter the rows before grouping instead.
+`offset` after it. `groupBy` on its own answers the distinct groups.
+
+`having` filters groups after `where` and before `order`, using the same closed
+filter shape. Its keys are grouped columns or aggregate aliases; an aggregate
+alias is expanded to its aggregate expression in the SQL, so the statement also
+works on PostgreSQL, where `HAVING` cannot see the `SELECT` alias. A `having`
+with no `groupBy` or `aggregates` is refused.
+
+```tandem
+const big = sales.find({
+  groupBy: ["dept"],
+  aggregates: [{ fn: "count", as: "rows" }, { fn: "sum", column: "amount", as: "total" }],
+  having: { rows: { atLeast: 2 }, total: { gt: 100 } },
+  order: [{ by: "total", desc: true }],
+});
+```
+
+```sql
+SELECT "dept", COUNT(*) AS "rows", SUM("amount") AS "total" FROM "sales" GROUP BY "dept" HAVING COUNT(*) >= ? AND SUM("amount") > ? ORDER BY "total" DESC
+```
+
+SQL's aggregate NULL rules apply: `COUNT(column)` skips NULL values,
+`COUNT(*)` counts the group's rows, and `SUM` over only NULL values is NULL. A
+`total` comparison therefore excludes that group unless the predicate tests for
+NULL (`{ not: null }`).
 
 A `columns` entry may also be `{ column, as }` to rename its result key, with
 `as` checked as a bare identifier.
 
-## Inner join
+## Joins
 
-One `join` option compiles to `INNER JOIN ... ON`:
+One `join` option adds a second table. `type` is `"inner"` (the default) or
+`"left"`, and `on` names the equality pair: `left` a column of the base table,
+`right` a column of the joined table.
 
 ```tandem
 const rows = users.find({
@@ -182,15 +207,46 @@ const rows = users.find({
 SELECT "users"."name" AS "user", "orders"."total" AS "total" FROM "users" INNER JOIN "orders" ON "users"."id" = "orders"."user_id" WHERE "orders"."total" >= ? ORDER BY "orders"."total" DESC
 ```
 
-`on.left` names a column of the base table and `on.right` a column of the
-joined table. Inside a joined query a column name may be `table.column`, with
-both segments bare and the table one of the two in the query; a filter key,
-`groupBy` entry, aggregate column, order entry and projection may use that
-form. Only the matching side comes back, so a base row with no match is
-absent. A join with no `columns` (and no `groupBy` or aggregate) is refused:
-`*` would repeat column names. Joined queries group and aggregate exactly like
-single-table ones. There is one join per query, inner only, and no table
-aliases.
+`type: "left"` keeps every base row. An optional `filter` is a closed filter
+shape placed inside the `ON` clause, so it restricts which joined rows match
+without removing the base row:
+
+```tandem
+const rows = users.find({
+  join: {
+    type: "left",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { status: "paid", total: { atLeast: 10 } },
+  },
+  columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
+});
+```
+
+```sql
+SELECT "users"."name" AS "user", "orders"."total" AS "total" FROM "users" LEFT JOIN "orders" ON "users"."id" = "orders"."user_id" AND "orders"."status" = ? AND "orders"."total" >= ?
+```
+
+In a join filter a bare column key is qualified with the joined table, so
+`status` above becomes `"orders"."status"`; a `table.column` key naming either
+of the two tables is also accepted, and the usual `or`/`not` combinators work.
+A `WHERE` filter on the joined table behaves differently: it removes unmatched
+base rows after the join.
+
+Inside a joined query a column name may be `table.column`, with both segments
+bare and the table one of the two in the query; a filter key, `groupBy` entry,
+aggregate column, order entry and projection may use that form. Only the
+matching side comes back in an inner join, so a base row with no match is
+absent. In a left join every column of the joined side is SQL NULL when there
+is no match: the row key is present with the value `null`. `{ "orders.id": null }`
+emits `IS NULL` and selects those unmatched rows, `{ "orders.id": { not: null } }`
+selects matched rows, and aggregates follow SQL rules (`COUNT("orders"."id")`
+skips NULLs, while `COUNT(*)` counts the base row). A join with no `columns`
+(and no `groupBy` or aggregate) is refused: `*` would repeat column names.
+Joined queries group and aggregate like single-table ones and accept `having`.
+There is one join per query, `INNER` or `LEFT`, on one equality pair with an
+optional `ON` filter; no self-join, table aliases, `RIGHT`/`FULL`/`CROSS` join
+or multiple joins.
 
 ## Order, limit and offset
 
@@ -366,11 +422,16 @@ naming the thing to fix, before any statement reaches the engine:
 - an unknown aggregate function, naming `count, sum, min, max`; an aggregate
   missing its `fn` or `as`; `sum`, `min` or `max` with no column or with `*`;
   an empty `aggregates` or `groupBy` list;
+- a `having` with no `groupBy` or `aggregates`, an empty `having`, or a
+  `having` key that is not a grouped column or aggregate alias, naming the ones
+  that exist;
 - a result named twice, or an alias that is not a bare identifier;
 - an order column that is not among a projected, grouped or joined query's
   columns, with the list of names that exist;
 - a malformed join (not an object, a bad table name, a self-join, a missing
-  `on`, a missing or bad `on.left`/`on.right`), a join with no named columns;
+  `on`, a missing or bad `on.left`/`on.right`), an unknown join `type` (only
+  `inner` and `left`), a join `filter` that is not an object or is empty, or a
+  join with no named columns;
 - a qualified name whose table is not one of the query's two tables, or a name
   with more than one dot, or any dotted name in a query with no join;
 - a value that is not a `sql.SqlValue`, naming the parameter position;
@@ -390,15 +451,17 @@ naming the thing to fix, before any statement reaches the engine:
 
 ## Out of scope in the first cut
 
-The implementation is deliberately one statement over one table or one inner
-join:
+The implementation is deliberately one statement over one table with at most
+one joined table:
 
-- **one inner join per query, on one column pair**: no self-join, no `LEFT`,
-  `RIGHT`, `FULL` or `CROSS` join, no multiple joins and no table aliases.
-- **no subqueries, CTEs, set operations, `HAVING`, window functions,
-  `DISTINCT` or `NULLS FIRST`/`NULLS LAST`**, and no aggregate function beyond
-  `count`, `sum`, `min` and `max`. A query that needs one of those is written as SQL through
-  `sql.Connection` and read by a person.
+- **one join per query, on one column pair with an optional `ON` filter**:
+  `INNER` or `LEFT` only; no self-join, no `RIGHT`, `FULL` or `CROSS` join, no
+  multiple joins and no table aliases.
+- **no subqueries, CTEs, set operations, window functions, `DISTINCT` or
+  `NULLS FIRST`/`NULLS LAST`**, and no aggregate function beyond `count`,
+  `sum`, `min` and `max`. A `HAVING` uses only the closed filter shape over
+  grouped columns and aggregate aliases; a query that needs more is written as
+  SQL through `sql.Connection` and read by a person.
 - **no schema language and no migrations**: tables are created by `CREATE
   TABLE` through `conn.exec`; the handle only addresses a table that exists.
 - **no relations, no lazy loading, no identity map**: `find` answers plain
