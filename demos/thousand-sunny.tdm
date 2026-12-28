@@ -12,6 +12,8 @@
 // suggestions at terminal resolution.
 //
 // The frame size follows the terminal, so make the window as big as you like.
+// A two-row HUD frames it: ship, crew and stats above, the mode and COLA
+// meter below, with the ship in the rows between.
 
 // ---- small helpers --------------------------------------------------------
 
