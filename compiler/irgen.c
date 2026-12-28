@@ -343,6 +343,7 @@ typedef struct {
     bool shared;
     DynSurface *surface;
     bool cabi;
+    bool cabiRefs;
     CAbiSurface *cabiSurface;
 } IRGen;
 
@@ -4328,6 +4329,7 @@ static int cabi_kind_width(CAbiKind k);
 static Val emit_cabi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args, int line,
                           int col) {
     ExternModule *em = fn->cabi;
+    g->cabiRefs = true;
     char *modslot = str_fmt("@cabi_mod_%d", em->id);
     add_global_once(g, modslot, "ptr", "global", "null");
     char *names_arr = str_fmt("@cabi_names_%d", em->id);
@@ -4421,8 +4423,8 @@ static Val emit_cabi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args, int
             }
             case CABIK_STRING: {
                 declare(g, "tandem_cabi_str_from_value", "void (i64, ptr, ptr)");
-                char *pp = alloca_(f, "ptr", "cabi_p");
-                char *ll = alloca_(f, "i64", "cabi_l");
+                char *pp = alloca_(f, "ptr", str_fmt("cabi_p%d", f->n++));
+                char *ll = alloca_(f, "i64", str_fmt("cabi_l%d", f->n++));
                 emit(f, "call void @tandem_cabi_str_from_value(i64 %s, ptr %s, ptr %s)", val,
                      pp, ll);
                 char *pv = tmp(f);
@@ -4430,7 +4432,7 @@ static Val emit_cabi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args, int
                 char *lv = tmp(f);
                 emit(f, "%s = load i64, ptr %s, align 8", lv, ll);
                 char *a = tmp(f);
-                emit(f, "%s = insertvalue %%tdm_str zeroinitializer, ptr %s, 0", a, pv);
+                emit(f, "%s = insertvalue %%tdm_str { ptr null, i64 0 }, ptr %s, 0", a, pv);
                 char *r = tmp(f);
                 emit(f, "%s = insertvalue %%tdm_str %s, i64 %s, 1", r, a, lv);
                 cargs[i] = r;
@@ -4452,8 +4454,8 @@ static Val emit_cabi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args, int
             }
             case CABIK_SLICE: {
                 declare(g, "tandem_cabi_array_to_slice", "void (i64, i32, ptr, ptr)");
-                char *pp = alloca_(f, "ptr", "cabi_p");
-                char *ll = alloca_(f, "i64", "cabi_l");
+                char *pp = alloca_(f, "ptr", str_fmt("cabi_p%d", f->n++));
+                char *ll = alloca_(f, "i64", str_fmt("cabi_l%d", f->n++));
                 emit(f, "call void @tandem_cabi_array_to_slice(i64 %s, i32 %d, ptr %s, ptr %s)",
                      val, (int)elem, pp, ll);
                 char *pv = tmp(f);
@@ -4461,7 +4463,7 @@ static Val emit_cabi_call(IRGen *g, FnEmitter *f, FnNode *fn, NodeVec *args, int
                 char *lv = tmp(f);
                 emit(f, "%s = load i64, ptr %s, align 8", lv, ll);
                 char *a = tmp(f);
-                emit(f, "%s = insertvalue %%tdm_slice zeroinitializer, ptr %s, 0", a, pv);
+                emit(f, "%s = insertvalue %%tdm_slice { ptr null, i64 0 }, ptr %s, 0", a, pv);
                 char *r = tmp(f);
                 emit(f, "%s = insertvalue %%tdm_slice %s, i64 %s, 1", r, a, lv);
                 cargs[i] = r;
@@ -9539,15 +9541,15 @@ static void cabi_stub_return(IRGen *g, FnEmitter *f, CAbiKind k, CAbiKind elem,
         }
         case CABIK_STRING: {
             declare(g, "tandem_cabi_str_to_c", "void (i64, ptr, ptr)");
-            char *pp = alloca_(f, "ptr", "cabi_p");
-            char *ll = alloca_(f, "i64", "cabi_l");
+            char *pp = alloca_(f, "ptr", str_fmt("cabi_p%d", f->n++));
+            char *ll = alloca_(f, "i64", str_fmt("cabi_l%d", f->n++));
             emit(f, "call void @tandem_cabi_str_to_c(i64 %s, ptr %s, ptr %s)", reg, pp, ll);
             char *pv = tmp(f);
             emit(f, "%s = load ptr, ptr %s, align 8", pv, pp);
             char *lv = tmp(f);
             emit(f, "%s = load i64, ptr %s, align 8", lv, ll);
             char *a = tmp(f);
-            emit(f, "%s = insertvalue %%tdm_str zeroinitializer, ptr %s, 0", a, pv);
+            emit(f, "%s = insertvalue %%tdm_str { ptr null, i64 0 }, ptr %s, 0", a, pv);
             char *b = tmp(f);
             emit(f, "%s = insertvalue %%tdm_str %s, i64 %s, 1", b, a, lv);
             emit(f, "ret %%tdm_str %s", b);
@@ -9569,8 +9571,8 @@ static void cabi_stub_return(IRGen *g, FnEmitter *f, CAbiKind k, CAbiKind elem,
         }
         case CABIK_SLICE: {
             declare(g, "tandem_cabi_array_to_slice", "void (i64, i32, ptr, ptr)");
-            char *pp = alloca_(f, "ptr", "cabi_p");
-            char *ll = alloca_(f, "i64", "cabi_l");
+            char *pp = alloca_(f, "ptr", str_fmt("cabi_p%d", f->n++));
+            char *ll = alloca_(f, "i64", str_fmt("cabi_l%d", f->n++));
             emit(f, "call void @tandem_cabi_array_to_slice(i64 %s, i32 %d, ptr %s, ptr %s)",
                  reg, (int)elem, pp, ll);
             char *pv = tmp(f);
@@ -9578,7 +9580,7 @@ static void cabi_stub_return(IRGen *g, FnEmitter *f, CAbiKind k, CAbiKind elem,
             char *lv = tmp(f);
             emit(f, "%s = load i64, ptr %s, align 8", lv, ll);
             char *a = tmp(f);
-            emit(f, "%s = insertvalue %%tdm_slice zeroinitializer, ptr %s, 0", a, pv);
+            emit(f, "%s = insertvalue %%tdm_slice { ptr null, i64 0 }, ptr %s, 0", a, pv);
             char *b = tmp(f);
             emit(f, "%s = insertvalue %%tdm_slice %s, i64 %s, 1", b, a, lv);
             emit(f, "ret %%tdm_slice %s", b);
@@ -9615,7 +9617,6 @@ static void emit_cabi_export_stub(IRGen *g, CAbiExport *e) {
     declare(g, "tandem_cabi_clear_error", "void ()");
     declare(g, "tandem_cabi_record_error", "void ()");
     char *bootname = str_fmt("tdm_%s_boot", cabi_surface_module(g->cabiSurface));
-    declare(g, bootname, "void ()");
     emit(f, "call void @tandem_cabi_boot()");
     emit(f, "call void @tandem_cabi_clear_error()");
     emit(f, "call void @%s()", bootname);
@@ -9667,12 +9668,7 @@ static void emit_cabi_surface(IRGen *g, Buf *out) {
     free(man.data);
 
     const char *mod = cabi_surface_module(g->cabiSurface);
-    buf_str(out, "declare void @tandem_cabi_boot()\n");
-    buf_str(out, "declare void @tandem_cabi_clear_error()\n");
-    buf_str(out, "declare void @tandem_cabi_record_error()\n");
-    buf_str(out, "declare ptr @tandem_cabi_last_error_tls()\n");
-    buf_str(out, "declare void @tandem_cabi_free_ptr(ptr)\n\n");
-    buf_str(out, "@tdm_loaded = hidden global i64 0\n\n");
+    buf_str(out, "\n@tdm_loaded = hidden global i64 0\n\n");
     buf_printf(out,
                "define hidden void @tdm_%s_boot() {\nentry:\n"
                "  call void @tandem_cabi_boot()\n"
@@ -9748,6 +9744,11 @@ static void build_module(IRGen *g, Analyzed *a) {
     // A shared build's visible surface, made last: every function it forwards
     // to is already emitted by now.
     if (g->shared && g->cabi) {
+        declare(g, "tandem_cabi_boot", "void ()");
+        declare(g, "tandem_cabi_clear_error", "void ()");
+        declare(g, "tandem_cabi_record_error", "void ()");
+        declare(g, "tandem_cabi_last_error_tls", "ptr ()");
+        declare(g, "tandem_cabi_free_ptr", "void (ptr)");
         for (int i = 0; i < cabi_surface_len(g->cabiSurface); i++)
             emit_cabi_export_stub(g, cabi_surface_at(g->cabiSurface, i));
     } else if (g->shared) {
@@ -10050,7 +10051,7 @@ static void write_module(IRGen *g, Buf *out, const int *assign, int partition) {
 #else
     buf_str(out, "target triple = \"x86_64-pc-linux-gnu\"\n\n");
 #endif
-    if (g->cabi)
+    if (g->cabi || g->cabiRefs)
         buf_str(out, "%tdm_str = type { ptr, i64 }\n%tdm_slice = type { ptr, i64 }\n\n");
 
     for (int i = 0; i < g->ngdefs; i++) {

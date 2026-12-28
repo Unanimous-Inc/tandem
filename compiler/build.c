@@ -606,7 +606,7 @@ static const char *runtime_ir_variant(bool debug, bool hidden) {
     }
     // A -g build needs IR that still has the runtime's source locations, so
     // the flag is part of the cache key and each variant is built once.
-    const char *tag = hidden ? (debug ? "runtime-v4-g-hidden" : "runtime-v4-hidden")
+    const char *tag = hidden ? (debug ? "runtime-v5-g-hidden" : "runtime-v5-hidden")
                              : (debug ? "runtime-v4-g" : "runtime-v4");
     hash_bytes(&h, tag, strlen(tag) + 1);
     const char *sqlite_key = have_sqlite() ? "sqlite=1" : "sqlite=0";
@@ -639,7 +639,12 @@ static const char *runtime_ir_variant(bool debug, bool hidden) {
         argv[n++] = (char *)"-S";
         argv[n++] = (char *)"-emit-llvm";
         if (debug) argv[n++] = (char *)"-g";
-        if (hidden) argv[n++] = (char *)"-fvisibility=hidden";
+        if (hidden) {
+            argv[n++] = (char *)"-fvisibility=hidden";
+            // The hidden runtime is linked into a C-ABI shared object, so its
+            // thread-local state has to use a model a -shared link accepts.
+            argv[n++] = (char *)"-fPIC";
+        }
         argv[n++] = (char *)"-fno-strict-aliasing";
         if (!have_sqlite()) argv[n++] = (char *)"-DTANDEM_NO_SQLITE";
         if (!have_zstd()) argv[n++] = (char *)"-DTANDEM_NO_ZSTD";
