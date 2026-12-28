@@ -1,16 +1,26 @@
-// A one-command streaming crush writer:
+// One-command streaming crush pack and unpack:
 //
 //   tandem build -o /tmp/crush-stream tools/crush-stream.tdm
-//   /tmp/crush-stream <input> <output.cr> [name]
+//   /tmp/crush-stream pack <input> <output.cr> [name]
+//   /tmp/crush-stream unpack <archive.cr> <dir>
 //
-// It calls crush.compressFile, which reads the input one 256 KiB block at a
-// time and writes each block record as it goes, so the file is never in RAM.
+// pack calls crush.compressFile, which reads the input one 256 KiB block at a
+// time and writes each record as it goes; unpack calls crush.extractFiles,
+// which reads the archive from disk one block record at a time. Neither holds
+// the whole file or the whole archive in memory.
 
-if (argv.length < 2) {
-  println("usage: crush-stream <input> <output.cr> [name]");
+const usage = "crush-stream pack <input> <output.cr> [name] | crush-stream unpack <archive.cr> <dir>";
+
+if (argv.length < 3) {
+  println(usage);
+} else if (argv[0] === "pack") {
+  const written = argv.length > 3
+    ? crush.compressFile(argv[1], argv[2], argv[3])
+    : crush.compressFile(argv[1], argv[2]);
+  println("crush-stream packed " + String(written) + " bytes -> " + argv[2]);
+} else if (argv[0] === "unpack") {
+  const files = crush.extractFiles(argv[1], argv[2]);
+  println("crush-stream unpacked " + String(files) + " files -> " + argv[2]);
 } else {
-  const written = argv.length > 2
-    ? crush.compressFile(argv[0], argv[1], argv[2])
-    : crush.compressFile(argv[0], argv[1]);
-  println("crush-stream " + String(written) + " bytes -> " + argv[1]);
+  println(usage);
 }
