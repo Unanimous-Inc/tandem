@@ -575,7 +575,10 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
   if (groupSql !== "") text += " GROUP BY " + groupSql;
   if (opts.order !== undefined) text += " " + orderClause(b, opts.order, joined, table, joinTable);
   if (opts.limit !== undefined) text += " LIMIT " + boundCount(b, "limit", opts.limit);
-  if (opts.offset !== undefined) text += " OFFSET " + boundCount(b, "offset", opts.offset);
+  if (opts.offset !== undefined) {
+    if (opts.limit === undefined && b.dialect === "bsqlite") text += " LIMIT -1";
+    text += " OFFSET " + boundCount(b, "offset", opts.offset);
+  }
   return { sql: text, params: b.params };
 }
 
