@@ -1,0 +1,103 @@
+//! stdout: ^db index planner ok$
+// The engine planner above the indexes: a single-column equality, a composite
+// equality and prefix, and two-table join paths search the index instead of
+// scanning; dropping the index puts the equality path back on a scan.
+
+import * as db from "../../lib/db/db.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "code" TEXT, "team" TEXT, "score" INTEGER)', []);
+conn.exec('CREATE TABLE "orders"("id" INTEGER PRIMARY KEY, "user_id" INTEGER, "total" INTEGER, "status" TEXT)', []);
+conn.exec('INSERT INTO "users"("id", "code", "team", "score") ' +
+  'WITH RECURSIVE "seq"("x") AS (SELECT 1 UNION ALL SELECT "x" + 1 FROM "seq" WHERE "x" < 2000) ' +
+  'SELECT "x", \'c\' || "x", \'t\' || ("x" % 10), "x" % 100 FROM "seq"', []);
+conn.exec('INSERT INTO "orders"("id", "user_id", "total", "status") ' +
+  'WITH RECURSIVE "seq"("x") AS (SELECT 1 UNION ALL SELECT "x" + 1 FROM "seq" WHERE "x" < 5000) ' +
+  'SELECT "x", ("x" % 2000) + 1, "x" % 1000, CASE WHEN "x" % 3 = 0 THEN \'paid\' ELSE \'pending\' END FROM "seq"', []);
+
+const users = db.table(conn, "users");
+const orders = db.table(conn, "orders");
+users.createIndex("idx_users_code", ["code"]);
+users.createIndex("idx_users_team_score", ["team", "score"]);
+orders.createIndex("idx_orders_user", ["user_id"]);
+
+fn planText(rows: db.DynRow[]): string {
+  let out = "";
+  for (let i = 0; i < rows.length; i++) {
+    const d = rows[i]["detail"];
+    if (kind d === "string") {
+      if (out !== "") out += " | ";
+      out += d;
+    }
+  }
+  return out;
+}
+
+fn usedIndex(plan: string, name: string): boolean {
+  return plan.includes(name) && plan.includes("USING");
+}
+
+// Single-column equality and composite equality/prefix search their indexes.
+const codePlan = planText(users.explain({ columns: ["id"], where: { code: "c500" } }));
+assert(usedIndex(codePlan, "idx_users_code"), codePlan);
+
+const teamScorePlan = planText(users.explain({
+  columns: ["id"], where: { team: "t3", score: 42 },
+}));
+assert(usedIndex(teamScorePlan, "idx_users_team_score"), teamScorePlan);
+
+const teamPlan = planText(users.explain({ columns: ["id"], where: { team: "t3" } }));
+assert(usedIndex(teamPlan, "idx_users_team_score"), teamPlan);
+
+// The single-column orders index serves the join on user_id.
+const singleJoinPlan = planText(users.explain({
+  join: { type: "left", table: "orders", on: { left: "id", right: "user_id" } },
+  columns: [{ column: "users.code", as: "code" }, { column: "orders.total", as: "total" }],
+  where: { "users.code": "c500" },
+}));
+assert(usedIndex(singleJoinPlan, "idx_users_code"), singleJoinPlan);
+assert(usedIndex(singleJoinPlan, "idx_orders_user"), singleJoinPlan);
+
+// A composite (user_id, status) index serves the ON equality plus ON filter.
+orders.createIndex("idx_orders_user_status", ["user_id", "status"]);
+orders.dropIndex("idx_orders_user");
+const compositeJoinPlan = planText(users.explain({
+  join: {
+    type: "left",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { status: "paid" },
+  },
+  columns: [{ column: "users.code", as: "code" }, { column: "orders.total", as: "total" }],
+  where: { "users.code": "c500" },
+}));
+assert(usedIndex(compositeJoinPlan, "idx_orders_user_status"), compositeJoinPlan);
+assert(usedIndex(compositeJoinPlan, "idx_users_code"), compositeJoinPlan);
+
+// Results agree with the index path.
+const found = users.find({ columns: ["id", "code"], where: { code: "c500" } });
+assert(found.length === 1 && found[0]["id"] === 500 && found[0]["code"] === "c500");
+
+const joined = users.find({
+  join: {
+    type: "left",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { status: "paid" },
+  },
+  columns: [{ column: "users.code", as: "code" }, { column: "orders.total", as: "total" }],
+  where: { "users.code": "c500" },
+  order: [{ by: "orders.total" }],
+  limit: 1,
+});
+assert(joined.length === 1 && joined[0]["code"] === "c500" && joined[0]["total"] === 499);
+
+// Dropping the equality index puts that lookup back on a scan.
+users.dropIndex("idx_users_code");
+const scanPlan = planText(users.explain({ columns: ["id"], where: { code: "c500" } }));
+assert(!scanPlan.includes("idx_users_code"), scanPlan);
+assert(scanPlan.includes("SCAN"), scanPlan);
+assert(users.find({ columns: ["id"], where: { code: "c500" } })[0]["id"] === 500);
+
+println("db index planner ok");
