@@ -83,8 +83,9 @@ def main():
         if not ok:
             break
         tail.clear()
-        os.write(master, unescape(step))
-        if step.endswith("\n") or step.endswith("\r"):
+        payload = unescape(step)
+        os.write(master, payload)
+        if payload.endswith(b"\n") or payload.endswith(b"\r"):
             ok = wait_prompt(60)
         else:
             ok = wait_echo(60)
