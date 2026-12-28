@@ -87,6 +87,16 @@ out. A refused extract unlinks the temporary file, so a half-written file is
 never left under a stored name; absolute paths and `.` or `..` components are
 refused.
 
+`crush.compressFile(inPath, outPath, name?)` is the writer's streaming path: it
+reads the input in 256 KiB blocks, hands each block to the same builder
+`crush.compress` uses, writes its record as it is finished, and keeps only the
+block metadata and the index in memory, so the ceiling is one block plus the
+index, not the file. The name defaults to the input's basename, the answer is
+the bytes written, and an error unlinks the output so no partial archive is
+left behind. The archive is byte-identical to the in-memory writer's.
+`tools/crush-stream.tdm` is the matching CLI wrapper
+(`crush-stream <input> <output.cr> [name]`).
+
 Kind 3 (BWT) is read and written: a block is cut into pieces of at most 1 MiB,
 each piece suffix-sorted, move-to-front coded, zero runs written as RUNA/RUNB
 in bijective base 2, and coded with a four-context rANS (258 symbols, scale
