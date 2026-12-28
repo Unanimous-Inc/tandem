@@ -226,11 +226,27 @@ and everything the replay printed is discarded. The value of an expression is
 printed by `println`, which is the same value formatter the language uses — an
 array, a class instance and a cycle print exactly as they do in a program.
 
-Commands: `:help`, `:reset` (forget the session), `:quit`. Two honest
-limitations, both a consequence of compiling rather than interpreting:
+Commands: `:help`, `:reset` (forget the session), `:reload` (rebuild the
+session's cached program from its source), `:history` (list this session's
+commands), `:quit`.
 
-- A line costs a compile. The runtime's object cache makes it about one backend
-  invocation; it is not instant.
+On a terminal the line is edited as it is typed. The cursor keys, Home/End,
+Backspace and Delete move and edit within the line; Ctrl-C abandons the line
+being typed without ending the session; Ctrl-D on an empty line leaves. Up and
+down recall previous commands, kept in `$TANDEM_HISTORY` when set, else under
+the XDG state directory (`tandem/repl-history`). Tab completes the word before
+the cursor: identifiers, keywords, builtins and host namespaces, or files and
+directories when the word looks like a path (a slash, a leading `.` or `~`, or
+inside a string literal). One match completes, several extend to their longest
+common prefix and a further Tab lists them. Piped input is read a line at a
+time and never touches the history file.
+
+Two honest limitations, both a consequence of compiling rather than
+interpreting:
+
+- A line costs a compile, a fast one: it is built at `-O0` against the
+  runtime's cached objects, about a sixth of a second on the machine the
+  numbers were taken on.
 - Side effects outside the process repeat. The session is replayed to rebuild
   the environment, so a line that writes a file writes it again on every later
   line. Output is suppressed, side effects are not: keep them out of
