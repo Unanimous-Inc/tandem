@@ -80,21 +80,17 @@ verified and what happened. "Done" means code + test + docs in this tree.
   -4.11% (IQR -8.04% to -0.13%)**; the arena limit still collects and retries
   the free list before the OOM message. Cases 2350 and 2351.
 
-- **The two nbody rows now pass C at 0.960x and 0.964x** — 28 December 2026.
-  Four pieces together close the pair: the host CPU target (`-march=native`,
-  `-ffp-contract=off`), a whole loop counter used by a single array subscript
-  keeping its i64 mirror, that mirror also driving the loop condition (the
-  bound rounded to the integer edge the double test stops at), and forced
-  runtime unrolling. `TANDEM_NO_NATIVE=1` keeps the generic target and its
-  old codegen for copied binaries. **Measured** on beasted in the 25-round
-  22-row gate against clean main `91c3bce2`, load 9.5-24, `taskset -c 0`:
-  `nbody 200000` branch 35.658 ms vs C 37.149 ms (**0.960x**, base 1.270x);
-  `nbody 1000000` branch 159.165 ms vs C 165.106 ms (**0.964x**, base
-  1.358x). Passing rows are not slower: `bintree 14 2` +0.4% (within noise),
-  `bintree 16 4` -8.5%. Changes outside the pair all move faster or within
-  0.4% under the same gate: matrix 2048 -17.1%, rows 32x300 -52.8%, collection
-  20000 -24.2%, string-parts -0.7%, map-set -0.4%. The full 22-row table is
-  in the PR body. Case 2384 pins the single-subscript counter.
+- **nbody passes C only with the opt-in host target; the loop mirrors are the
+  default-side gain** — 28 December 2026. The default build is generic and
+  keeps the whole-counter mirror (one subscript, and in the loop condition with
+  exact `ceil`/`floor` bounds). On its own, the 25-round default gate at
+  `e9156a6b` leaves `nbody 200000` at 1.142x C (base 1.186x; 40.485 vs 35.439
+  ms, branch IQR 37.339-44.159 ms) and `nbody 1000000` at 1.105x C (base
+  1.217x; 203.174 vs 183.821 ms, IQR 191.114-227.083 ms). With
+  `TANDEM_NATIVE=1`, the earlier 25-round gate at `91c3bce2` put the pair at
+  0.960x and 0.964x (base 1.270x / 1.358x). The host target stays strictly
+  opt-in so the harness compares like with like; the loop changes are the
+  default. Case 2384 pins the single-subscript counter.
 - **A single-subscript whole loop counter keeps its integer mirror** — 27
   December 2026. The whole-counter mirror was kept only when the counter
   appeared in at least two subscripts; nbody's outer loop uses it in one, so
@@ -107,12 +103,11 @@ verified and what happened. "Done" means code + test + docs in this tree.
   at `1000000` at 229.3 ms against C's 245.5 ms. The mirror's trade is one
   extra induction step per outer iteration for fewer conversions in the
   address.
-- **Generated programs are compiled for the host CPU** — 27 December 2026.
-  The native build now passes `-march=native` and `-ffp-contract=off`, so clang
-  can use the host's AVX/SSE4 forms for the kernel and runtime while keeping FP
-  contraction out of the generated arithmetic. `TANDEM_NO_NATIVE=1` restores
-  the generic target and defaults for binaries that will be copied to another
-  machine. **Measured** on beasted at `200000` steps: instructions 129.95M ->
+- **Generated programs can opt into the host CPU** — 27 December 2026.
+  `TANDEM_NATIVE=1` passes `-march=native`, `-ffp-contract=off` and the loop
+  unroll flags, so clang can use the host's AVX/SSE4 forms for the kernel and
+  runtime. It stays off by default: the C twin is plain `clang -O2`, so a
+  native default would tilt the 22-row harness and ship host-specific binaries. **Measured** on beasted at `200000` steps: instructions 129.95M ->
   98.95M (-23.9%), cycles ~101M -> ~82.5M (-18.3%), against C's 118.79M and
   ~81.0M. A direct paired wall check gave 118.4 ms against C's 110.1 ms
   (1.075x) at `200000` and 180.2 ms against 173.5 ms (1.039x) at `1000000`, so
