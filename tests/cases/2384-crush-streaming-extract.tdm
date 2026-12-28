@@ -23,11 +23,13 @@ fs.symlinkSync("big.txt", tree + "/link.txt");
   const out = root + "/out";
   const files = crush.extractFiles(arc, out);
   assert(files === 3, "files written: " + String(files));
-  assert(fs.readFileSync(out + "/big.txt") === big, "big.txt differs");
-  assert(fs.readFileSync(out + "/sub/copy.txt") === big, "sub/copy.txt differs");
-  assert(fs.readFileSync(out + "/empty.txt") === "", "empty.txt differs");
-  assert(fs.readlinkSync(out + "/link.txt") === "big.txt", "link target differs");
-  assert(fs.statSync(out + "/sub").isDirectory, "sub is not a directory");
+  // compressDir stores paths under the directory it was given, so the tree
+  // comes out as out/tree/...
+  assert(fs.readFileSync(out + "/tree/big.txt") === big, "big.txt differs");
+  assert(fs.readFileSync(out + "/tree/sub/copy.txt") === big, "sub/copy.txt differs");
+  assert(fs.readFileSync(out + "/tree/empty.txt") === "", "empty.txt differs");
+  assert(fs.readlinkSync(out + "/tree/link.txt") === "big.txt", "link target differs");
+  assert(fs.statSync(out + "/tree/sub").isDirectory, "sub is not a directory");
 }
 
 {
