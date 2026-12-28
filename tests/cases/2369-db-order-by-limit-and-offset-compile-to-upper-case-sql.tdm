@@ -1,0 +1,88 @@
+//! stdout: ^db order compile ok$
+// ORDER BY and LIMIT/OFFSET on the db compiler: several keys each with its
+// own ASC or DESC, the SQLite rowid tiebreak appended to a single-table
+// order, an explicit rowid not doubled, and OFFSET with or without LIMIT in
+// each dialect.
+
+import * as db from "../../lib/db/db.tdm";
+import * as sql from "../../lib/sql/sql.tdm";
+
+fn paramsText(c: db.Compiled): string {
+  let out = "";
+  for (let i = 0; i < c.params.length; i++) {
+    if (i > 0) out += "|";
+    const v = c.params[i];
+    if (v === null) out += "null";
+    else out += String(v);
+  }
+  return out;
+}
+
+fn both(c: db.Compiled, text: string, params: string): void {
+  assert(c.sql === text, "sql: " + c.sql);
+  assert(paramsText(c) === params, "params: " + paramsText(c));
+  assert(sql.keywordCaseError(c.sql) === "", "keyword case: " + sql.keywordCaseError(c.sql));
+}
+
+// ---- multi-column ordering with explicit ASC and DESC --------------------
+
+both(db.compileFind("bsqlite", "events", {
+  columns: ["kind", "seq", "id"],
+  order: [{ by: "kind" }, { by: "seq", desc: true }, { by: "id" }],
+}), 'SELECT "kind", "seq", "id" FROM "events" ORDER BY "kind" ASC, "seq" DESC, "id" ASC, "rowid" ASC', "");
+
+// PostgreSQL has no rowid: the tiebreak is SQLite's alone.
+both(db.compileFind("pg", "events", {
+  order: [{ by: "kind" }, { by: "seq", desc: true }],
+}), 'SELECT * FROM "events" ORDER BY "kind" ASC, "seq" DESC', "");
+
+// An explicit rowid order is already the tiebreak and is not appended twice.
+both(db.compileFind("bsqlite", "events", {
+  columns: ["id"],
+  order: [{ by: "rowid", desc: true }],
+}), 'SELECT "id" FROM "events" ORDER BY "rowid" DESC', "");
+
+// A grouped query has no single row to tiebreak on.
+both(db.compileFind("bsqlite", "events", {
+  groupBy: ["kind"],
+  aggregates: [{ fn: "count", as: "n" }],
+  order: [{ by: "kind" }],
+}), 'SELECT "kind", COUNT(*) AS "n" FROM "events" GROUP BY "kind" ORDER BY "kind" ASC', "");
+
+// Ordering by a projection alias still gets the tiebreak.
+both(db.compileFind("bsqlite", "events", {
+  columns: [{ column: "kind", as: "k" }],
+  order: [{ by: "k", desc: true }],
+}), 'SELECT "kind" AS "k" FROM "events" ORDER BY "k" DESC, "rowid" ASC', "");
+
+// ---- LIMIT and OFFSET ---------------------------------------------------
+
+// Both bound, in the order LIMIT then OFFSET, after the tiebreak.
+both(db.compileFind("bsqlite", "events", {
+  columns: ["id"],
+  order: [{ by: "id" }],
+  limit: 2,
+  offset: 3,
+}), 'SELECT "id" FROM "events" ORDER BY "id" ASC, "rowid" ASC LIMIT ? OFFSET ?', "2|3");
+
+// OFFSET alone: SQLite needs a LIMIT before it, so -1 is the no-limit row.
+both(db.compileFind("bsqlite", "events", { offset: 5 }),
+     'SELECT * FROM "events" LIMIT -1 OFFSET ?', "5");
+
+// PostgreSQL accepts OFFSET without LIMIT, and numbers it as the only
+// parameter.
+both(db.compileFind("pg", "events", { offset: 5 }),
+     'SELECT * FROM "events" OFFSET $1', "5");
+
+// A limit alone still binds after the order, with no offset clause.
+both(db.compileFind("bsqlite", "events", {
+  columns: ["id"],
+  order: [{ by: "id", desc: true }],
+  limit: 1,
+}), 'SELECT "id" FROM "events" ORDER BY "id" DESC, "rowid" ASC LIMIT ?', "1");
+
+// No order: limit and offset still bind in that order.
+both(db.compileFind("bsqlite", "events", { limit: 4, offset: 8 }),
+     'SELECT * FROM "events" LIMIT ? OFFSET ?', "4|8");
+
+println("db order compile ok");
