@@ -1,0 +1,147 @@
+//! stdout: ^db join ok$
+// The inner join: one `join` option compiles to `INNER JOIN ... ON` with both
+// sides qualified, the columns and filters may name either table as
+// `table.column`, the joined query can group, and the same calls run against
+// SQLite with rows only from the matching side.
+
+import * as db from "../../lib/db/db.tdm";
+import * as sql from "../../lib/sql/sql.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+fn paramsText(c: db.Compiled): string {
+  let out = "";
+  for (let i = 0; i < c.params.length; i++) {
+    if (i > 0) out += "|";
+    const v = c.params[i];
+    if (v === null) out += "null";
+    else out += String(v);
+  }
+  return out;
+}
+
+fn both(c: db.Compiled, text: string, params: string): void {
+  assert(c.sql === text, "sql: " + c.sql);
+  assert(paramsText(c) === params, "params: " + paramsText(c));
+  assert(sql.keywordCaseError(c.sql) === "", "keyword case: " + sql.keywordCaseError(c.sql));
+}
+
+// ---- the compiler -------------------------------------------------------
+
+both(db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
+  order: [{ by: "users.name" }],
+}), 'SELECT "users"."name" AS "user", "orders"."total" AS "total" FROM "users" ' +
+    'INNER JOIN "orders" ON "users"."id" = "orders"."user_id" ORDER BY "users"."name" ASC', "");
+
+both(db.compileFind("pg", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  where: { "orders.total": { atLeast: 10 }, "users.active": true },
+  columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
+  order: [{ by: "orders.total", desc: true }],
+  limit: 5,
+}), 'SELECT "users"."name" AS "user", "orders"."total" AS "total" FROM "users" ' +
+    'INNER JOIN "orders" ON "users"."id" = "orders"."user_id" ' +
+    'WHERE "orders"."total" >= $1 AND "users"."active" = $2 ' +
+    'ORDER BY "orders"."total" DESC LIMIT $3', "10|true|5");
+
+both(db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  groupBy: ["users.name"],
+  aggregates: [{ fn: "count", as: "n" }, { fn: "sum", column: "orders.total", as: "spent" }],
+  order: [{ by: "spent", desc: true }],
+}), 'SELECT "users"."name", COUNT(*) AS "n", SUM("orders"."total") AS "spent" FROM "users" ' +
+    'INNER JOIN "orders" ON "users"."id" = "orders"."user_id" ' +
+    'GROUP BY "users"."name" ORDER BY "spent" DESC', "");
+
+// Parentheses keep a joined filter's combinators grouped.
+both(db.compileFind("bsqlite", "users", {
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  where: { or: [{ "orders.total": { gt: 100 } }, { "users.name": "Ada" }] },
+  columns: ["users.name"],
+}), 'SELECT "users"."name" FROM "users" INNER JOIN "orders" ON "users"."id" = "orders"."user_id" ' +
+    'WHERE (("orders"."total" > ?) OR ("users"."name" = ?))', "100|Ada");
+
+// ---- the rows against SQLite --------------------------------------------
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "name" TEXT)', []);
+conn.exec('CREATE TABLE "orders"("id" INTEGER PRIMARY KEY, "user_id" INTEGER, "total" INTEGER)', []);
+const users = db.table(conn, "users");
+users.createMany([{ name: "Ada" }, { name: "Grace" }, { name: "Lin" }]);
+const orders = db.table(conn, "orders");
+orders.createMany([
+  { user_id: 1, total: 10 },
+  { user_id: 1, total: 20 },
+  { user_id: 2, total: 5 },
+]);
+
+const joined = users.find({
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
+  order: [{ by: "users.name" }, { by: "orders.total" }],
+});
+assert(joined.length === 3, String(joined.length));
+assert(joined[0]["user"] === "Ada" && joined[0]["total"] === 10);
+assert(joined[1]["user"] === "Ada" && joined[1]["total"] === 20);
+assert(joined[2]["user"] === "Grace" && joined[2]["total"] === 5);
+
+// Only the matching side comes back: Lin has no order.
+assert(users.find({
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: ["users.name"],
+  where: { "users.name": "Lin" },
+}).length === 0);
+
+// A qualified string column keeps its last segment as the row key.
+const plain = users.find({
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: ["users.name", "orders.total"],
+  order: [{ by: "orders.total", desc: true }],
+  limit: 1,
+});
+assert(plain.length === 1 && plain[0]["name"] === "Ada" && plain[0]["total"] === 20);
+
+// A filter on either side binds into the WHERE clause.
+const big = users.find({
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
+  where: { "users.id": 1, "orders.total": { gte: 10 } },
+  order: [{ by: "orders.total" }],
+});
+assert(big.length === 2 && big[0]["total"] === 10 && big[1]["total"] === 20);
+
+// The joined query groups: two orders for Ada, one for Grace.
+const grouped = users.find({
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  groupBy: ["users.name"],
+  aggregates: [{ fn: "count", as: "n" }, { fn: "sum", column: "orders.total", as: "spent" }],
+  order: [{ by: "spent", desc: true }],
+});
+assert(grouped.length === 2);
+assert(grouped[0]["name"] === "Ada" && grouped[0]["n"] === 2 && grouped[0]["spent"] === 30);
+assert(grouped[1]["name"] === "Grace" && grouped[1]["n"] === 1 && grouped[1]["spent"] === 5);
+
+// An aggregate over the join with no columns counts the joined rows.
+const count = users.find({
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  aggregates: [{ fn: "count", as: "n" }, { fn: "max", column: "orders.total", as: "top" }],
+});
+assert(count.length === 1 && count[0]["n"] === 3 && count[0]["top"] === 20);
+
+// findOne joins too, and answers null when nothing matches.
+const one = users.findOne({
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: [{ column: "users.name", as: "user" }, { column: "orders.total", as: "total" }],
+  order: [{ by: "orders.total", desc: true }],
+});
+assert(one !== null);
+if (one !== null) assert(one["user"] === "Ada" && one["total"] === 20);
+assert(users.findOne({
+  join: { table: "orders", on: { left: "id", right: "user_id" } },
+  columns: ["users.name"],
+  where: { "users.name": "Nobody" },
+}) === null);
+
+conn.close();
+println("db join ok");

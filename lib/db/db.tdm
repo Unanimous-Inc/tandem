@@ -34,9 +34,31 @@ export interface OrderBy {
 export interface FindOptions {
   where?: any;
   columns?: any;
+  join?: any;
+  groupBy?: any;
+  aggregates?: any;
   order?: any;
   limit?: f64;
   offset?: f64;
+}
+
+// One inner join: the table to join and the two columns its ON clause compares.
+export interface JoinOptions {
+  table: string;
+  on: JoinOn;
+}
+
+export interface JoinOn {
+  left: string;
+  right: string;
+}
+
+// One aggregate over a column: count, sum, min or max. `column` may be omitted
+// or "*" only for count; every aggregate names its result with `as`.
+export interface Aggregate {
+  fn: string;
+  column?: string;
+  as: string;
 }
 
 export interface UpdateOptions {
@@ -61,6 +83,7 @@ fn refused(message: string): DbError {
 }
 
 const OPERATOR_NAMES = "eq, ne, lt, lte, gt, gte, atLeast, atMost, in, like, not";
+const AGGREGATE_NAMES = "count, sum, min, max";
 
 // ---- identifiers and the dialect ---------------------------------------
 
@@ -89,6 +112,29 @@ fn quotedIdentifier(what: string, name: any): string {
     }
   }
   return "\"" + name + "\"";
+}
+
+// A column reference in a query that may join: a bare name, or table.column
+// with both segments bare and the table one of the query's two tables. Without
+// a join there is no second table to qualify against, so a dot is refused by
+// the bare-name rule.
+fn quotedRef(what: string, name: any, joined: boolean, left: string, right: string): string {
+  if (kind name !== "string") {
+    throw refused("db: " + what + " name must be a string, not " + kind name);
+  }
+  if (!joined) return quotedIdentifier(what, name);
+  const parts = name.split(".");
+  if (parts.length === 1) return quotedIdentifier(what, name);
+  if (parts.length !== 2) {
+    throw refused("db: " + what + " name '" + name + "' is not a column or table.column");
+  }
+  const tablePart = quotedIdentifier("table", parts[0]);
+  const columnPart = quotedIdentifier("column", parts[1]);
+  if (parts[0] !== left && parts[0] !== right) {
+    throw refused("db: " + what + " name '" + name + "' names table '" + parts[0] +
+      "', which is not in this query (tables: " + left + ", " + right + ")");
+  }
+  return tablePart + "." + columnPart;
 }
 
 fn dialectOf(driver: any): string {
@@ -178,8 +224,9 @@ fn compileOperators(b: Builder, columnSql: string, column: string, ops: any): st
   return parts.join(" AND ");
 }
 
-fn compilePredicate(b: Builder, column: any, value: any): string {
-  const columnSql = quotedIdentifier("column", column);
+fn compilePredicate(b: Builder, column: any, value: any,
+                    joined: boolean, left: string, right: string): string {
+  const columnSql = quotedRef("column", column, joined, left, right);
   const label = String(column);
   if (value === null) return columnSql + " IS NULL";
   if (Array.isArray(value)) {
@@ -200,7 +247,7 @@ fn compilePredicate(b: Builder, column: any, value: any): string {
   return columnSql + " = " + b.bind(value);
 }
 
-fn compileFilter(b: Builder, filter: any): string {
+fn compileFilter(b: Builder, filter: any, joined: boolean, left: string, right: string): string {
   if (filter === null || kind filter !== "object" || Array.isArray(filter)) {
     throw refused("db: where must be an object of column names to conditions");
   }
@@ -219,16 +266,16 @@ fn compileFilter(b: Builder, filter: any): string {
       let inside = "";
       for (let j = 0; j < items.length; j++) {
         if (j > 0) inside += " OR ";
-        inside += "(" + compileFilter(b, items[j]) + ")";
+        inside += "(" + compileFilter(b, items[j], joined, left, right) + ")";
       }
       parts.push("(" + inside + ")");
     } else if (key === "not") {
       if (value === null || kind value !== "object" || Array.isArray(value)) {
         throw refused("db: 'not' takes one filter object");
       }
-      parts.push("NOT (" + compileFilter(b, value) + ")");
+      parts.push("NOT (" + compileFilter(b, value, joined, left, right) + ")");
     } else {
-      parts.push(compilePredicate(b, key, value));
+      parts.push(compilePredicate(b, key, value, joined, left, right));
     }
   }
   return parts.join(" AND ");
@@ -246,7 +293,7 @@ fn objectKeys(value: any, what: string, emptyMessage: string): string[] {
   return keys;
 }
 
-fn orderClause(b: Builder, order: any): string {
+fn orderClause(b: Builder, order: any, joined: boolean, left: string, right: string): string {
   if (!Array.isArray(order)) throw refused("db: order takes a list of { by, desc }");
   const items = order as any[];
   if (items.length === 0) {
@@ -265,7 +312,7 @@ fn orderClause(b: Builder, order: any): string {
       throw refused("db: order item " + String(i) + " desc must be true or false");
     }
     if (i > 0) out += ", ";
-    out += quotedIdentifier("column", item.by);
+    out += quotedRef("column", item.by, joined, left, right);
     if (item.desc === true) out += " DESC";
     else out += " ASC";
   }
@@ -294,6 +341,85 @@ fn requiredWhere(options: any, verb: string): any {
     throw refused("db: " + verb + " needs a non-empty where filter; there is no all-rows spelling, narrow it");
   }
   return where;
+}
+
+fn compileAggregate(item: any, index: f64, joined: boolean, left: string, right: string): string {
+  if (item === null || kind item !== "object" || Array.isArray(item)) {
+    throw refused("db: aggregate " + String(index) + " must be an object { fn, column, as }");
+  }
+  if (kind item.fn !== "string") {
+    throw refused("db: aggregate " + String(index) + " needs an 'fn' name");
+  }
+  const func = item.fn;
+  let sqlFn = "";
+  if (func === "count") sqlFn = "COUNT";
+  else if (func === "sum") sqlFn = "SUM";
+  else if (func === "min") sqlFn = "MIN";
+  else if (func === "max") sqlFn = "MAX";
+  else {
+    throw refused("db: unknown aggregate function '" + func + "'; the functions are " + AGGREGATE_NAMES);
+  }
+  if (kind item.as !== "string") {
+    throw refused("db: aggregate " + String(index) + " needs an 'as' result name");
+  }
+  const alias = quotedIdentifier("column", item.as);
+  let arg = "";
+  if (func === "count" && (item.column === undefined || item.column === "*")) {
+    arg = "*";
+  } else {
+    if (item.column === undefined || item.column === null) {
+      throw refused("db: aggregate '" + func + "' needs a column name");
+    }
+    if (item.column === "*") {
+      throw refused("db: aggregate '" + func + "' needs a column name, not *");
+    }
+    arg = quotedRef("column", item.column, joined, left, right);
+  }
+  return sqlFn + "(" + arg + ") AS " + alias;
+}
+
+fn aggregateList(aggregates: any, joined: boolean, left: string, right: string): string {
+  if (!Array.isArray(aggregates)) throw refused("db: aggregates must be a list of { fn, column, as }");
+  const items = aggregates as any[];
+  if (items.length === 0) {
+    throw refused("db: aggregates is empty; name at least one aggregate or omit it");
+  }
+  let out = "";
+  for (let i = 0; i < items.length; i++) {
+    if (i > 0) out += ", ";
+    out += compileAggregate(items[i], i, joined, left, right);
+  }
+  return out;
+}
+
+fn outputKey(name: string, joined: boolean): string {
+  if (!joined) return name;
+  const at = name.indexOf(".");
+  if (at < 0) return name;
+  return name.slice(at + 1);
+}
+
+fn noteName(names: string[], name: string, what: string): void {
+  for (let i = 0; i < names.length; i++) {
+    if (names[i] === name) {
+      throw refused("db: " + what + " '" + name + "' is named twice in the result; give one an alias");
+    }
+  }
+  names.push(name);
+}
+
+fn groupList(groupBy: any, joined: boolean, left: string, right: string): string {
+  if (!Array.isArray(groupBy)) throw refused("db: groupBy must be a list of column names");
+  const items = groupBy as any[];
+  if (items.length === 0) {
+    throw refused("db: groupBy is empty; name at least one column or omit it");
+  }
+  let out = "";
+  for (let i = 0; i < items.length; i++) {
+    if (i > 0) out += ", ";
+    out += quotedRef("column", items[i], joined, left, right);
+  }
+  return out;
 }
 
 // ---- the pure compilers ------------------------------------------------
@@ -366,23 +492,88 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {}):
   const b = new Builder(driver);
   const tableSql = quotedIdentifier("table", table);
   const opts: any = options === undefined || options === null ? {} : options;
-  let projection = "*";
+  let joined = false;
+  let joinTable = "";
+  let joinClause = "";
+  if (opts.join !== undefined) {
+    const join = opts.join;
+    if (join === null || kind join !== "object" || Array.isArray(join)) {
+      throw refused("db: join must be an object { table, on: { left, right } }");
+    }
+    const otherSql = quotedIdentifier("table", join.table);
+    if (join.table === table) {
+      throw refused("db: join table '" + join.table + "' is the base table; a self-join needs aliases and is out of scope");
+    }
+    const on = join.on;
+    if (on === null || kind on !== "object" || Array.isArray(on)) {
+      throw refused("db: join needs an on object { left, right }");
+    }
+    if (kind on.left !== "string" || kind on.right !== "string") {
+      throw refused("db: join on needs a left and right column name");
+    }
+    const leftCol = quotedIdentifier("column", on.left);
+    const rightCol = quotedIdentifier("column", on.right);
+    joinClause = " INNER JOIN " + otherSql + " ON " + tableSql + "." + leftCol + " = " + otherSql + "." + rightCol;
+    joined = true;
+    joinTable = join.table;
+  }
+  let groupSql = "";
+  if (opts.groupBy !== undefined) groupSql = groupList(opts.groupBy, joined, table, joinTable);
+  let aggSql = "";
+  if (opts.aggregates !== undefined) aggSql = aggregateList(opts.aggregates, joined, table, joinTable);
+  const names: string[] = [];
+  let selectList = "";
   if (opts.columns !== undefined) {
     if (!Array.isArray(opts.columns)) throw refused("db: columns must be a list of column names");
     const cols = opts.columns as any[];
     if (cols.length === 0) {
       throw refused("db: columns is empty; name at least one column or omit it");
     }
-    let list = "";
     for (let i = 0; i < cols.length; i++) {
-      if (i > 0) list += ", ";
-      list += quotedIdentifier("column", cols[i]);
+      const entry = cols[i];
+      if (i > 0) selectList += ", ";
+      if (kind entry === "string") {
+        noteName(names, outputKey(entry, joined), "output column");
+        selectList += quotedRef("column", entry, joined, table, joinTable);
+      } else if (entry !== null && kind entry === "object" && !Array.isArray(entry)) {
+        if (kind entry.column !== "string") {
+          throw refused("db: column item " + String(i) + " needs a 'column' name");
+        }
+        if (kind entry.as !== "string") {
+          throw refused("db: column item " + String(i) + " needs an 'as' name");
+        }
+        noteName(names, entry.as, "output column");
+        selectList += quotedRef("column", entry.column, joined, table, joinTable) + " AS " +
+          quotedIdentifier("column", entry.as);
+      } else {
+        throw refused("db: column item " + String(i) + " must be a column name or { column, as }");
+      }
     }
-    projection = list;
+  } else if (groupSql !== "") {
+    const groupItems = opts.groupBy as any[];
+    for (let i = 0; i < groupItems.length; i++) {
+      noteName(names, outputKey(groupItems[i], joined), "output column");
+    }
+    selectList = groupSql;
   }
-  let text = "SELECT " + projection + " FROM " + tableSql;
-  if (opts.where !== undefined) text += " WHERE " + compileFilter(b, opts.where);
-  if (opts.order !== undefined) text += " " + orderClause(b, opts.order);
+  if (aggSql !== "") {
+    const aggItems = opts.aggregates as any[];
+    for (let i = 0; i < aggItems.length; i++) {
+      noteName(names, aggItems[i].as, "aggregate result");
+    }
+    if (selectList !== "") selectList += ", ";
+    selectList += aggSql;
+  }
+  if (selectList === "") {
+    if (joined) {
+      throw refused("db: a join needs its columns named or an aggregate; * would repeat column names");
+    }
+    selectList = "*";
+  }
+  let text = "SELECT " + selectList + " FROM " + tableSql + joinClause;
+  if (opts.where !== undefined) text += " WHERE " + compileFilter(b, opts.where, joined, table, joinTable);
+  if (groupSql !== "") text += " GROUP BY " + groupSql;
+  if (opts.order !== undefined) text += " " + orderClause(b, opts.order, joined, table, joinTable);
   if (opts.limit !== undefined) text += " LIMIT " + boundCount(b, "limit", opts.limit);
   if (opts.offset !== undefined) text += " OFFSET " + boundCount(b, "offset", opts.offset);
   return { sql: text, params: b.params };
@@ -400,7 +591,7 @@ export fn compileUpdate(driver: string, table: string, patch: Record<string, any
     if (i > 0) sets += ", ";
     sets += quotedIdentifier("column", keys[i]) + " = " + b.bind(patch[keys[i]]);
   }
-  const clause = compileFilter(b, where);
+  const clause = compileFilter(b, where, false, table, "");
   return { sql: "UPDATE " + tableSql + " SET " + sets + " WHERE " + clause, params: b.params };
 }
 
@@ -408,7 +599,7 @@ export fn compileRemove(driver: string, table: string, options: RemoveOptions): 
   const b = new Builder(driver);
   const tableSql = quotedIdentifier("table", table);
   const where = requiredWhere(options, "remove");
-  const clause = compileFilter(b, where);
+  const clause = compileFilter(b, where, false, table, "");
   return { sql: "DELETE FROM " + tableSql + " WHERE " + clause, params: b.params };
 }
 
@@ -459,6 +650,9 @@ export class Table {
     if (options !== null && options !== undefined) {
       if (options.where !== undefined) opts.where = options.where;
       if (options.columns !== undefined) opts.columns = options.columns;
+      if (options.join !== undefined) opts.join = options.join;
+      if (options.groupBy !== undefined) opts.groupBy = options.groupBy;
+      if (options.aggregates !== undefined) opts.aggregates = options.aggregates;
       if (options.order !== undefined) opts.order = options.order;
       if (options.offset !== undefined) opts.offset = options.offset;
     }

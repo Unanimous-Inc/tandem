@@ -1,0 +1,129 @@
+//! stdout: ^db group sqlite ok$
+// Grouping against the real SQLite engine: count, sum, min and max over the
+// whole table and per group, the default projection, a filter before the
+// group, order and limit after it, and the rows keyed by the result names.
+
+import * as db from "../../lib/db/db.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "sales"("id" INTEGER PRIMARY KEY, "dept" TEXT, "amount" INTEGER, "rep" TEXT)', []);
+const sales = db.table(conn, "sales");
+
+assert(sales.createMany([
+  { dept: "tools", amount: 10, rep: "ada" },
+  { dept: "tools", amount: 30, rep: "grace" },
+  { dept: "books", amount: 5, rep: "ada" },
+  { dept: "books", amount: 5, rep: "lin" },
+  { dept: "music", amount: null, rep: "sam" },
+  { dept: "music", amount: 20, rep: "sam" },
+]) === 6);
+
+// ---- whole-table aggregates ---------------------------------------------
+
+const totals = sales.find({
+  aggregates: [
+    { fn: "count", as: "rows" },
+    { fn: "count", column: "amount", as: "priced" },
+    { fn: "sum", column: "amount", as: "total" },
+    { fn: "min", column: "amount", as: "least" },
+    { fn: "max", column: "amount", as: "most" },
+  ],
+});
+assert(totals.length === 1);
+assert(totals[0]["rows"] === 6, String(totals[0]["rows"]));
+assert(totals[0]["priced"] === 5, String(totals[0]["priced"]));
+assert(totals[0]["total"] === 70, String(totals[0]["total"]));
+assert(totals[0]["least"] === 5, String(totals[0]["least"]));
+assert(totals[0]["most"] === 30, String(totals[0]["most"]));
+
+// An aggregate over an empty match still answers one row.
+const none = sales.find({ where: { rep: "nobody" }, aggregates: [{ fn: "count", as: "n" }] });
+assert(none.length === 1 && none[0]["n"] === 0);
+
+// ---- grouped ------------------------------------------------------------
+
+const byDept = sales.find({
+  groupBy: ["dept"],
+  aggregates: [
+    { fn: "count", as: "rows" },
+    { fn: "sum", column: "amount", as: "total" },
+    { fn: "min", column: "amount", as: "least" },
+    { fn: "max", column: "amount", as: "most" },
+  ],
+  order: [{ by: "dept" }],
+});
+assert(byDept.length === 3, String(byDept.length));
+assert(byDept[0]["dept"] === "books" && byDept[0]["rows"] === 2);
+assert(byDept[0]["total"] === 10 && byDept[0]["least"] === 5 && byDept[0]["most"] === 5);
+assert(byDept[1]["dept"] === "music" && byDept[1]["rows"] === 2);
+assert(byDept[1]["total"] === 20 && byDept[1]["least"] === 20 && byDept[1]["most"] === 20);
+assert(byDept[2]["dept"] === "tools" && byDept[2]["rows"] === 2);
+assert(byDept[2]["total"] === 40 && byDept[2]["least"] === 10 && byDept[2]["most"] === 30);
+
+// ORDER BY the aggregate alias and LIMIT bind after the group.
+const top = sales.find({
+  groupBy: ["dept"],
+  aggregates: [{ fn: "sum", column: "amount", as: "total" }],
+  order: [{ by: "total", desc: true }],
+  limit: 1,
+});
+assert(top.length === 1 && top[0]["dept"] === "tools" && top[0]["total"] === 40);
+
+// WHERE narrows rows before they are grouped.
+const ada = sales.find({
+  where: { rep: "ada" },
+  groupBy: ["dept"],
+  aggregates: [{ fn: "sum", column: "amount", as: "total" }],
+  order: [{ by: "dept" }],
+});
+assert(ada.length === 2);
+assert(ada[0]["dept"] === "books" && ada[0]["total"] === 5);
+assert(ada[1]["dept"] === "tools" && ada[1]["total"] === 10);
+
+// A group of no rows answers no rows.
+const emptyGroups = sales.find({
+  where: { rep: "nobody" },
+  groupBy: ["dept"],
+  aggregates: [{ fn: "count", as: "n" }],
+});
+assert(emptyGroups.length === 0);
+
+// No columns given: the grouped column is selected, and COUNT(column) skips
+// the null amount.
+const music = sales.find({
+  where: { dept: "music" },
+  groupBy: ["dept"],
+  aggregates: [{ fn: "count", column: "amount", as: "priced" }, { fn: "count", as: "rows" }],
+});
+assert(music.length === 1 && music[0]["dept"] === "music");
+assert(music[0]["priced"] === 1 && music[0]["rows"] === 2);
+
+// GROUP BY on its own answers the distinct groups.
+const departments = sales.find({ groupBy: ["dept"], order: [{ by: "dept" }] });
+assert(departments.length === 3);
+assert(departments[0]["dept"] === "books" && departments[2]["dept"] === "tools");
+
+// findOne stops at the first grouped row when ordered.
+const first = sales.findOne({
+  groupBy: ["dept"],
+  aggregates: [{ fn: "max", column: "amount", as: "most" }],
+  order: [{ by: "dept" }],
+});
+assert(first !== null);
+if (first !== null) {
+  assert(first["dept"] === "books" && first["most"] === 5);
+}
+
+// A projection alias renames the result key.
+const renamed = sales.find({
+  groupBy: ["dept"],
+  columns: [{ column: "dept", as: "department" }],
+  aggregates: [{ fn: "min", column: "amount", as: "least" }],
+  order: [{ by: "department" }],
+});
+assert(renamed[0]["department"] === "books" && renamed[0]["least"] === 5);
+assert(renamed[0]["dept"] === undefined);
+
+conn.close();
+println("db group sqlite ok");

@@ -1,0 +1,107 @@
+//! stdout: ^db group compile ok$
+// The db layer's grouping compilers: GROUP BY and the four aggregate functions
+// emit upper-case SQL with quoted identifiers, the default projection is the
+// grouped columns plus the aggregates, and the projection may rename a column
+// with an `as` entry. Both dialects are checked, with bound parameters in
+// placeholder order.
+
+import * as db from "../../lib/db/db.tdm";
+import * as sql from "../../lib/sql/sql.tdm";
+
+fn paramsText(c: db.Compiled): string {
+  let out = "";
+  for (let i = 0; i < c.params.length; i++) {
+    if (i > 0) out += "|";
+    const v = c.params[i];
+    if (v === null) out += "null";
+    else out += String(v);
+  }
+  return out;
+}
+
+fn both(c: db.Compiled, text: string, params: string): void {
+  assert(c.sql === text, "sql: " + c.sql);
+  assert(paramsText(c) === params, "params: " + paramsText(c));
+  assert(sql.keywordCaseError(c.sql) === "", "keyword case: " + sql.keywordCaseError(c.sql));
+}
+
+// ---- the four aggregates, grouped and ordered ---------------------------
+
+both(db.compileFind("bsqlite", "orders", {
+  columns: ["customer"],
+  groupBy: ["customer"],
+  aggregates: [
+    { fn: "count", as: "n" },
+    { fn: "sum", column: "amount", as: "total" },
+    { fn: "min", column: "amount", as: "least" },
+    { fn: "max", column: "amount", as: "most" },
+  ],
+  order: [{ by: "customer" }],
+}), 'SELECT "customer", COUNT(*) AS "n", SUM("amount") AS "total", MIN("amount") AS "least", ' +
+    'MAX("amount") AS "most" FROM "orders" GROUP BY "customer" ORDER BY "customer" ASC', "");
+
+// The same statement in the PostgreSQL dialect: no parameters to renumber, the
+// same keywords and quoting.
+both(db.compileFind("pg", "orders", {
+  groupBy: ["customer"],
+  aggregates: [
+    { fn: "count", as: "n" },
+    { fn: "sum", column: "amount", as: "total" },
+    { fn: "min", column: "amount", as: "least" },
+    { fn: "max", column: "amount", as: "most" },
+  ],
+}), 'SELECT "customer", COUNT(*) AS "n", SUM("amount") AS "total", MIN("amount") AS "least", ' +
+    'MAX("amount") AS "most" FROM "orders" GROUP BY "customer"', "");
+
+// No columns given: the grouped columns are the projection, then the aggregates.
+both(db.compileFind("pg", "orders", {
+  groupBy: ["customer"],
+  aggregates: [{ fn: "count", column: "id", as: "n" }],
+}), 'SELECT "customer", COUNT("id") AS "n" FROM "orders" GROUP BY "customer"', "");
+
+// Aggregates over the whole table with no GROUP BY, a filter before them and
+// the limit bound after.
+both(db.compileFind("pg", "orders", {
+  where: { status: "paid" },
+  aggregates: [{ fn: "max", column: "amount", as: "top" }],
+  limit: 1,
+}), 'SELECT MAX("amount") AS "top" FROM "orders" WHERE "status" = $1 LIMIT $2', "paid|1");
+
+// WHERE runs before GROUP BY, then ORDER BY, then LIMIT; placeholders are
+// numbered in the order the compiler emits them.
+both(db.compileFind("bsqlite", "orders", {
+  where: { amount: { gte: 10 } },
+  groupBy: ["customer"],
+  aggregates: [{ fn: "sum", column: "amount", as: "total" }],
+  order: [{ by: "total", desc: true }],
+  limit: 5,
+}), 'SELECT "customer", SUM("amount") AS "total" FROM "orders" WHERE "amount" >= ? ' +
+    'GROUP BY "customer" ORDER BY "total" DESC LIMIT ?', "10|5");
+
+// GROUP BY can stand on its own; the grouped columns are what it selects.
+both(db.compileFind("bsqlite", "orders", { groupBy: ["customer"] }),
+     'SELECT "customer" FROM "orders" GROUP BY "customer"', "");
+
+// COUNT(column) counts named values; COUNT(*) is the bare count.
+both(db.compileFind("bsqlite", "orders", {
+  aggregates: [{ fn: "count", column: "customer", as: "with_customer" }, { fn: "count", as: "rows" }],
+}), 'SELECT COUNT("customer") AS "with_customer", COUNT(*) AS "rows" FROM "orders"', "");
+
+// ---- a projection entry may rename its result key ------------------------
+
+both(db.compileFind("bsqlite", "users", { columns: [{ column: "name", as: "user" }, "id"] }),
+     'SELECT "name" AS "user", "id" FROM "users"', "");
+both(db.compileFind("pg", "users", {
+  columns: [{ column: "name", as: "user" }],
+  order: [{ by: "user" }],
+}), 'SELECT "name" AS "user" FROM "users" ORDER BY "user" ASC', "");
+
+// A where filter binds before the aggregation, whether or not it is grouped.
+both(db.compileFind("bsqlite", "orders", {
+  where: { or: [{ status: "paid" }, { status: "refunded" }] },
+  groupBy: ["customer"],
+  aggregates: [{ fn: "min", column: "amount", as: "least" }],
+}), 'SELECT "customer", MIN("amount") AS "least" FROM "orders" ' +
+    'WHERE (("status" = ?) OR ("status" = ?)) GROUP BY "customer"', "paid|refunded");
+
+println("db group compile ok");
