@@ -707,14 +707,20 @@ static int edit_line(const char *prompt, History *h, const char *session, Line *
 }
 
 static const char *REPL_HELP =
-    ":help    this message\n"
-    ":reset   forget every declaration so far\n"
-    ":quit    leave the session\n"
+    ":help     this message\n"
+    ":reset    forget every declaration so far\n"
+    ":reload   rebuild the cached session program from its source\n"
+    ":history  list the commands of this session\n"
+    ":quit     leave the session\n"
     "\n"
     "Each line is compiled together with everything before it, so declarations\n"
     "persist and an expression's value is printed. Side effects outside the\n"
     "process are repeated on later lines, because the session is replayed to\n"
-    "rebuild the environment; keep them out of initialisers.\n";
+    "rebuild the environment; keep them out of initialisers.\n"
+    "\n"
+    "On a terminal: Tab completes identifiers and file paths, up and down walk\n"
+    "the history (kept in ~/.local/state/tandem/repl-history), and Ctrl-C\n"
+    "abandons the line being typed.\n";
 
 int repl_command(void) {
     const char *tmp = getenv("TMPDIR");
@@ -764,6 +770,11 @@ int repl_command(void) {
         if (strcmp(body, ":quit") == 0 || strcmp(body, ":q") == 0) break;
         if (strcmp(body, ":help") == 0 || strcmp(body, ":h") == 0) {
             fputs(REPL_HELP, stdout);
+            continue;
+        }
+        if (strcmp(body, ":history") == 0) {
+            for (int i = 0; i < hist.len; i++)
+                printf("%4d  %s\n", i + 1, hist.items[i]);
             continue;
         }
         if (strcmp(body, ":reset") == 0) {
