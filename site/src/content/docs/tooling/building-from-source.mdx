@@ -13,6 +13,9 @@ order: 2
 - `lld` (`ld.lld` on Linux, `ld64.lld` on macOS) if you want the faster link.
   Tandem asks clang for it whenever it is installed and falls back to the
   system linker otherwise; `TANDEM_LD` overrides the choice.
+- For `tandem wasm`: `clang` 23 with the wasm32 target, `wasm-ld`, a WASI
+  sysroot 35 and the wasm32 compiler-rt builtins. See
+  [Compiling to wasm32](/docs/guides/wasm32).
 
 A release archive on Linux is different: it carries its own `clang`, `ld.lld`
 and LLVM libraries in `toolchain/` beside the compiler, and the compiler uses
