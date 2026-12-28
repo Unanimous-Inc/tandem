@@ -214,8 +214,8 @@ module's plain 404 (`not found`, `Cache-Control: no-cache`).
 | `tests/cases/2373-app-body-parsers-form-json-toon.tdm` | form decoding, JSON and `+json`, TOON, malformed bodies as 400, wrong types as 415, `ctx.body()` dispatch |
 | `tests/cases/2374-app-sessions-csrf-and-cookie-helpers.tdm` | session cookie round trip, stable CSRF token, header and form field, refusals, cookie helpers, logout, server-mode store destruction |
 | `tests/cases/2375-app-templates-layouts-and-error-view.tdm` | escaped rendering, default/alternate/no layout, views directory and the error view |
-| `tests/cases/2376-app-live-server-end-to-end.tdm` | views + layout + server sessions + CSRF form + 303 redirect + JSON route + static + 404 over a live socket |
-| `tests/cases/2377-app-static-mounts.tdm` | static prefix serving, ETag/304, bare-prefix redirect, index, path restoration, duplicate refusal |
+| `tests/cases/2388-app-live-server-end-to-end.tdm` | views + layout + server sessions + CSRF form + 303 redirect + JSON route + static + 404 over a live socket |
+| `tests/cases/2389-app-static-mounts.tdm` | static prefix serving, ETag/304, bare-prefix redirect, index, path restoration, duplicate refusal |
 | `tests/cases/2378-router-resolve-match-table.tdm` | `Router.resolve` exact/HEAD/wildcard/405 table without running layers or handlers |
 
 The complete example app is in [`examples/web-app/`](../examples/web-app/).
