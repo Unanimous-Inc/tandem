@@ -946,16 +946,26 @@ static Value tui_input_key(Value fv, Value kv) {
     return V_FALSE;
 }
 
+// The character a masked field draws in place of every character of its value,
+// or 0 for a field that shows what was typed. A masked value is still the real
+// text: the mask changes the cell, not the string.
+static uint32_t input_mask_cp(Str *mask) {
+    if (!mask || mask->len == 0) return 0;
+    uint32_t cp = 0;
+    if (tui_utf8((const unsigned char *)mask->data, mask->len, &cp) == 0) return 0;
+    return cp;
+}
+
 // The display column of the character at byte offset `at`: the width of
 // everything in front of it.
-static int input_col(const unsigned char *s, size_t len, size_t at) {
+static int input_col(const unsigned char *s, size_t len, size_t at, uint32_t mask_cp) {
     int col = 0;
     size_t i = 0;
     while (i < at && i < len) {
         uint32_t cp = 0;
         size_t used = tui_utf8(s + i, len - i, &cp);
         if (used == 0) break;
-        col += tandem_cp_width(cp);
+        col += tandem_cp_width(mask_cp ? mask_cp : cp);
         i += used;
     }
     return col;
@@ -976,6 +986,7 @@ static Value tui_input_draw(Value fv, int x, int y, int width, int fg, int bg) {
     const unsigned char *data = (const unsigned char *)(val ? val->data : "");
     size_t len = val ? val->len : 0;
     bool focused = tandem_truthy(tandem_objmap_get(fv, "focused", 0, 0));
+    uint32_t mask_cp = input_mask_cp(input_str(fv, "mask"));
 
     for (int i = 0; i < width; i++) tui_put(x + i, y, ' ', fg, bg, 0);
 
@@ -1008,7 +1019,7 @@ static Value tui_input_draw(Value fv, int x, int y, int width, int fg, int bg) {
 
     size_t cur = (size_t)input_num(fv, "cursor", (double)len);
     if (cur > len) cur = len;
-    int caret = input_col(data, len, cur);
+    int caret = input_col(data, len, cur, mask_cp);
 
     // The window the value is drawn through: long enough to hold the caret.
     size_t start = 0;
@@ -1021,7 +1032,7 @@ static Value tui_input_draw(Value fv, int x, int y, int width, int fg, int bg) {
             uint32_t cp = 0;
             size_t used = tui_utf8(data + i, len - i, &cp);
             if (used == 0) break;
-            col += tandem_cp_width(cp);
+            col += tandem_cp_width(mask_cp ? mask_cp : cp);
             i += used;
         }
         start = i;
@@ -1034,9 +1045,9 @@ static Value tui_input_draw(Value fv, int x, int y, int width, int fg, int bg) {
         uint32_t cp = 0;
         size_t used = tui_utf8(data + i, len - i, &cp);
         if (used == 0) break;
-        int w = tandem_cp_width(cp);
+        int w = tandem_cp_width(mask_cp ? mask_cp : cp);
         if (col + w > width) break;
-        tui_put(x + col, y, cp, fg, bg, 0);
+        tui_put(x + col, y, mask_cp ? mask_cp : cp, fg, bg, 0);
         if (w > 1) tui_put_continuation(x + col + 1, y, fg, bg, 0);
         col += w;
         i += used;
