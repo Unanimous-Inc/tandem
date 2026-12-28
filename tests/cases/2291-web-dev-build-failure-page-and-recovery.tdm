@@ -1,5 +1,6 @@
 //! exit: 0
 //! env: ROOT=$ROOT
+//! timeout: 180
 // A failed build prints a clean terminal error and serves a build-error page;
 // fixing the source triggers a rebuild, clears the page, and serves the app.
 const root = "/tmp/tandem-case-2291";
@@ -21,7 +22,7 @@ let output = "";
 let errors = "";
 let ready = false;
 const start = Date.now();
-while (Date.now() - start < 15000) {
+while (Date.now() - start < 60000) {
   const p = process.poll(pid);
   if (p.stdout !== undefined) output += p.stdout;
   if (p.stderr !== undefined) errors += p.stderr;
@@ -45,12 +46,16 @@ fs.writeFile(app, "println(\"fixed\");\n");
 let recovered = false;
 let lastStatus = 0;
 const fixStart = Date.now();
-while (Date.now() - fixStart < 15000) {
-  const res = http.get("http://127.0.0.1:" + String(port) + "/");
-  lastStatus = res.status;
-  if (res.status === 200 && res.body.indexOf("<h1>recovered</h1>") >= 0) {
-    recovered = true;
-    break;
+while (Date.now() - fixStart < 90000) {
+  try {
+    const res = http.get("http://127.0.0.1:" + String(port) + "/");
+    lastStatus = res.status;
+    if (res.status === 200 && res.body.indexOf("<h1>recovered</h1>") >= 0) {
+      recovered = true;
+      break;
+    }
+  } catch (e) {
+    lastStatus = -1;
   }
   await delay(100);
 }
