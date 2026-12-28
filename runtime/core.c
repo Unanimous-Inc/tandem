@@ -2665,6 +2665,30 @@ Value tandem_array_new_numbers(size_t cap) {
     return array_new_typed(cap, true);
 }
 
+// A numeric matrix the compiler recognised while emitting a row loop: `rows`
+// rows of `cols` zeroes, each row a numeric array. Returns 0 when the counts
+// are not whole and non-negative, and the emitter then runs the general loop it
+// recognised.
+Value tandem_matrix_new(double rows_d, double cols_d) {
+    if (!(rows_d >= 0.0) || !(cols_d >= 0.0)) return 0;
+    if (rows_d != (double)(long long)rows_d ||
+        cols_d != (double)(long long)cols_d)
+        return 0;
+    size_t rows = (size_t)rows_d, cols = (size_t)cols_d;
+    if (rows > (1u << 22) || cols > (1u << 22)) return 0;
+    Value outer = array_new_typed(rows, false);
+    Arr *o = as_arr(outer);
+    o->len = (uint32_t)rows;
+    for (size_t i = 0; i < rows; i++) {
+        Value rv = array_new_typed(cols, true);
+        Arr *ra = as_arr(rv);
+        ra->len = (uint32_t)cols;
+        memset(ra->data, 0, cols * sizeof(Value));
+        o->data[i] = ptr_value(ra);
+    }
+    return outer;
+}
+
 // A write from another translation unit: the array may be one the compiler
 // flagged as numbers, and the value may be anything.
 void tandem_array_note_write(Value arr, Value v) {
