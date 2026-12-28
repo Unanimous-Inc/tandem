@@ -826,6 +826,23 @@ static size_t input_after(const unsigned char *s, size_t len, size_t at) {
     return i;
 }
 
+// A word is a run of bytes that are not spaces: a run of spaces before the
+// caret belongs to the word in front of it, so ctrl-w after `add ` takes the
+// space too rather than leaving it behind.
+static size_t input_word_before(const unsigned char *s, size_t at) {
+    size_t i = at;
+    while (i > 0 && s[i - 1] == ' ') i--;
+    while (i > 0 && s[i - 1] != ' ') i--;
+    return i;
+}
+
+static size_t input_word_after(const unsigned char *s, size_t len, size_t at) {
+    size_t i = at;
+    while (i < len && s[i] == ' ') i++;
+    while (i < len && s[i] != ' ') i++;
+    return i;
+}
+
 // Drops the bytes `from`..`to` of the value, writes `add` in their place and
 // leaves the caret at `caret`.
 static void input_edit(Value f, const unsigned char *data, size_t len, size_t from, size_t to,
@@ -865,7 +882,26 @@ static Value tui_input_key(Value fv, Value kv) {
     bool ctrl = tandem_truthy(tandem_objmap_get(kv, "ctrl", 0, 0));
     bool meta = tandem_truthy(tandem_objmap_get(kv, "meta", 0, 0));
 
-    if (ctrl || meta) return V_FALSE;
+    if (meta) return V_FALSE;
+    if (ctrl) {
+        // ctrl-left and ctrl-right step a word, and ctrl-w (or ctrl-backspace,
+        // which is the same key on a terminal that reports it) deletes the word
+        // before the caret.
+        if (input_is(name, "left")) {
+            tandem_objmap_set(fv, "cursor", from_double((double)input_word_before(data, cur)));
+            return V_TRUE;
+        }
+        if (input_is(name, "right")) {
+            tandem_objmap_set(fv, "cursor", from_double((double)input_word_after(data, len, cur)));
+            return V_TRUE;
+        }
+        if (input_is(name, "w") || input_is(name, "backspace")) {
+            size_t from = input_word_before(data, cur);
+            if (from < cur) input_edit(fv, data, len, from, cur, "", 0, from);
+            return V_TRUE;
+        }
+        return V_FALSE;
+    }
 
     if (input_is(name, "left")) {
         tandem_objmap_set(fv, "cursor", from_double((double)input_before(data, cur)));
