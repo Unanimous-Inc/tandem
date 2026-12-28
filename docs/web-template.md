@@ -76,6 +76,8 @@ the context and descends through keys:
 // {{ user.name }} reads ctx.get("user") then that value's "name"
 // {{ items[0].title }} reads the first element of "items"
 // {{ items.length }} reads the length of an array, string or Map
+import * as tpl from "../../std/web/template.tdm";
+
 const ctx = new Map<string, any>();
 ctx.set("user", { name: "Ada" });
 ctx.set("items", [{ title: "First" }]);
@@ -250,6 +252,8 @@ handler.
 `Templates` is a named registry:
 
 ```tandem
+import * as tpl from "../../std/web/template.tdm";
+
 const templates = new tpl.Templates();
 templates.add("layout", "<main>{% block content %}{% endblock %}</main>");
 templates.add("card", "<article>{{ title }}</article>");
