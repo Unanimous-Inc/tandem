@@ -1269,7 +1269,7 @@ bool dyn_export_is_fn(DynExport *e);
 // The manifest a compiled library carries, read from the file; NULL when the
 // file is not a Tandem library. `tandem exports` prints it.
 char *dyn_manifest_in_file(const char *path);
-int exports_command(const char *path);
+int exports_command(const char *path, bool json);
 
 // The C-ABI surface of `tandem build --c-shared` (docs/c-abi-modules.md): the
 // exports whose Tandem types have a C ABI spelling.
