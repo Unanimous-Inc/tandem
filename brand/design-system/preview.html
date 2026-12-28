@@ -173,6 +173,16 @@
     .docs-file-cell--dark { background: var(--cy-ink); }
     @media (max-width: 780px) { .docs-logos, .docs-file-row { grid-template-columns: 1fr; } }
 
+    /* family */
+    .docs-family { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
+    .docs-family__cell { border: 1px solid var(--cy-line); padding: 18px; display: grid; gap: 14px; align-content: start; }
+    .docs-family__marks { display: flex; align-items: center; gap: 12px; }
+    .docs-family__marks img { width: 56px; height: 56px; }
+    .docs-family__mono { display: grid; place-items: center; width: 52px; height: 52px; background: var(--cy-chalk); border-radius: var(--cy-radius-xs); }
+    .docs-family__mono img { width: 44px; height: 44px; }
+    .docs-family__name { font-family: var(--cy-font-display); font-size: 1.3rem; line-height: 1; text-transform: uppercase; letter-spacing: .01em; }
+    .docs-family__note { font-size: 11px; color: var(--cy-steel); letter-spacing: .04em; }
+
     /* footer in preview */
     .docs-end { border-top: 1px solid var(--cy-line); padding: 28px 0 48px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--cy-steel-dim); }
     .docs-halftone { height: 84px; background-color: var(--cy-field); background-image: radial-gradient(rgba(7,10,15,.55) 1.2px, transparent 1.3px); background-size: 8px 8px; border: 1px solid var(--cy-field); }
