@@ -1,0 +1,58 @@
+#![tier = "std"]
+// Consistent snapshots and compaction for a SQLite database.
+//
+// A snapshot is one statement: `VACUUM INTO` writes a compacted copy of the
+// committed state into a new file while the connection keeps running, and the
+// destination is never overwritten. Compaction rebuilds the live database file
+// in place (`VACUUM`) after the write-ahead log is checkpointed, so space left
+// by deletes is returned. Both are SQLite operations on the bsqlite driver;
+// snapshots can be checked independently with SQLite's own integrity_check.
+
+import * as sql from "../sql/sql.tdm";
+import * as bsqlite from "../sql/bsqlite.tdm";
+
+export interface SnapshotResult {
+  path: string;
+  bytes: f64;
+}
+
+export interface CompactResult {
+  beforeBytes: f64;
+  afterBytes: f64;
+  savedBytes: f64;
+}
+
+export interface SnapshotCheck {
+  path: string;
+  integrity: string;
+  bytes: f64;
+}
+
+export class SnapshotError extends Error {
+  code: string;
+  constructor(self: SnapshotError, message: string, code: string = "SNAPSHOT_REFUSED") {
+    super(message);
+    self.code = code;
+  }
+}
+
+fn refused(message: string, code: string = "SNAPSHOT_REFUSED"): SnapshotError {
+  return new SnapshotError(message, code);
+}
+
+fn requireSqlite(conn: sql.Connection): void {
+  const driver = conn.driver();
+  if (driver !== "bsqlite") {
+    throw refused("snapshot helpers target SQLite (bsqlite), not '" + driver + "'");
+  }
+}
+
+fn destination(path: any): string {
+  if (kind path !== "string" || path.length === 0) {
+    throw refused("snapshot path must be a non-empty string");
+  }
+  if (fs.existsSync(path)) {
+    throw refused("snapshot path '" + path + "' already exists; a snapshot never overwrites");
+  }
+  return path;
+}
