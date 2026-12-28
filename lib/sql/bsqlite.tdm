@@ -78,7 +78,7 @@ fn chosenMode(value: string, what: string, allowed: string[]): string {
     if (allowed[i] === mode) return mode;
   }
   throw refused("bsqlite: unknown " + what + " '" + value + "'; the values are " +
-    allowed.join(", "));
+    allowed.join(", "), "SQLITE_MISUSE");
 }
 
 // Every open option that touches the journal is refused on a read-only or
@@ -97,22 +97,22 @@ fn planDurability(options: OpenOptions, path: string): DurabilityPlan {
   if (options.busyTimeout !== undefined) {
     if (kind options.busyTimeout !== "number" || !Number.isInteger(options.busyTimeout) ||
         options.busyTimeout < 0) {
-      throw refused("bsqlite: busyTimeout must be a whole number of milliseconds, zero or more");
+      throw refused("bsqlite: busyTimeout must be a whole number of milliseconds, zero or more", "SQLITE_MISUSE");
     }
     timeout = options.busyTimeout;
   }
   if (options.durable === true) {
     if (path === ":memory:") {
-      throw refused("bsqlite: durable requires a database file, not :memory:");
+      throw refused("bsqlite: durable requires a database file, not :memory:", "SQLITE_MISUSE");
     }
     if (options.readOnly === true) {
-      throw refused("bsqlite: durable requires a writable connection");
+      throw refused("bsqlite: durable requires a writable connection", "SQLITE_MISUSE");
     }
     if (journal === "") journal = "wal";
     if (sync === "") sync = "full";
   }
   if (options.readOnly === true && (journal !== "" || sync !== "")) {
-    throw refused("bsqlite: a read-only open cannot set journalMode or synchronous");
+    throw refused("bsqlite: a read-only open cannot set journalMode or synchronous", "SQLITE_MISUSE");
   }
   return { journal: journal, synchronous: sync, busyTimeout: timeout };
 }
