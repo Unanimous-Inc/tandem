@@ -1,0 +1,97 @@
+//! exit: 0
+// The App context's body parsers: urlencoded forms with `+` as a space, JSON
+// and `*+json`, TOON, one dispatcher by content type, and a 415 or 400 that
+// names the problem when the type is wrong or the document is malformed.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+fn bytesOf(text: string): f64[] {
+  return bytes.fromText(text);
+}
+
+fn post(path: string, type: string, body: string): web.Request {
+  const req = new web.Request();
+  req.method = "POST";
+  req.path = path;
+  if (type.length > 0) req.headers.set("content-type", type);
+  req.body = bytesOf(body);
+  return req;
+}
+
+fn textOf(res: web.Response): string {
+  return bytes.text(res.body);
+}
+
+const app = new appkit.App();
+app.post("/form", (req, ctx) => {
+  const form = ctx.form();
+  return form.get("name") + "|" + form.get("note");
+});
+app.post("/json", (req, ctx) => {
+  const doc = ctx.json();
+  return doc.name + ":" + String(doc.tags.length);
+});
+app.post("/toon", (req, ctx) => {
+  const doc = ctx.toon();
+  return doc.name + ":" + String(doc.count);
+});
+app.post("/any", (req, ctx) => {
+  const doc = ctx.body();
+  if (doc is Map) return "form:" + doc.get("key");
+  return "doc:" + doc.name;
+});
+
+// urlencoded form: `+` is a space and %26 is an ampersand in a value.
+const form = await app.handle(post("/form", "application/x-www-form-urlencoded; charset=utf-8",
+  "name=a+b&note=c%26d")) as web.Response;
+assert(textOf(form) === "a b|c&d");
+
+// A form without the form content type is a 415 naming what was expected.
+const badForm = await app.handle(post("/form", "text/plain", "name=x")) as web.Response;
+assert(badForm.status === 415);
+assert(textOf(badForm).indexOf("application/x-www-form-urlencoded") >= 0);
+
+// JSON and a vendor +json type both parse.
+const json = await app.handle(post("/json", "application/json", "{\"name\":\"ada\",\"tags\":[\"a\",\"b\"]}")) as web.Response;
+assert(textOf(json) === "ada:2");
+const vendor = await app.handle(post("/json", "application/vnd.api+json", "{\"name\":\"bob\",\"tags\":[]}")) as web.Response;
+assert(textOf(vendor) === "bob:0");
+
+// Malformed JSON is a 400 naming the parse failure, not a 500.
+const broken = await app.handle(post("/json", "application/json", "{\"name\":")) as web.Response;
+assert(broken.status === 400);
+assert(textOf(broken).indexOf("invalid JSON body") >= 0);
+const wrongJson = await app.handle(post("/json", "text/plain", "{}")) as web.Response;
+assert(wrongJson.status === 415);
+assert(textOf(wrongJson).indexOf("application/json") >= 0);
+
+// TOON round-trips the runtime's codec and refuses a malformed document.
+const toonText = TOON.stringify({ name: "ada", count: 3 });
+const toon = await app.handle(post("/toon", "application/toon", toonText)) as web.Response;
+assert(textOf(toon) === "ada:3");
+const toonTextType = await app.handle(post("/toon", "text/toon; charset=utf-8", toonText)) as web.Response;
+assert(textOf(toonTextType) === "ada:3");
+const brokenToon = await app.handle(post("/toon", "application/toon", "a: 1\na: 2\n")) as web.Response;
+assert(brokenToon.status === 400);
+assert(textOf(brokenToon).indexOf("invalid TOON body") >= 0);
+const wrongToon = await app.handle(post("/toon", "application/json", toonText)) as web.Response;
+assert(wrongToon.status === 415);
+assert(textOf(wrongToon).indexOf("application/toon") >= 0);
+
+// ctx.body picks the parser by content type and names all three on a refusal.
+const anyForm = await app.handle(post("/any", "application/x-www-form-urlencoded", "key=value")) as web.Response;
+assert(textOf(anyForm) === "form:value");
+const anyJson = await app.handle(post("/any", "application/json", "{\"name\":\"c\"}")) as web.Response;
+assert(textOf(anyJson) === "doc:c");
+const anyToon = await app.handle(post("/any", "application/toon", toonText)) as web.Response;
+assert(textOf(anyToon) === "doc:ada");
+const anyPlain = await app.handle(post("/any", "text/plain", "hello")) as web.Response;
+assert(anyPlain.status === 415);
+const plainText = textOf(anyPlain);
+assert(plainText.indexOf("application/x-www-form-urlencoded") >= 0);
+assert(plainText.indexOf("application/json") >= 0);
+assert(plainText.indexOf("application/toon") >= 0);
+const noType = await app.handle(post("/any", "", "hello")) as web.Response;
+assert(noType.status === 415);
+assert(textOf(noType).indexOf("none") >= 0);
