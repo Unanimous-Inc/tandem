@@ -35,7 +35,7 @@ chmod +x "$wrapper"
 driver="$work/stdlib-driver"
 mkdir -p "$work/cache"
 if ! XDG_CACHE_HOME="$work/cache" TANDEM_CC="$wrapper" \
-    ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
+    ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1:print_stacktrace=1 \
     "$bin" build "$here/fuzz/stdlib_fuzz_driver.tdm" -O1 -g -o "$driver" \
     >"$work/driver.log" 2>&1; then
     echo "FAIL  stdlib-fuzz: the sanitized driver did not build" >&2

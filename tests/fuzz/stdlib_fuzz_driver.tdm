@@ -6,15 +6,24 @@ import * as session from "../../std/web/session.tdm";
 
 const inputPath = process.argv[1];
 const raw = fs.readFileBytes(inputPath);
-const input = bytes.text(raw);
+let input = "";
+try {
+  input = bytes.text(raw);
+} catch (e) {
+  for (const b of raw) input += String.fromCharCode(b);
+}
 
 tpl.escapeHtml(input);
+tpl.escapeAttr(input);
+tpl.escapeUrl(input);
+tpl.escapeJs(input);
+try { tpl.escapeIn(input, input); } catch (e) {}
 
 try {
   tpl.compile(input, "fuzz.tdm");
 } catch (e) {}
 
-http.urlDecodeComponent(input);
+web.urlDecodeComponent(input);
 http.urlDecode(input);
 try { decodeURIComponent(input); } catch (e) {}
 try { decodeURI(input); } catch (e) {}
@@ -54,9 +63,25 @@ http.parseCookie(input);
 http.parseSetCookie(input);
 http.header(req.headers, "cookie");
 
+const wrapped = new web.Request();
+wrapped.method = "GET";
+wrapped.path = routePath;
+wrapped.headers.set("cookie", "sid=" + input);
+try { wrapped.cookie("sid"); } catch (e) {}
+try { wrapped.cookie(input); } catch (e) {}
+
 const key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 const store = new session.MemoryStore();
 const serverSessions = new session.Sessions({ mode: "server", cookie: { secure: false } }, key, store);
 const cookieSessions = new session.Sessions({ mode: "cookie", cookie: { secure: false } }, key, null);
-try { session.open(serverSessions, req); } catch (e) {}
-try { session.open(cookieSessions, req); } catch (e) {}
+const signedPayload = "v1|" + input;
+const signedTag = crypto.hmac("sha256", key, signedPayload).slice(0, 43);
+const signedBody = base64.encode(signedPayload).replace(/\+/g, "-").replace(/\//g, "_").replace(/[=]+$/, "");
+const signedReq = new web.Request();
+signedReq.method = "GET";
+signedReq.path = routePath;
+signedReq.headers.set("cookie", "sid=" + signedBody + "." + signedTag);
+try { session.open(serverSessions, signedReq); } catch (e) {}
+try { session.open(cookieSessions, signedReq); } catch (e) {}
+try { session.open(serverSessions, wrapped); } catch (e) {}
+try { session.open(cookieSessions, wrapped); } catch (e) {}
