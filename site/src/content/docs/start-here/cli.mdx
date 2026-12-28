@@ -43,10 +43,25 @@ guard covers the repository docs, not the site.
 | `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
 | `--lib-path <d>` | add a library search directory, recorded in the rpath |
 | `--shared` | `build` writes a loadable library instead of an executable |
+| `--no-std` | build without the standard library (the core tier) |
+| `--tier <t>` | runtime tier: `core`, `alloc` or `std` (default: `std`) |
 | `-h`, `--help` | this message |
 
 `fmt`, `lint`, `pkg` and `test` have flags of their own: `tandem fmt -h` and so
-on print them.
+on print them. `tandem run`, `tandem build` and `tandem check` also accept a
+package directory and use its entry module.
+
+### wasm32 target
+
+`tandem wasm file.tdm [-o out.wasm]` retargets the same IR to WASI preview 1
+(`wasm32-wasip1`) and links the ported runtime subset with clang and a WASI
+sysroot. The output defaults to the input name without `.tdm` plus `.wasm`.
+What runs there, what does not, and the browser playground are covered in
+[Compiling to wasm32](/docs/guides/wasm32). The link needs a WASI sysroot 35 and
+the wasm32 `libclang_rt.builtins.a`: set `TANDEM_WASI_SYSROOT` (default
+`~/.local/opt/wasi/wasi-sysroot-35.0+m`, else `/usr/share/wasi-sysroot`) and
+`TANDEM_WASI_RESOURCE_DIR` when the host clang's own resource directory lacks
+the wasm32 builtins.
 
 ## Common runs
 
