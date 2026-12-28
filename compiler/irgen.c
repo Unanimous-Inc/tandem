@@ -2380,6 +2380,215 @@ static bool push_stmt_parts(Node *st, Node **recv_expr, Node **arg) {
     return true;
 }
 
+static bool expr_mentions_sym(Node *e, Sym *sym) {
+    if (!e) return false;
+    switch (e->kind) {
+    case N_NUM:
+    case N_STR:
+    case N_BOOL:
+    case N_NULL:
+    case N_UNDEF:
+        return false;
+    case N_NAME:
+        return e->as.name.sym == sym;
+    case N_UNARY:
+        return expr_mentions_sym(e->as.unary.arg, sym);
+    case N_POSTFIX:
+        return expr_mentions_sym(e->as.postfix.arg, sym);
+    case N_BINARY:
+        return expr_mentions_sym(e->as.binary.left, sym) ||
+               expr_mentions_sym(e->as.binary.right, sym);
+    case N_LOGICAL:
+        return expr_mentions_sym(e->as.logical.left, sym) ||
+               expr_mentions_sym(e->as.logical.right, sym);
+    case N_TERNARY:
+        return expr_mentions_sym(e->as.ternary.cond, sym) ||
+               expr_mentions_sym(e->as.ternary.then, sym) ||
+               expr_mentions_sym(e->as.ternary.els, sym);
+    case N_ASSIGN:
+        return expr_mentions_sym(e->as.assign.target, sym) ||
+               expr_mentions_sym(e->as.assign.value, sym);
+    case N_INDEX:
+        return expr_mentions_sym(e->as.index.object, sym) ||
+               expr_mentions_sym(e->as.index.index, sym);
+    case N_MEMBER:
+        return expr_mentions_sym(e->as.member.object, sym);
+    case N_CALL: {
+        if (expr_mentions_sym(e->as.call.callee, sym)) return true;
+        for (int i = 0; i < e->as.call.args.len; i++)
+            if (expr_mentions_sym(e->as.call.args.data[i], sym)) return true;
+        return false;
+    }
+    case N_ARRAY:
+        for (int i = 0; i < e->as.block.items.len; i++)
+            if (expr_mentions_sym(e->as.block.items.data[i], sym)) return true;
+        return false;
+    default:
+        return true;
+    }
+}
+
+static bool stmt_mentions_sym(Node *st, Sym *sym, Node *skip) {
+    if (!st || st == skip) return false;
+    switch (st->kind) {
+    case N_BLOCK:
+        for (int i = 0; i < st->as.block.items.len; i++)
+            if (stmt_mentions_sym(st->as.block.items.data[i], sym, skip))
+                return true;
+        return false;
+    case N_EXPR_STMT:
+        return expr_mentions_sym(st->as.exprStmt.expr, sym);
+    case N_DECL:
+        return st->as.decl.sym == sym ||
+               expr_mentions_sym(st->as.decl.init, sym);
+    case N_FOR:
+        return stmt_mentions_sym(st->as.forLoop.init, sym, skip) ||
+               expr_mentions_sym(st->as.forLoop.cond, sym) ||
+               expr_mentions_sym(st->as.forLoop.update, sym) ||
+               stmt_mentions_sym(st->as.forLoop.body, sym, skip);
+    case N_IF:
+        return expr_mentions_sym(st->as.ifs.cond, sym) ||
+               stmt_mentions_sym(st->as.ifs.then, sym, skip) ||
+               stmt_mentions_sym(st->as.ifs.els, sym, skip);
+    case N_WHILE:
+        return expr_mentions_sym(st->as.whileLoop.cond, sym) ||
+               stmt_mentions_sym(st->as.whileLoop.body, sym, skip);
+    case N_DO_WHILE:
+        return stmt_mentions_sym(st->as.doWhile.body, sym, skip) ||
+               expr_mentions_sym(st->as.doWhile.cond, sym);
+    case N_RETURN:
+        return expr_mentions_sym(st->as.ret.arg, sym);
+    case N_EMPTY:
+        return false;
+    default:
+        return true;
+    }
+}
+
+// The edit-distance matrix build: an outer counted loop that makes one numeric
+// row per pass, fills it with zeroes, and appends it to a matrix. Replaced by
+// one `tandem_matrix_new` call that carves every row in a single arena pass.
+// The idiom is only taken when the row binding is used nowhere but inside this
+// loop, the loop counter is used nowhere but inside it, and the row's length
+// does not depend on the outer counter (a ragged row keeps the general path).
+static bool try_matrix_build_loop(IRGen *g, FnEmitter *f, Node *st) {
+    Node *init = st->as.forLoop.init, *cond = st->as.forLoop.cond;
+    Node *upd = st->as.forLoop.update, *body = st->as.forLoop.body;
+    if (!init || !cond || !upd || !body) return false;
+    if (init->kind != N_DECL || !init->as.decl.sym || !init->as.decl.init)
+        return false;
+    if (init->as.decl.init->kind != N_NUM ||
+        init->as.decl.init->as.num.value != 0.0)
+        return false;
+    Sym *isym = init->as.decl.sym;
+    if (isym->captured) return false;
+    if (cond->kind != N_BINARY) return false;
+    BinOp op = cond->as.binary.op;
+    if (op != OP_LT && op != OP_LE) return false;
+    if (!is_loop_var_name(cond->as.binary.left, isym)) return false;
+    Node *rowsb = cond->as.binary.right;
+    if (!no_side_effects(rowsb) || expr_mentions_sym(rowsb, isym)) return false;
+    if (upd->kind != N_POSTFIX || upd->as.postfix.op != OP_INC) return false;
+    if (!is_loop_var_name(upd->as.postfix.arg, isym)) return false;
+    if (body->kind != N_BLOCK || body->as.block.items.len != 3) return false;
+    Node *rowdecl = body->as.block.items.data[0];
+    Node *fill = body->as.block.items.data[1];
+    Node *push = body->as.block.items.data[2];
+    if (rowdecl->kind != N_DECL || !rowdecl->as.decl.sym) return false;
+    Sym *row = rowdecl->as.decl.sym;
+    if (row->captured) return false;
+    if (!row->ty || row->ty->k != TY_ARRAY || !row->ty->elem ||
+        row->ty->elem->k != TY_NUMBER)
+        return false;
+    Node *rowinit = rowdecl->as.decl.init;
+    if (!rowinit || rowinit->kind != N_ARRAY ||
+        rowinit->as.block.items.len != 0)
+        return false;
+    if (fill->kind != N_FOR) return false;
+    Node *fi = fill->as.forLoop.init, *fc = fill->as.forLoop.cond;
+    Node *fu = fill->as.forLoop.update, *fb = fill->as.forLoop.body;
+    if (!fi || fi->kind != N_DECL || !fi->as.decl.sym || !fi->as.decl.init)
+        return false;
+    if (fi->as.decl.init->kind != N_NUM ||
+        fi->as.decl.init->as.num.value != 0.0)
+        return false;
+    Sym *jsym = fi->as.decl.sym;
+    if (jsym->captured) return false;
+    if (!fc || fc->kind != N_BINARY) return false;
+    BinOp fop = fc->as.binary.op;
+    if (fop != OP_LT && fop != OP_LE) return false;
+    if (!is_loop_var_name(fc->as.binary.left, jsym)) return false;
+    Node *colsb = fc->as.binary.right;
+    if (!no_side_effects(colsb) || expr_mentions_sym(colsb, isym) ||
+        expr_mentions_sym(colsb, row))
+        return false;
+    if (!fu || fu->kind != N_POSTFIX || fu->as.postfix.op != OP_INC)
+        return false;
+    if (!is_loop_var_name(fu->as.postfix.arg, jsym)) return false;
+    Node *fs = fb;
+    if (fs && fs->kind == N_BLOCK && fs->as.block.items.len == 1)
+        fs = fs->as.block.items.data[0];
+    Node *frecv, *farg;
+    if (!push_stmt_parts(fs, &frecv, &farg)) return false;
+    if (frecv->as.name.sym != row) return false;
+    if (farg->kind != N_NUM || farg->as.num.value != 0.0) return false;
+    Node *mrecv, *marg;
+    if (!push_stmt_parts(push, &mrecv, &marg)) return false;
+    if (marg->kind != N_NAME || marg->as.name.sym != row) return false;
+    Sym *mat = mrecv->as.name.sym;
+    if (!mat || mat == row || mat == isym) return false;
+    if (!mat->ty || mat->ty->k != TY_ARRAY || !mat->ty->elem ||
+        mat->ty->elem->k != TY_ARRAY)
+        return false;
+    Node *fnbody = f->fn ? f->fn->body : NULL;
+    if (!fnbody) return false;
+    if (stmt_mentions_sym(fnbody, row, st)) return false;
+    if (stmt_mentions_sym(fnbody, isym, st)) return false;
+
+    int headers_before = f->nheaders, wholes_before = f->nwholes;
+    int unchecked_before = f->nunchecked;
+    declare(g, "tandem_matrix_new", "i64 (double, double)");
+    char *rows_d = unbox(g, f, emit_expr(g, f, rowsb), T_f64, st->line, st->col);
+    if (op == OP_LE) {
+        char *t = tmp(f);
+        emit(f, "%s = fadd double %s, %s", t, rows_d, double_lit(1.0));
+        rows_d = t;
+    }
+    char *cols_d = unbox(g, f, emit_expr(g, f, colsb), T_f64, st->line, st->col);
+    if (fop == OP_LE) {
+        char *t = tmp(f);
+        emit(f, "%s = fadd double %s, %s", t, cols_d, double_lit(1.0));
+        cols_d = t;
+    }
+    char *rv = tmp(f);
+    emit(f, "%s = call i64 @tandem_matrix_new(double %s, double %s)", rv, rows_d,
+         cols_d);
+    char *failed = tmp(f);
+    emit(f, "%s = icmp eq i64 %s, 0", failed, rv);
+    char *fast = label(f, "matbuildfast");
+    char *slow = label(f, "matbuildslow");
+    char *done = label(f, "matbuilddone");
+    cond_br(f, failed, slow, fast);
+    label_line(f, fast);
+    Val mv = {rv, REP_I64};
+    store_sym(g, f, mat, mv, st->line, st->col);
+    br(f, done);
+    label_line(f, slow);
+    declare_storage(g, f, isym);
+    emit_stmt(g, f, init);
+    {
+        char *exit = label(f, "forexit");
+        emit_for_body(g, f, st, isym, exit);
+        label_line(f, exit);
+    }
+    br(f, done);
+    label_line(f, done);
+    f->nheaders = headers_before;
+    f->nwholes = wholes_before;
+    f->nunchecked = unchecked_before;
+    return true;
+}
+
 static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
     Node *init = st->as.forLoop.init, *cond = st->as.forLoop.cond;
     Node *upd = st->as.forLoop.update, *body = st->as.forLoop.body;
@@ -2778,6 +2987,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             return;
         }
         case N_FOR: {
+            if (try_matrix_build_loop(g, f, st)) return;
             if (try_push_loop(g, f, st)) return;
             if (try_builder_loop(g, f, st)) return;
             char *exit = label(f, "forexit");
