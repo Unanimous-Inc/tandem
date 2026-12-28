@@ -2711,8 +2711,11 @@ void tandem_array_push(Value arr, Value v) {
 __attribute__((always_inline))
 int tandem_array_fill_zero(Value arr, double from, double to, int inclusive) {
     double span = to - from;
+    if (!(span == span)) return 1; // NaN: no iterations
+    if (inclusive ? span >= 16777216.0 : span > 16777216.0) return 0;
+    if (inclusive ? span < -1.0 : span <= 0.0) return 1;
     long long count;
-    if (span > -1.0 && span < 16777216.0) {
+    if (true) {
         // Whole and fractional spans alike, without a call to the C library:
         // truncate, then correct toward minus infinity (inclusive) or plus
         // infinity (exclusive) with one comparison.

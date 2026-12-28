@@ -7870,26 +7870,34 @@ static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
                       diff > -1e300 && diff < 1e300;
         char *out;
         if (affine) {
-            // The condition becomes 0.0/1.0 by multiplying it in the integer
-            // domain by a runtime load of the bits of 1.0: InstCombine folds
-            // every constant form (the bit-pattern select, zext/uitofp, and a
-            // multiply by an immediate) back into `select double 0.0, 1.0`,
-            // and the backend lowers that select to a branch that mispredicts
-            // on a quarter of an edit-distance cell. The one operand it cannot
-            // name keeps the multiply and the bitcast, which never branch.
+            // The condition becomes 0.0/1.0 in the integer domain and is
+            // bitcast once: every float-domain form of this (an f64 select
+            // of constants, zext/uitofp, a multiply then an fsub) is folded
+            // back into `select double 0.0, 1.0`, which the backend lowers
+            // to a data-dependent branch that mispredicts on a quarter of an
+            // edit-distance cell. The multiplier is a runtime load so the
+            // fold cannot name its operand either; `one` is the bit pattern
+            // of 1.0, so `one * z` is 1.0 when the condition holds and
+            // `one - that` is 1.0 when it does not.
             add_external_global_once(g, "@tandem_unit_bit");
             char *one = tmp(f);
             emit(f, "%s = load volatile i64, ptr @tandem_unit_bit, align 8", one);
             char *z = tmp(f);
             emit(f, "%s = zext i1 %s to i64", z, cnd);
-            char *bits = tmp(f);
-            emit(f, "%s = mul i64 %s, %s", bits, z, one);
-            char *zd = tmp(f);
-            emit(f, "%s = bitcast i64 %s to double", zd, bits);
+            char *hit = tmp(f);
+            emit(f, "%s = mul i64 %s, %s", hit, z, one);
+            char *miss_bits = hit;
             if (av == 0.0 && bv == 1.0) {
-                out = tmp(f);
-                emit(f, "%s = fsub double 0x3FF0000000000000, %s", out, zd);
-            } else if (av == 1.0 && bv == 0.0) {
+                miss_bits = tmp(f);
+                emit(f, "%s = sub i64 %s, %s", miss_bits, one, hit);
+            }
+            char *zd = tmp(f);
+            emit(f, "%s = bitcast i64 %s to double", zd, miss_bits);
+            if (av == 1.0 && bv == 0.0) {
+                char *td = tmp(f);
+                emit(f, "%s = bitcast i64 %s to double", td, hit);
+                out = td;
+            } else if (av == 0.0 && bv == 1.0) {
                 out = zd;
             } else if (av == bv) {
                 out = zd;
