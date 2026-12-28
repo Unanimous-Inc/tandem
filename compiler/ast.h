@@ -520,6 +520,9 @@ struct FnNode {
     char *externLib;
     CType *cRet;
     CTypeVec cParams;
+    // A function declared inside an `extern module` block: its C ABI shape is
+    // the module's, and a call to it goes through the C-ABI loader.
+    struct ExternModule *cabi;
     // class members
     ClassDecl *owner;
     bool isStatic;
@@ -645,6 +648,22 @@ struct IfaceDecl {
     int id;
 };
 
+// One `extern module greet from "./libgreet.so" { fn ...; }` declaration: a
+// C-ABI module's declared interface. The functions are ordinary FnNodes with
+// Tandem annotations and no body; `nsModule` is the synthetic namespace that
+// makes `greet.add(...)` resolve to them.
+typedef struct ExternModule {
+    char *name;
+    char *path;
+    FnNode **fns;
+    int nfns;
+    int line;
+    int col;
+    int id;
+    Module *nsModule;
+    bool isCAbi;
+} ExternModule;
+
 // ---- nodes ---------------------------------------------------------------
 
 typedef enum {
@@ -657,6 +676,7 @@ typedef enum {
     N_IFACE_DECL,
     N_TYPE_ALIAS,
     N_EXTERN_DECL,
+    N_EXTERN_MODULE,
     N_IF,
     N_WHILE,
     N_DO_WHILE,
@@ -809,6 +829,10 @@ struct Node {
             FnNode *fn;
             bool exported;
         } externDecl;
+        struct {
+            ExternModule *mod;
+            bool exported;
+        } externModule;
         struct {
             Node *cond;
             Node *then;
@@ -1124,6 +1148,9 @@ struct Module {
     // -1 when the module carries no tier attribute; otherwise TIER_CORE,
     // TIER_ALLOC or TIER_STD from a leading `#![no_std]` / `#![tier = "..."]`.
     int tierAttr;
+    // The synthetic namespace of an `extern module` declaration; it has no
+    // body and cannot be compiled or used as a value.
+    bool isCAbiModule;
     Module *next;
 };
 
@@ -1241,6 +1268,41 @@ bool dyn_export_is_fn(DynExport *e);
 // file is not a Tandem library. `tandem exports` prints it.
 char *dyn_manifest_in_file(const char *path);
 int exports_command(const char *path);
+
+// The C-ABI surface of `tandem build --c-shared` (docs/c-abi-modules.md): the
+// exports whose Tandem types have a C ABI spelling.
+typedef struct CAbiExport CAbiExport;
+typedef struct CAbiSurface CAbiSurface;
+// The C ABI kinds, numbered to match CABI_KIND_* in runtime/cabi.c.
+typedef enum {
+    CABIK_I8 = 0, CABIK_U8 = 1, CABIK_I16 = 2, CABIK_U16 = 3,
+    CABIK_I32 = 4, CABIK_U32 = 5, CABIK_I64 = 6, CABIK_U64 = 7,
+    CABIK_F64 = 8, CABIK_BOOL = 9, CABIK_CHAR = 10,
+    CABIK_VOID = 11, CABIK_STRING = 12, CABIK_CSTRING = 13,
+    CABIK_PTR = 14, CABIK_SLICE = 15,
+} CAbiKind;
+CAbiSurface *cabi_surface(Analyzed *a);
+int cabi_surface_len(CAbiSurface *s);
+CAbiExport *cabi_surface_at(CAbiSurface *s, int i);
+const char *cabi_export_name(CAbiExport *e);
+const char *cabi_export_symbol(CAbiExport *e);
+const char *cabi_export_sig(CAbiExport *e);
+FnNode *cabi_export_fn(CAbiExport *e);
+const char *cabi_surface_module(CAbiSurface *s);
+int cabi_export_nparams(CAbiExport *e);
+CAbiKind cabi_export_ret(CAbiExport *e);
+CAbiKind cabi_export_ret_elem(CAbiExport *e);
+CAbiKind cabi_export_param(CAbiExport *e, int i);
+CAbiKind cabi_export_param_elem(CAbiExport *e, int i);
+// The canonical signature text of a declared or exported function.
+char *cabi_fn_sig(FnNode *fn);
+// The C ABI kind of one annotation, or -1 when it has none.
+int cabi_kind_ann(TypeAnn *ann, CAbiKind *elem);
+void cabi_surface_manifest(CAbiSurface *s, Buf *out);
+int cabi_write_header(CAbiSurface *s, const char *path);
+// The same code generation for `tandem build --c-shared`: the C ABI stubs,
+// the TDMCAB1 manifest, and the module's fixed entry points.
+void generate_cabi_library_ir(Analyzed *a, CAbiSurface *s, Buf *out);
 
 void analyze(Program *prog, Analyzed *out);
 void generate_ir(Analyzed *a, Buf *out);

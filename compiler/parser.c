@@ -896,11 +896,91 @@ static TypeAnn *c_type_ann(Parser *p, CType *ct, const Token *t) {
 static bool is_extern_decl_start(Parser *p) {
     if (!at_name(p, "extern")) return false;
     if (is_at(p, 1, TOK_STR, NULL)) return true;
+    if (is_at(p, 1, TOK_NAME, "module")) return true;
     return is_at(p, 1, TOK_NAME, "load") && is_at(p, 2, TOK_STR, NULL);
+}
+
+// `extern module greet from "./libgreet.so" { fn add(a: i32, b: i32): i32; }`
+//
+// A C-ABI module's declared interface (docs/c-abi-modules.md). The functions
+// are written in Tandem annotations and lowered to body-less extern FnNodes
+// that remember the module, so calls are statically typed and go through the
+// C-ABI loader rather than a plain `extern` symbol.
+static Node *parse_extern_module(Parser *p, bool exported) {
+    const Token *t = cur(p, 0);
+    p->i++; // `extern`
+    p->i++; // `module`
+    const Token *name = expect(p, TOK_NAME, NULL, "a module name");
+    if (!at_name(p, "from"))
+        parse_error(cur(p, 0), "Expected 'from' after the module name, then the library path");
+    p->i++;
+    const Token *path = expect(p, TOK_STR, NULL, "a library path string");
+    ExternModule *m = (ExternModule *)arena_alloc(sizeof(ExternModule));
+    memset(m, 0, sizeof *m);
+    m->name = arena_strdup(name->text);
+    m->path = arena_strdup(path->text);
+    m->line = t->line;
+    m->col = t->col;
+    m->isCAbi = true;
+    expect(p, TOK_PUNC, "{", "'{'");
+    int cap = 0;
+    while (!at_punc(p, "}")) {
+        if (at_punc(p, ";")) {
+            p->i++;
+            continue;
+        }
+        const Token *ft = cur(p, 0);
+        expect(p, TOK_KW, "fn", "'fn' inside an extern module block");
+        const Token *fname = expect(p, TOK_NAME, NULL, "a function name");
+        FnNode *fn = fn_node(p, ft, arena_strdup(fname->text), false, false, true, false);
+        fn->isExtern = true;
+        fn->externLazy = true;
+        fn->cabi = m;
+        fn->line = ft->line;
+        fn->col = ft->col;
+        expect(p, TOK_PUNC, "(", "'('");
+        while (!at_punc(p, ")")) {
+            const Token *pn = expect(p, TOK_NAME, NULL, "a parameter name");
+            expect(p, TOK_PUNC, ":", "':' after the parameter name");
+            TypeAnn *ann = parse_type(p);
+            Param *param = (Param *)arena_alloc(sizeof(Param));
+            memset(param, 0, sizeof *param);
+            param->name = arena_strdup(pn->text);
+            param->ann = ann;
+            param->line = pn->line;
+            param->col = pn->col;
+            vec_push(fn->params, param);
+            if (at_punc(p, ",")) {
+                p->i++;
+                continue;
+            }
+            break;
+        }
+        expect(p, TOK_PUNC, ")", "')'");
+        if (!at_punc(p, ":"))
+            parse_error(cur(p, 0),
+                        "Declared function '%s' needs a return type annotation: it is part "
+                        "of the module's interface",
+                        fn->name);
+        p->i++;
+        fn->ret = parse_type(p);
+        expect_semi(p, "a declared function");
+        if (m->nfns == cap) {
+            cap = cap ? cap * 2 : 4;
+            m->fns = (FnNode **)realloc(m->fns, (size_t)cap * sizeof(FnNode *));
+        }
+        m->fns[m->nfns++] = fn;
+    }
+    p->i++; // `}`
+    Node *n = node(p, N_EXTERN_MODULE, t);
+    n->as.externModule.mod = m;
+    n->as.externModule.exported = exported;
+    return n;
 }
 
 static Node *parse_extern_decl(Parser *p, bool exported) {
     const Token *t = cur(p, 0);
+    if (is_at(p, 1, TOK_NAME, "module")) return parse_extern_module(p, exported);
     p->i++; // `extern`
     bool lazy = false;
     if (at_name(p, "load")) {
