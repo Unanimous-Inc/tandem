@@ -8181,13 +8181,12 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     label_line(f, fast);
     char *fastval = NULL;
     if (as_weight) {
-        // The weight is the mismatch 0.0/1.0, computed as
-        // min(|code_a - code_b|, 1) in the double domain. Any conversion of a
-        // boolean -- even through clamp(|a-b|, 1) in integers -- is folded by
+        // The weight is the mismatch 0.0/1.0, read from a 256-entry table by
+        // the exclusive-or of the two character codes. A boolean converted to
+        // double any other way -- even through clamp(|a-b|, 1) -- is folded by
         // InstCombine back into `select double 0.0, 1.0`, which the backend
-        // lowers to a data-dependent branch; the floating-point form survives
-        // as subsd/andpd/minsd. Both indices are whole here (the guard
-        // insists), so the bytes decide.
+        // lowers to a data-dependent branch; a table load stays a load. Both
+        // indices are whole here (the guard insists), so the bytes decide.
         char *ia = NULL;
         if (!shadow_index(f, node_a, &ia)) {
             ia = tmp(f);
@@ -8198,27 +8197,31 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
             ib = tmp(f);
             emit(f, "%s = fptosi double %s to i64", ib, bi);
         }
-        char *pa = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, data[0], ia);
-        char *ca = tmp(f);
-        emit(f, "%s = load i8, ptr %s, align 1", ca, pa);
-        char *pb = tmp(f);
-        emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pb, data[1], ib);
-        char *cb = tmp(f);
-        emit(f, "%s = load i8, ptr %s, align 1", cb, pb);
-        char *c1 = tmp(f);
-        emit(f, "%s = uitofp i8 %s to double", c1, ca);
-        char *c2 = tmp(f);
-        emit(f, "%s = uitofp i8 %s to double", c2, cb);
-        char *dif = tmp(f);
-        emit(f, "%s = fsub double %s, %s", dif, c1, c2);
-        declare(g, "llvm.fabs.f64", "double (double)");
-        declare(g, "llvm.minnum.f64", "double (double, double)");
-        char *ad = tmp(f);
-        emit(f, "%s = call double @llvm.fabs.f64(double %s)", ad, dif);
+        char *ca = strbyte_lookup(f, node_a);
+        if (!ca) {
+            char *pa = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, data[0], ia);
+            ca = tmp(f);
+            emit(f, "%s = load i8, ptr %s, align 1", ca, pa);
+        }
+        char *cb = strbyte_lookup(f, node_b);
+        if (!cb) {
+            char *pb = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pb, data[1], ib);
+            cb = tmp(f);
+            emit(f, "%s = load i8, ptr %s, align 1", cb, pb);
+        }
+        char *xr = tmp(f);
+        emit(f, "%s = xor i8 %s, %s", xr, ca, cb);
+        char *ix = tmp(f);
+        emit(f, "%s = zext i8 %s to i64", ix, xr);
+        add_global_once(g, "@tandem_char_cost", "[256 x double]",
+                        "external global", "0");
+        char *tp = tmp(f);
+        emit(f, "%s = getelementptr [256 x double], ptr @tandem_char_cost, i64 0, "
+                "i64 %s", tp, ix);
         char *w = tmp(f);
-        emit(f, "%s = call double @llvm.minnum.f64(double %s, double 1.000000e+00)",
-             w, ad);
+        emit(f, "%s = load double, ptr %s, align 8", w, tp);
         if (neg) {
             char *inv = tmp(f);
             emit(f, "%s = fsub double 0x3FF0000000000000, %s", inv, w);

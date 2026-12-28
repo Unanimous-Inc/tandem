@@ -1,4 +1,10 @@
 // Tandem runtime core: values, memory, strings, arrays, closures, calls,
+// The cost of two character codes differing, indexed by their exclusive-or:
+// zero for an equal pair, one for any other. Generated code reads this table
+// for an edit-distance cell so the weight stays a load instead of a branch
+// (see emit_str_char_eq in compiler/irgen.c).
+double tandem_char_cost[256] = {[1 ... 255] = 1.0};
+
 // run-time type checks, errors and formatting.
 
 #define _GNU_SOURCE
