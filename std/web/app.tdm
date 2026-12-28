@@ -1,0 +1,650 @@
+#![tier = "std"]
+// The application layer: routes, middleware, error pages, static mounts,
+// sessions, CSRF, form/JSON/TOON bodies, templates with layouts, redirects
+// and cookies, over the pieces `std/web/router`, `std/web/session`,
+// `std/web/template`, `std/web/assets` and `std/net/http` already provide.
+//
+// An App owns one Router and one template registry. A request enters through
+// `handle`:
+//
+//   1. a static mount under its prefix is answered first, with no session and
+//      no middleware;
+//   2. the session is opened (when sessions are configured) so every layer
+//      and handler sees the same `ctx.session`;
+//   3. the layers run in registration order, `(ctx, next) => answer`, and the
+//      last one dispatches the resolved route;
+//   4. an unsafe HTTP method is checked against the session's CSRF token when
+//      `csrf` is on;
+//   5. whatever happens — `HttpError`, a thrown exception, the default 404 or
+//      405 — leaves as a clean error page (HTML, or JSON when the client asked
+//      for it), with `Allow` kept on a 405;
+//   6. cookies queued on the context are appended and a dirty session is
+//      committed before the response leaves.
+//
+// A route handler is `(req, ctx) => answer` where `answer` is anything
+// `http.toResponse` accepts (a Response, string, nullish value, or the
+// `{ status, headers, body }` shape), promise included. `ctx` is a `Context`
+// carrying the request, the matched parameters, the session and the helpers
+// below: `ctx.render`, `ctx.form`, `ctx.json`, `ctx.toon`, `ctx.redirect`,
+// `ctx.cookie`, `ctx.clearCookie`, `ctx.csrfToken` and `ctx.logout`.
+//
+// Diagnostics name what is wrong and how to fix it, as the rest of the house
+// does: `app: ...` for construction, `http.HttpError` statuses for request
+// failures. See docs/web-framework.md for the full contract.
+
+import * as http from "../net/http.tdm";
+import * as routing from "./router.tdm";
+import * as session from "./session.tdm";
+import * as tpl from "./template.tdm";
+import * as staticFiles from "./assets.tdm";
+
+fn kindName(value: any): string {
+  if (value === null) return "null";
+  if (kind value === "string") return "string";
+  if (kind value === "number") return "number";
+  if (kind value === "boolean") return "boolean";
+  if (Array.isArray(value)) return "array";
+  if (value is Map) return "Map";
+  if (kind value === "object") return "object";
+  return "value";
+}
+
+fn reasonOf(e: any): string {
+  if (e is Error) return (e as Error).message;
+  return String(e);
+}
+
+fn mergedCookieOptions(options: any): session.CookieOptions {
+  if (options !== null && options !== undefined && kind options === "object") {
+    return new session.CookieOptions().merge(options);
+  }
+  return new session.CookieOptions();
+}
+
+// ---- cookie and redirect helpers ----------------------------------------
+
+// Append one `Set-Cookie` to a response, percent-safe attributes from
+// `session.CookieOptions` (Path, Domain, Max-Age, HttpOnly, Secure, SameSite).
+export fn setCookie(res: http.Response, name: string, value: string, options: any = null): http.Response {
+  res.append("set-cookie", session.cookieHeader(name, value, mergedCookieOptions(options)));
+  return res;
+}
+
+// Expire a cookie the caller set before: same name, empty value, Max-Age=0.
+export fn clearCookie(res: http.Response, name: string, options: any = null): http.Response {
+  const opts = mergedCookieOptions(options);
+  opts.maxAge = 0;
+  res.append("set-cookie", session.cookieHeader(name, "", opts));
+  return res;
+}
+
+// A redirect response, 302 unless another status is asked for (301 permanent,
+// 303 after a POST, 307/308 to keep the method and body).
+export fn redirect(location: string, status: f64 = 302): http.Response {
+  if (location.length === 0) {
+    throw new Error("app: a redirect needs a location; pass the path or URL to send the client to");
+  }
+  return http.Response.redirect(location, status);
+}
+
+// The content type without its parameters, lowercased: `application/json;
+// charset=utf-8` is `application/json`.
+export fn mediaType(req: http.Request): string {
+  const raw = req.header("content-type");
+  if (raw === null) return "";
+  const semi = raw.indexOf(";");
+  return (semi >= 0 ? raw.slice(0, semi) : raw).trim().toLowerCase();
+}
+
+fn isUnsafeMethod(method: string): boolean {
+  return method !== "GET" && method !== "HEAD" && method !== "OPTIONS" && method !== "TRACE";
+}
+
+// The clean error page a 404, 405 or 500 answers with when nothing overrides
+// it: HTML text, the status line, the escaped message and, on a 405, the
+// methods the path does have.
+export fn errorPageHtml(status: f64, message: string, allow: string = ""): string {
+  const title = String(status) + " " + http.statusText(status);
+  let out = "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n" +
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" +
+    "<title>" + tpl.escapeHtml(title) + "</title>\n</head>\n<body>\n<main>\n" +
+    "<h1>" + tpl.escapeHtml(title) + "</h1>\n<p>" + tpl.escapeHtml(message) + "</p>\n";
+  if (allow.length > 0) out += "<p>Allowed: " + tpl.escapeHtml(allow) + "</p>\n";
+  out += "</main>\n</body>\n</html>\n";
+  return out;
+}
+
+// ---- configuration ------------------------------------------------------
+
+export class AppConfig {
+  // Shown nowhere by default; carried for a custom error view.
+  name: string = "app";
+  // When true a thrown non-HttpError shows its message on the 500 page;
+  // otherwise the page says only `internal server error`.
+  debug: boolean = false;
+  // A template name rendered around every `ctx.render` result unless the
+  // call names one (the layout writes `{{{ content }}}`). Empty means none.
+  layout: string = "";
+  // A directory of `.html` views loaded by name (the file's stem).
+  views: string = "";
+  // A template name used for 404/405/500 pages instead of the built-in one.
+  errorView: string = "";
+  // Whether unsafe methods verify the session's CSRF token. Only active when
+  // sessions are configured.
+  csrf: boolean = true;
+  // A static mount made on construction: `staticRoot` under `staticPrefix`.
+  staticRoot: string = "";
+  staticPrefix: string = "/static";
+
+  merge(self: AppConfig, given: any): AppConfig {
+    const out = new AppConfig();
+    out.name = kind given.name === "string" ? given.name as string : out.name;
+    if (kind given.debug === "boolean") out.debug = given.debug;
+    out.layout = kind given.layout === "string" ? given.layout as string : out.layout;
+    out.views = kind given.views === "string" ? given.views as string : out.views;
+    out.errorView = kind given.errorView === "string" ? given.errorView as string : out.errorView;
+    if (kind given.csrf === "boolean") out.csrf = given.csrf;
+    out.staticRoot = kind given.staticRoot === "string" ? given.staticRoot as string : out.staticRoot;
+    out.staticPrefix = kind given.staticPrefix === "string" ? given.staticPrefix as string : out.staticPrefix;
+    return out;
+  }
+}
+
+// One static mount: a router prefix and an `assets.Assets` handler over it.
+export class StaticMount {
+  prefix: string = "/static";
+  assets: staticFiles.Assets;
+
+  constructor(self: StaticMount, prefix: string, assets: staticFiles.Assets) {
+    self.prefix = prefix;
+    self.assets = assets;
+  }
+}
+
+// Normalizes a mount prefix: leading slash, no trailing slash (except "/").
+fn normalizePrefix(prefix: string): string {
+  let p = prefix;
+  if (p.length === 0) p = "/";
+  if (!p.startsWith("/")) p = "/" + p;
+  while (p.length > 1 && p.endsWith("/")) p = p.slice(0, p.length - 1);
+  return p;
+}
+
+fn copyEntries(target: any, source: any): void {
+  if (source === null || source === undefined) return;
+  if (source is Map) {
+    const given = source as any;
+    for (const key of given.keys()) target.set(key, given.get(key));
+    return;
+  }
+  if (kind source === "object" && !Array.isArray(source)) {
+    for (const key of Object.keys(source)) target.set(key, source[key]);
+  }
+}
+
+// ---- the per-request context --------------------------------------------
+
+export class Context {
+  app: App;
+  req: http.Request;
+  method: string = "";
+  path: string = "";
+  params: any = new Map();
+  route: routing.Route | null = null;
+  // The request's session when the app was given sessions; null otherwise.
+  session: session.Session | null = null;
+  // `Set-Cookie` values queued by `cookie`/`clearCookie` and cleared by
+  // `logout`; the app appends them to the response it finally sends.
+  cookies: string[] = [];
+  destroyed: boolean = false;
+
+  constructor(self: Context, app: App, req: http.Request) {
+    self.app = app;
+    self.req = req;
+    self.method = req.method.toUpperCase();
+    self.path = req.path;
+  }
+
+  // The CSRF token this session carries, or "" when there is no session.
+  csrfToken(self: Context): string {
+    if (self.session === null) return "";
+    return session.csrfToken(self.session);
+  }
+
+  // A queued cookie on this response. Same attributes as `setCookie`.
+  cookie(self: Context, name: string, value: string, options: any = null): Context {
+    self.cookies.push(session.cookieHeader(name, value, mergedCookieOptions(options)));
+    return self;
+  }
+
+  // Expire a cookie on this response.
+  clearCookie(self: Context, name: string, options: any = null): Context {
+    const opts = mergedCookieOptions(options);
+    opts.maxAge = 0;
+    self.cookies.push(session.cookieHeader(name, "", opts));
+    return self;
+  }
+
+  // Drop the session: its record is destroyed (server mode) and its cookie
+  // expired, whatever the handler answers.
+  logout(self: Context): Context {
+    self.destroyed = true;
+    return self;
+  }
+
+  // A `application/x-www-form-urlencoded` body as a Map. `+` reads as a space.
+  form(self: Context): any {
+    const type = mediaType(self.req);
+    if (type !== "application/x-www-form-urlencoded") {
+      throw new http.HttpError(415, "expected an application/x-www-form-urlencoded body (got " +
+        (type.length > 0 ? type : "no Content-Type") + "); send the form with that header");
+    }
+    return self.req.form();
+  }
+
+  // A JSON body. `application/json` and any `*+json` type are accepted; a
+  // malformed body is a 400 naming the parse failure, not a 500.
+  json(self: Context): any {
+    const type = mediaType(self.req);
+    if (type !== "application/json" && !type.endsWith("+json")) {
+      throw new http.HttpError(415, "expected an application/json body (got " +
+        (type.length > 0 ? type : "no Content-Type") + "); send the JSON with that header");
+    }
+    try {
+      return JSON.parse(self.req.text());
+    } catch (e) {
+      throw new http.HttpError(400, "invalid JSON body: " + reasonOf(e));
+    }
+  }
+
+  // A TOON body (`application/toon` or `text/toon`), parsed by the runtime's
+  // codec. A malformed document is a 400 that names the codec's complaint.
+  toon(self: Context): any {
+    const type = mediaType(self.req);
+    if (type !== "application/toon" && type !== "text/toon") {
+      throw new http.HttpError(415, "expected an application/toon body (got " +
+        (type.length > 0 ? type : "no Content-Type") + "); send the TOON with that header");
+    }
+    try {
+      return TOON.parse(self.req.text());
+    } catch (e) {
+      throw new http.HttpError(400, "invalid TOON body: " + reasonOf(e));
+    }
+  }
+
+  // One parser chosen by the request's content type. Anything else is a 415
+  // naming the three types the framework reads.
+  body(self: Context): any {
+    const type = mediaType(self.req);
+    if (type === "application/x-www-form-urlencoded") return self.form();
+    if (type === "application/json" || type.endsWith("+json")) return self.json();
+    if (type === "application/toon" || type === "text/toon") return self.toon();
+    throw new http.HttpError(415, "unsupported request body type '" +
+      (type.length > 0 ? type : "none") + "'; send application/x-www-form-urlencoded, application/json or application/toon");
+  }
+
+  // Render a named template to an HTML response. The context carries the
+  // caller's `data` plus `csrf`, `path` and `method`; when the app has a
+  // default layout (or `layout` names one) the rendered page is passed to the
+  // layout as the raw `content` value. Pass `layout` as "" to skip the app's
+  // default layout for this call.
+  render(self: Context, name: string, data: any = null, layout: string | null = null, status: f64 = 200): http.Response {
+    const views = self.app.templates;
+    const ctx = new Map();
+    ctx.set("csrf", self.csrfToken());
+    ctx.set("path", self.req.path);
+    ctx.set("method", self.req.method);
+    copyEntries(ctx, data);
+    let page = views.render(name, ctx);
+    let layoutName = self.app.config.layout;
+    if (layout !== null) layoutName = layout;
+    if (layoutName.length > 0) {
+      ctx.set("content", page);
+      page = views.render(layoutName, ctx);
+    }
+    return http.Response.html(page, status);
+  }
+
+  redirect(self: Context, location: string, status: f64 = 302): http.Response {
+    return redirect(location, status);
+  }
+
+  html(self: Context, markup: string, status: f64 = 200): http.Response {
+    return http.Response.html(markup, status);
+  }
+
+  text(self: Context, text: string, status: f64 = 200): http.Response {
+    return http.Response.text(text, status);
+  }
+
+  jsonResponse(self: Context, value: any, status: f64 = 200): http.Response {
+    return http.Response.json(value, status);
+  }
+}
+
+// ---- the application ----------------------------------------------------
+
+// Constructors in this compiler cannot resolve `new module.Class()` directly
+// (the checker reads the class name as an undefined variable there), so the
+// three instances an App builds are made by these top-level helpers.
+fn newRouter(): routing.Router {
+  return new routing.Router();
+}
+
+fn newTemplates(): tpl.Templates {
+  return new tpl.Templates();
+}
+
+fn newSessions(config: any, key: string, store: any): session.Sessions {
+  return new session.Sessions(config, key, store);
+}
+
+fn isSessions(value: any): boolean {
+  return value is session.Sessions;
+}
+
+export class App {
+  config: AppConfig;
+  router: routing.Router;
+  templates: tpl.Templates;
+  layers: fn[] = [];
+  mounts: StaticMount[] = [];
+  sessions: session.Sessions | null = null;
+  notFoundHandler: fn | null = null;
+  errorHandler: fn | null = null;
+
+  // Options (all optional): `name`, `debug`, `layout`, `views`, `errorView`,
+  // `csrf`, `staticRoot`, `staticPrefix`, and `sessions` — either a
+  // `session.Sessions` or `{ config, key, store }` to build one.
+  constructor(self: App, options: any = {}) {
+    const given: any = kind options === "object" && options !== null ? options : {};
+    self.config = new AppConfig().merge(given);
+    self.router = newRouter();
+    self.templates = newTemplates();
+    if (given.sessions !== undefined && given.sessions !== null) {
+      if (isSessions(given.sessions)) {
+        self.sessions = given.sessions as session.Sessions;
+      } else if (kind given.sessions === "object" && kind given.sessions.key === "string") {
+        const spec: any = given.sessions;
+        self.sessions = newSessions(spec.config ?? {}, spec.key as string, spec.store ?? null);
+      } else {
+        throw new Error("app: `sessions` must be a session.Sessions or { config, key, store }; build one with new session.Sessions(...)");
+      }
+    }
+    if (self.config.views.length > 0) self.views(self.config.views);
+    if (self.config.staticRoot.length > 0) {
+      self.static(self.config.staticPrefix, { root: self.config.staticRoot });
+    }
+  }
+
+  // Register a middleware layer, `(ctx, next) => answer`. The first layer is
+  // outermost; `next()` runs the rest of the chain and returns its answer.
+  use(self: App, layer: fn): App {
+    self.layers.push(layer);
+    return self;
+  }
+
+  add(self: App, method: string, pattern: string, handler: fn): App {
+    self.router.add(method, pattern, handler);
+    return self;
+  }
+
+  get(self: App, pattern: string, handler: fn): App {
+    return self.add("GET", pattern, handler);
+  }
+
+  post(self: App, pattern: string, handler: fn): App {
+    return self.add("POST", pattern, handler);
+  }
+
+  put(self: App, pattern: string, handler: fn): App {
+    return self.add("PUT", pattern, handler);
+  }
+
+  patch(self: App, pattern: string, handler: fn): App {
+    return self.add("PATCH", pattern, handler);
+  }
+
+  delete(self: App, pattern: string, handler: fn): App {
+    return self.add("DELETE", pattern, handler);
+  }
+
+  head(self: App, pattern: string, handler: fn): App {
+    return self.add("HEAD", pattern, handler);
+  }
+
+  options(self: App, pattern: string, handler: fn): App {
+    return self.add("OPTIONS", pattern, handler);
+  }
+
+  notFound(self: App, handler: fn): App {
+    self.notFoundHandler = handler;
+    return self;
+  }
+
+  // Replace the built-in error page. Called `(ctx, status, message, allow)`
+  // and answers anything a handler may; a throw falls back to the built-in.
+  onError(self: App, handler: fn): App {
+    self.errorHandler = handler;
+    return self;
+  }
+
+  // Add a view template by name, from source text.
+  view(self: App, name: string, source: string): App {
+    self.templates.add(name, source);
+    return self;
+  }
+
+  // Load every `.html` file in a directory as a view named for its stem.
+  views(self: App, dir: string): App {
+    let entries: string[] = [];
+    try {
+      entries = fs.readdir(dir);
+    } catch (e) {
+      throw new Error("app: views directory '" + dir + "' cannot be read: " + reasonOf(e));
+    }
+    entries.sort();
+    for (const entry of entries) {
+      const dot = entry.lastIndexOf(".");
+      if (dot <= 0) continue;
+      const ext = entry.slice(dot).toLowerCase();
+      if (ext !== ".html" && ext !== ".htm") continue;
+      const source = fs.readFile(path.join(dir, entry));
+      self.templates.add(entry.slice(0, dot), source);
+    }
+    return self;
+  }
+
+  // Mount a directory of static files under a prefix. `options` is a root
+  // path or an `assets.Options` object (root required); every GET/HEAD under
+  // the prefix is answered by `assets.Assets` before sessions, CSRF and
+  // middleware.
+  static(self: App, prefix: string, options: any = {}): App {
+    let opts: any = {};
+    if (kind options === "string") {
+      opts = { root: options };
+    } else if (kind options === "object" && options !== null) {
+      opts = options;
+      if (kind options.root !== "string") opts.root = ".";
+    } else {
+      throw new Error("app: static mount options must be a root path or an object with a root");
+    }
+    const p = normalizePrefix(prefix);
+    for (const existing of self.mounts) {
+      if (existing.prefix === p) {
+        throw new Error("app: a static mount already answers " + p + "; remove the duplicate or choose another prefix");
+      }
+    }
+    self.mounts.push(new StaticMount(p, new staticFiles.Assets(opts)));
+    return self;
+  }
+
+  // The function to hand `http.create` or a plain handler slot.
+  handler(self: App): fn {
+    const app = self;
+    return (req) => app.handle(req);
+  }
+
+  createServer(self: App, options: any = {}): http.Server {
+    return http.create(self.handler(), options);
+  }
+
+  private matchMount(self: App, path: string): StaticMount | null {
+    let best: StaticMount | null = null;
+    for (const mount of self.mounts) {
+      const prefix = mount.prefix;
+      const fits = prefix === "/" || path === prefix || path.startsWith(prefix + "/");
+      if (!fits) continue;
+      if (best === null || prefix.length > best.prefix.length) best = mount;
+    }
+    return best;
+  }
+
+  private async staticFor(self: App, req: http.Request): any {
+    const mount = self.matchMount(req.path);
+    if (mount === null) return null;
+    if (mount.prefix !== "/" && req.path === mount.prefix) {
+      const target = mount.prefix + "/" + (req.query.length > 0 ? "?" + req.query : "");
+      return http.Response.redirect(target, 301);
+    }
+    const original = req.path;
+    let rest = mount.prefix === "/" ? original : original.slice(mount.prefix.length);
+    // The mount root already carries its trailing slash (the bare prefix was
+    // redirected above); `//` keeps assets.safePath from reading it as a
+    // directory without one and redirecting to the mount root again.
+    if (rest.length === 0 || rest === "/") rest = "//";
+    req.path = rest;
+    try {
+      const answer = await mount.assets.handle(req);
+      if (mount.prefix !== "/" && answer is http.Response) {
+        const res = answer as http.Response;
+        if (res.status === 301 || res.status === 302 || res.status === 307 || res.status === 308) {
+          const location = res.get("location");
+          if (location !== null && location.startsWith("/")) {
+            res.set("location", mount.prefix + location);
+          }
+        }
+      }
+      return answer;
+    } finally {
+      req.path = original;
+    }
+  }
+
+  private run(self: App, ctx: Context, index: f64): any {
+    if (index >= self.layers.length) return self.dispatch(ctx);
+    const layer = self.layers[index] as fn;
+    const app = self;
+    return layer(ctx, () => app.run(ctx, index + 1));
+  }
+
+  private dispatch(self: App, ctx: Context): any {
+    const req = ctx.req;
+    const match = self.router.resolve(req.method, req.path);
+    if (match.route !== null) {
+      ctx.route = match.route;
+      ctx.params = match.params;
+      if (self.config.csrf && self.sessions !== null && isUnsafeMethod(ctx.method)) {
+        if (ctx.session === null) {
+          throw new http.HttpError(403, "CSRF check needs a session; configure sessions before enabling csrf");
+        }
+        session.requireCsrf(self.sessions, ctx.session, req);
+      }
+      return (match.route.handler as fn)(req, ctx);
+    }
+    if (match.allowed.length > 0) {
+      const allow = match.allowed.join(", ");
+      if (ctx.method === "OPTIONS") {
+        const res = new http.Response(204);
+        res.set("allow", allow);
+        return res;
+      }
+      return self.errorAnswer(ctx, 405, "method not allowed", allow);
+    }
+    if (self.notFoundHandler !== null) {
+      return (self.notFoundHandler as fn)(req, ctx);
+    }
+    return self.errorAnswer(ctx, 404, "not found", "");
+  }
+
+  private caught(self: App, ctx: Context, e: any): any {
+    if (e is http.HttpError) {
+      const err = e as http.HttpError;
+      return self.errorAnswer(ctx, err.status, err.message, "");
+    }
+    let message = "internal server error";
+    if (self.config.debug) message = reasonOf(e);
+    return self.errorAnswer(ctx, 500, message, "");
+  }
+
+  private errorAnswer(self: App, ctx: Context, status: f64, message: string, allow: string): any {
+    if (self.errorHandler !== null) {
+      try {
+        return (self.errorHandler as fn)(ctx, status, message, allow);
+      } catch (e) {
+        // A custom error page that throws must not hide the original failure.
+      }
+    }
+    return self.builtinError(ctx, status, message, allow);
+  }
+
+  private builtinError(self: App, ctx: Context, status: f64, message: string, allow: string): http.Response {
+    const accept = (ctx.req.header("accept") ?? "").toLowerCase();
+    if (accept.indexOf("application/json") >= 0 && accept.indexOf("text/html") < 0) {
+      const doc: any = { error: message, status: status };
+      if (allow.length > 0) doc.allow = allow;
+      const res = http.Response.json(doc, status);
+      if (allow.length > 0) res.set("allow", allow);
+      return res;
+    }
+    let page = "";
+    if (self.config.errorView.length > 0 && self.templates.has(self.config.errorView)) {
+      const data = new Map();
+      data.set("status", status);
+      data.set("title", http.statusText(status));
+      data.set("message", message);
+      data.set("allow", allow);
+      data.set("path", ctx.req.path);
+      try {
+        page = self.templates.render(self.config.errorView, data);
+      } catch (e) {
+        page = errorPageHtml(status, message, allow);
+      }
+    } else {
+      page = errorPageHtml(status, message, allow);
+    }
+    const res = http.Response.html(page, status);
+    if (allow.length > 0) res.set("allow", allow);
+    return res;
+  }
+
+  // The whole request path. Answers a Response, promise included.
+  async handle(self: App, req: http.Request): any {
+    const ctx = new Context(self, req);
+    const stat = await self.staticFor(req);
+    if (stat !== null) return http.toResponse(stat);
+    let answer: any = null;
+    try {
+      if (self.sessions !== null) {
+        ctx.session = session.open(self.sessions, req);
+      }
+      answer = await self.run(ctx, 0);
+    } catch (e) {
+      answer = await self.caught(ctx, e);
+    }
+    const res = http.toResponse(answer);
+    for (const cookie of ctx.cookies) res.append("set-cookie", cookie);
+    if (self.sessions !== null && ctx.session !== null) {
+      const s = ctx.session;
+      if (ctx.destroyed) {
+        session.destroy(self.sessions, s, res);
+      } else if (s.needsRotation) {
+        session.rotate(self.sessions, s);
+        session.commit(self.sessions, s, res);
+      } else if (s.dirty) {
+        session.commit(self.sessions, s, res);
+      }
+    }
+    return res;
+  }
+}

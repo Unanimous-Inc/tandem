@@ -79,6 +79,20 @@ fn matchRoute(route: Route, segments: string[]): any {
   return params;
 }
 
+// What a method and a path resolve to: the route and its captured parameters
+// when one answers exactly (or a GET route for HEAD), and every method the
+// path does have for a 405 or an OPTIONS. A caller that layers its own
+// handlers, error pages or request context over the router asks `resolve`
+// instead of `handle`: matching stays here, the answer around it is the
+// caller's.
+export class Match {
+  route: Route | null = null;
+  params: any = null;
+  allowed: string[] = [];
+  method: string = "";
+  path: string = "";
+}
+
 export class Router {
   routes: Route[] = [];
   layers: fn[] = [];
@@ -174,9 +188,15 @@ export class Router {
     return layer(req, () => router.step(req, index + 1));
   }
 
-  private dispatch(self: Router, req: http.Request): any {
-    const segments = splitPath(req.path);
-    const method = req.method.toUpperCase();
+  // Match a method and a path against the routes, without answering. A path
+  // that fits no route leaves `route` null and `allowed` empty; a path that
+  // fits another method leaves `route` null with `allowed` naming them.
+  resolve(self: Router, method: string, path: string): Match {
+    const segments = splitPath(path);
+    const upper = method.toUpperCase();
+    const match = new Match();
+    match.method = upper;
+    match.path = path;
     let exact: Route | null = null;
     let exactParams: any = null;
     let fallback: Route | null = null;
@@ -189,19 +209,31 @@ export class Router {
         allowed.push(route.method);
         if (route.method === "GET" && allowed.indexOf("HEAD") < 0) allowed.push("HEAD");
       }
-      if (exact === null && route.method === method) {
+      if (exact === null && route.method === upper) {
         exact = route;
         exactParams = params;
-      } else if (fallback === null && method === "HEAD" && route.method === "GET") {
+      } else if (fallback === null && upper === "HEAD" && route.method === "GET") {
         fallback = route;
         fallbackParams = params;
       }
     }
-    if (exact !== null) return callRoute(exact, req, exactParams);
-    if (fallback !== null) return callRoute(fallback, req, fallbackParams);
-    if (allowed.length > 0) {
-      const allow = allowed.join(", ");
-      if (method === "OPTIONS") {
+    match.allowed = allowed;
+    if (exact !== null) {
+      match.route = exact;
+      match.params = exactParams;
+    } else if (fallback !== null) {
+      match.route = fallback;
+      match.params = fallbackParams;
+    }
+    return match;
+  }
+
+  private dispatch(self: Router, req: http.Request): any {
+    const match = self.resolve(req.method, req.path);
+    if (match.route !== null) return callRoute(match.route, req, match.params);
+    if (match.allowed.length > 0) {
+      const allow = match.allowed.join(", ");
+      if (match.method === "OPTIONS") {
         const res = new http.Response(204);
         res.set("allow", allow);
         return res;

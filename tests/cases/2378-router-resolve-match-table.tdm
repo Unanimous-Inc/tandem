@@ -1,0 +1,56 @@
+//! exit: 0
+// Router.resolve answers the match without producing a response: an exact
+// route with its captured parameters, HEAD falling back to GET, the allowed
+// methods for a path under another method, and no route for a missing path.
+import * as web from "../../std/net/http.tdm";
+import * as routing from "../../std/web/router.tdm";
+
+const router = new routing.Router();
+router.get("/users/:id", (req, ctx) => "user");
+router.post("/users/:id", (req, ctx) => "create");
+router.get("/files/*rest", (req, ctx) => "files");
+router.delete("/only-delete", (req, ctx) => "gone");
+const layer = (req, next) => next();
+router.use(layer);
+
+const exact = router.resolve("GET", "/users/a%20b");
+assert(exact.route !== null && exact.method === "GET" && exact.path === "/users/a%20b");
+assert(exact.params.get("id") === "a b");
+assert(exact.allowed.length === 3);
+assert(exact.allowed[0] === "GET" && exact.allowed[1] === "HEAD" && exact.allowed[2] === "POST");
+
+const lower = router.resolve("get", "/users/7");
+assert(lower.route !== null && lower.method === "GET");
+
+const head = router.resolve("HEAD", "/users/7");
+assert(head.route !== null && head.route.method === "GET" && head.params.get("id") === "7");
+
+const missingMethod = router.resolve("PATCH", "/users/7");
+assert(missingMethod.route === null && missingMethod.params === null);
+assert(missingMethod.allowed.join(",") === "GET,HEAD,POST");
+
+const wild = router.resolve("GET", "/files/a/b.txt");
+assert(wild.route !== null && wild.params.get("rest") === "a/b.txt");
+
+const none = router.resolve("GET", "/nowhere");
+assert(none.route === null && none.allowed.length === 0);
+
+const onlyDelete = router.resolve("GET", "/only-delete");
+assert(onlyDelete.route === null && onlyDelete.allowed.join(",") === "DELETE");
+
+// resolve does not run middleware or the handler, and leaves the router's own
+// handler behaviour unchanged.
+let ran = 0;
+const app = new routing.Router();
+app.use((req, next) => {
+  ran++;
+  return next();
+});
+app.get("/ping", (req, ctx) => "pong");
+assert(app.resolve("GET", "/ping").route !== null);
+assert(ran === 0);
+const req = new web.Request();
+req.method = "GET";
+req.path = "/ping";
+assert(app.handle(req) === "pong");
+assert(ran === 1);

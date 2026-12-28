@@ -8,9 +8,9 @@ partial, and what is missing. Each line names the evidence: a module, a case in
 The starting point is present and tested: one connection loop with keep-alive,
 chunked framing and request streaming (`std/net/http`), routing and middleware
 (`std/web/router`), a session manager (`std/web/session`), static files and
-uploads (`std/web/assets`), templates (`std/web/template`), an OAuth client
-(`std/net/oauth`), and the runtime's own sockets, cookies, WebSocket and HTTP/2
-primitives.
+uploads (`std/web/assets`), templates (`std/web/template`), the application
+layer (`std/web/app`), an OAuth client (`std/net/oauth`), and the runtime's own
+sockets, cookies, WebSocket and HTTP/2 primitives.
 
 | need | state | evidence |
 | --- | --- | --- |
@@ -25,7 +25,8 @@ primitives.
 | WebSocket | **present** | runtime `ws.connect accept acceptRequest send sendBinary recv ping close isOpen`, cases 149, 150, 153, 192, 2257-2259; client and server speak text, binary, fragmented, ping/pong and close-code framing and negotiate `permessage-deflate`. `std/net/http` has the upgrade hook: a route answers `upgradeWebSocket(req, session, options?)`, the router sees an ordinary GET, the server validates the handshake and hands the parsed key, selected subprotocol, buffered frame bytes and deflate choice to `ws.acceptRequest`; cases 2241-2243, `docs/net-http.md`. |
 | streaming | **present** | responses stream: `Response.streamWith`, `Writer` with chunked framing, assets stream in 64 KiB windows (`docs/web-assets.md`). Requests stream with `streaming: true`: `req.bodyStream` (`BodyStream.read/readAll/text/discard`) de-frames fixed-length and chunked bodies under the `limits.body` cap in `uploadChunk` pieces (`docs/net-http.md`, cases 2245-2248), and the std server can gzip buffered responses. No SSE helper. |
 | body parsing | **present** | urlencoded `Request.form()`, `Request.json()`, query `Request.queryParam` with percent-decoding, multipart `Request.multipart()`, and byte/string conversion in `std/net/bytes` (`docs/net-http.md`). |
-| error answers | **present** | `Server.handle` catches handler errors: `HttpError` keeps its status, anything else is a 500; the router lets the same errors reach the server. |
+| error answers | **present** | `Server.handle` catches handler errors: `HttpError` keeps its status, anything else is a 500; the router lets the same errors reach the server. The App layer renders clean 404/405/500 pages with JSON negotiation and an `Allow` header on a 405 (`std/web/app.tdm`). |
+| application layer | **present** | `std/web/app`: an `App` owns routes and a `(ctx, next)` middleware chain over `std/web/router`, error pages, static mounts, session and CSRF wiring, form/JSON/TOON body parsing, template rendering with layouts, redirects and cookie helpers (`docs/web-framework.md`; cases 2372-2378). |
 | TLS and HTTP/2 | **partial** | the runtime has both on `http.listen`/`serveOnce` (`alpn`, `h2.connect request read close`, cases 158, 160, 153); the `std/net/http` server is HTTP/1.1 over a plain socket (`docs/net-http.md`). |
 
 ## What remains
@@ -35,6 +36,8 @@ primitives.
    in front of it.
 2. **Server-sent events** — a streaming response exists, but there is no SSE
    helper in `std/`.
+3. **Framework follow-ups** — a scaffold command or loki package template, and
+   one full blog or todo example with forms and a database over `std/web/app`.
 
 ## Landed in this stack
 
@@ -55,6 +58,10 @@ primitives.
   the handler as a bounded `BodyStream` (`streaming: true`) with fixed-length
   and chunked framing, plus optional response gzip; cases 2245-2248;
   `docs/net-http.md`.
+- **Application layer** — `std/web/app` with routes and middleware, clean error
+  pages, static mounts, session/CSRF wiring, form/JSON/TOON bodies, templates
+  with layouts, redirects and cookies, plus `examples/web-app`; cases
+  2372-2378; `docs/web-framework.md`.
 
 ## Estimates for the rest
 
@@ -62,3 +69,4 @@ primitives.
 | --- | --- | --- |
 | TLS/HTTP/2 on the std server | runtime listener with certificate and h2, `Server` options and an ALPN branch; tests with the existing test certificate | one PR, C + std |
 | SSE helper | a small chunked `text/event-stream` writer over `Response.streamWith` and `Writer` | small |
+| framework follow-ups | scaffold command or loki package template; a full blog or todo example with forms and a database, with tests | two PRs over `std/web/app` |
