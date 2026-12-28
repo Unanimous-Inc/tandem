@@ -6286,6 +6286,7 @@ void analyze(Program *prog, Analyzed *out) {
     A.pass = 0;
     for (int pass = 0; pass < 8; pass++) {
         A.pass = pass;
+        if (pass > 0) ann_table_free(&A.anns);
         ann_table_init(&A.anns);
         A.functions.len = 0;
         for (int i = 0; i < R.syms.len; i++) {

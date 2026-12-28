@@ -710,6 +710,7 @@ int check_source(const char *path) {
     } else if (tier == TIER_ALLOC) {
         validate_alloc_tier(&analyzed);
     }
+    ann_table_free(&analyzed.anns);
     return 0;
 }
 
