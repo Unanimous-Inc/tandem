@@ -954,3 +954,20 @@ Two fixes were tried and measured neutral, and are **not shipped**:
 item 12 (B1-B5): a direct entry point for a closure whose body is numeric, so
 the two passes drop from 20-odd instructions a element to the C twin's 5. That
 is a backend change across the ABI and is not something a runtime edit reaches.
+
+- **Default `Array#sort()` over a string array: flat keys and a packed first
+  word** — after 4.13.0. `merge_sort` compared through
+  `tandem_str_from_value` plus `tandem_str_cmp` per pair. An all-string array
+  now builds a key per element once (the first eight bytes packed big-endian
+  into a `uint64_t`, the length, the value) and quicksorts the keys in place;
+  equal strings are indistinguishable, so the string-only path does not need
+  the merge's stability. Most comparisons decide on the packed word; `memcmp`
+  from byte eight runs only on a tie. Short strings (bytes carried inline in
+  the value) are decoded into the word, so no pointer outlives the key. Small
+  ranges close with insertion sort and an already ordered array returns before
+  any sort. Case 975. **Measured** on beasted (load 12 at start, three rounds
+  interleaved): the control row `str-sort` (300k vocabulary words, default
+  compare) 461 ms -> **187 ms** against C `qsort`+`strcmp` 231 -> 248 ms, ratio
+  **2.00 -> 0.75**; `sort-1m`, `string-concat`, `hashmap` and `array-reduce`
+  moved within load noise and do not take the path. Cases 975, 1098 and the
+  differential 958 still pass.
