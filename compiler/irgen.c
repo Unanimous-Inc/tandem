@@ -2448,16 +2448,30 @@ static bool try_push_loop(IRGen *g, FnEmitter *f, Node *st) {
 
     if (constant) {
         Val value = emit_expr(g, f, args[0]);
-        declare(g, "tandem_array_fill_loop",
-                "i32 (i64, i64, i64, i64, i32)");
+        bool zero = args[0]->kind == N_NUM && args[0]->as.num.value == 0.0;
         char *res = tmp(f);
         char *slow = label(f, "fillslow");
         char *done = label(f, "filldone");
-        emit(f,
-             "%s = call i32 @tandem_array_fill_loop(i64 %s, i64 %s, i64 %s, "
-             "i64 %s, i32 %d)",
-             res, box(f, arrs[0]), box(f, value), box(f, from), box(f, bound),
-             inclusive);
+        if (zero) {
+            // The row-of-zeroes fill has its own entry: no value argument, no
+            // tagged-value conversion, and no generic value path, which is the
+            // whole of the array fill in a Levenshtein matrix row.
+            declare(g, "tandem_array_fill_zero",
+                    "i32 (i64, double, double, i32)");
+            char *from_d = unbox(g, f, from, T_f64, st->line, st->col);
+            char *bound_d = unbox(g, f, bound, T_f64, st->line, st->col);
+            emit(f, "%s = call i32 @tandem_array_fill_zero(i64 %s, double %s, "
+                    "double %s, i32 %d)",
+                 res, box(f, arrs[0]), from_d, bound_d, inclusive);
+        } else {
+            declare(g, "tandem_array_fill_loop",
+                    "i32 (i64, i64, i64, i64, i32)");
+            emit(f,
+                 "%s = call i32 @tandem_array_fill_loop(i64 %s, i64 %s, i64 %s, "
+                 "i64 %s, i32 %d)",
+                 res, box(f, arrs[0]), box(f, value), box(f, from), box(f, bound),
+                 inclusive);
+        }
         char *fell_back = tmp(f);
         emit(f, "%s = icmp eq i32 %s, 0", fell_back, res);
         cond_br(f, fell_back, slow, done);
@@ -7831,6 +7845,8 @@ static bool arm_backed_by_cond(Node *arm, Node *cond) {
     return false;
 }
 
+static char *emit_str_char_weight(IRGen *g, FnEmitter *f, Node *cond, bool neg);
+
 static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
     Node *tnode = e->as.ternary.then;
     Node *enode = e->as.ternary.els;
@@ -7838,11 +7854,32 @@ static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
     Ty *ty = e->t ? e->t : T_unknown;
     if (ty->k == TY_NUMBER && tnode && enode && tnode->kind == N_NUM &&
         enode->kind == N_NUM) {
-        Val cv = emit_expr(g, f, tcond);
-        char *cnd = to_cond(g, f, tcond, cv);
-        char *out = tmp(f);
-        emit(f, "%s = select i1 %s, double %s, double %s", out, cnd,
-             double_lit(tnode->as.num.value), double_lit(enode->as.num.value));
+        double av = tnode->as.num.value, bv = enode->as.num.value;
+        char *out;
+        if (tcond && tcond->kind == N_BINARY &&
+            (tcond->as.binary.op == OP_EQ || tcond->as.binary.op == OP_SEQ ||
+             tcond->as.binary.op == OP_NE || tcond->as.binary.op == OP_SNE) &&
+            is_string_index(tcond->as.binary.left) &&
+            is_string_index(tcond->as.binary.right)) {
+            // `a[i] === b[j] ? 0 : 1` in an edit distance: the weight is the
+            // mismatch 0.0/1.0 from the character codes, which never becomes
+            // the f64 select the backend turns into a branch.
+            bool neg = tcond->as.binary.op == OP_NE ||
+                       tcond->as.binary.op == OP_SNE;
+            char *w = emit_str_char_weight(g, f, tcond, neg);
+            if (av == bv) {
+                out = double_lit(av);
+            } else {
+                char *d = tmp(f);
+                emit(f, "%s = fmul double %s, %s", d, w, double_lit(bv - av));
+                out = tmp(f);
+                emit(f, "%s = fadd double %s, %s", out, d, double_lit(av));
+            }
+        } else {
+            Val cv = emit_expr(g, f, tcond);
+            char *cnd = to_cond(g, f, tcond, cv);
+            out = select_double(f, cnd, double_lit(av), double_lit(bv));
+        }
         Val v = {out, REP_DOUBLE};
         return v;
     }
@@ -7994,7 +8031,8 @@ static char *strbyte_lookup(FnEmitter *f, Node *index) {
 
 static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b,
                               char *bi, Sym *sym_a, Sym *sym_b, Node *node_a,
-                              Node *node_b, Node *obj_a, Node *obj_b) {
+                              Node *node_b, Node *obj_a, Node *obj_b,
+                              bool as_weight, bool neg) {
     // The code point index has to be an integer inside the string, and both
     // strings have to be known ASCII: then the code-point index is the byte
     // offset. Anything else takes the runtime call.
@@ -8132,14 +8170,70 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         }
     }
 
+    if (as_weight &&
+        (!index_is_whole(f, node_a) || !index_is_whole(f, node_b)))
+        guard = arena_strdup("false");
     char *fast = label(f, "chareqascii");
     char *slow = label(f, "chareqcall");
     char *done = label(f, "chareqdone");
     cond_br(f, guard, fast, slow);
 
     label_line(f, fast);
-    char *eqfast = tmp(f);
-    {
+    char *fastval = NULL;
+    if (as_weight) {
+        // The weight is the mismatch 0.0/1.0, read from a 256-entry table by
+        // the exclusive-or of the two character codes. A boolean converted to
+        // double any other way -- even through clamp(|a-b|, 1) -- is folded by
+        // InstCombine back into `select double 0.0, 1.0`, which the backend
+        // lowers to a data-dependent branch; a table load stays a load. Both
+        // indices are whole here (the guard insists), so the bytes decide.
+        char *ia = NULL;
+        if (!shadow_index(f, node_a, &ia)) {
+            ia = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", ia, ai);
+        }
+        char *ib = NULL;
+        if (!shadow_index(f, node_b, &ib)) {
+            ib = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", ib, bi);
+        }
+        char *ca = strbyte_lookup(f, node_a);
+        if (!ca) {
+            char *pa = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pa, data[0], ia);
+            ca = tmp(f);
+            emit(f, "%s = load i8, ptr %s, align 1", ca, pa);
+        }
+        char *cb = strbyte_lookup(f, node_b);
+        if (!cb) {
+            char *pb = tmp(f);
+            emit(f, "%s = getelementptr i8, ptr %s, i64 %s", pb, data[1], ib);
+            cb = tmp(f);
+            emit(f, "%s = load i8, ptr %s, align 1", cb, pb);
+        }
+        char *xr = tmp(f);
+        emit(f, "%s = xor i8 %s, %s", xr, ca, cb);
+        char *ix = tmp(f);
+        emit(f, "%s = zext i8 %s to i64", ix, xr);
+        add_global_once(g, "@tandem_char_cost", "[256 x double]",
+                        "external global", "0");
+        char *tp = tmp(f);
+        emit(f, "%s = getelementptr [256 x double], ptr @tandem_char_cost, i64 0, "
+                "i64 %s", tp, ix);
+        char *w = tmp(f);
+        emit(f, "%s = load double, ptr %s, align 8", w, tp);
+        if (neg) {
+            char *inv = tmp(f);
+            emit(f, "%s = fsub double 0x3FF0000000000000, %s", inv, w);
+            fastval = inv;
+        } else {
+            fastval = w;
+        }
+    }
+    char *eqfast = NULL;
+    if (!as_weight) {
+        char *eqf = tmp(f);
+        eqfast = eqf;
         // Both indices are proven inside their strings here, so the conversion
         // below cannot be poison and the round trip is a whole test: a
         // fractional index addresses no character, and two of those are equal
@@ -8215,12 +8309,49 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     char *eqslow = tmp(f);
     emit(f, "%s = call i1 @tandem_str_char_eq(i64 %s, double %s, i64 %s, double %s)",
          eqslow, a, ai, b, bi);
+    char *slowval = eqslow;
+    if (as_weight) {
+        char *m = tmp(f);
+        emit(f, "%s = select i1 %s, double 0.0, double 1.0", m, eqslow);
+        if (neg) {
+            char *inv = tmp(f);
+            emit(f, "%s = fsub double 0x3FF0000000000000, %s", inv, m);
+            slowval = inv;
+        } else {
+            slowval = m;
+        }
+    }
     br(f, done);
 
     label_line(f, done);
+    if (as_weight) {
+        char *w = tmp(f);
+        emit(f, "%s = phi double [ %s, %%%s ], [ %s, %%%s ]", w, fastval, fast,
+             slowval, slow);
+        return w;
+    }
     char *eq = tmp(f);
     emit(f, "%s = phi i1 [ %s, %%%s ], [ %s, %%%s ]", eq, eqfast, fast, eqslow, slow);
     return eq;
+}
+
+static char *emit_str_char_weight(IRGen *g, FnEmitter *f, Node *cond, bool neg) {
+    Node *left = cond->as.binary.left, *right = cond->as.binary.right;
+    char *a = box(f, emit_expr(g, f, left->as.index.object));
+    char *ai = unbox(g, f, emit_expr(g, f, left->as.index.index),
+                     left->as.index.index->t, left->line, left->col);
+    char *b = box(f, emit_expr(g, f, right->as.index.object));
+    char *bi = unbox(g, f, emit_expr(g, f, right->as.index.index),
+                     right->as.index.index->t, right->line, right->col);
+    Sym *la = left->as.index.object->kind == N_NAME
+                  ? left->as.index.object->as.name.sym
+                  : NULL;
+    Sym *rb = right->as.index.object->kind == N_NAME
+                  ? right->as.index.object->as.name.sym
+                  : NULL;
+    return emit_str_char_eq(g, f, a, ai, b, bi, la, rb, left->as.index.index,
+                            right->as.index.index, left->as.index.object,
+                            right->as.index.object, true, neg);
 }
 
 // The static range of a numeric expression built from loop counters the guard
@@ -8358,7 +8489,8 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
         // The *index* expressions, which is what the whole test asks about.
         char *eq = emit_str_char_eq(g, f, a, ai, b, bi, la, rb,
                                     left->as.index.index, right->as.index.index,
-                                    left->as.index.object, right->as.index.object);
+                                    left->as.index.object, right->as.index.object,
+                                    false, false);
         bool neg = op == OP_NE || op == OP_SNE;
         char *out = tmp(f);
         emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, eq,

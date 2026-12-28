@@ -1,0 +1,42 @@
+//! stdout: ^zero fill ok$
+//
+// `for (let j = 0; j <= n; j++) row.push(0)` takes the zero fill: it appends
+// floor(n) + 1 zeroes at the array's current length. The inclusive bound, a
+// fractional bound, a negative bound, growth past the packed capacity, a fill
+// after an existing element, and the non-zero literal fill beside it.
+fn zeros(n: f64): f64[] {
+  const row: f64[] = [];
+  for (let j = 0; j <= n; j++) row.push(0);
+  return row;
+}
+
+const a = zeros(8);
+assert(a.length === 9, "an inclusive bound of eight appends nine");
+let sum = 0;
+for (let k = 0; k < a.length; k++) sum += a[k];
+assert(sum === 0, "every appended slot is zero");
+
+const fractional = zeros(2.5);
+assert(fractional.length === 3, "i <= 2.5 appends three zeroes");
+
+const none = zeros(-1);
+assert(none.length === 0, "a bound below the start appends nothing");
+
+const grown = zeros(20);
+assert(grown.length === 21, "twenty appends past the packed capacity");
+assert(grown[20] === 0, "the last slot of a grown row is zero");
+
+const after: f64[] = [7];
+for (let j = 0; j <= 3; j++) after.push(0);
+assert(after.length === 5, "a fill appends at the current length");
+assert(after[0] === 7 && after[4] === 0, "the existing element is kept");
+
+fn ones(n: f64): f64[] {
+  const row: f64[] = [];
+  for (let j = 0; j < n; j++) row.push(1);
+  return row;
+}
+const o = ones(5);
+assert(o.length === 5 && o[0] === 1 && o[4] === 1, "a non-zero literal fill still fills");
+
+println("zero fill ok");

@@ -1507,3 +1507,91 @@ median -4.11% (IQR -8.04% to -0.13%)**. Against `b5281b97` the fixed build
 retires 0.63% fewer instructions; the 1001-round wall run under load 13.10-19.23
 read +3.49% (IQR +0.61% to +7.08%), inside the box's scatter. The row remains
 a pass.
+## Paired measurement: edit-distance matrix, packed small arrays and the mismatch weight (28 December 2026)
+
+Branch `perf/levenshtein-matrix-parity` at `1708cb7` against clean main
+`2c16aec`, 25 interleaved rounds per row, `taskset -c 0`, load 6.5-11.0,
+beasted. Every row runs `BENCH_REPEAT=<repeat>` around its usual
+arguments, so the timed region is the median millisecond figure
+divided by the repeat; the C twin is `clang -O2` of the same `.c`.
+
+| row | size | repeat | base ms | branch ms | C ms | base/C | branch/C | delta |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| levenshtein-matrix | 32 300 | 37 | 3.959 | 4.169 | 0.969 | 4.086 | 4.302 | +5.3% |
+| levenshtein-matrix | 128 20 | 48 | 2.912 | 3.045 | 1.074 | 2.711 | 2.835 | +4.6% |
+| levenshtein-matrix | 512 1 | 46 | 1.843 | 1.640 | 0.849 | 2.171 | 1.932 | -11.0% |
+| levenshtein-matrix | 2048 1 | 3 | 46.170 | 39.782 | 18.437 | 2.504 | 2.158 | -13.8% |
+| levenshtein-rows | 8 4000 | 67 | 2.603 | 2.304 | 1.029 | 2.530 | 2.239 | -11.5% |
+| levenshtein-rows | 32 300 | 76 | 4.922 | 2.653 | 1.722 | 2.858 | 1.541 | -46.1% |
+| levenshtein-rows | 128 20 | 73 | 4.918 | 2.554 | 1.761 | 2.793 | 1.450 | -48.1% |
+| levenshtein-rows | 512 1 | 59 | 3.891 | 1.891 | 1.334 | 2.917 | 1.418 | -51.4% |
+| levenshtein-rows | 2048 1 | 4 | 63.605 | 30.676 | 24.646 | 2.581 | 1.245 | -51.8% |
+| levenshtein-batch | one run | 33 | 6.333 | 3.264 | 2.661 | 2.380 | 1.227 | -48.4% |
+| nbody | 200000 | 3 | 66.940 | 68.868 | 54.409 | 1.230 | 1.266 | +2.9% |
+| nbody | 1000000 | 1 | 326.143 | 332.309 | 239.996 | 1.359 | 1.385 | +1.9% |
+| bintree | 14 2 | 26 | 9.704 | 9.405 | 14.748 | 0.658 | 0.638 | -3.0% |
+| bintree | 16 4 | 3 | 67.398 | 71.444 | 121.232 | 0.556 | 0.589 | +5.9% |
+| collection | 20000 | 215 | 1.343 | 1.501 | 1.042 | 1.289 | 1.440 | +11.7% |
+| collection | 50000 | 79 | 2.407 | 2.510 | 1.874 | 1.284 | 1.339 | +4.3% |
+| collection | 100000 | 34 | 8.426 | 8.474 | 5.653 | 1.491 | 1.499 | +0.5% |
+| collection | 200000 | 20 | 14.179 | 15.581 | 10.989 | 1.290 | 1.418 | +9.9% |
+| collection | 1000000 | 3 | 86.166 | 88.858 | 58.984 | 1.461 | 1.506 | +3.1% |
+| string-parts | one run | 212 | 0.209 | 0.209 | 0.092 | 2.272 | 2.272 | +0.0% |
+| map-set | one run | 1 | 2138.430 | 2051.954 | 1332.345 | 1.605 | 1.540 | -4.0% |
+
+The five matrix rows the unit targets, in the same run: `8 4000`
+-21.2% (5.225 -> 4.116 ms, 4.79x C), `32 300` +5.3% (3.959 -> 4.169,
+4.30x), `128 20` +4.6% (2.912 -> 3.045, 2.84x), `512 1` -11.0% (1.843 ->
+1.640, 1.93x), `2048 1` -13.8% (46.170 -> 39.782, 2.16x). None of the
+five reaches the 1.00x line, and the two shortest-row deltas sit inside
+the run-to-run scatter of this box: the same gate one head earlier, at
+`af9405e`, read +3.1%, +3.4%, +17.4%, +21.8% and -4.6% for the same five,
+and the untouched `collection` rows swung by 25% between the two passes
+(load 6.4-11 and 6.5-11). The deterministic diagnostic is the retired
+count: on `levenshtein-matrix 512 46` the branch cut branch misses from
+339,459 to 40,784 and instructions from 215.4M to 232.9M (+8%), the
+load from the 256-entry mismatch table costing two instructions more a
+cell than the `cmp`/`je` it replaces.
+
+The neighbouring rows that share the cell: `levenshtein-rows` -46% to
+-52% on the four longer shapes, `levenshtein-batch` -48.4%. Passing
+rows: `bintree 14 2` -3.0% and `bintree 16 4` +5.9% in this pass, the
+latter against -0.1% in the pass before, with no commit between them
+touching that benchmark; the scatter on this box is larger than the
+effect, and the gate is reread once quiet before merge.
+
+### Quiet reread, 100 interleaved rounds (28 December 2026)
+
+Same head (`f057dd2`) against clean main `2c16aec`, 100 interleaved rounds per
+row on `taskset -c 0`; the matrix rows ran at load 0.30-1.13 and the rest at
+0.84-11.0. Medians in ms with the interquartile range.
+
+| row | size | repeat | base med | branch med | C med | base IQR | branch IQR | base/C | branch/C | delta |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: |
+| levenshtein-matrix | 8 4000 | 22 | 3.279 | 2.865 | 0.467 | 2.818..4.793 | 2.720..4.884 | 7.021 | 6.135 | -12.6% |
+| levenshtein-matrix | 32 300 | 37 | 2.332 | 2.388 | 0.427 | 2.294..2.419 | 2.361..2.499 | 5.461 | 5.593 | +2.4% |
+| levenshtein-matrix | 128 20 | 48 | 1.482 | 1.508 | 0.460 | 1.471..1.575 | 1.491..1.623 | 3.222 | 3.278 | +1.7% |
+| levenshtein-matrix | 512 1 | 46 | 0.912 | 0.917 | 0.368 | 0.900..0.923 | 0.901..0.930 | 2.478 | 2.492 | +0.6% |
+| levenshtein-matrix | 2048 1 | 3 | 16.240 | 14.811 | 6.664 | 16.117..16.472 | 14.617..14.974 | 2.437 | 2.223 | -8.8% |
+| levenshtein-rows | 8 4000 | 67 | 1.201 | 1.205 | 0.488 | 1.167..1.405 | 1.150..1.405 | 2.461 | 2.469 | +0.3% |
+| levenshtein-rows | 32 300 | 76 | 2.277 | 1.398 | 0.725 | 1.510..3.229 | 0.811..1.815 | 3.141 | 1.928 | -38.6% |
+| levenshtein-rows | 128 20 | 73 | 1.550 | 0.892 | 0.491 | 1.456..1.849 | 0.845..1.038 | 3.157 | 1.817 | -42.4% |
+| levenshtein-rows | 512 1 | 59 | 2.416 | 1.223 | 0.862 | 2.242..2.784 | 1.141..1.299 | 2.803 | 1.419 | -49.4% |
+| levenshtein-rows | 2048 1 | 4 | 35.241 | 19.497 | 13.280 | 32.515..39.088 | 18.090..20.364 | 2.654 | 1.468 | -44.7% |
+| levenshtein-batch | one run | 33 | 4.567 | 2.660 | 1.879 | 4.219..5.159 | 2.474..3.043 | 2.431 | 1.416 | -41.8% |
+| nbody | 200000 | 3 | 49.759 | 49.525 | 39.595 | 46.576..54.744 | 46.288..53.467 | 1.257 | 1.251 | -0.5% |
+| nbody | 1000000 | 1 | 244.111 | 246.163 | 197.129 | 238.522..261.727 | 239.438..261.569 | 1.238 | 1.249 | +0.9% |
+| bintree | 14 2 | 26 | 7.429 | 7.344 | 11.284 | 7.035..7.938 | 6.944..8.052 | 0.658 | 0.651 | -1.1% |
+| bintree | 16 4 | 3 | 25.928 | 25.908 | 35.769 | 25.057..28.151 | 24.815..28.649 | 0.725 | 0.724 | -0.1% |
+| collection | 20000 | 215 | 0.407 | 0.412 | 0.252 | 0.388..0.443 | 0.395..0.437 | 1.615 | 1.635 | +1.2% |
+| collection | 50000 | 79 | 0.978 | 0.989 | 0.621 | 0.964..1.097 | 0.976..1.073 | 1.575 | 1.593 | +1.1% |
+| collection | 100000 | 34 | 1.961 | 1.968 | 1.222 | 1.937..2.017 | 1.946..2.077 | 1.605 | 1.610 | +0.3% |
+| collection | 200000 | 20 | 3.899 | 3.957 | 2.564 | 3.850..4.493 | 3.872..4.543 | 1.521 | 1.543 | +1.4% |
+| collection | 1000000 | 3 | 34.769 | 35.018 | 24.448 | 28.356..39.001 | 29.868..38.807 | 1.422 | 1.432 | +0.7% |
+| string-parts | one run | 212 | 0.101 | 0.102 | 0.044 | 0.096..0.110 | 0.096..0.110 | 2.295 | 2.318 | +1.0% |
+| map-set | one run | 1 | 1043.125 | 1043.990 | 661.935 | 943.496..1108.144 | 859.860..1112.470 | 1.576 | 1.577 | +0.1% |
+
+At quiet load the five matrix rows read `8 4000` -12.6%, `32 300` +2.4%,
+`128 20` +1.7%, `512 1` +0.6%, `2048 1` -8.8%; the passing `bintree` rows
+read -1.1% and -0.1%, and every other row is inside 1.4%. Still no matrix row
+reaches 1.00x (6.14x, 5.59x, 3.28x, 2.49x, 2.22x).
