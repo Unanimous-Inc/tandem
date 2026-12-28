@@ -48,8 +48,8 @@ tui.stop();
 `demos/tui-palette.tdm` is the smallest complete screen: a 46x14 frame with a
 wordmark row, rules above and below the list, a full-width selection band, and
 a footer that shows either the empty state (`nothing chosen yet`) or the chosen
-entry, above a dim row naming the keys. The list is drawn from one constant,
-so the layout follows its length.
+entry, above a dim row naming the keys. The rows are fixed: header at 1, rules
+at 2 and 10, list from 4, status at 11 and the hint at 12 inside a 14-row frame.
 
 ## A frame is a diff
 
