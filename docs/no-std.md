@@ -101,6 +101,7 @@ The table is generated from those declarations by `tools/module-tiers.sh`, and
 | lib/collections/collections.tdm | alloc |
 | lib/db/db.tdm | std |
 | lib/db/migrate.tdm | std |
+| lib/db/recovery.tdm | std |
 | lib/db/snapshot.tdm | std |
 | lib/kv/file.tdm | std |
 | lib/kv/kv.tdm | alloc |
