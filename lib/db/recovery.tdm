@@ -1,0 +1,127 @@
+#![tier = "std"]
+// Write-ahead log (WAL) recovery for SQLite databases.
+//
+// SQLite recovers a valid WAL by itself when it opens a database, but it
+// silently stops at a bad frame and never tells a caller how much of the log
+// it replayed. This module scans the `-wal` file first, verifies the header
+// and every complete frame with SQLite's own cumulative checksum, and then
+// opens the database through `bsqlite`. That gives a caller the recovered
+// frame count and a named `WalError` (`WAL_CORRUPT_FRAME`) instead of a
+// database that quietly dropped a damaged transaction.
+//
+// A partial frame at the end of the log (a crash while SQLite was writing it)
+// is not corruption: it is ignored, exactly as SQLite ignores it, and reported
+// through `truncated` / `partialBytes`. A complete frame after the partial one
+// is impossible because the scan stops at the partial bytes.
+
+import * as bsqlite from "../sql/bsqlite.tdm";
+
+// What one scan of a database's write-ahead log found. `frames` counts every
+// complete frame that passed the salt and checksum checks; `recoveredFrames`
+// counts the ones SQLite will apply, which are the frames up to and including
+// the last commit marker. Valid frames after the last commit are an
+// uncommitted tail and are discarded by recovery.
+export interface WalReport {
+  path: string;
+  exists: boolean;
+  bytes: f64;
+  pageSize: f64;
+  formatVersion: f64;
+  checkpointSeq: f64;
+  frames: f64;
+  commits: f64;
+  recoveredFrames: f64;
+  uncommittedFrames: f64;
+  partialBytes: f64;
+  truncated: boolean;
+}
+
+// The opened database and the report describing what its WAL contained
+// before SQLite recovered it.
+export interface RecoveredDatabase {
+  conn: bsqlite.BsqliteConnection;
+  report: WalReport;
+}
+
+export class WalError extends Error {
+  code: string;
+  frame: f64;
+  page: f64;
+  offset: f64;
+  constructor(self: WalError, message: string, code: string, frame: f64 = -1,
+              page: f64 = 0, offset: f64 = -1) {
+    super(message);
+    self.code = code;
+    self.frame = frame;
+    self.page = page;
+    self.offset = offset;
+  }
+}
+
+fn refused(message: string, code: string, frame: f64 = -1, page: f64 = 0,
+            offset: f64 = -1): WalError {
+  return new WalError(message, code, frame, page, offset);
+}
+
+interface Checksum {
+  s1: f64;
+  s2: f64;
+}
+
+const WAL_HEADER = 32;
+const FRAME_HEADER = 24;
+const FORMAT_VERSION = 3007000;
+const MAGIC_LE = 0x377f0682;
+const MAGIC_BE = 0x377f0683;
+
+fn u32be(b: f64[], off: f64): f64 {
+  return b[off] * 16777216 + b[off + 1] * 65536 + b[off + 2] * 256 + b[off + 3];
+}
+
+fn u32le(b: f64[], off: f64): f64 {
+  return b[off] + b[off + 1] * 256 + b[off + 2] * 65536 + b[off + 3] * 16777216;
+}
+
+// SQLite's WAL checksum over `[start, end)`: pairs of unsigned 32-bit words,
+// big- or little-endian per the header magic, accumulated from the previous
+// pair. `end - start` is always a multiple of eight.
+fn checksum(b: f64[], start: f64, end: f64, c1: f64, c2: f64,
+             little: boolean): Checksum {
+  let s1 = c1;
+  let s2 = c2;
+  let i = start;
+  while (i + 8 <= end) {
+    let x0 = 0;
+    let x1 = 0;
+    if (little) {
+      x0 = u32le(b, i);
+      x1 = u32le(b, i + 4);
+    } else {
+      x0 = u32be(b, i);
+      x1 = u32be(b, i + 4);
+    }
+    s1 = (s1 + x0 + s2) >>> 0;
+    s2 = (s2 + x1 + s1) >>> 0;
+    i += 8;
+  }
+  const out: Checksum = { s1: s1, s2: s2 };
+  return out;
+}
+
+fn emptyReport(path: string, bytes: f64, truncated: boolean): WalReport {
+  const report: WalReport = {
+    path: path,
+    exists: bytes > 0 || truncated,
+    bytes: bytes,
+    pageSize: 0,
+    formatVersion: 0,
+    checkpointSeq: 0,
+    frames: 0,
+    commits: 0,
+    recoveredFrames: 0,
+    uncommittedFrames: 0,
+    partialBytes: bytes,
+    truncated: truncated,
+  };
+  return report;
+}
