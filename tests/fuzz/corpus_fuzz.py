@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Deterministic corpus-seeded front-end fuzzer.
 
-Takes source files from tests/cases, mutates them, and runs the sanitized
-compiler's `check` pass (lexer, parser, checker and constant folder) on each
-mutation. Every input must end in a normal diagnostic or exit 0; a sanitizer
-report, signal or timeout fails the run.
+Checks every source file in tests/cases once through the sanitized compiler's
+`check` pass (lexer, parser, checker and constant folder), then mutates the
+corpus and runs each mutation. Every input must end in a normal diagnostic or
+exit 0; a sanitizer report, signal or timeout fails the run.
 """
 import argparse
 import os
@@ -176,7 +176,7 @@ def main():
             print(err.decode("utf-8", "replace")[-2000:], flush=True)
             print("SOURCE:", repr(src[:400]), flush=True)
 
-    for i, case in enumerate(corpus[:10]):
+    for i, case in enumerate(corpus):
         run_one(f"corpus-{i}", case)
     for i in range(args.rounds):
         data = mutate(rng, rng.choice(corpus), corpus)
