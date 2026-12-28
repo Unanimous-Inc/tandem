@@ -6,6 +6,8 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
+    "audit": "bun scripts/qa-audit.mjs",
+    "check": "bun run build && bun run audit",
     "og": "bun scripts/build-og.mjs"
   },
   "dependencies": {
@@ -15,5 +17,8 @@
     "astro": "^7.5.3",
     "lenis": "1.3.32",
     "three": "0.188.0"
+  },
+  "devDependencies": {
+    "playwright": "1.65.0"
   }
 }

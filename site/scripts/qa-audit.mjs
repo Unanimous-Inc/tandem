@@ -3,12 +3,14 @@
 // overflow, console errors, missing h1 and broken links, plus a keyboard-only
 // smoke of the onboarding tour at desktop and mobile sizes.
 //
-//   bun scripts/qa-audit.mjs              # audits ./dist on a local port
+//   bun run audit                         # audits ./dist on a local port
 //   bun scripts/qa-audit.mjs --base http://127.0.0.1:4630
 //   bun scripts/qa-audit.mjs --json out.json
 //
 // CHROME_PATH and PLAYWRIGHT_CORE override the browser and playwright-core
-// locations.
+// locations. playwright and playwright-core are devDependencies of this package,
+// so `bun install` provides the loader; the CI job installs Chromium with
+// `bunx playwright install --with-deps chromium` and sets CHROME_PATH to it.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize, relative, resolve, sep } from 'node:path';

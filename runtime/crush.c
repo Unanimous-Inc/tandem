@@ -1324,6 +1324,21 @@ static const char *crush_bwt_decompress(const unsigned char *src, size_t len, si
 
 // ------------------------------------------------------------- block coding
 
+// A BWT attempt costs tens of milliseconds per block and only pays off on
+// text-like data. Multiplying data like tar blocks and binaries would pay
+// that cost for a fraction of a percent, so a quick printable sample gates
+// the attempt; the LZ engine still runs on every block.
+static bool crush_bwt_worthwhile(const unsigned char *raw, size_t n) {
+    size_t step = n > 4096 ? n / 4096 : 1;
+    size_t total = 0, printable = 0;
+    for (size_t i = 0; i < n; i += step) {
+        unsigned c = raw[i];
+        total++;
+        if ((c >= 32 && c <= 126) || c == '\t' || c == '\n' || c == '\r') printable++;
+    }
+    return printable * 100 >= total * 95;
+}
+
 static const char *crush_compress_block(const unsigned char *raw, size_t n,
                                         uint8_t *kind_out, CBuf *payload) {
     if (n < 64) {
@@ -1342,7 +1357,7 @@ static const char *crush_compress_block(const unsigned char *raw, size_t n,
     size_t best_len = coded.len < n ? coded.len : n;
     CBuf bwt;
     memset(&bwt, 0, sizeof bwt);
-    if (n >= 4096) {
+    if (n >= 4096 && crush_bwt_worthwhile(raw, n)) {
         bwt.ok = true;
         if (!crush_bwt_compress(raw, n, &bwt)) {
             free(bwt.data);

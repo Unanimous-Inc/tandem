@@ -1,0 +1,73 @@
+//! stdout: ^template escape contexts ok$
+// The escape matrix across the four positions: HTML text, an HTML attribute
+// (quoted or unquoted), a URL component and a JavaScript string literal,
+// through the helpers, escapeIn and the terminal template filters.
+
+import * as tpl from "../../std/web/template.tdm";
+
+// ---- HTML text -----------------------------------------------------------
+
+assert(tpl.escapeHtml("plain") === "plain");
+assert(tpl.escapeHtml("a&b<c>d\"e'f") === "a&amp;b&lt;c&gt;d&quot;e&#39;f");
+assert(tpl.compile("<p>{{ value }}</p>").render({ value: "<script>alert(\"x\")</script>" }) ===
+  "<p>&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;</p>");
+
+// ---- HTML attribute ------------------------------------------------------
+
+assert(tpl.escapeAttr("plain") === "plain");
+assert(tpl.escapeAttr("a&b<c>d\"e'f") === "a&amp;b&lt;c&gt;d&quot;e&#39;f");
+assert(tpl.escapeAttr("a b=c`") === "a&#32;b&#61;c&#96;");
+assert(tpl.escapeAttr("line1\nline2\tend") === "line1&#10;line2&#9;end");
+assert(tpl.compile("<input value=\"{{ q | attr }}\">").render({ q: "a\"b" }) ===
+  "<input value=\"a&quot;b\">");
+assert(tpl.compile("<option data-v={{ q | attr }}>x</option>").render({ q: "x y" }) ===
+  "<option data-v=x&#32;y>x</option>");
+// An attr filter is terminal: its output is not HTML-escaped a second time.
+assert(tpl.compile("{{ q | upper | attr }}").render({ q: "a b" }) === "A&#32;B");
+
+// ---- URL component -------------------------------------------------------
+
+assert(tpl.escapeUrl("~-._") === "~-._");
+assert(tpl.escapeUrl("a b&c=d/e?f") === "a%20b%26c%3Dd%2Fe%3Ff");
+assert(tpl.escapeUrl("café") === "caf%C3%A9");
+assert(tpl.escapeUrl("𝒳") === "%F0%9D%92%B3");
+assert(tpl.escapeUrl("#") === "%23");
+assert(tpl.compile("<a href=\"/search?q={{ q | url }}&lang=en\">s</a>").render({ q: "a b&c" }) ===
+  "<a href=\"/search?q=a%20b%26c&lang=en\">s</a>");
+assert(tpl.compile("{{ q | url }}").render({ q: "a b" }) === "a%20b");
+
+// ---- JavaScript string literal content -----------------------------------
+
+assert(tpl.escapeJs("plain") === "plain");
+assert(tpl.escapeJs("he said \"hi\"") === "he said \\\"hi\\\"");
+assert(tpl.escapeJs("it's") === "it\\'s");
+assert(tpl.escapeJs("a\\b") === "a\\\\b");
+assert(tpl.escapeJs("</script>") === "\\u003C/script\\u003E");
+assert(tpl.escapeJs("a&b") === "a\\u0026b");
+assert(tpl.escapeJs("line1\nline2") === "line1\\u000Aline2");
+assert(tpl.escapeJs("x\u2028y") === "x\\u2028y");
+assert(tpl.compile("<script>const name = \"{{ name | js }}\";</script>").render({ name: "Ada \"A\"" }) ===
+  "<script>const name = \"Ada \\\"A\\\"\";</script>");
+assert(tpl.compile("<script>const v = \"{{ v | js }}\";</script>").render({ v: "</script>" }) ===
+  "<script>const v = \"\\u003C/script\\u003E\";</script>");
+
+// ---- escapeIn dispatches the same matrix ---------------------------------
+
+assert(tpl.escapeIn("html", "a<b") === tpl.escapeHtml("a<b"));
+assert(tpl.escapeIn("text", "a<b") === tpl.escapeHtml("a<b"));
+assert(tpl.escapeIn("attr", "a b") === "a&#32;b");
+assert(tpl.escapeIn("attribute", "a b") === "a&#32;b");
+assert(tpl.escapeIn("url", "café") === "caf%C3%A9");
+assert(tpl.escapeIn("js", "</script>") === "\\u003C/script\\u003E");
+assert(tpl.escapeIn("script", "</script>") === "\\u003C/script\\u003E");
+
+let unknown = "";
+try {
+  tpl.escapeIn("css", "x");
+} catch (err) {
+  if (err is Error) unknown = (err as Error).message;
+}
+assert(unknown.includes("unknown escape context 'css'"), unknown);
+assert(unknown.includes("use \"html\", \"attr\", \"url\" or \"js\""), unknown);
+
+println("template escape contexts ok");

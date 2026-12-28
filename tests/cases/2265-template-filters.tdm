@@ -1,0 +1,62 @@
+//! stdout: ^template filters ok$
+// The filter pipeline: upper, lower, length, default and date, chained in
+// interpolation and usable in if conditions and for sources.
+
+import * as tpl from "../../std/web/template.tdm";
+
+// ---- upper and lower -----------------------------------------------------
+
+assert(tpl.compile("{{ name | upper }}").render({ name: "Ada" }) === "ADA");
+assert(tpl.compile("{{ name | lower }}").render({ name: "ADA" }) === "ada");
+assert(tpl.compile("{{ name | upper | lower }}").render({ name: "MiXeD" }) === "mixed");
+assert(tpl.compile("{{ n | upper }}").render({ n: 42 }) === "42");
+assert(tpl.compile("{{ missing | upper }}").render({}) === "");
+
+// ---- default -------------------------------------------------------------
+
+assert(tpl.compile("{{ name | default \"Anonymous\" | upper }}").render({}) === "ANONYMOUS");
+assert(tpl.compile("{{ name | default \"Guest\" }}").render({ name: "" }) === "Guest");
+assert(tpl.compile("{{ name | default \"Guest\" }}").render({ name: null }) === "Guest");
+assert(tpl.compile("{{ n | default 9 }}").render({ n: 0 }) === "0");
+assert(tpl.compile("{{ flag | default true }}").render({ flag: false }) === "false");
+assert(tpl.compile("{{ x | default 7 }}").render({}) === "7");
+assert(tpl.compile("{{ x | default null }}").render({}) === "");
+assert(tpl.compile("{{ name | default fallback }}").render({ fallback: "Backup" }) === "Backup");
+
+// ---- length --------------------------------------------------------------
+
+assert(tpl.compile("{{ s | length }}").render({ s: "héllo" }) === "5");
+assert(tpl.compile("{{ a | length }}").render({ a: [1, 2, 3] }) === "3");
+assert(tpl.compile("{{ m | length }}").render({ m: new Map([["x", 1], ["y", 2]]) }) === "2");
+assert(tpl.compile("{{ o | length }}").render({ o: { a: 1, b: 2, c: 3 } }) === "3");
+assert(tpl.compile("{{ missing | length }}").render({}) === "0");
+assert(tpl.compile("{{ n | length }}").render({ n: 7 }) === "0");
+
+// ---- date (UTC, independent of the machine's timezone) -------------------
+
+const when = 1700000000000;
+assert(tpl.compile("{{ when | date }}").render({ when }) === "2023-11-14T22:13:20.000Z");
+assert(tpl.compile("{{ when | date \"iso\" }}").render({ when }) === "2023-11-14T22:13:20.000Z");
+assert(tpl.compile("{{ when | date \"date\" }}").render({ when }) === "2023-11-14");
+assert(tpl.compile("{{ when | date \"time\" }}").render({ when }) === "22:13");
+assert(tpl.compile("{{ when | date \"datetime\" }}").render({ when }) === "2023-11-14 22:13");
+assert(tpl.compile("{{ when | date \"long\" }}").render({ when }) === "14 November 2023");
+assert(tpl.compile("{{ when | date \"date\" }}").render({ when: new Date(when) }) === "2023-11-14");
+assert(tpl.compile("{{ when | date \"date\" }}").render({ when: "2023-11-14T22:13:20.000Z" }) === "2023-11-14");
+assert(tpl.compile("{{ when | date }}").render({ when: null }) === "");
+assert(tpl.compile("{{ when | date }}").render({ when: "not a date" }) === "");
+assert(tpl.compile("{{ when | date }}").render({ when: 0 / 0 }) === "");
+assert(tpl.compile("{{ when | date fmt }}").render({ when, fmt: "date" }) === "2023-11-14");
+
+// ---- pipelines in conditions and loops -----------------------------------
+
+assert(tpl.compile("{% if items | length %}some{% else %}none{% endif %}").render({ items: [] }) === "none");
+assert(tpl.compile("{% if items | length %}some{% else %}none{% endif %}").render({ items: [1] }) === "some");
+assert(tpl.compile("{% if name | default \"\" %}yes{% else %}no{% endif %}").render({}) === "no");
+const fallback = ["x", "y"];
+assert(tpl.compile("{% for v in items | default fallback %}{{ v }},{% endfor %}").render({ fallback }) === "x,y,");
+
+// A raw interpolation still runs the filters and prints the result as is.
+assert(tpl.compile("{{{ name | upper }}}").render({ name: "<b>" }) === "<B>");
+
+println("template filters ok");

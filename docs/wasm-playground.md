@@ -23,7 +23,7 @@ inside the browser.
 
 **Not in v1**
 
-- sockets and streaming HTTP; one fixed fetch bridge covers GET/POST/request (see below)
+- sockets and streaming request bodies; the fetch bridge covers GET/POST/request with a chunked response reader (see below)
 - files and directories
 - processes (`spawn`, `exec`, arguments beyond `argv[0]`)
 - OS threads and the worker pool
@@ -45,7 +45,7 @@ available in the wasm build. Nothing silently returns a fake value.
 | `clock`, `Date` | WASI `clock_time_get` |
 | `Math.random` seed, `randomBytes` | WASI `random_get` |
 | files | none in v1; a virtual in-memory filesystem is the planned replacement |
-| network | a host fetch bridge (`http.get`/`http.post`/`http.request`), see below; no sockets or WebSocket |
+| network | a host fetch bridge (`http.get`/`http.post`/`http.request`) with response streaming via `onChunk`, see below; no sockets or WebSocket |
 | threads | single-threaded only; no `wasm32-wasip1-threads` |
 | coroutine stacks | JSPI (WebAssembly JavaScript Promise Integration): each coroutine is a separate promising wasm flow switched through two suspending host imports |
 | timers / event loop | the page host sleeps on its own `setTimeout` and wakes the scheduler |
@@ -199,10 +199,25 @@ returns `{ status, statusText, headers: {}, body }`. Relative URLs resolve
 against the page origin; the playground server serves `GET /hello` and
 `POST /echo` for the example and tooling case. A transport failure or a host
 error comes back as an error string and is raised in Tandem as a catchable
-`Error` (`fetch: ...`) rather than hanging. The bridge does not cover request
-or response headers, streaming bodies, sockets, WebSocket, DNS, or any
-Tandem-side server (`http.listen`/`serve` still report the wasm-unsupported
-error); there are no worker threads on wasm.
+`Error` (`fetch: ...`) rather than hanging. **Streaming responses.** Pass `{ onChunk: fn }` in the options argument of
+`http.get`/`http.post`/`http.request` and the body is read a chunk at a time:
+the bridge opens the response (`tandem_wasm_fetch_open`), then pulls each piece
+through the suspending `tandem_wasm_fetch_next`, decodes UTF-8 across chunk
+boundaries in the host, and calls `onChunk(chunk)` as each piece arrives. The
+returned response has `{ status, statusText, headers: {}, body: "", streamed:
+true, chunks: n }`; `body` is empty because nothing is buffered. The chunk
+boundary is whatever the host's fetch reader yields, not a fixed size, so a
+consumer must concatenate the pieces itself; the callback runs synchronously
+between reads, and throwing from it stops the stream and cancels the reader
+(`tandem_wasm_fetch_close`). The example `/stream` route serves about 128 KiB
+in 8 pieces; the tooling case checks the pieces total the body length, and a
+connection failure raises a catchable `Error("fetch: ...")` before any chunk.
+
+The bridge does not cover request
+bodies as streams, request or response headers, binary bodies beyond UTF-8
+strings, sockets, WebSocket, DNS, or any Tandem-side server
+(`http.listen`/`serve` still report the wasm-unsupported error); there are no
+worker threads on wasm.
 
 ## How the pieces fit
 

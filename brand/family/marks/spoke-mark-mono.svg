@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-labelledby="title">
+  <title id="title">Spoke mark monochrome</title>
+  <defs><mask id="cut-spoke-mark-mono"><rect width="64" height="64" fill="#fff"/><g transform="scale(1.3333333333)"><circle cx="24" cy="24" r="13" fill="none" stroke="#000" stroke-width="6"/><rect x="21" y="8" width="6" height="16" fill="#000"/><rect x="21" y="24" width="6" height="16" fill="#000"/><rect x="8" y="21" width="16" height="6" fill="#000"/><rect x="24" y="21" width="16" height="6" fill="#000"/><rect x="21" y="21" width="6" height="6" fill="#000"/></g></mask></defs><rect width="64" height="64" fill="currentColor" mask="url(#cut-spoke-mark-mono)"/>
+</svg>

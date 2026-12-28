@@ -1,0 +1,29 @@
+#![tier = "alloc"]
+// Collections without std: one text buffer, one growable array and one map,
+// imported from lib/collections/collections.tdm. No runtime host is needed.
+
+import { StringBuffer, ArrayList, HashMap } from "../lib/collections/collections.tdm";
+
+// A report line assembled piece by piece.
+const report = new StringBuffer("inventory");
+report.appendLine("").append("counts: ").append(String(3));
+
+// A growable list of names.
+const names = new ArrayList(["rope", "lantern"]);
+names.push("compass").pushAll(["map", "water"]);
+
+// A map from name to item number.
+const stock = new HashMap();
+stock.set("rope", 14).set("lantern", 6).set("compass", 2);
+stock.set("map", 1).set("water", 9);
+
+let total: i64 = 0;
+for (let i: i64 = 0; i < names.size(); i++) {
+  const name = names.get(i);
+  total = total + stock.getOr(name, 0);
+}
+
+assert(names.size() == 5);
+assert(total == 32);
+assert(report.toString() == "inventory\ncounts: 3");
+assert(stock.has("compass") && !stock.has("rope saw"));

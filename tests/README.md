@@ -16,6 +16,7 @@ are slower or noisier.
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
 | pool | `tests/pool-tests.sh` | the worker pool's C interface (`make test-pool`) |
 | site docs | `tests/site-docs.sh` | the website's MDX: the frontmatter contract and every Tandem sample (`make test-site-docs`) |
+| site audit | `site/scripts/qa-audit.mjs` | the built website in headless Chromium: routes x viewports, the tour keyboard smoke and the SEO pass (`bun run audit` in `site/`) |
 
 ## The website's MDX documents
 
@@ -49,6 +50,33 @@ fence with the wrong stated message, and an unclosed fence.
 
 `make test-docs` runs `tests/docs.sh`, then `tests/site-docs.sh` and its
 self-test; `make test-site-docs` runs the site guard on its own.
+
+## The website's build and browser audit
+
+Compiling the MDX is not the same as the site a reader gets: Astro can build
+and the browser still sees a page that overflows sideways, loses its `h1`, logs
+a console error or links to a missing URL. The `site` CI job builds `site/`
+with bun and then walks the built output in headless Chromium with
+`site/scripts/qa-audit.mjs`; `build + test` waits on it, so a regression in
+`site/` fails the pull request instead of being noticed by hand. The commands
+are in `site/README.md`, and the same chain runs locally as `bun install
+--frozen-lockfile && bun run check` inside `site/`.
+
+- **fails the job** — a console error or broken request on a route, horizontal
+  overflow, a missing or duplicate `h1`, a broken internal link or anchor, text
+  on cobalt under WCAG AA, an interactive control under 40px at 390, any
+  failed keyboard step of the onboarding-tour smoke at 1440 or 390, and any
+  SEO check: `<title>`, meta description, an absolute canonical matching the
+  page path, Open Graph/Twitter tags, an `og:image` 1200x630 PNG in `dist`,
+  sitemap membership, `robots.txt`, `noindex` on the 404, and parseable
+  JSON-LD.
+- **does not check** — screenshots or pixel diffs, GPU rendering, video
+  playback, scroll animation, viewports other than 1440x900, 1280x800,
+  768x1024 and 390x844, or links that leave the site.
+
+The playwright devDependency in `site/package.json` is pinned so the local and
+CI browser match; the job caches `~/.cache/ms-playwright` on that version and
+sets `CHROME_PATH` to the installed Chromium.
 
 ## Numbering
 
@@ -109,7 +137,7 @@ Blocks in use:
 | 2250-2259 | `tests/cases`, assets conditional and range follow-up and HTTP server hardening: 2250 the `cacheControl` override on file answers and 304s, 2251 revalidation precedence, Last-Modified, If-Range and exact 206 slice bytes, 2252 request-line/header caps as 431, 2253 fixed/chunked body caps as 413, 2254 idle keep-alive timeout, 2255 slow-header 408, 2256 graceful shutdown draining an in-flight response (claimed for case 2250, cases 2250-2256 used) |
 | 2270-2279 | `tests/cases`, multipart/form-data under `std/net/http`: 2270 a small form parse, byte-split parser and live server round trip, 2271 a binary file upload streamed to temp files, 2272 the body/part/header limits, 2273 malformed boundary and part refusals (claimed for case 2270, cases 2270-2273 used) |
 | 2280-2289 | `tests/cases`, the HTTP/1.1 client under `std/net/http`: 2280 keep-alive connection reuse and the idle pool cap, 2281 redirect method rules and hop limit, 2282 gzip request and decode, 2283 cookie store/send and deletion, 2284 per-request timeout, 2285 body limit and the no-TLS/no-HTTP/2 limits (claimed for case 2280, cases 2280-2285 used) |
-| 2260-2269 | `tests/cases`, the HTML template engine `std/web/template`: 2260 smoke render and compile-once caching, 2261 escaping by default and the raw escape, 2262 loops and conditionals over a Map or plain-object context, 2263 includes, layouts and chained blocks, 2264 malformed tags and every refusal with its location and fix (claimed for case 2260, cases 2260-2264 used) |
+| 2260-2269 | `tests/cases`, the HTML template engine `std/web/template`: 2260 smoke render and compile-once caching, 2261 escaping by default and the raw escape, 2262 loops and conditionals over a Map or plain-object context, 2263 includes, layouts and chained blocks, 2264 malformed tags and every refusal with its location and fix, 2265 the filter pipeline (`upper`, `lower`, `length`, `default`, `date`) in interpolation, conditions and loops, 2266 the escape matrix across HTML text, attribute, URL-component and JavaScript-string positions through the helpers, `escapeIn` and the terminal filters, 2267 filter refusals: unknown and misplaced filters, wrong arguments and bad date formats (claimed for case 2260, cases 2260-2267 used) |
 | 1800-1809 | `tests/cases`, the number-to-text writer's digit pairs and the two concatenation entries the emitter names: every power of ten on both sides of it in 1800, a built key round-tripping through a map in 1801, `String`, a template and an empty text half agreeing with `"k" + n` in 1802, and a character read at a boxed index on both of the arms the emitter chooses between in 1803, and every path of `Array#join` -- converted and nullish pieces, a separator, a non-ASCII separator, a result past the first capacity, pieces longer than a word and an empty array -- in 1804 (claimed for case 1800, cases 1800-1804 used) || 1800-1809 | `tests/cases`, the number-to-text writer's digit pairs and the two concatenation entries the emitter names: every power of ten on both sides of it in 1800, a built key round-tripping through a map in 1801, `String`, a template and an empty text half agreeing with `"k" + n` in 1802, and a character read at a boxed index on both of the arms the emitter chooses between in 1803, and every path of `Array#join` -- converted and nullish pieces, a separator, a non-ASCII separator, a result past the first capacity, pieces longer than a word and an empty array -- in 1804, and the paths that stop an array being all strings -- a push through an alias, a splice, an index assignment, a delete, a map of numbers -- in 1805 (claimed for case 1800, cases 1800-1805 used) |
 | 1770-1779 | `tests/cases`, the `url` surface's file-URL pair: `pathToFileURL` escaping `%`, `?`, `#`, space, backslash and non-ASCII while the sub-delimiters stay literal, and `fileURLToPath` decoding them, taking `localhost` only, and refusing a foreign scheme, a foreign host and an encoded `/` (claimed for case 1770, cases 1770-1771 used) |
 | 1750-1759 | `tests/cases`, the host `dns` surface's reference names: `getServers` reading the resolver's own file, `getDefaultResultOrder`/`setDefaultResultOrder` applied to the answers, and `lookupService` answering an address's names (claimed for case 1750, case 1750 used) |
@@ -282,6 +310,8 @@ Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
   (`gc ok runs=... live=... wasm=...`); then compiles and runs
   `wasm-fetch.tdm` against the local HTTP server `run-wasm.mjs` starts and
   checks `fetch ok` for a GET, a POST and a catchable connection failure;
+  `wasm-fetch-stream.tdm` reads a 128 KiB `/stream` body in chunks through
+  `onChunk` and checks `stream ok chunks=8 total=131072`;
   `wasm-args.tdm` checks that extra `run-wasm.mjs` arguments reach `argv`
   (`args ok 12,two`). It needs
   `node` with JSPI and a wasi-sysroot (`TANDEM_WASI_SYSROOT`, or

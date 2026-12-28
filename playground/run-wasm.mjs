@@ -19,7 +19,15 @@ const E = process.stderr.write.bind(process.stderr);
 // The fetch bridge needs an origin for relative URLs; this is the same fixed
 // response the playground server serves at /hello.
 const hello = createServer(async (req, res) => {
-  if (req.url === '/hello') {
+  if (req.url === '/stream') {
+    res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
+    const piece = 'x'.repeat(16384);
+    for (let i = 0; i < 8; i++) {
+      res.write(piece);
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    res.end();
+  } else if (req.url === '/hello') {
     res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('hello from the playground');
   } else if (req.url === '/echo') {
