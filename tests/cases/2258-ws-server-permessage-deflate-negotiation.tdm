@@ -80,7 +80,7 @@ net.send(fd, "\x88\x82\x00\x00\x00\x00\x03\xE8");
 const echo = readFrame(fd);
 assert(echo.opcode === 8);
 assert(echo.payload.length === 2);
-assert((echo.payload[0] << 8) | echo.payload[1] === 1000);
+assert(((echo.payload[0] << 8) | echo.payload[1]) === 1000);
 net.close(fd);
 server.stop();
 

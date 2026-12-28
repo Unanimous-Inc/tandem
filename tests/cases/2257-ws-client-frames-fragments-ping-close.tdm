@@ -70,7 +70,7 @@ async fn serve(): void {
   const closeEcho = readFrame(fd);
   assert(closeEcho.opcode === 8);
   assert(closeEcho.payload.length === 2);
-  assert((closeEcho.payload[0] << 8) | closeEcho.payload[1] === 1001);
+  assert(((closeEcho.payload[0] << 8) | closeEcho.payload[1]) === 1001);
   net.close(fd);
   net.close(srv);
 }
