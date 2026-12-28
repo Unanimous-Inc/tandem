@@ -1,0 +1,17 @@
+// Repeated fused lookups neither insert nor disturb the stored keys, and a
+// later insert under the same key updates the value without changing size.
+
+const m = new Map();
+for (let i = 0; i < 5000; i++) {
+  m.set("k" + i, i);
+}
+assert(m.size === 5000);
+for (let i = 0; i < 5000; i++) {
+  assert(m.has("k" + i) === true);
+}
+assert(m.size === 5000);
+assert(m.has("k" + 5000) === false);
+m.set("k" + 42, -1);
+assert(m.size === 5000);
+assert(m.get("k42") === -1);
+assert(m.has("k" + 42) === true);
