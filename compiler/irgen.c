@@ -7840,9 +7840,13 @@ static Val emit_ternary(IRGen *g, FnEmitter *f, Node *e) {
         enode->kind == N_NUM) {
         Val cv = emit_expr(g, f, tcond);
         char *cnd = to_cond(g, f, tcond, cv);
-        char *out = tmp(f);
-        emit(f, "%s = select i1 %s, double %s, double %s", out, cnd,
-             double_lit(tnode->as.num.value), double_lit(enode->as.num.value));
+        // The two arms are constants, but an f64 select of them is not a
+        // constant the backend will keep in registers: it lowers to a branch,
+        // and a data-dependent one (`a[i] === b[j] ? 0 : 1` in an edit distance)
+        // mispredicts on a quarter of the cells. The bit-pattern select is a
+        // conditional move and never branches.
+        char *out = select_double(f, cnd, double_lit(tnode->as.num.value),
+                                  double_lit(enode->as.num.value));
         Val v = {out, REP_DOUBLE};
         return v;
     }
