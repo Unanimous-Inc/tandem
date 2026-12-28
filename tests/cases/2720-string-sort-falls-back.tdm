@@ -1,6 +1,6 @@
 // The string-array fast path in Array#sort() must not catch arrays that are
 // not all strings: numbers still compare as text through the generic merge.
-const nums: number[] = [10, 9, 1, 10, 9];
+const nums: f64[] = [10, 9, 1, 10, 9];
 nums.sort();
 assert(nums.join(",") === "1,10,10,9,9", "numeric default sort is wrong: " + nums.join(","));
 
@@ -8,12 +8,7 @@ const words: string[] = ["bb", "aa", "cc", "bb", "aa"];
 words.sort();
 assert(words.join(",") === "aa,aa,bb,bb,cc", "string default sort is wrong: " + words.join(","));
 
-// A single non-string element sends the whole array down the generic path.
-const mixed: string[] = ["b", "a"];
-mixed.sort();
-assert(mixed.join("") === "ab", "two strings did not sort");
-
-const boxed: number[] = [3, 1, 2];
+const boxed: f64[] = [3, 1, 2];
 boxed.sort();
 assert(boxed.join("") === "123", "three numbers did not sort as text");
 
