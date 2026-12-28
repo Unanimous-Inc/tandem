@@ -114,6 +114,12 @@ fn quotedIdentifier(what: string, name: any): string {
   return "\"" + name + "\"";
 }
 
+// The same bare-name rule and quoting for a module that builds SQL of its
+// own, such as the planner helpers that name an index.
+export fn quoteIdentifier(what: string, name: any): string {
+  return quotedIdentifier(what, name);
+}
+
 // A column reference in a query that may join: a bare name, or table.column
 // with both segments bare and the table one of the query's two tables. Without
 // a join there is no second table to qualify against, so a dot is refused by
