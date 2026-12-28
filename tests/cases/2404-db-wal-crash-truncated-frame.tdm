@@ -1,0 +1,53 @@
+//! stdout: ^db wal crash truncation ok$
+// A crash can stop the WAL write in the middle of a frame. The truncated frame
+// is reported as a tear and ignored: every transaction committed before it
+// survives, the transaction whose final frame was torn does not appear, and
+// the database still passes SQLite's integrity check.
+
+import * as db from "../../lib/db/db.tdm";
+import * as recovery from "../../lib/db/recovery.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-waltrunc-");
+const path = dir + "/app.db";
+const conn = sql.open(path, { durable: true });
+conn.exec('CREATE TABLE "items"("id" INTEGER PRIMARY KEY, "name" TEXT NOT NULL)', []);
+const items = db.table(conn, "items");
+items.create({ name: "one" });
+items.create({ name: "two" });
+items.create({ name: "three" });
+
+const full = recovery.scan(path);
+assert(full.commits === 4, "commit markers: " + String(full.commits));
+assert(full.recoveredFrames === full.frames);
+assert(!full.truncated);
+
+const crash = dir + "/crash.db";
+const crashWal = recovery.walPath(crash);
+fs.copyFileSync(path, crash);
+fs.copyFileSync(recovery.walPath(path), crashWal);
+conn.close();
+
+const frameBytes = 24 + full.pageSize;
+const total = fs.statSync(crashWal).size;
+const cut = total - 8;
+fs.truncateSync(crashWal, cut);
+
+const torn = recovery.scan(crash);
+assert(torn.truncated, "truncated tail not reported");
+assert(torn.partialBytes === frameBytes - 8, "partial bytes: " + String(torn.partialBytes));
+assert(torn.frames === full.frames - 1, "complete frames: " + String(torn.frames));
+assert(torn.recoveredFrames === torn.frames, "recovered: " + String(torn.recoveredFrames));
+assert(torn.uncommittedFrames === 0);
+
+const opened = recovery.open(crash, { durable: true });
+assert(opened.report.truncated);
+assert(opened.report.recoveredFrames === torn.recoveredFrames);
+const rows = db.table(opened.conn, "items").find({ order: [{ by: "id" }] });
+assert(rows.length === 2, "rows after torn tail: " + String(rows.length));
+assert(rows[0]["name"] === "one" && rows[1]["name"] === "two");
+assert(opened.conn.integrityCheck() === "ok");
+opened.conn.close();
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("db wal crash truncation ok");
