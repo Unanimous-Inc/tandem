@@ -16,7 +16,7 @@ import tempfile
 import time
 
 STREAM_SRC = """\
-fn emit(w: any, fd: number, ev: any): string {
+fn emit(w: any, fd: f64, ev: any): string {
   const chunk: any = JSON.push(w, ev);
   fs.writeSync(fd, chunk);
   return String(chunk);
