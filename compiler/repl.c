@@ -221,6 +221,89 @@ static bool evaluate(Session *s, const char *body, bool as_expression) {
     return true;
 }
 
+// ---- the history file ---------------------------------------------------
+//
+// Every command a terminal accepted is appended to a history file, and the
+// next session reads it back so the arrows walk it. Nothing is written when
+// input is not a terminal or when there is nowhere to write: a script that
+// drives the REPL has its own history.
+
+#define HISTORY_MAX 1000
+
+typedef struct {
+    char **items; // oldest first
+    int len, cap;
+    const char *path; // the file, or NULL when there is none
+} History;
+
+// $TANDEM_HISTORY when set, else the XDG state directory.
+static const char *history_path(void) {
+    const char *env = getenv("TANDEM_HISTORY");
+    if (env && *env) return arena_strdup(env);
+    const char *xdg = getenv("XDG_STATE_HOME");
+    if (xdg && *xdg) return str_fmt("%s/tandem/repl-history", xdg);
+    const char *home = getenv("HOME");
+    if (!home || !*home) return NULL;
+    return str_fmt("%s/.local/state/tandem/repl-history", home);
+}
+
+static void history_push(History *h, const char *line) {
+    if (h->len == h->cap) {
+        h->cap = h->cap ? h->cap * 2 : 32;
+        h->items = (char **)realloc(h->items, (size_t)h->cap * sizeof *h->items);
+        if (!h->items) fatal_error("out of memory");
+    }
+    h->items[h->len++] = arena_strdup(line);
+}
+
+static void history_load(History *h, const char *path) {
+    h->path = path;
+    if (!path) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    char *line = NULL;
+    size_t cap = 0;
+    ssize_t n;
+    while ((n = getline(&line, &cap, f)) >= 0) {
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+        if (n > 0) history_push(h, line);
+    }
+    free(line);
+    fclose(f);
+    // The newest HISTORY_MAX entries are the ones a session walks.
+    if (h->len > HISTORY_MAX) {
+        int drop = h->len - HISTORY_MAX;
+        memmove(h->items, h->items + drop, (size_t)HISTORY_MAX * sizeof *h->items);
+        h->len = HISTORY_MAX;
+    }
+}
+
+static void make_parent_dirs(const char *path) {
+    char *copy = arena_strdup(path);
+    for (char *p = copy + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = 0;
+        mkdir(copy, 0755);
+        *p = '/';
+    }
+}
+
+// Records a command that ran: in memory for this session, and appended to the
+// file for the next one. A command equal to the newest entry is not written
+// twice.
+static void history_record(History *h, const char *line) {
+    if (!*line) return;
+    if (h->len > 0 && strcmp(h->items[h->len - 1], line) == 0) return;
+    history_push(h, line);
+    if (!h->path) return;
+    make_parent_dirs(h->path);
+    FILE *f = fopen(h->path, "a");
+    if (!f) return;
+    fputs(line, f);
+    fputc('\n', f);
+    fclose(f);
+}
+
 // ---- the terminal line editor -------------------------------------------
 //
 // On a terminal a line is read in raw mode and redrawn as keys arrive, so the
@@ -351,8 +434,10 @@ static int read_key(int fd) {
 
 // Reads one line on the terminal. Returns its length, -2 when the line was
 // abandoned with Ctrl-C, -1 at end of input, and -3 when the terminal could
-// not be put into raw mode (the caller falls back to plain reading).
-static int edit_line(const char *prompt, Line *l) {
+// not be put into raw mode (the caller falls back to plain reading). Up and
+// down walk the history: `at` starts past the newest entry, on the new line.
+static int edit_line(const char *prompt, History *h, Line *l) {
+    int at = h->len;
     struct termios saved;
     if (tcgetattr(0, &saved) != 0) return -3;
     struct termios raw = saved;
@@ -424,8 +509,16 @@ static int edit_line(const char *prompt, Line *l) {
             l->text[l->len] = 0;
         } else if (k == 12) { // Ctrl-L: clear the screen and redraw
             fputs("\x1b[H\x1b[2J", stdout);
-        } else if (k == KEY_UP || k == KEY_DOWN || k == 16 || k == 14) {
-            // Recall comes with the history; nothing to recall yet.
+        } else if (k == KEY_UP || k == 16) {
+            if (at > 0) {
+                at--;
+                line_set(l, h->items[at]);
+            }
+        } else if (k == KEY_DOWN || k == 14) {
+            if (at < h->len) {
+                at++;
+                line_set(l, at == h->len ? "" : h->items[at]);
+            }
         } else if (k == '\t') {
             // Completion is added below, on the same line object.
         } else if (k >= 32 && k < 256) {
@@ -459,7 +552,10 @@ int repl_command(void) {
     Session s;
     memset(&s, 0, sizeof s);
     buf_init(&s.session);
+    History hist;
+    memset(&hist, 0, sizeof hist);
     bool interactive = isatty(0);
+    if (interactive) history_load(&hist, history_path());
     if (interactive) fputs("tandem repl -- :help for commands, :quit to leave\n", stdout);
 
     char *line = NULL;
@@ -469,7 +565,7 @@ int repl_command(void) {
     for (;;) {
         char *body;
         if (interactive) {
-            int got = edit_line("> ", &edited);
+            int got = edit_line("> ", &hist, &edited);
             if (got == -1) break;
             if (got == -3) { // not a terminal after all: read plain lines
                 interactive = false;
@@ -487,6 +583,7 @@ int repl_command(void) {
         // Trim leading space only: the line is otherwise taken as typed.
         while (*body == ' ' || *body == '\t') body++;
         if (!*body) continue;
+        if (interactive) history_record(&hist, body);
 
         if (strcmp(body, ":quit") == 0 || strcmp(body, ":q") == 0) break;
         if (strcmp(body, ":help") == 0 || strcmp(body, ":h") == 0) {
@@ -516,6 +613,7 @@ int repl_command(void) {
     }
     free(line);
     line_free(&edited);
+    free(hist.items);
     free(s.session.data);
     unlink(g_source_path);
     unlink(g_binary_path);
