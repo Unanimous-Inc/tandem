@@ -759,7 +759,7 @@ static int web_build_once(WebBuild *b) {
         return 0;
     }
     if (!run_tandem_build(b->app, server, error, sizeof error)) {
-        if (error[0]) fprintf(stderr, "tandem web build: %s\n", error);
+        fprintf(stderr, "tandem web build: build failed\n");
         return 0;
     }
     size_t static_count = 0;
