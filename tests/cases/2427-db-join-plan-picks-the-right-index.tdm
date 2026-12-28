@@ -1,0 +1,66 @@
+//! stdout: ^db join plan picks index ok$
+// A two-table join plan names the index chosen for each side: the base-table
+// equality index, the single-column join index, then the composite
+// (user_id, status) index once the ON filter is part of the predicate.
+
+import * as db from "../../lib/db/db.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "code" TEXT, "name" TEXT)', []);
+conn.exec('CREATE TABLE "orders"("id" INTEGER PRIMARY KEY, "user_id" INTEGER, "total" INTEGER, "status" TEXT)', []);
+conn.exec('INSERT INTO "users"("id", "code", "name") ' +
+  'WITH RECURSIVE "seq"("x") AS (SELECT 1 UNION ALL SELECT "x" + 1 FROM "seq" WHERE "x" < 2000) ' +
+  'SELECT "x", \'c\' || "x", \'u\' || "x" FROM "seq"', []);
+conn.exec('INSERT INTO "orders"("id", "user_id", "total", "status") ' +
+  'WITH RECURSIVE "seq"("x") AS (SELECT 1 UNION ALL SELECT "x" + 1 FROM "seq" WHERE "x" < 5000) ' +
+  'SELECT "x", ("x" % 2000) + 1, "x" % 1000, CASE WHEN "x" % 3 = 0 THEN \'paid\' ELSE \'pending\' END FROM "seq"', []);
+
+const users = db.table(conn, "users");
+const orders = db.table(conn, "orders");
+users.createIndex("idx_users_code", ["code"]);
+orders.createIndex("idx_orders_user", ["user_id"]);
+
+const basicJoin = users.plan({
+  join: { type: "left", table: "orders", on: { left: "id", right: "user_id" } },
+  columns: [{ column: "users.code", as: "code" }, { column: "orders.total", as: "total" }],
+  where: { "users.code": "c500" },
+});
+assert(basicJoin.includes("idx_users_code"), basicJoin);
+assert(basicJoin.includes("idx_orders_user"), basicJoin);
+assert(basicJoin.includes("USING"), basicJoin);
+assert(basicJoin.includes("reason: index-backed plan"), basicJoin);
+
+orders.createIndex("idx_orders_user_status", ["user_id", "status"]);
+orders.dropIndex("idx_orders_user");
+
+const filteredJoin = users.plan({
+  join: {
+    type: "left",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { status: "paid" },
+  },
+  columns: [{ column: "users.code", as: "code" }, { column: "orders.total", as: "total" }],
+  where: { "users.code": "c500" },
+});
+assert(filteredJoin.includes("idx_users_code"), filteredJoin);
+assert(filteredJoin.includes("idx_orders_user_status"), filteredJoin);
+assert(!filteredJoin.includes("idx_orders_user "), filteredJoin);
+assert(filteredJoin.includes("reason: index-backed plan"), filteredJoin);
+
+const rows = users.find({
+  join: {
+    type: "left",
+    table: "orders",
+    on: { left: "id", right: "user_id" },
+    filter: { status: "paid" },
+  },
+  columns: [{ column: "users.code", as: "code" }, { column: "orders.total", as: "total" }],
+  where: { "users.code": "c500" },
+  order: [{ by: "orders.total" }],
+  limit: 1,
+});
+assert(rows.length === 1 && rows[0]["total"] === 499, String(rows[0]["total"]));
+
+println("db join plan picks index ok");
