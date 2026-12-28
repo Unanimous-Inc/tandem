@@ -15,7 +15,9 @@
 // replayed to rebuild the environment.
 
 #include "ast.h"
+#include "builtins.h"
 #include <termios.h>
+#include <dirent.h>
 
 int build_fast(const char *path, const char *out_path, const char *opt);
 
@@ -432,11 +434,185 @@ static int read_key(int fd) {
     return 0;
 }
 
+// ---- tab completion -----------------------------------------------------
+//
+// The word before the cursor is completed from what the session could mean by
+// it: identifiers and keywords the session and this line already contain, the
+// builtins and host namespaces the analyzer would resolve, or, when the word
+// looks like a path (a slash, a leading . or ~, or inside a string literal),
+// the files and directories it names. One match completes; several complete
+// their longest common prefix, and a Tab with nothing more to add lists them.
+
+typedef struct {
+    char **items;
+    int len, cap;
+} Names;
+
+static void names_add(Names *ns, const char *s) {
+    if (!s || !*s) return;
+    for (int i = 0; i < ns->len; i++)
+        if (strcmp(ns->items[i], s) == 0) return;
+    if (ns->len == ns->cap) {
+        ns->cap = ns->cap ? ns->cap * 2 : 32;
+        ns->items = (char **)realloc(ns->items, (size_t)ns->cap * sizeof *ns->items);
+        if (!ns->items) fatal_error("out of memory");
+    }
+    ns->items[ns->len++] = arena_strdup(s);
+}
+
+static int names_cmp(const void *a, const void *b) {
+    return strcmp(*(char *const *)a, *(char *const *)b);
+}
+
+static bool is_ident_char(int c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           c == '_' || c == '$';
+}
+
+static bool is_path_char(int c) {
+    return is_ident_char(c) || c == '/' || c == '.' || c == '-' || c == '~';
+}
+
+// Every identifier-shaped run of characters in `text`.
+static void add_words(Names *ns, const char *text) {
+    if (!text) return;
+    for (const char *p = text; *p;) {
+        if (!is_ident_char((unsigned char)*p)) {
+            p++;
+            continue;
+        }
+        const char *start = p;
+        while (is_ident_char((unsigned char)*p)) p++;
+        names_add(ns, arena_strndup(start, (size_t)(p - start)));
+    }
+}
+
+// Replaces the bytes [start, end) of the line with `with` and leaves the
+// cursor after the inserted text.
+static void line_replace(Line *l, size_t start, size_t end, const char *with) {
+    size_t wl = strlen(with);
+    size_t newlen = l->len - (end - start) + wl;
+    if (newlen + 1 > l->cap) {
+        l->cap = newlen + 16;
+        l->text = (char *)realloc(l->text, l->cap);
+        if (!l->text) fatal_error("out of memory");
+    }
+    memmove(l->text + start + wl, l->text + end, l->len - end);
+    memcpy(l->text + start, with, wl);
+    l->len = newlen;
+    l->cursor = start + wl;
+    l->text[l->len] = 0;
+}
+
+// Whether the cursor sits inside a double-quoted string literal: an odd number
+// of unescaped quotes precedes it.
+static bool inside_string(const Line *l) {
+    bool open = false;
+    for (size_t i = 0; i < l->cursor; i++) {
+        if (l->text[i] == '\\' && i + 1 < l->cursor) {
+            i++;
+            continue;
+        }
+        if (l->text[i] == '"') open = !open;
+    }
+    return open;
+}
+
+// Offers sorted `matches` for the word [ws, cursor): inserts the one match,
+// extends to the longest common prefix when that is longer than the word, and
+// otherwise lists them. A completed file or identifier is followed by a space
+// when `space` says the cursor is in running code rather than in a string.
+static void offer(Line *l, size_t ws, Names *matches, bool space) {
+    if (matches->len == 0) return;
+    qsort(matches->items, (size_t)matches->len, sizeof *matches->items, names_cmp);
+    if (matches->len == 1) {
+        const char *m = matches->items[0];
+        size_t n = strlen(m);
+        if (space && (n == 0 || m[n - 1] != '/')) line_replace(l, ws, l->cursor, str_fmt("%s ", m));
+        else line_replace(l, ws, l->cursor, m);
+        return;
+    }
+    size_t common = strlen(matches->items[0]);
+    for (int i = 1; i < matches->len; i++) {
+        size_t j = 0;
+        while (j < common && matches->items[i][j] == matches->items[0][j]) j++;
+        common = j;
+    }
+    if (common > l->cursor - ws) {
+        line_replace(l, ws, l->cursor, arena_strndup(matches->items[0], common));
+        return;
+    }
+    fputs("\r\n", stdout);
+    for (int i = 0; i < matches->len; i++)
+        printf("%s%s", i ? "  " : "", matches->items[i]);
+    fputs("\r\n", stdout);
+    fflush(stdout);
+}
+
+// Completes a path-shaped word: directories get a trailing slash, so the next
+// Tab continues inside them.
+static void complete_path(Line *l, size_t ws, const char *word, bool quoted) {
+    const char *slash = strrchr(word, '/');
+    const char *dir = slash ? arena_strndup(word, (size_t)(slash - word) + 1) : "";
+    const char *base = slash ? slash + 1 : word;
+    char *open = *dir ? arena_strdup(dir) : arena_strdup(".");
+    size_t ol = strlen(open);
+    while (ol > 1 && open[ol - 1] == '/') open[--ol] = 0;
+    DIR *d = opendir(open);
+    if (!d) return;
+    size_t blen = strlen(base);
+    Names matches;
+    memset(&matches, 0, sizeof matches);
+    struct dirent *e;
+    while ((e = readdir(d))) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+        if (base[0] != '.' && e->d_name[0] == '.') continue;
+        if (strncmp(e->d_name, base, blen) != 0) continue;
+        struct stat st;
+        bool isdir = stat(str_fmt("%s/%s", open, e->d_name), &st) == 0 && S_ISDIR(st.st_mode);
+        names_add(&matches, str_fmt("%s%s%s", dir, e->d_name, isdir ? "/" : ""));
+    }
+    closedir(d);
+    offer(l, ws, &matches, !quoted);
+    free(matches.items);
+}
+
+// Offers the word under the cursor.
+static void complete(Line *l, const char *session) {
+    size_t ws = l->cursor;
+    while (ws > 0 && is_path_char((unsigned char)l->text[ws - 1])) ws--;
+    char *word = arena_strndup(l->text + ws, l->cursor - ws);
+    size_t wlen = strlen(word);
+    if (wlen == 0) return;
+
+    if (inside_string(l) || strchr(word, '/') || word[0] == '.' || word[0] == '~') {
+        complete_path(l, ws, word, inside_string(l));
+        return;
+    }
+
+    Names ns;
+    memset(&ns, 0, sizeof ns);
+    add_words(&ns, session);
+    add_words(&ns, l->text);
+    for (const char *const *k = lexer_keywords(); *k; k++) names_add(&ns, *k);
+    for (const char *const *k = builtin_host_names(); *k; k++) names_add(&ns, *k);
+    for (int i = 0; i < N_BUILTINS; i++) names_add(&ns, BUILTINS[i].name);
+
+    Names matches;
+    memset(&matches, 0, sizeof matches);
+    for (int i = 0; i < ns.len; i++)
+        if (strncmp(ns.items[i], word, wlen) == 0 && strlen(ns.items[i]) > wlen)
+            names_add(&matches, ns.items[i]);
+    free(ns.items);
+    offer(l, ws, &matches, true);
+    free(matches.items);
+}
+
 // Reads one line on the terminal. Returns its length, -2 when the line was
 // abandoned with Ctrl-C, -1 at end of input, and -3 when the terminal could
 // not be put into raw mode (the caller falls back to plain reading). Up and
 // down walk the history: `at` starts past the newest entry, on the new line.
-static int edit_line(const char *prompt, History *h, Line *l) {
+static int edit_line(const char *prompt, History *h, const char *session, Line *l) {
     int at = h->len;
     struct termios saved;
     if (tcgetattr(0, &saved) != 0) return -3;
@@ -520,7 +696,7 @@ static int edit_line(const char *prompt, History *h, Line *l) {
                 line_set(l, at == h->len ? "" : h->items[at]);
             }
         } else if (k == '\t') {
-            // Completion is added below, on the same line object.
+            complete(l, session);
         } else if (k >= 32 && k < 256) {
             line_insert(l, (char)k);
         }
@@ -565,7 +741,7 @@ int repl_command(void) {
     for (;;) {
         char *body;
         if (interactive) {
-            int got = edit_line("> ", &hist, &edited);
+            int got = edit_line("> ", &hist, s.session.data ? s.session.data : "", &edited);
             if (got == -1) break;
             if (got == -3) { // not a terminal after all: read plain lines
                 interactive = false;
