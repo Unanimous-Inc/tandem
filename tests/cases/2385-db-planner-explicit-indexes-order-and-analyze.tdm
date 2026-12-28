@@ -1,0 +1,82 @@
+//! stdout: ^db planner explicit index ok$
+// Explicit indexes and table-scoped analysis: ensureIndex builds its
+// deterministic or named index with unique support, indexes() reports columns
+// and uniqueness, autoIndex on an order-only find indexes the order column, a
+// find with no filter or order does nothing, and ANALYZE on one table records
+// only that table.
+
+import * as planner from "../../lib/db/planner.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-planner2-");
+const path = dir + "/app.db";
+const conn = sql.open(path, { durable: true });
+conn.exec('CREATE TABLE "scores"("id" INTEGER PRIMARY KEY, "code" TEXT NOT NULL, "score" INTEGER NOT NULL)', []);
+conn.exec('CREATE TABLE "other"("id" INTEGER PRIMARY KEY, "v" INTEGER NOT NULL)', []);
+for (let i = 0; i < 100; i++) {
+  conn.exec('INSERT INTO "scores"("code", "score") VALUES (?, ?)', ["c" + String(i), 100 - i]);
+  conn.exec('INSERT INTO "other"("v") VALUES (?)', [i]);
+}
+
+// Nothing analyzed yet: no statistics, and autoIndex has nothing to index.
+assert(planner.stats(conn, "scores").length === 0);
+const idle = planner.autoIndex(conn, "scores", {});
+assert(idle.created === false && idle.name === "" && idle.columns.length === 0 && idle.analyzed === false);
+assert(planner.planText(idle.planBefore) === planner.planText(idle.planAfter));
+
+// An explicit named index, unique, with columns in key order.
+const byCode = planner.ensureIndex(conn, "scores", ["code"], { name: "scores_code_uq", unique: true });
+assert(byCode.name === "scores_code_uq" && byCode.unique === true && byCode.columns.join(",") === "code");
+const listed = planner.indexes(conn, "scores");
+let found = false;
+for (let i = 0; i < listed.length; i++) {
+  if (listed[i].name === "scores_code_uq") {
+    found = true;
+    assert(listed[i].unique === true);
+    assert(listed[i].columns.join(",") === "code");
+  }
+}
+assert(found, "named index missing");
+
+// The default name joins the table and each column.
+const multi = planner.ensureIndex(conn, "scores", ["score", "code"]);
+assert(multi.name === "db_idx_scores_score_code", multi.name);
+assert(multi.unique === false && multi.columns.join(",") === "score,code");
+let multiFound = false;
+const listed2 = planner.indexes(conn, "scores");
+for (let i = 0; i < listed2.length; i++) {
+  if (listed2[i].name === "db_idx_scores_score_code") {
+    multiFound = true;
+    assert(listed2[i].columns.join(",") === "score,code");
+  }
+}
+assert(multiFound, "multi-column index missing");
+
+// An order-only find derives the order column and the planner uses it.
+const ordered: any = { order: [{ by: "score", desc: true }], columns: ["id", "score"] };
+const auto = planner.autoIndex(conn, "scores", ordered);
+assert(auto.created === true, "order index not created");
+assert(auto.name === "db_auto_scores_score", auto.name);
+assert(auto.columns.join(",") === "score");
+assert(auto.analyzed === true);
+assert(planner.usesIndex(auto.planAfter), planner.planText(auto.planAfter));
+
+// A find with neither filter nor order is left alone.
+const plain = planner.autoIndex(conn, "scores", { columns: ["id"] });
+assert(plain.created === false && plain.name === "");
+assert(planner.indexes(conn, "scores").length >= 3);
+
+// Table-scoped ANALYZE records that table and not the other.
+planner.analyze(conn, "scores");
+const statsScores = planner.stats(conn, "scores");
+assert(statsScores.length > 0, "no scores stats");
+for (let i = 0; i < statsScores.length; i++) assert(statsScores[i].table === "scores");
+assert(planner.stats(conn, "other").length === 0, "table-scoped analyze touched other");
+
+// Full analyze fills the other table too.
+planner.analyze(conn);
+assert(planner.stats(conn, "other").length > 0, "full analyze missed other");
+
+conn.close();
+fs.rmSync(dir, { recursive: true, force: true });
+println("db planner explicit index ok");
