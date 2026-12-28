@@ -1220,6 +1220,15 @@ fn joined(...pieces: (string | f64)[]): string {
   return out;
 }
 
+const HUD_DIM = "\e[38;5;244m";
+const HUD_FAINT = "\e[38;5;240m";
+const HUD_NAME = "\e[1;38;5;220m";
+const HUD_VALUE = "\e[38;5;255m";
+const HUD_MODE = "\e[1;38;5;214m";
+const HUD_COLA = "\e[38;5;214m";
+const HUD_TRACK = "\e[38;5;238m";
+const HUD_RESET = "\e[0m";
+
 class Hud {
   private width: f64;
   private info: ShipInfo;
@@ -1237,21 +1246,13 @@ class Hud {
     return s;
   }
 
+  // The COLA meter: ten cells, filled from the left in the accent colour.
   private bar(self: Hud, fill: f64, cells: f64): string {
-    class Bar {
-      text: string[] = [];
-      add(self: Bar, on: boolean): void {
-        self.text.push(on ? "=" : "-");
-      }
-      toString(self: Bar): string {
-        return self.text.join("");
-      }
-    }
-    const out = new Bar();
+    let out = "";
     for (let i = 0; i < cells; i++) {
-      out.add(i < fill);
+      out = out + (i < fill ? HUD_COLA + "█" : HUD_TRACK + "░");
     }
-    return String(out);
+    return out + HUD_RESET;
   }
 
   stats(self: Hud, frame: f64): HudStats {
