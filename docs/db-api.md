@@ -525,6 +525,14 @@ A partial frame at the end (a torn write) is reported through `truncated` and
 `partialBytes` and is not corruption. The committed state is recovered by
 SQLite when `open` completes, and `integrityCheck()` confirms it.
 
+Measured on beasted with a 50,000-row `events` table left in the WAL (a
+durable connection with `wal_autocheckpoint = 0`, all rows committed in one
+transaction; 6,822,752-byte WAL, 1,656 frames of 4,096-byte pages, five fresh
+copy opens, `tandem build -O1`): `recovery.open` took 469.82 ms median
+(385.06, 393.20, 469.82, 474.81, 495.82 ms) including the full frame checksum
+scan and SQLite's open. Those are one machine's numbers for that table, not
+standing figures.
+
 ## Refusals
 
 Every refusal is a thrown `DbError` (`sql.SqlError` from the value check)
