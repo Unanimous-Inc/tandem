@@ -1,0 +1,21 @@
+//! stdout: ^allocator reuse ok$
+//
+// Small arrays and long builders are dropped, collected and built again so the
+// free lists hand their blocks back. Every surviving value and every reused
+// slot must read back what it was given.
+let checks = 0;
+const kept: string[] = [];
+for (let round = 0; round < 80; round++) {
+  const nums: f64[] = [];
+  for (let i = 0; i < 40; i++) nums.push(round * 100 + i);
+  if (nums[0] !== round * 100 || nums[39] !== round * 100 + 39) checks++;
+  const words: string[] = [];
+  for (let i = 0; i < 24; i++) words.push("r" + round + ":" + i);
+  if (words.join(",") === "r" + round + ":0,r" + round + ":1,r" + round + ":2,r" + round + ":3,r" + round + ":4,r" + round + ":5,r" + round + ":6,r" + round + ":7,r" + round + ":8,r" + round + ":9,r" + round + ":10,r" + round + ":11,r" + round + ":12,r" + round + ":13,r" + round + ":14,r" + round + ":15,r" + round + ":16,r" + round + ":17,r" + round + ":18,r" + round + ":19,r" + round + ":20,r" + round + ":21,r" + round + ":22,r" + round + ":23") checks++;
+  if (round % 20 === 0) kept.push("kept-" + round);
+  if (round % 10 === 0) memory.collect();
+}
+for (let i = 0; i < kept.length; i++) {
+  if (kept[i] !== "kept-" + (i * 20)) checks++;
+}
+println(checks === 0 ? "allocator reuse ok" : "allocator reuse bad " + checks);
