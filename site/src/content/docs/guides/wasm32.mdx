@@ -74,6 +74,9 @@ The language core runs in the browser:
 - classes, fields, methods, `new`
 - functions, closures, recursion
 - errors (`throw`, `try`/`catch`, typed runtime errors)
+- `TOON.stringify` / `TOON.parse`
+- generators (`fn*`, `yield`, `yield*`, `for ... of`), `async fn`, `await`,
+  promises (`delay`, `Promise.all/allSettled/race/any`) and timers
 - `print` and `println` to the page's output pane
 
 What replaces the missing OS surfaces:
@@ -84,8 +87,10 @@ What replaces the missing OS surfaces:
 | `clock`, `Date` | WASI `clock_time_get` |
 | `Math.random` seed, `randomBytes` | WASI `random_get` |
 | files | none in v1; a virtual in-memory filesystem is the planned replacement |
-| network | none in v1; a `fetch` bridge can be added as an import later |
+| network | a host fetch bridge for `http.get`/`http.post`/`http.request`; no sockets or WebSocket |
 | threads | single-threaded only; no `wasm32-wasip1-threads` |
+| coroutine stacks | JSPI (WebAssembly JavaScript Promise Integration): each coroutine is a separate promising wasm flow switched through two suspending host imports |
+| timers and event loop | the page host sleeps with its own `setTimeout` and wakes the scheduler |
 
 A program that reaches for a missing subsystem keeps running until the call
 arrives; the stub raises a Tandem error whose message says the subsystem is not
@@ -95,14 +100,14 @@ available in the wasm build. Nothing silently returns a fake value.
 
 Not in v1:
 
-- sockets and HTTP (`net`, `fetch`, WebSocket, DNS)
+- sockets and streaming HTTP; the fetch bridge covers `http.get`, `http.post`
+  and `http.request` without request or response headers or streaming bodies,
+  and does not cover WebSocket, DNS or Tandem-side servers
 - files and directories
 - processes (`spawn`, `exec`, arguments beyond `argv[0]`)
 - OS threads and the worker pool
 - signals and the stack-overflow guard
 - `dlopen` and FFI
-- coroutines, `async`/`await`, promises and timers (the native runtime switches
-  real machine stacks; the browser has no stack switching without JSPI)
 - sqlite, image, tui, crypto and compression formats
 
 Other limits recorded by the design note: pointers are 4 bytes; there is no
