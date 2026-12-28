@@ -19,7 +19,7 @@
 // The C-ABI module contract (docs/c-abi-modules.md), the same shape with its
 // own magic so the two loaders cannot mistake one file for the other.
 #define TDM_CABI_MAGIC "TDMCAB1"
-#define TDM_CABI 1
+#define TDM_CABI 2
 
 // One list, expanded three ways: into the enum below, into the name-to-id table
 // tests/hostids.c walks, and into the per-family assertions at the foot of this
