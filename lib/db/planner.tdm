@@ -67,3 +67,32 @@ export fn analyze(conn: sql.Connection, table: string = ""): void {
   const quoted = db.quoteIdentifier("table", table);
   conn.exec("ANALYZE " + quoted, []);
 }
+
+// The rows SQLite's planner keeps after ANALYZE. A database that was never
+// analyzed has no sqlite_stat1 table, which is an empty list rather than an
+// error.
+export fn stats(conn: sql.Connection, table: string = ""): StatRow[] {
+  requireSqlite(conn);
+  if (table !== "") db.quoteIdentifier("table", table);
+  const exists = conn.query(
+    'SELECT "name" FROM "sqlite_master" WHERE "type" = ? AND "name" = ?',
+    ["table", "sqlite_stat1"]);
+  if (exists.length === 0) return [];
+  let text = 'SELECT "tbl", "idx", "stat" FROM "sqlite_stat1"';
+  const params: sql.SqlValue[] = [];
+  if (table !== "") {
+    text += ' WHERE "tbl" = ?';
+    params.push(table);
+  }
+  text += ' ORDER BY "tbl", "idx"';
+  const rows = conn.query(text, params);
+  const out: StatRow[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const tbl = row[0] === null ? "" : String(row[0]);
+    const idx = row[1] === null ? "" : String(row[1]);
+    const stat = row[2] === null ? "" : String(row[2]);
+    out.push({ table: tbl, index: idx, stat: stat });
+  }
+  return out;
+}
