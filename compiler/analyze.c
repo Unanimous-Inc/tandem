@@ -1161,11 +1161,40 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
             ExternModule *em = st->as.externModule.mod;
             for (int k = 0; k < em->nfns; k++) {
                 FnNode *fn = em->fns[k];
+                if (fn->params.len > 6)
+                    compile_error(fn->line, fn->col,
+                                  "Declared function '%s' has more than six parameters; the C "
+                                  "ABI passes at most six",
+                                  fn->name);
                 for (int i = 0; i < fn->params.len; i++) {
                     Param *param = fn->params.data[i];
                     resolve_ann(R, param->ann, scope);
+                    if (param->rest)
+                        compile_error(param->line, param->col,
+                                      "A rest parameter cannot cross a C ABI boundary: the C "
+                                      "signature has a fixed arity");
+                    CAbiKind elem;
+                    int kk = param->ann ? cabi_kind_ann(param->ann, &elem) : -1;
+                    if (kk < 0 || kk == CABIK_VOID)
+                        compile_error(param->line, param->col,
+                                      "Parameter '%s' of declared function '%s' has type %s, "
+                                      "which has no C ABI spelling here; the C ABI passes "
+                                      "i8..u64, f64, boolean, char, string, cstring, ptr and "
+                                      "scalar arrays",
+                                      param->name, fn->name,
+                                      param->ann ? ann_to_string(param->ann)
+                                                 : "no annotation");
                 }
                 resolve_ann(R, fn->ret, scope);
+                CAbiKind relem;
+                int rk = fn->ret ? cabi_kind_ann(fn->ret, &relem) : -1;
+                if (rk < 0)
+                    compile_error(fn->line, fn->col,
+                                  "Declared function '%s' returns %s, which has no C ABI "
+                                  "spelling here; the C ABI returns i8..u64, f64, boolean, "
+                                  "char, string, cstring, ptr, scalar arrays or void",
+                                  fn->name,
+                                  fn->ret ? ann_to_string(fn->ret) : "no type");
             }
             return;
         }

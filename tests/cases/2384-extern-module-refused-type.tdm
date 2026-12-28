@@ -1,0 +1,6 @@
+//! expect: has no C ABI spelling here
+// A declared module's parameter must be one of the C ABI's types; `any` is an
+// ordinary Tandem annotation with no C spelling, so the declaration is refused.
+extern module mod from "./absent.so" {
+  fn f(x: any): i32;
+}

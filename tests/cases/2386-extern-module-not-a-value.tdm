@@ -1,0 +1,6 @@
+//! expect: is not a value
+// A declared module's namespace is not a value: only its functions are called.
+extern module mod from "./absent.so" {
+  fn f(): i32;
+}
+let m = mod;
