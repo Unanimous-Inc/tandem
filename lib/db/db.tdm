@@ -919,6 +919,59 @@ export class Table {
     return self.conn.exec(c.sql, c.params);
   }
 
+  // Create one single-column or composite index. The engine maintains it on
+  // every insert, update and delete; a unique index also refuses duplicates.
+  createIndex(self: Table, name: string, columns: any, options: IndexOptions = {}): f64 {
+    const c = compileCreateIndex(self.driver, self.name, name, columns, options);
+    return self.conn.exec(c.sql, c.params);
+  }
+
+  dropIndex(self: Table, name: string): f64 {
+    const c = compileDropIndex(self.driver, name);
+    return self.conn.exec(c.sql, c.params);
+  }
+
+  // Index names on this table, sorted. SQLite reads PRAGMA index_list; the
+  // PostgreSQL path reads pg_indexes for the current table name.
+  indexes(self: Table): string[] {
+    const out: string[] = [];
+    if (self.driver === "bsqlite") {
+      const stmt = self.conn.prepare("PRAGMA index_list(" + quotedIdentifier("table", self.name) + ")");
+      try {
+        while (stmt.step()) {
+          const row = stmt.rowObject();
+          const n = row["name"];
+          if (kind n === "string") out.push(n);
+        }
+      } finally {
+        stmt.finalize();
+      }
+    } else {
+      const stmt = self.conn.prepare(
+        'SELECT "indexname" AS "name" FROM "pg_indexes" WHERE "tablename" = $1 ORDER BY "indexname"');
+      try {
+        stmt.bind([self.name]);
+        while (stmt.step()) {
+          const row = stmt.rowObject();
+          const n = row["name"];
+          if (kind n === "string") out.push(n);
+        }
+      } finally {
+        stmt.finalize();
+      }
+    }
+    for (let i = 1; i < out.length; i++) {
+      const key = out[i];
+      let j = i - 1;
+      while (j >= 0 && out[j] > key) {
+        out[j + 1] = out[j];
+        j--;
+      }
+      out[j + 1] = key;
+    }
+    return out;
+  }
+
   // Every matching row, keyed by the selected column names.
   find(self: Table, options: FindOptions = {}): DynRow[] {
     const c = compileFind(self.driver, self.name, options, self.knownFor(options));
