@@ -94,12 +94,12 @@ verified and what happened. "Done" means code + test + docs in this tree.
   `bintree 16 4` -8.5%. Changes outside the pair all move faster or within
   0.4% under the same gate: matrix 2048 -17.1%, rows 32x300 -52.8%, collection
   20000 -24.2%, string-parts -0.7%, map-set -0.4%. The full 22-row table is
-  in the PR body. Case 2370 pins the single-subscript counter.
+  in the PR body. Case 2384 pins the single-subscript counter.
 - **A single-subscript whole loop counter keeps its integer mirror** — 27
   December 2026. The whole-counter mirror was kept only when the counter
   appeared in at least two subscripts; nbody's outer loop uses it in one, so
   the threshold is now one. The mirror steps beside the double counter and the
-  subscript reads the i64, removing a conversion per address. Case 2370 pins
+  subscript reads the i64, removing a conversion per address. Case 2384 pins
   the sum, an in-place update, nested loops, a fractional limit and the final
   value. **Measured** with the host target in place: instructions 98.95M ->
   99.95M, cycles ~82.5M -> ~81.8M against C's ~81.0M; a 21-round direct
