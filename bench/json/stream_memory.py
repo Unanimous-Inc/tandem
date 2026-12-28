@@ -94,12 +94,20 @@ def main():
     ap.add_argument("--size", type=int, default=100 * 1024 * 1024)
     ap.add_argument("--dir", default=None)
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--build-only", action="store_true")
+    ap.add_argument("--run-only", action="store_true")
     args = ap.parse_args()
 
     tmp = args.dir or tempfile.mkdtemp(prefix="tandem-json-memory-")
     os.makedirs(tmp, exist_ok=True)
-    stream_bin = build(args.tandem, STREAM_SRC, os.path.join(tmp, "json-stream"), tmp)
-    whole_bin = build(args.tandem, WHOLE_SRC, os.path.join(tmp, "json-whole"), tmp)
+    stream_bin = os.path.join(tmp, "json-stream")
+    whole_bin = os.path.join(tmp, "json-whole")
+    if not args.run_only:
+        build(args.tandem, STREAM_SRC, stream_bin, tmp)
+        build(args.tandem, WHOLE_SRC, whole_bin, tmp)
+    if args.build_only:
+        print(tmp)
+        return
 
     rows = []
     for label, binary in (("JSON.writer", stream_bin), ("JSON.stringify", whole_bin)):
