@@ -173,6 +173,16 @@
     .docs-file-cell--dark { background: var(--cy-ink); }
     @media (max-width: 780px) { .docs-logos, .docs-file-row { grid-template-columns: 1fr; } }
 
+    /* family */
+    .docs-family { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 16px; }
+    .docs-family__cell { border: 1px solid var(--cy-line); padding: 18px; display: grid; gap: 14px; align-content: start; }
+    .docs-family__marks { display: flex; align-items: center; gap: 12px; }
+    .docs-family__marks img { width: 56px; height: 56px; }
+    .docs-family__mono { display: grid; place-items: center; width: 52px; height: 52px; background: var(--cy-chalk); border-radius: var(--cy-radius-xs); }
+    .docs-family__mono img { width: 44px; height: 44px; }
+    .docs-family__name { font-family: var(--cy-font-display); font-size: 1.3rem; line-height: 1; text-transform: uppercase; letter-spacing: .01em; }
+    .docs-family__note { font-size: 11px; color: var(--cy-steel); letter-spacing: .04em; }
+
     /* footer in preview */
     .docs-end { border-top: 1px solid var(--cy-line); padding: 28px 0 48px; display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--cy-steel-dim); }
     .docs-halftone { height: 84px; background-color: var(--cy-field); background-image: radial-gradient(rgba(7,10,15,.55) 1.2px, transparent 1.3px); background-size: 8px 8px; border: 1px solid var(--cy-field); }
@@ -242,6 +252,7 @@
       <a href="#cards">12 Cards &amp; callouts</a>
       <a href="#patterns">13 Navigation &amp; feedback</a>
       <a href="#logo">14 Logo</a>
+      <a href="#family">15 Family marks</a>
     </div>
   </div>
 
@@ -262,7 +273,8 @@
       <a href="#cards"><span>12</span> Cards &amp; callouts</a>
       <a href="#patterns"><span>13</span> Navigation &amp; feedback</a>
       <a href="#logo"><span>14</span> Logo</a>
-      <a href="#prose"><span>15</span> Prose &amp; rules</a>
+      <a href="#family"><span>15</span> Family marks</a>
+      <a href="#prose"><span>16</span> Prose &amp; rules</a>
     </aside>
 
     <div>
@@ -1022,9 +1034,97 @@
         </div>
       </section>
 
-      <!-- 15 PROSE -->
+      <!-- 15 FAMILY -->
+      <section class="docs-section" id="family">
+        <div class="docs-sec-head"><span class="docs-sec-num">15</span><h2 class="docs-sec-title">Family marks</h2></div>
+        <p class="docs-lead">Eleven projects, one construction rule: a 48×48 cobalt tile, a 6-unit stroke, a 4-unit gap and one oxide accent. Each mark keeps its monochrome twin at <a href="../family/README.md">brand/family</a>.</p>
+        <div class="docs-demo">
+          <div class="docs-family">
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/tandem-mark.svg" width="56" height="56" alt="Tandem mark">
+                <span class="docs-family__mono"><img src="../family/marks/tandem-mark-mono.svg" width="44" height="44" alt="Tandem monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Tandem</span>
+            </div>
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/loki-mark.svg" width="56" height="56" alt="Loki mark">
+                <span class="docs-family__mono"><img src="../family/marks/loki-mark-mono.svg" width="44" height="44" alt="Loki monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Loki</span>
+            </div>
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/hel-mark.svg" width="56" height="56" alt="Hel mark">
+                <span class="docs-family__mono"><img src="../family/marks/hel-mark-mono.svg" width="44" height="44" alt="Hel monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Hel</span>
+            </div>
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/crush-mark.svg" width="56" height="56" alt="Crush mark">
+                <span class="docs-family__mono"><img src="../family/marks/crush-mark-mono.svg" width="44" height="44" alt="Crush monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Crush</span>
+            </div>
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/spoke-mark.svg" width="56" height="56" alt="Spoke mark">
+                <span class="docs-family__mono"><img src="../family/marks/spoke-mark-mono.svg" width="44" height="44" alt="Spoke monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Spoke</span>
+            </div>
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/bell-mark.svg" width="56" height="56" alt="Bell mark">
+                <span class="docs-family__mono"><img src="../family/marks/bell-mark-mono.svg" width="44" height="44" alt="Bell monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Bell</span>
+            </div>
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/packages-mark.svg" width="56" height="56" alt="Packages mark">
+                <span class="docs-family__mono"><img src="../family/marks/packages-mark-mono.svg" width="44" height="44" alt="Packages monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Packages</span>
+            </div>
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/redis-tandem-mark.svg" width="56" height="56" alt="Redis-Tandem mark">
+                <span class="docs-family__mono"><img src="../family/marks/redis-tandem-mark-mono.svg" width="44" height="44" alt="Redis-Tandem monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Redis-Tandem</span>
+            </div>
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/discord-tdm-mark.svg" width="56" height="56" alt="Discord-TDM mark">
+                <span class="docs-family__mono"><img src="../family/marks/discord-tdm-mark-mono.svg" width="44" height="44" alt="Discord-TDM monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Discord-TDM</span>
+            </div>
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/editors-mark.svg" width="56" height="56" alt="Editors mark">
+                <span class="docs-family__mono"><img src="../family/marks/editors-mark-mono.svg" width="44" height="44" alt="Editors monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Editors</span>
+            </div>
+            <div class="docs-family__cell">
+              <div class="docs-family__marks">
+                <img src="../family/marks/tap-mark.svg" width="56" height="56" alt="Tap mark">
+                <span class="docs-family__mono"><img src="../family/marks/tap-mark-mono.svg" width="44" height="44" alt="Tap monochrome mark"></span>
+              </div>
+              <span class="docs-family__name">Tap</span>
+            </div>
+          </div>
+          <p class="docs-family__note" style="margin:16px 0 0;">Marks: <code>brand/family/marks/&lt;project&gt;-mark.svg</code>, mono twin: <code>&lt;project&gt;-mark-mono.svg</code>. Contact sheet: <code>brand/family/contact-sheet.png</code>.</p>
+        </div>
+      </section>
+
+      <!-- 16 PROSE -->
       <section class="docs-section" id="prose">
-        <div class="docs-sec-head"><span class="docs-sec-num">15</span><h2 class="docs-sec-title">Prose &amp; the rules of the sheet</h2></div>
+        <div class="docs-sec-head"><span class="docs-sec-num">16</span><h2 class="docs-sec-title">Prose &amp; the rules of the sheet</h2></div>
         <p class="docs-lead">Long-form copy stays at 15px mono, 70ch, with 1px rules separating ideas. The rules below are the whole system in eight lines.</p>
         <div class="docs-demo">
           <div class="cy-prose">
