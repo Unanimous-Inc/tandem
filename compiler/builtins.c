@@ -155,6 +155,7 @@ static Ty *ret_from(Ty *self, Ty **args, int nargs) {
 static Ty *b_undefined(void) { return T_undefined; }
 static Ty *b_boolean(void) { return T_boolean; }
 static Ty *b_number(void) { return T_f64; }
+static Ty *b_i64(void) { return T_i64; }
 static Ty *b_string(void) { return T_string; }
 static Ty *b_cstring(void) { return T_cstring; }
 static Ty *b_promise(void) { return ty_promise(T_undefined); }
@@ -199,6 +200,8 @@ const BuiltinInfo BUILTINS[] = {
     {"cstr", B_CSTR, 1, 1, b_cstring},
     {"cstrFree", B_CSTR_FREE, 1, 1, b_undefined},
     {"cstrText", B_CSTR_TEXT, 1, 1, b_string},
+    {"readByte", B_READBYTE, 0, 0, b_i64},
+    {"writeByte", B_WRITEBYTE, 1, 1, b_i64},
     // Timer callbacks: the timer is identified by the number it returns, and
     // any further arguments are passed through to the callback.
     {"setTimeout", B_SETTIMEOUT, 1, INT_MAX, b_number},
