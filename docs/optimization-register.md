@@ -80,11 +80,26 @@ verified and what happened. "Done" means code + test + docs in this tree.
   -4.11% (IQR -8.04% to -0.13%)**; the arena limit still collects and retries
   the free list before the OOM message. Cases 2350 and 2351.
 
+- **The two nbody rows now pass C at 0.960x and 0.964x** — 28 December 2026.
+  Four pieces together close the pair: the host CPU target (`-march=native`,
+  `-ffp-contract=off`), a whole loop counter used by a single array subscript
+  keeping its i64 mirror, that mirror also driving the loop condition (the
+  bound rounded to the integer edge the double test stops at), and forced
+  runtime unrolling. `TANDEM_NO_NATIVE=1` keeps the generic target and its
+  old codegen for copied binaries. **Measured** on beasted in the 25-round
+  22-row gate against clean main `91c3bce2`, load 9.5-24, `taskset -c 0`:
+  `nbody 200000` branch 35.658 ms vs C 37.149 ms (**0.960x**, base 1.270x);
+  `nbody 1000000` branch 159.165 ms vs C 165.106 ms (**0.964x**, base
+  1.358x). Passing rows are not slower: `bintree 14 2` +0.4% (within noise),
+  `bintree 16 4` -8.5%. Changes outside the pair all move faster or within
+  0.4% under the same gate: matrix 2048 -17.1%, rows 32x300 -52.8%, collection
+  20000 -24.2%, string-parts -0.7%, map-set -0.4%. The full 22-row table is
+  in the PR body. Case 2370 pins the single-subscript counter.
 - **A single-subscript whole loop counter keeps its integer mirror** — 27
   December 2026. The whole-counter mirror was kept only when the counter
   appeared in at least two subscripts; nbody's outer loop uses it in one, so
   the threshold is now one. The mirror steps beside the double counter and the
-  subscript reads the i64, removing a conversion per address. Case 2350 pins
+  subscript reads the i64, removing a conversion per address. Case 2370 pins
   the sum, an in-place update, nested loops, a fractional limit and the final
   value. **Measured** with the host target in place: instructions 98.95M ->
   99.95M, cycles ~82.5M -> ~81.8M against C's ~81.0M; a 21-round direct
