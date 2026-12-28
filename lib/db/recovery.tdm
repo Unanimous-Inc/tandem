@@ -125,3 +125,140 @@ fn emptyReport(path: string, bytes: f64, truncated: boolean): WalReport {
   };
   return report;
 }
+
+// Scan the `-wal` file beside `path` without opening the database. A missing
+// log is a clean report with zero frames; a complete frame with a bad salt or
+// checksum throws `WalError` (`WAL_CORRUPT_FRAME`) naming the frame, page and
+// byte offset. A tear at the end of the log is reported, not refused.
+export fn scan(path: string): WalReport {
+  const walPath = path + "-wal";
+  if (!fs.existsSync(walPath)) {
+    const missing: WalReport = {
+      path: path,
+      exists: false,
+      bytes: 0,
+      pageSize: 0,
+      formatVersion: 0,
+      checkpointSeq: 0,
+      frames: 0,
+      commits: 0,
+      recoveredFrames: 0,
+      uncommittedFrames: 0,
+      partialBytes: 0,
+      truncated: false,
+    };
+    return missing;
+  }
+  const b: f64[] = fs.readFileBytes(walPath);
+  const size = b.length;
+  if (size === 0) {
+    return {
+      path: path, exists: true, bytes: 0, pageSize: 0, formatVersion: 0,
+      checkpointSeq: 0, frames: 0, commits: 0, recoveredFrames: 0,
+      uncommittedFrames: 0, partialBytes: 0, truncated: false,
+    };
+  }
+  // A crash during the header write leaves a prefix shorter than 32 bytes.
+  // There are no frames to recover, so this is an empty, truncated log.
+  if (size < WAL_HEADER) {
+    return emptyReport(path, size, true);
+  }
+
+  const magic = u32be(b, 0);
+  let little = false;
+  if (magic === MAGIC_LE) little = true;
+  else if (magic === MAGIC_BE) little = false;
+  else {
+    throw refused("wal: corrupt header in '" + path + "': magic 0x" +
+      magic.toString(16) + " is not a SQLite WAL magic", "WAL_CORRUPT_HEADER",
+      -1, 0, 0);
+  }
+  const version = u32be(b, 4);
+  if (version !== FORMAT_VERSION) {
+    throw refused("wal: corrupt header in '" + path + "': format version " +
+      String(version) + ", expected " + String(FORMAT_VERSION),
+      "WAL_CORRUPT_HEADER", -1, 0, 4);
+  }
+  const pageSize = u32be(b, 8);
+  if (pageSize < 512 || pageSize > 65536 || (pageSize & (pageSize - 1)) !== 0) {
+    throw refused("wal: corrupt header in '" + path + "': page size " +
+      String(pageSize) + " is not a power of two from 512 to 65536",
+      "WAL_CORRUPT_HEADER", -1, 0, 8);
+  }
+  const checkpointSeq = u32be(b, 12);
+  const salt1 = u32be(b, 16);
+  const salt2 = u32be(b, 20);
+  const stored1 = u32be(b, 24);
+  const stored2 = u32be(b, 28);
+  const headerChecksum = checksum(b, 0, 24, 0, 0, little);
+  if (headerChecksum.s1 !== stored1 || headerChecksum.s2 !== stored2) {
+    throw refused("wal: corrupt header in '" + path +
+      "': checksum does not match the header fields", "WAL_CORRUPT_HEADER",
+      -1, 0, 24);
+  }
+
+  let frameBytes = FRAME_HEADER + pageSize;
+  let offset = WAL_HEADER;
+  let frames = 0;
+  let commits = 0;
+  let recovered = 0;
+  let c1 = stored1;
+  let c2 = stored2;
+  let partialBytes = 0;
+
+  while (offset < size) {
+    if (offset + frameBytes > size) {
+      partialBytes = size - offset;
+      break;
+    }
+    const page = u32be(b, offset);
+    const dbSize = u32be(b, offset + 4);
+    const fsalt1 = u32be(b, offset + 8);
+    const fsalt2 = u32be(b, offset + 12);
+    if (page === 0) {
+      throw refused("wal: corrupt frame " + String(frames) + " in '" + path +
+        "' at offset " + String(offset) + ": page number 0",
+        "WAL_CORRUPT_FRAME", frames, page, offset);
+    }
+    if (fsalt1 !== salt1 || fsalt2 !== salt2) {
+      throw refused("wal: corrupt frame " + String(frames) + " in '" + path +
+        "' at offset " + String(offset) + " (page " + String(page) +
+        "): frame salts do not match the WAL header",
+        "WAL_CORRUPT_FRAME", frames, page, offset);
+    }
+    const check1 = u32be(b, offset + 16);
+    const check2 = u32be(b, offset + 20);
+    let running = checksum(b, offset, offset + 8, c1, c2, little);
+    running = checksum(b, offset + FRAME_HEADER, offset + frameBytes,
+                       running.s1, running.s2, little);
+    if (running.s1 !== check1 || running.s2 !== check2) {
+      throw refused("wal: corrupt frame " + String(frames) + " in '" + path +
+        "' at offset " + String(offset) + " (page " + String(page) +
+        "): checksum mismatch", "WAL_CORRUPT_FRAME", frames, page, offset);
+    }
+    c1 = running.s1;
+    c2 = running.s2;
+    frames += 1;
+    if (dbSize > 0) {
+      commits += 1;
+      recovered = frames;
+    }
+    offset += frameBytes;
+  }
+
+  const report: WalReport = {
+    path: path,
+    exists: true,
+    bytes: size,
+    pageSize: pageSize,
+    formatVersion: version,
+    checkpointSeq: checkpointSeq,
+    frames: frames,
+    commits: commits,
+    recoveredFrames: recovered,
+    uncommittedFrames: frames - recovered,
+    partialBytes: partialBytes,
+    truncated: partialBytes > 0,
+  };
+  return report;
+}
