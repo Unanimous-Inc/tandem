@@ -681,18 +681,54 @@ export fn compileRemove(driver: string, table: string, options: RemoveOptions): 
   return { sql: "DELETE FROM " + tableSql + " WHERE " + clause, params: b.params };
 }
 
+// The column names a table answers, read from one prepared no-row statement.
+// Used to check an order column against the real table when a query does not
+// project it.
+fn readColumns(conn: sql.Connection, name: string): string[] {
+  const tableSql = quotedIdentifier("table", name);
+  const stmt = conn.prepare("SELECT * FROM " + tableSql + " LIMIT 0");
+  try {
+    const cols = stmt.columns();
+    const out: string[] = [];
+    for (let i = 0; i < cols.length; i++) out.push(cols[i].name);
+    return out;
+  } finally {
+    stmt.finalize();
+  }
+}
+
 // ---- the table handle ---------------------------------------------------
 
 export class Table {
   private conn: sql.Connection;
   private name: string;
   private driver: string;
+  private known: any = null;
 
   constructor(self: Table, conn: sql.Connection, name: string) {
     self.conn = conn;
     self.name = name;
     self.driver = dialectOf(conn.driver());
     quotedIdentifier("table", name);
+  }
+
+  private knownFor(self: Table, options: FindOptions): string[] {
+    if (self.known === null) self.known = readColumns(self.conn, self.name);
+    const out: string[] = [];
+    const cached = self.known as string[];
+    for (let i = 0; i < cached.length; i++) out.push(cached[i]);
+    const opts: any = options;
+    if (opts !== undefined && opts !== null && opts.join !== undefined) {
+      const join = opts.join;
+      if (join !== null && kind join === "object" && !Array.isArray(join) &&
+          kind join.table === "string") {
+        const other = readColumns(self.conn, join.table);
+        for (let i = 0; i < other.length; i++) {
+          if (!listHas(out, other[i])) out.push(other[i]);
+        }
+      }
+    }
+    return out;
   }
 
   // One row, keys in the object's insertion order.
@@ -709,7 +745,7 @@ export class Table {
 
   // Every matching row, keyed by the selected column names.
   find(self: Table, options: FindOptions = {}): DynRow[] {
-    const c = compileFind(self.driver, self.name, options);
+    const c = compileFind(self.driver, self.name, options, self.knownFor(options));
     const stmt = self.conn.prepare(c.sql);
     try {
       stmt.bind(c.params);
@@ -735,7 +771,7 @@ export class Table {
       if (options.offset !== undefined) opts.offset = options.offset;
     }
     opts.limit = 1;
-    const c = compileFind(self.driver, self.name, opts);
+    const c = compileFind(self.driver, self.name, opts, self.knownFor(options));
     const stmt = self.conn.prepare(c.sql);
     try {
       stmt.bind(c.params);
