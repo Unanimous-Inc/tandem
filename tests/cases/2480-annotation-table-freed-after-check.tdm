@@ -1,0 +1,10 @@
+// Runtime type checks intern their annotations into a table that the checker
+// must release before it exits. A value typed `any` flowing into an `f64`
+// binding and an annotated function call keeps the check nodes alive.
+//! stdout: ^annotation table freed ok$
+const boxed: any = 9;
+const n: f64 = boxed;
+assert(n === 9);
+fn twice(x: f64): f64 { return x * 2; }
+assert(twice(boxed) === 18);
+println("annotation table freed ok");
