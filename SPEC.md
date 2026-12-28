@@ -645,4 +645,4 @@ tandem version                    print the version
 | `--tier <t>` | runtime tier: core, alloc or std (default: std) |
 | `-h`, `--help` | this message |
 
-Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `sql.md`, `sqlite.md`, `pg.md`, `db-api.md`, `reference-divergences.md`.
+Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `sql.md`, `sqlite.md`, `pg.md`, `db-api.md`, `durability.md`, `reference-divergences.md`.
