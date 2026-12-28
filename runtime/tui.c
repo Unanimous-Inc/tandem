@@ -946,6 +946,112 @@ static Value tui_input_key(Value fv, Value kv) {
     return V_FALSE;
 }
 
+// The display column of the character at byte offset `at`: the width of
+// everything in front of it.
+static int input_col(const unsigned char *s, size_t len, size_t at) {
+    int col = 0;
+    size_t i = 0;
+    while (i < at && i < len) {
+        uint32_t cp = 0;
+        size_t used = tui_utf8(s + i, len - i, &cp);
+        if (used == 0) break;
+        col += tandem_cp_width(cp);
+        i += used;
+    }
+    return col;
+}
+
+// `tui.inputDraw(field, x, y, width, fg?, bg?)` -- the field inside a box of
+// `width` cells: the value in it, the placeholder while it is empty, and the
+// terminal cursor on the caret's cell while the field has focus. The value
+// scrolls instead of hiding the caret: `fitted` says how far it has moved.
+static Value tui_input_draw(Value fv, int x, int y, int width, int fg, int bg) {
+    if (!is_objmap(fv)) {
+        tandem_panic("Type error: tui.inputDraw takes a field from tui.input", 0, 0);
+    }
+    if (width <= 0) return V_UNDEF;
+    if (!tuist.cur) tui_alloc(tuist.cols, tuist.rows);
+
+    Str *val = input_str(fv, "value");
+    const unsigned char *data = (const unsigned char *)(val ? val->data : "");
+    size_t len = val ? val->len : 0;
+    bool focused = tandem_truthy(tandem_objmap_get(fv, "focused", 0, 0));
+
+    for (int i = 0; i < width; i++) tui_put(x + i, y, ' ', fg, bg, 0);
+
+    if (len == 0) {
+        Str *ph = input_str(fv, "placeholder");
+        const unsigned char *p = (const unsigned char *)(ph ? ph->data : "");
+        size_t n = ph ? ph->len : 0;
+        int col = 0;
+        size_t i = 0;
+        while (i < n) {
+            uint32_t cp = 0;
+            size_t used = tui_utf8(p + i, n - i, &cp);
+            if (used == 0) break;
+            int w = tandem_cp_width(cp);
+            if (col + w > width) break;
+            tui_put(x + col, y, cp, fg, bg, TUI_DIM);
+            if (w > 1) tui_put_continuation(x + col + 1, y, fg, bg, TUI_DIM);
+            col += w;
+            i += used;
+        }
+        tandem_objmap_set(fv, "fitted", from_double(0));
+        if (focused) {
+            if (x >= 0 && x < tuist.cols && y >= 0 && y < tuist.rows) {
+                tuist.cursor_x = x;
+                tuist.cursor_y = y;
+            }
+        }
+        return V_UNDEF;
+    }
+
+    size_t cur = (size_t)input_num(fv, "cursor", (double)len);
+    if (cur > len) cur = len;
+    int caret = input_col(data, len, cur);
+
+    // The window the value is drawn through: long enough to hold the caret.
+    size_t start = 0;
+    int start_col = 0;
+    if (caret > width - 1) {
+        int want = caret - (width - 1);
+        int col = 0;
+        size_t i = 0;
+        while (i < len && col < want) {
+            uint32_t cp = 0;
+            size_t used = tui_utf8(data + i, len - i, &cp);
+            if (used == 0) break;
+            col += tandem_cp_width(cp);
+            i += used;
+        }
+        start = i;
+        start_col = col;
+    }
+
+    int col = 0;
+    size_t i = start;
+    while (i < len) {
+        uint32_t cp = 0;
+        size_t used = tui_utf8(data + i, len - i, &cp);
+        if (used == 0) break;
+        int w = tandem_cp_width(cp);
+        if (col + w > width) break;
+        tui_put(x + col, y, cp, fg, bg, 0);
+        if (w > 1) tui_put_continuation(x + col + 1, y, fg, bg, 0);
+        col += w;
+        i += used;
+    }
+    tandem_objmap_set(fv, "fitted", from_double((double)start));
+    if (focused) {
+        int cx = x + (caret - start_col);
+        if (cx >= 0 && cx < tuist.cols && y >= 0 && y < tuist.rows) {
+            tuist.cursor_x = cx;
+            tuist.cursor_y = y;
+        }
+    }
+    return V_UNDEF;
+}
+
 // ---- the namespace -------------------------------------------------------
 
 static void tui_start(void) {
@@ -1131,6 +1237,15 @@ Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
         case M_TUI_INPUT_KEY:
             tui_need(argc, 2, "tui.inputKey");
             return tui_input_key(a0, a1);
+        case M_TUI_INPUT_DRAW: {
+            tui_need(argc, 4, "tui.inputDraw");
+            int x = tui_int(a1, "tui.inputDraw");
+            int y = tui_int(a2, "tui.inputDraw");
+            int width = tui_int(a3, "tui.inputDraw");
+            int fg = tui_colour(a4, "tui.inputDraw");
+            int bg = tui_colour(a5, "tui.inputDraw");
+            return tui_input_draw(a0, x, y, width, fg, bg);
+        }
         case M_TUI_FEED: {
             tui_need(argc, 1, "tui.feed");
             Str *s = tui_str(a0, "tui.feed");
