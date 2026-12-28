@@ -94,7 +94,7 @@ both(db.compileFind("bsqlite", "users", { columns: [{ column: "name", as: "user"
 both(db.compileFind("pg", "users", {
   columns: [{ column: "name", as: "user" }],
   order: [{ by: "user" }],
-}), 'SELECT "name" AS "user" FROM "users" ORDER BY "user" ASC, "rowid" ASC', "");
+}), 'SELECT "name" AS "user" FROM "users" ORDER BY "user" ASC', "");
 
 // A where filter binds before the aggregation, whether or not it is grouped.
 both(db.compileFind("bsqlite", "orders", {
