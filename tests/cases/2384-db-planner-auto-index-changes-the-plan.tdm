@@ -1,0 +1,88 @@
+//! stdout: ^db planner auto index ok$
+// Query planner helpers against a file database: a selective find starts as a
+// full scan, autoIndex creates a deterministic index on the filter column,
+// analyzes, and the same find then searches through the index; a second call
+// is idempotent and the statistics are readable.
+
+import * as db from "../../lib/db/db.tdm";
+import * as planner from "../../lib/db/planner.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-planner-");
+const path = dir + "/app.db";
+const conn = sql.open(path, { durable: true });
+conn.exec('CREATE TABLE "events"("id" INTEGER PRIMARY KEY, "group_id" INTEGER NOT NULL, "name" TEXT NOT NULL, "payload" TEXT NOT NULL)', []);
+
+const ins = conn.prepare('INSERT INTO "events"("group_id", "name", "payload") VALUES (?, ?, ?)');
+conn.transaction(() => {
+  for (let i = 0; i < 2000; i++) {
+    ins.bind([i % 50, "name-" + String(i), "payload-" + String(i)]);
+    ins.step();
+  }
+});
+ins.finalize();
+
+const query: any = { where: { group_id: 7 }, columns: ["id", "name"] };
+const before = planner.plan(conn, "events", query);
+assert(planner.hasFullScan(before), "expected a full scan: " + planner.planText(before));
+assert(!planner.usesIndex(before));
+
+const result = planner.autoIndex(conn, "events", query);
+assert(result.created === true);
+assert(result.name === "db_auto_events_group_id", result.name);
+assert(result.columns.join(",") === "group_id", result.columns.join(","));
+assert(result.analyzed === true);
+assert(planner.hasFullScan(result.planBefore));
+assert(!planner.usesIndex(result.planBefore));
+assert(planner.usesIndex(result.planAfter), "expected an index: " + planner.planText(result.planAfter));
+assert(!planner.hasFullScan(result.planAfter), "still full scan: " + planner.planText(result.planAfter));
+assert(planner.planText(result.planAfter).includes("db_auto_events_group_id"), planner.planText(result.planAfter));
+
+// The query still answers the same rows through the index.
+const rows = db.table(conn, "events").find(query);
+assert(rows.length === 40, "rows: " + String(rows.length));
+assert(rows[0]["name"] === "name-7", rows[0]["name"]);
+
+// A second autoIndex is idempotent and reports the index was already there.
+const again = planner.autoIndex(conn, "events", query);
+assert(again.created === false);
+assert(again.name === "db_auto_events_group_id");
+assert(planner.usesIndex(again.planAfter));
+assert(planner.planText(again.planAfter).includes("db_auto_events_group_id"));
+
+// The plan and index list after reopen agree the index is part of the file.
+conn.close();
+const reopened = sql.open(path, { durable: true });
+const afterReopen = planner.plan(reopened, "events", query);
+assert(planner.usesIndex(afterReopen), planner.planText(afterReopen));
+const listed = planner.indexes(reopened, "events");
+let found = false;
+for (let i = 0; i < listed.length; i++) {
+  if (listed[i].name === "db_auto_events_group_id") {
+    found = true;
+    assert(listed[i].unique === false);
+    assert(listed[i].columns.join(",") === "group_id");
+  }
+}
+assert(found, "auto index missing from index list");
+
+// Statistics exist for the analyzed table.
+const stats = planner.stats(reopened, "events");
+assert(stats.length > 0, "no statistics rows");
+let hasIndexStat = false;
+let hasTableStat = false;
+for (let i = 0; i < stats.length; i++) {
+  if (stats[i].table === "events" && stats[i].index === "db_auto_events_group_id" && stats[i].stat.length > 0) {
+    hasIndexStat = true;
+  }
+  if (stats[i].table === "events" && stats[i].index.length === 0 && stats[i].stat.length > 0) {
+    hasTableStat = true;
+  }
+}
+assert(hasTableStat, "no table statistic");
+assert(hasIndexStat, "no index statistic");
+assert(planner.stats(reopened, "other").length === 0);
+reopened.close();
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("db planner auto index ok");
