@@ -36,8 +36,6 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
    in front of it.
 2. **Server-sent events** — a streaming response exists, but there is no SSE
    helper in `std/`.
-3. **Framework follow-ups** — a scaffold command or loki package template, and
-   one full blog or todo example with forms and a database over `std/web/app`.
 
 ## Landed in this stack
 
@@ -62,6 +60,10 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
   pages, static mounts, session/CSRF wiring, form/JSON/TOON bodies, templates
   with layouts, redirects and cookies, plus `examples/web-app`; cases
   2372-2375, 2378 and 2388-2389; `docs/web-framework.md`.
+- **Scaffold and full example** — `tandem new webapp <dir>` writes a working
+  project with a relative std import; `examples/web/notes` is a full app with a
+  `lib/db` table over in-memory SQLite, CSRF form posts, create/detail/delete
+  routes and a JSON API; cases 2391-2392; `docs/web-framework.md`.
 
 ## Estimates for the rest
 
@@ -69,4 +71,3 @@ sockets, cookies, WebSocket and HTTP/2 primitives.
 | --- | --- | --- |
 | TLS/HTTP/2 on the std server | runtime listener with certificate and h2, `Server` options and an ALPN branch; tests with the existing test certificate | one PR, C + std |
 | SSE helper | a small chunked `text/event-stream` writer over `Response.streamWith` and `Writer` | small |
-| framework follow-ups | scaffold command or loki package template; a full blog or todo example with forms and a database, with tests | two PRs over `std/web/app` |
