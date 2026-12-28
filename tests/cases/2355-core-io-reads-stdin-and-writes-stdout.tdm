@@ -1,0 +1,15 @@
+//! stdin: hello from core\n
+//! stdout: ^hello from core$
+// A core-tier program with no runtime: readByte/writeByte are raw Linux
+// syscalls (read and write) emitted by coregen, and stdin goes straight to
+// stdout one byte at a time until EOF.
+#![no_std]
+
+fn main(): i64 {
+  while (true) {
+    const c: i64 = readByte();
+    if (c < 0) break;
+    if (writeByte(c) != 1) return 1;
+  }
+  return 0;
+}
