@@ -1,11 +1,9 @@
 # HTML templates (`std/web/template`)
 
-The web audit (`docs/web-framework-audit.md`) names templating as the next
-missing piece after routing: a server-rendered page has to turn Tandem values
-into HTML with **escaping on by default**, and a page that is rendered on every
-request should be **parsed once**. `std/web/template` is that engine, written
-in Tandem and sitting beside `std/web/router`, `std/web/session` and
-`std/web/assets`.
+A server-rendered page has to turn Tandem values into HTML with **escaping on
+by default**, and a page that is rendered on every request should be **parsed
+once**. `std/web/template` is that engine, written in Tandem and sitting beside
+`std/web/router`, `std/web/session` and `std/web/assets`.
 
 It is a module over strings, not a compiler feature: a template is text with
 tags that read values from a context. Expressions are paths, not arbitrary
