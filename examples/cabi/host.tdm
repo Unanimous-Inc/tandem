@@ -15,7 +15,7 @@ extern module greet from "./libgreet.so" {
 unsafe {
   println("add=" + greet.add(2, 3));
   println("half=" + greet.half(5.0));
-  println("negate=" + !greet.negate(false));
+  println("negate=" + greet.negate(false));
   println("char=" + greet.samechar("é"));
   println("hello=" + greet.hello("world"));
 
