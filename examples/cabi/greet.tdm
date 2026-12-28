@@ -45,7 +45,7 @@ export fn doubled(xs: i32[]): i32[] {
   let out: i32[] = [];
   let i = 0;
   while (i < xs.length) {
-    out.push(xs[i] * 2);
+    out.push(xs[i] + xs[i]);
     i = i + 1;
   }
   return out;
