@@ -972,6 +972,23 @@ export class Table {
     return out;
   }
 
+  // The engine's plan for the same compiled find and bound parameters.
+  // SQLite answers EXPLAIN QUERY PLAN rows with a `detail` column; PostgreSQL
+  // answers its EXPLAIN shape.
+  explain(self: Table, options: FindOptions = {}): DynRow[] {
+    const c = compileFind(self.driver, self.name, options, self.knownFor(options));
+    const prefix = self.driver === "bsqlite" ? "EXPLAIN QUERY PLAN " : "EXPLAIN ";
+    const stmt = self.conn.prepare(prefix + c.sql);
+    try {
+      stmt.bind(c.params);
+      const out: DynRow[] = [];
+      while (stmt.step()) out.push(stmt.rowObject());
+      return out;
+    } finally {
+      stmt.finalize();
+    }
+  }
+
   // Every matching row, keyed by the selected column names.
   find(self: Table, options: FindOptions = {}): DynRow[] {
     const c = compileFind(self.driver, self.name, options, self.knownFor(options));
