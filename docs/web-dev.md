@@ -68,6 +68,23 @@ a content-hashed name as `public, max-age=31536000, immutable` and an
 unhashed HTML page as `public, max-age=3600`, so no separate header table is
 needed.
 
+Text assets are also written as precompressed `.gz` siblings when the gzip is
+smaller than the original (`.html`, `.htm`, `.css`, `.js`, `.mjs`, `.json`,
+`.svg`, `.txt`, `.xml`, `.map` and `.webmanifest`). The built server serves the
+`.gz` file for `Accept-Encoding: gzip`, sending `content-encoding: gzip` and
+`vary: accept-encoding`; the same URL without that header serves the original
+file unchanged.
+
+### Conditional requests
+
+A built asset's strong `ETag` is the SHA-256 hash of its bytes, so it is
+derived from content rather than modification time. The tag is the same for the
+plain and gzip representations of one URL. A request carrying a matching
+`If-None-Match` receives `304 Not Modified` with no body; a changed file or a
+mismatched tag receives `200` and the current representation. `Last-Modified`
+and `If-Modified-Since` remain available as the date fallback when no tag is
+sent.
+
 | option | default | meaning |
 | --- | --- | --- |
 | `--root <dir>` | app folder | static files to fingerprint |
