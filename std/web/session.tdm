@@ -519,6 +519,27 @@ fn seal(config: Config, key: string, id: string, extra: string): string {
   return encoded + "." + tag.slice(0, 43);
 }
 
+// A cookie arrives from the client, so its text has to be checked before
+// base64.decode sees it: that decoder reports an invalid body by aborting,
+// not by throwing into the try below.
+fn isBase64Text(text: string): boolean {
+  if (text.length % 4 !== 0) return false;
+  const padAt = text.indexOf("=");
+  if (padAt >= 0) {
+    if (text.length - padAt > 2) return false;
+    for (let i = padAt; i < text.length; i++) {
+      if (text[i] !== "=") return false;
+    }
+  }
+  const body = padAt < 0 ? text : text.slice(0, padAt);
+  for (const ch of body) {
+    const ok = (ch >= "A" && ch <= "Z") || (ch >= "a" && ch <= "z") ||
+      (ch >= "0" && ch <= "9") || ch === "+" || ch === "/";
+    if (!ok) return false;
+  }
+  return true;
+}
+
 // Answers `[id, extra]` or `null` when the value was not written by this key.
 fn unseal(config: Config, key: string, value: string): string[] | null {
   const dot = value.lastIndexOf(".");
@@ -526,9 +547,11 @@ fn unseal(config: Config, key: string, value: string): string[] | null {
   const encoded = value.slice(0, dot);
   const tag = value.slice(dot + 1);
   const padded = encoded.replace(/-/g, "+").replace(/_/g, "/");
+  const complete = padded + "=".repeat((4 - (padded.length % 4)) % 4);
+  if (!isBase64Text(complete)) return null;
   let payload = "";
   try {
-    payload = base64.decode(padded + "=".repeat((4 - (padded.length % 4)) % 4));
+    payload = base64.decode(complete);
   } catch (e) {
     return null;
   }
@@ -603,6 +626,7 @@ fn sessionFromCookie(payload: string): Session | null {
   } catch (e) {
     return null;
   }
+  if (doc === null || Array.isArray(doc) || kind doc !== "object") return null;
   const session = new Session();
   session.id = kind doc.id === "string" ? doc.id : randomId();
   if (kind doc.data === "object" && doc.data !== null) {
