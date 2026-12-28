@@ -1,5 +1,5 @@
-//! expect: :13:13: Unterminated string: expected a closing '"' before the end of the file
-//! names: expected a closing '"' before the end of the file
+//! expect: Unterminated string: expected a closing '"' before the end of the file; add the closing quote
+//! names: Unterminated string: expected a closing '"' before the end of the file; add the closing quote
 //! line: 13
 //
 // A quote that never closes is refused, and the sentence names what is missing

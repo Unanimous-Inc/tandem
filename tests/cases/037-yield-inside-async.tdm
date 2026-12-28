@@ -1,2 +1,2 @@
-//! expect: 'yield' is only allowed inside a generator function
+//! expect: 'yield' is only allowed inside a generator function; move it into a generator function \('fn\*'\)
 async fn a() { yield 1; } await a();

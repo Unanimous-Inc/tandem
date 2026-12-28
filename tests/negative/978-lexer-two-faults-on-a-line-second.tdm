@@ -1,5 +1,5 @@
-//! expect: :10:22: Unterminated string: expected a closing '"'
-//! names: Unterminated string: expected a closing '"' before the end of the file
+//! expect: Unterminated string: expected a closing '"' before the end of the file; add the closing quote
+//! names: Unterminated string: expected a closing '"' before the end of the file; add the closing quote
 //! line: 10
 //
 // The same line with the number fixed: the string's fault is now the one reported, at column

@@ -1,5 +1,5 @@
-//! expect: Cannot assign to method 'm' of class 'C'
-//! names: Cannot assign to method 'm'
+//! expect: Cannot assign to method 'm' of class 'C'; call the method instead
+//! names: Cannot assign to method 'm' of class 'C'; call the method instead
 //! line: 6
 class C { m(self: C): f64 { return 1; } }
 const c = new C();

@@ -1,5 +1,5 @@
-//! expect: an array's length is not part of its type
-//! names: an array's length is not part of its type
+//! expect: Type error: parameter 'p' of 'sum' expects \[f64, f64\] but got array: an array's length is not part of its type; build the value as a literal, or declare the type as an array
+//! names: Type error: parameter 'p' of 'sum' expects [f64, f64] but got array: an array's length is not part of its type; build the value as a literal, or declare the type as an array
 //! line: 8
 // The same rule through a parameter: the annotation is on the function, and
 // the argument is a variable of array type.

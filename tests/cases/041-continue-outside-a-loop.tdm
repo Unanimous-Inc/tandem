@@ -1,2 +1,2 @@
-//! expect: 'continue' is only allowed inside a loop
+//! expect: 'continue' is only allowed inside a loop; move it inside a loop
 continue;

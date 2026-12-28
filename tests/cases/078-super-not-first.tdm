@@ -1,4 +1,4 @@
-//! expect: 'super\(\.\.\.\)' must be the first statement of a constructor
+//! expect: 'super\(\.\.\.\)' must be the first statement of a constructor; move 'super\(\.\.\.\)' to the first line of the constructor
 class A { }
 class B extends A { constructor(self: B) { const x = 1; super(); } }
 new B();

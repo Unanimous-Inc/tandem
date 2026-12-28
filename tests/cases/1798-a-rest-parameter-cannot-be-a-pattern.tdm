@@ -1,4 +1,4 @@
-//! expect: 1798-a-rest-parameter-cannot-be-a-pattern\.tdm:8:12: A rest parameter must be a name, not a pattern
+//! expect: A rest parameter must be a name, not a pattern; write a name, as in '\.\.\.args'
 // The refusal half. A rest parameter collects the remaining *arguments*, which is
 // a list, not a value a pattern can be read out of -- `...{ x }` would have to
 // mean "destructure each remaining argument", which is not what a rest parameter

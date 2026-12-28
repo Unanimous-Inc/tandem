@@ -1,2 +1,2 @@
-//! expect: Expected '\(' after 'if'
+//! expect: Expected '\(' after 'if' but found 'x'; write '\(' after 'if'
 if x { }

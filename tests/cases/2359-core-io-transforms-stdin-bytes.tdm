@@ -1,0 +1,16 @@
+//! stdin: core-io-42
+//! stdout: ^CORE-IO-42$
+// The same raw syscall path with work between the read and the write:
+// lowercase ASCII becomes uppercase, everything else passes through.
+#![no_std]
+
+fn main(): i64 {
+  while (true) {
+    const c: i64 = readByte();
+    if (c < 0) break;
+    let out: i64 = c;
+    if (c >= 97 && c <= 122) out = c - 32;
+    if (writeByte(out) != 1) return 1;
+  }
+  return 0;
+}

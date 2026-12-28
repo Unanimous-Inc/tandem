@@ -1,5 +1,5 @@
-//! expect: :11:10: Invalid code point U\+110000 in a \\u escape
-//! names: Invalid code point U+110000 in a \u escape
+//! expect: Invalid code point U\+110000 in a \\u escape; write a code point up to U\+10FFFF
+//! names: Invalid code point U+110000 in a \u escape; write a code point up to U+10FFFF
 //! line: 11
 //
 // A code point past the last one a character can be is refused with the number in the sentence,

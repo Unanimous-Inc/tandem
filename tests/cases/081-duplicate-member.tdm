@@ -1,3 +1,3 @@
-//! expect: 'x' is declared more than once in class 'C'
+//! expect: 'x' is declared more than once in class 'C'; rename one of them
 class C { x: f64 = 0; x: f64 = 1; }
 new C();

@@ -1,5 +1,5 @@
-//! expect: :10:9: Unterminated template literal: expected a closing '`' before the end of the file
-//! names: Unterminated template literal: expected a closing '`' before the end of the file
+//! expect: Unterminated template literal: expected a closing '`' before the end of the file; add the closing backtick
+//! names: Unterminated template literal: expected a closing '`' before the end of the file; add the closing backtick
 //! line: 10
 //
 // An unclosed template literal names the backtick it is waiting for and is reported where it

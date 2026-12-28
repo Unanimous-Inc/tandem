@@ -1241,6 +1241,8 @@ enum {
     B_CSTR = 28,
     B_CSTR_FREE = 29,
     B_CSTR_TEXT = 30,
+    B_READBYTE = 31,
+    B_WRITEBYTE = 32,
 };
 
 // The ids themselves live in one file both sides include.

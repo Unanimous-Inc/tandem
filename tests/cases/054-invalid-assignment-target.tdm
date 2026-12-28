@@ -1,2 +1,2 @@
-//! expect: Invalid assignment target
+//! expect: Invalid assignment target; assign to a name, property, or index
 1 = 2;

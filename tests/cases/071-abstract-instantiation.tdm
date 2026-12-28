@@ -1,3 +1,3 @@
-//! expect: Cannot instantiate abstract class 'A'
+//! expect: Cannot instantiate abstract class 'A'; extend it and instantiate the subclass
 abstract class A { abstract m(self: A): f64; }
 new A();

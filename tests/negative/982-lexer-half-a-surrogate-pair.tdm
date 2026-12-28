@@ -1,5 +1,5 @@
-//! expect: :10:10: U\+D800 is half a surrogate pair in a \\u escape
-//! names: U+D800 is half a surrogate pair in a \u escape
+//! expect: U\+D800 is half a surrogate pair in a \\u escape; write the full pair as two \\u escapes, or one code point with \\u\{\.\.\.\}
+//! names: U+D800 is half a surrogate pair in a \u escape; write the full pair as two \u escapes, or one code point with \u{...}
 //! line: 10
 //
 // A single `\u` that names the high half of a surrogate pair is refused where it stands, and

@@ -2964,7 +2964,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
                              ? labelled_loop(f, st->as.jump.label, false)
                              : f->breakLabels.len - 1;
             if (target < 0)
-                compile_error(st->line, st->col, "Unknown label '%s' for 'break'",
+                compile_error(st->line, st->col, "Unknown label '%s' for 'break'; declare the label on the enclosing loop, or remove it",
                               st->as.jump.label);
             FnFinally *fin = f->nfinallies > 0 ? &f->finallies[f->nfinallies - 1] : NULL;
             if (fin && target < fin->breakDepth) {
@@ -2973,7 +2973,7 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
                 if (st->as.jump.label)
                     compile_error(st->line, st->col,
                                   "A labeled 'break' cannot leave a try block that has a "
-                                  "'finally'");
+                                  "'finally'; move the 'break' outside the 'try' block");
                 emit(f, "store i32 3, ptr %s, align 4", fin->reason);
                 br(f, fin->label);
                 return;
@@ -2986,14 +2986,14 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
                              ? labelled_loop(f, st->as.jump.label, true)
                              : f->continueLabels.len - 1;
             if (target < 0)
-                compile_error(st->line, st->col, "Unknown label '%s' for 'continue'",
+                compile_error(st->line, st->col, "Unknown label '%s' for 'continue'; declare the label on the enclosing loop, or remove it",
                               st->as.jump.label);
             FnFinally *fin = f->nfinallies > 0 ? &f->finallies[f->nfinallies - 1] : NULL;
             if (fin && target < fin->continueDepth) {
                 if (st->as.jump.label)
                     compile_error(st->line, st->col,
                                   "A labeled 'continue' cannot leave a try block that has a "
-                                  "'finally'");
+                                  "'finally'; move the 'continue' outside the 'try' block");
                 emit(f, "store i32 4, ptr %s, align 4", fin->reason);
                 br(f, fin->label);
                 return;

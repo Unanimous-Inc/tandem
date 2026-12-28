@@ -1,5 +1,5 @@
-//! expect: Expected a variable name but found 'if'
-//! names: Expected a variable name but found 'if'
+//! expect: Expected a variable name but found 'if'; write a variable name
+//! names: Expected a variable name but found 'if'; write a variable name
 //! line: 9
 //
 // A keyword is never a name anywhere. A name may *contain* a keyword -- `ifx`,

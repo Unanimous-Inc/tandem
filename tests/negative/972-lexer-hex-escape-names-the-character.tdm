@@ -1,5 +1,5 @@
-//! expect: :12:12: \\x needs two hex digits, but 'G' is not one
-//! names: but 'G' is not one
+//! expect: \\x needs two hex digits, but 'G' is not one; write two hex digits, as in \\x41
+//! names: \x needs two hex digits, but 'G' is not one; write two hex digits, as in \x41
 //! line: 12
 //
 // A `\x` escape takes two hex digits, and the column points at the character that is not one

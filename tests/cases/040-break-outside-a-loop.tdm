@@ -1,2 +1,2 @@
-//! expect: 'break' is only allowed inside a loop
+//! expect: 'break' is only allowed inside a loop; move it inside a loop or switch
 break;

@@ -11,7 +11,7 @@ An identifier is the longest run of `[A-Za-z0-9_]`, and the whole run is then lo
 prefix of it. So `ifx`, `forall`, `elsewhere`, `trueish`, `whilex` and `classy` are ordinary names, and `if(` splits
 into a keyword and a parenthesis because `(` is not an identifier byte.
 
-The reverse is refused, not reinterpreted: `let if = 1` is *Expected a variable name but found 'if'*. A keyword is never
+The reverse is refused, not reinterpreted: `let if = 1` is *Expected a variable name but found 'if'; write a variable name*. A keyword is never
 usable as a name anywhere, so the boundary is one-way — a name may contain a keyword, a keyword is not a name.
 
 ## Numbers
@@ -61,7 +61,7 @@ consumes bytes before the comment arm ever sees them.
 *not* nested: it ends at the first `*/`, which is the reference's rule and C's, so a file that opens two comments and
 closes one still ends with an open comment.
 
-A `*/` with no opener is refused by name — *Unexpected '*/': no block comment is open* — at the `*`. It used to be
+A `*/` with no opener is refused by name — *Unexpected '*/': no block comment is open; remove the stray '*/', or add an opening '/*'* — at the `*`. It used to be
 reported as an unterminated regular expression, which was true of the mechanism and useless to the reader: the `*` was
 lexed as an operator because nothing could have been multiplied there, the `/` then began a pattern, and the pattern ran
 to the end of the line. The refusal now describes the source.
@@ -80,23 +80,23 @@ difference a reader feels, and each row below is pinned by the case named beside
 
 | source | the sentence | column points at | case |
 |---|---|---|---|
-| `"open` | *Unterminated string: expected a closing '"' before the end of the file* | the opening quote | 966 |
+| `"open` | *Unterminated string: expected a closing '"' before the end of the file; add the closing quote* | the opening quote | 966 |
 | `'open` | the same, naming the apostrophe | the opening quote | 970 |
-| `"a` + backslash at EOF | *Unterminated string: the backslash at the end of the file escapes nothing* | the opening quote | 966 |
-| `` `open `` | *Unterminated template literal: expected a closing '`' before the end of the file* | the opening backtick | 980 |
-| `/* open` | *Unterminated block comment: expected '*/' before the end of the file* | the `/*` | 971 |
-| `*/` with no opener | *Unexpected '*/': no block comment is open* | the `*` | 967 |
-| `"\xGG"` | *\x needs two hex digits, but 'G' is not one* | the first non-hex character | 972 |
-| `"\u12g4"` | *\u needs four hex digits, but 'g' is not one* | the first slot that is not a hex digit | 973 |
-| `"\u{}"` | *\u{...} needs one to six hex digits and a closing '}'* | the `}` that arrived without them | 974 |
-| `"\u{110000}"` | *Invalid code point U+110000 in a \u escape* | the backslash that opened the escape | 979 |
-| `"\uD800"` | *U+D800 is half a surrogate pair in a \u escape* | the backslash that opened the escape | 982 |
-| `0x` | *Expected digits after the base prefix* | the byte after the prefix | 965 |
-| `1_`, `1__0`, `0x_1` | *A numeric separator must sit between two digits* | the offending `_` | 969 |
-| `0x1G` | *Expected ';' after let declaration but found 'G'* | the `G` | 975 |
-| `o.5` | *Expected a property name but found number 5* | the digit | 976 |
-| `let if = 1` | *Expected a variable name but found 'if'* | the keyword | 968 |
-| `/abc` | *Unterminated regular expression literal* | the opening `/` | 981 |
+| `"a` + backslash at EOF | *Unterminated string: the backslash at the end of the file escapes nothing; remove the trailing backslash, or escape the character after it* | the opening quote | 966 |
+| `` `open `` | *Unterminated template literal: expected a closing '`' before the end of the file; add the closing backtick* | the opening backtick | 980 |
+| `/* open` | *Unterminated block comment: expected '*/' before the end of the file; add '*/' to close the comment* | the `/*` | 971 |
+| `*/` with no opener | *Unexpected '*/': no block comment is open; remove the stray '*/', or add an opening '/*'* | the `*` | 967 |
+| `"\xGG"` | *\x needs two hex digits, but 'G' is not one; write two hex digits, as in \x41* | the first non-hex character | 972 |
+| `"\u12g4"` | *\u needs four hex digits, but 'g' is not one; write four hex digits, as in \u0041* | the first slot that is not a hex digit | 973 |
+| `"\u{}"` | *\u{...} needs one to six hex digits and a closing '}'; write a code point like \u{41}* | the `}` that arrived without them | 974 |
+| `"\u{110000}"` | *Invalid code point U+110000 in a \u escape; write a code point up to U+10FFFF* | the backslash that opened the escape | 979 |
+| `"\uD800"` | *U+D800 is half a surrogate pair in a \u escape; write the full pair as two \u escapes, or one code point with \u{...}* | the backslash that opened the escape | 982 |
+| `0x` | *Expected digits after the base prefix; write at least one digit after the prefix, as in 0xFF* | the byte after the prefix | 965 |
+| `1_`, `1__0`, `0x_1` | *A numeric separator must sit between two digits; put the '_' between two digits, as in 1_000* | the offending `_` | 969 |
+| `0x1G` | *Expected ';' after let declaration but found 'G'; add ';' after the let declaration* | the `G` | 975 |
+| `o.5` | *Expected a property name but found number 5; write a property name* | the digit | 976 |
+| `let if = 1` | *Expected a variable name but found 'if'; write a variable name* | the keyword | 968 |
+| `/abc` | *Unterminated regular expression literal; add the closing '/'* | the opening `/` | 981 |
 
 Two faults on one line are reported one per run, each at its own column: case 977 has a broken number and an unclosed
 string on one line and reports the number at its `;`, and case 978 fixes the number and reports the string at its own

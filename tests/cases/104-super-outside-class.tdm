@@ -1,3 +1,3 @@
-//! expect: 'super' is only allowed inside a method
+//! expect: 'super' is only allowed inside a method; use 'super' inside a class method
 fn f() { super.x; }
 f();

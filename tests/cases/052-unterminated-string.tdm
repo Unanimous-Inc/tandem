@@ -1,2 +1,2 @@
-//! expect: Unterminated string
+//! expect: Unterminated string: expected a closing '"' before the end of the file; add the closing quote
 let s = "abc;

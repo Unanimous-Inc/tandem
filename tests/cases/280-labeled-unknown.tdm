@@ -1,4 +1,4 @@
-//! expect: 280-labeled-unknown\.tdm:7:18: Unknown label 'nowhere' for 'break'
+//! expect: Unknown label 'nowhere' for 'break'; declare the label on the enclosing loop, or remove it
 // A label has to name an enclosing loop, and that is checked where the label
 // is written: there is no run-time lookup and no silent fallback.
 

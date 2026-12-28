@@ -42,6 +42,8 @@ enum {
     B_CSTR,
     B_CSTR_FREE,
     B_CSTR_TEXT,
+    B_READBYTE,
+    B_WRITEBYTE,
 };
 
 typedef struct {
