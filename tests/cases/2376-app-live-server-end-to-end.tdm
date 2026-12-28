@@ -6,7 +6,7 @@ import * as web from "../../std/net/http.tdm";
 import * as session from "../../std/web/session.tdm";
 import * as appkit from "../../std/web/app.tdm";
 
-const views = "/tmp/tandem-case-2364-views";
+const views = "/tmp/tandem-case-2376-views";
 fs.rm(views, { recursive: true, force: true });
 fs.mkdir(views, { recursive: true });
 fs.writeFile(views + "/layout.html",
@@ -15,7 +15,7 @@ fs.writeFile(views + "/home.html",
   "<h1>{{ title }}</h1>" +
   "<form method=\"post\" action=\"/items\"><input type=\"hidden\" name=\"_csrf\" value=\"{{ csrf }}\">" +
   "<input name=\"text\"></form><ul>{% for item in items %}<li>{{ item }}</li>{% endfor %}</ul>");
-const publicDir = "/tmp/tandem-case-2364-public";
+const publicDir = "/tmp/tandem-case-2376-public";
 fs.rm(publicDir, { recursive: true, force: true });
 fs.mkdir(publicDir, { recursive: true });
 fs.writeFile(publicDir + "/app.js", "console.log('ok');");

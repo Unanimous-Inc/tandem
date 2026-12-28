@@ -19,7 +19,7 @@ fn textOf(res: web.Response): string {
 }
 
 // Static files under a prefix, answered before middleware and sessions.
-const root = "/tmp/tandem-case-2363-static";
+const root = "/tmp/tandem-case-2375-static";
 fs.rm(root, { recursive: true, force: true });
 fs.mkdir(root + "/docs", { recursive: true });
 fs.writeFile(root + "/style.css", "body { color: red; }");

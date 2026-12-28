@@ -62,7 +62,7 @@ assert(textOf(alternate).indexOf("<main><h1>Alt</h1>") === 0);
 assert(textOf(alternate).indexOf("<html>") < 0);
 
 // A views directory loads .html files by stem; other files are ignored.
-const viewsDir = "/tmp/tandem-case-2363-views";
+const viewsDir = "/tmp/tandem-case-2375-views";
 fs.rm(viewsDir, { recursive: true, force: true });
 fs.mkdir(viewsDir, { recursive: true });
 fs.writeFile(viewsDir + "/layout.html", "[{{{ content }}}]");
