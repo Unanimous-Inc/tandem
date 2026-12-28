@@ -1,0 +1,103 @@
+#![tier = "std"]
+// Versioned schema migrations for the db API.
+//
+// A migration list is a contiguous set of numbered steps, each with an `up`
+// body and an optional `down`. The runner validates the numbering before it
+// touches the database, records every applied step in `schema_migrations`,
+// applies pending steps in order with each step and its record inside one
+// transaction, skips steps already recorded so a second run is idempotent,
+// checks SQLite's integrity after applying, and can roll the last applied step
+// back through its `down` body.
+
+import * as sql from "../sql/sql.tdm";
+
+export type MigrationFn = (conn: sql.Connection) => void;
+
+export interface Migration {
+  version: f64;
+  name: string;
+  up: MigrationFn;
+  down?: MigrationFn;
+}
+
+export interface MigrateResult {
+  applied: f64[];
+  skipped: f64[];
+}
+
+export interface MigrationStatus {
+  applied: f64[];
+  pending: f64[];
+}
+
+export interface RollbackResult {
+  version: f64;
+  name: string;
+}
+
+export class MigrationError extends Error {
+  code: string;
+  constructor(self: MigrationError, message: string, code: string = "MIGRATION_REFUSED") {
+    super(message);
+    self.code = code;
+  }
+}
+
+fn refused(message: string, code: string = "MIGRATION_REFUSED"): MigrationError {
+  return new MigrationError(message, code);
+}
+
+const MIGRATIONS_TABLE = '"schema_migrations"';
+
+// Validate the whole list before anything reaches the engine: every entry is a
+// numbered step with a name and an `up`, numbers are unique whole numbers from
+// one with no gap, and the answer is sorted by version so callers may pass the
+// list in any order.
+fn validated(migrations: any): any[] {
+  if (!Array.isArray(migrations)) {
+    throw refused("migrations must be a list of { version, name, up, down }");
+  }
+  const raw = migrations as any[];
+  for (let i = 0; i < raw.length; i++) {
+    const m = raw[i];
+    if (m === null || kind m !== "object" || Array.isArray(m)) {
+      throw refused("migration " + String(i) + " must be an object with version, name and up");
+    }
+    if (kind m.version !== "number" || !Number.isInteger(m.version) || m.version < 1) {
+      throw refused("migration " + String(i) + " needs a whole version number of one or more");
+    }
+    if (kind m.name !== "string" || m.name.length === 0) {
+      throw refused("migration " + String(m.version) + " needs a non-empty name");
+    }
+    if (kind m.up !== "function") {
+      throw refused("migration " + String(m.version) + " (" + m.name + ") needs an up function");
+    }
+    if (m.down !== undefined && kind m.down !== "function") {
+      throw refused("migration " + String(m.version) + " (" + m.name + ") down must be a function");
+    }
+    for (let j = 0; j < i; j++) {
+      if (raw[j].version === m.version) {
+        throw refused("duplicate migration number " + String(m.version));
+      }
+    }
+  }
+  const sorted: any[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const m = raw[i];
+    let at = sorted.length;
+    while (at > 0 && sorted[at - 1].version > m.version) at -= 1;
+    sorted.splice(at, 0, m);
+  }
+  for (let i = 0; i < sorted.length; i++) {
+    const want = i + 1;
+    if (sorted[i].version !== want) {
+      if (i === 0) {
+        throw refused("migration numbering starts at " + String(sorted[i].version) +
+          " instead of 1");
+      }
+      throw refused("migration numbering has a gap: expected " + String(want) +
+        " after " + String(sorted[i - 1].version) + ", found " + String(sorted[i].version));
+    }
+  }
+  return sorted;
+}
