@@ -1,0 +1,67 @@
+//! stdout: ^db planner refusals ok$
+// Planner helpers share the db layer's bare-name rule and closed shapes:
+// invalid table, column, index names and option types are refused before SQL
+// reaches the engine.
+
+import * as planner from "../../lib/db/planner.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-planner3-");
+const conn = sql.open(dir + "/app.db");
+
+fn refusal(body: () => void): string {
+  try {
+    body();
+  } catch (err) {
+    if (err is Error) return err.message;
+    return "not an Error";
+  }
+  return "accepted";
+}
+
+conn.exec('CREATE TABLE "t"("id" INTEGER PRIMARY KEY, "a" INTEGER)', []);
+
+// ---- names --------------------------------------------------------------
+
+assert(refusal(() => planner.analyze(conn, "t; DROP TABLE t"))
+  .includes("table name 't; DROP TABLE t' is not a bare identifier"), "analyze table");
+assert(refusal(() => planner.stats(conn, "a.b"))
+  .includes("table name 'a.b' is not a bare identifier"), "stats table");
+assert(refusal(() => planner.plan(conn, "1t", {}))
+  .includes("table name '1t' is not a bare identifier"), "plan table");
+assert(refusal(() => planner.indexes(conn, "bad table"))
+  .includes("table name 'bad table' is not a bare identifier"), "indexes table");
+assert(refusal(() => planner.ensureIndex(conn, "t", ["a b"]))
+  .includes("column name 'a b' is not a bare identifier"), "index column");
+assert(refusal(() => planner.ensureIndex(conn, "t", ["a"], { name: "bad name" }))
+  .includes("index name 'bad name' is not a bare identifier"), "index name");
+assert(refusal(() => planner.autoIndex(conn, "t", { where: { a: 1 }, columns: ["id"] })) === "accepted",
+  "autoIndex on a valid find should be accepted");
+const clean = planner.stats(conn, "t");
+assert(clean.length === 0);
+
+// ---- columns and options ------------------------------------------------
+
+assert(refusal(() => planner.ensureIndex(conn, "t", "a"))
+  .includes("index columns must be a list"), "columns not list");
+assert(refusal(() => planner.ensureIndex(conn, "t", []))
+  .includes("index columns is empty"), "columns empty");
+assert(refusal(() => planner.ensureIndex(conn, "t", ["a"], { unique: "yes" }))
+  .includes("unique must be true or false"), "unique type");
+assert(refusal(() => planner.ensureIndex(conn, "t", ["a"], { name: 5 }))
+  .includes("name must be a string"), "name type");
+assert(refusal(() => planner.ensureIndex(conn, "t", ["a"], "not options"))
+  .includes("options must be an object"), "options type");
+
+// ---- find options flow through db.compileFind ---------------------------
+
+assert(refusal(() => planner.plan(conn, "t", { where: { "bad col": 1 } }))
+  .includes("column name 'bad col' is not a bare identifier"), "plan filter column");
+assert(refusal(() => planner.autoIndex(conn, "t", { where: { a: { between: 1 } } }))
+  .includes("unknown filter operator 'between'"), "autoIndex operator");
+assert(refusal(() => planner.plan(conn, "t", { columns: [] }))
+  .includes("columns is empty"), "plan empty columns");
+
+conn.close();
+fs.rmSync(dir, { recursive: true, force: true });
+println("db planner refusals ok");
