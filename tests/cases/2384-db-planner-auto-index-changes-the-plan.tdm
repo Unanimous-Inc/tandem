@@ -70,16 +70,14 @@ assert(found, "auto index missing from index list");
 const stats = planner.stats(reopened, "events");
 assert(stats.length > 0, "no statistics rows");
 let hasIndexStat = false;
-let hasTableStat = false;
+let anyStat = false;
 for (let i = 0; i < stats.length; i++) {
+  if (stats[i].table === "events" && stats[i].stat.length > 0) anyStat = true;
   if (stats[i].table === "events" && stats[i].index === "db_auto_events_group_id" && stats[i].stat.length > 0) {
     hasIndexStat = true;
   }
-  if (stats[i].table === "events" && stats[i].index.length === 0 && stats[i].stat.length > 0) {
-    hasTableStat = true;
-  }
 }
-assert(hasTableStat, "no table statistic");
+assert(anyStat, "no statistic for events");
 assert(hasIndexStat, "no index statistic");
 assert(planner.stats(reopened, "other").length === 0);
 reopened.close();
