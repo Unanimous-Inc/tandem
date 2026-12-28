@@ -93,7 +93,12 @@ the untimed generator).
   through `tandem_arr_method`, each a boxed `i64 f(i64, i32, i64...)` call,
   plus `String(x)` allocating a `Str` per element. The fast `call3` direct arm
   is already taken; the cost is the boxed ABI of the callbacks and the
-  per-element string.
+  per-element string. **Stage split at 200000 (28 December):** map 1.20 ms
+  against C's 0.24, filter 2.90 against 0.56, string build plus join 2.80
+  against 3.80 -- the string half is already faster than the C twin's
+  `snprintf`, and the whole gap is the boxed callback ABI in the two numeric
+  passes. The numbers and the two neutral experiments are in
+  `docs/optimization-register.md`.
 - **string-parts.** The join rebuilds the result; a string representation that
   does not rebuild on join is the only route to parity here. That route is now
   `Builder` (runtime/builder.c): the row's Tandem twin appends into one buffer

@@ -1,0 +1,24 @@
+// The filter writes each item into the result buffer and adds the predicate's
+// answer after it, so a predicate that keeps nothing, one element or all of
+// them must still leave the array holding exactly the kept items in order.
+
+const none = [1, 2, 3].filter(x => x > 10);
+const one = [1, 2, 3].filter(x => x === 2);
+const all = [1, 2, 3].filter(x => x > 0);
+const words = ["a", "bb", "ccc", "dddd"].filter(w => w.length > 2);
+
+assert(none.length === 0, "a filter that keeps nothing is empty");
+assert(one.length === 1 && one[0] === 2, "one kept element");
+assert(all.length === 3 && all[0] === 1 && all[2] === 3, "every element kept, in order");
+assert(words.length === 2 && words[0] === "ccc" && words[1] === "dddd", "strings keep their order");
+assert(words.join("|") === "ccc|dddd", "the joined strings are the kept ones");
+
+// One element in seven over a long enough array that the dropped positions
+// outnumber the kept ones.
+const big: f64[] = [];
+for (let i = 0; i < 500; i++) big.push(i);
+const kept = big.filter(x => x % 7 === 0);
+assert(kept.length === 72, "72 of the first 500 numbers are divisible by 7");
+for (let i = 0; i < kept.length; i++) assert(kept[i] === i * 7, "the multiples are in order");
+
+println("filter ok");

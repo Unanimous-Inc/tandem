@@ -869,3 +869,52 @@ rediscover them.
 All five notes are written: `docs/tagged-values.md`, `docs/gc-evolution.md`,
 `docs/string-semantics.md`, `docs/dynamic-dispatch.md`,
 `docs/coroutine-stacks.md`. None changes the default execution model.
+
+## Where the collection row's time goes: the stages, measured (28 December 2026)
+
+Measured at main `b15da850`, N=200000 on the 1,000,000 row's shape, on
+`beasted` (i7-7600U), Tandem at the default `-O3` with the runtime at `-O2`,
+the C twin by `clang-23 -O2 -lm`. Load average 6 to 11 during the pass.
+
+**The stages are timed separately** (`~/.capy/work/coll-perf`: `probe.tdm`,
+`probe3.tdm`, `cstages.c`, each running one stage 20 times inside its own
+timer), so the row's 1.45x wall-clock gap can be read stage by stage:
+
+| stage | Tandem ms | C ms | excess |
+| --- | ---: | ---: | ---: |
+| map `x => x * 3 + 1` | 1.20 | 0.24 | +0.96 |
+| filter `x => x % 7 === 0` | 2.90 | 0.56 | +2.34 |
+| string build 20k -> 28.7k strings | 2.00 | 3.80 | -1.80 |
+| join "," | 0.80 | (in the C string build) | +0.80 |
+
+**The string half is not the gap.** Tandem's `String` conversion (about 50
+instructions an integer, inline for six digits and one heap `Str` beyond) plus
+the join is about a millisecond faster than the C twin's `snprintf` into a
+growable buffer at the same size.
+
+**The gap is the two numeric passes, and it is the boxed callback ABI.**
+Retired instructions per element, from `icount` on `probe3`:
+
+- `map`: 22 a element (13 cycles), against the C loop's 4.
+- `filter`: 24 a element (30 cycles), against the C loop's 5.
+- the closure bodies are the generic boxed form: `x * 3 + 1` is a tag test
+  (`is_number`) then `mulsd`/`addsd`; `x % 7 === 0` is the tag test, the range
+  test, `cvttsd2si`/`cvtsi2sd`, the magic-number division by 7 and a `ucomisd`
+  select. Each call is `call3`'s direct arm: nine instructions of setup
+  (including the two `V_UNDEF` slots the eight-argument `TandemFn` ABI spills
+  to the stack even when three arguments are used) plus the call.
+
+Two fixes were tried and measured neutral, and are **not shipped**:
+
+- writing the filter's item unconditionally and counting after the predicate
+  (removes the data-dependent store branch): retired instructions unchanged to
+  within 300 of 50.5M and cycles within noise, and the write doubles the
+  store traffic only when the predicate drops, so the trade is not there.
+- answering `true`/`false`/nullish inline instead of calling
+  `tandem_truthy`: no change in the emitted program, because the call was
+  already inlined at that site by the build.
+
+**What would close it** is the callback specialisation already proposed in
+item 12 (B1-B5): a direct entry point for a closure whose body is numeric, so
+the two passes drop from 20-odd instructions a element to the C twin's 5. That
+is a backend change across the ABI and is not something a runtime edit reaches.
