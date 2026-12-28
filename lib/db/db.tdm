@@ -873,6 +873,36 @@ fn readColumns(conn: sql.Connection, name: string): string[] {
   }
 }
 
+fn placeholderFor(driver: string, position: f64): string {
+  if (driver === "pg") return "$" + String(position);
+  return "?";
+}
+
+fn ensureStatsTable(conn: sql.Connection): void {
+  conn.exec('CREATE TABLE IF NOT EXISTS "db_stats"("table_name" TEXT, "column_name" TEXT, ' +
+    '"row_count" INTEGER, "distinct_count" INTEGER, "index_name" TEXT, ' +
+    'PRIMARY KEY ("table_name", "column_name"))', []);
+}
+
+// The ordered column names an index covers. SQLite reads PRAGMA index_info;
+// PostgreSQL keeps its index definitions in pg_indexes and is not introspected
+// here (analyze falls back to no indexed columns on that driver).
+fn indexColumnNames(conn: sql.Connection, driver: string, name: string): string[] {
+  const out: string[] = [];
+  if (driver !== "bsqlite") return out;
+  const stmt = conn.prepare("PRAGMA index_info(" + quotedIdentifier("index", name) + ")");
+  try {
+    while (stmt.step()) {
+      const row = stmt.rowObject();
+      const col = row["name"];
+      if (kind col === "string") out.push(col);
+    }
+  } finally {
+    stmt.finalize();
+  }
+  return out;
+}
+
 // ---- the table handle ---------------------------------------------------
 
 export class Table {
@@ -970,6 +1000,84 @@ export class Table {
       out[j + 1] = key;
     }
     return out;
+  }
+
+  // Collect the table's row count and a distinct-value count for every
+  // indexed column into the db_stats table, replacing earlier rows for this
+  // table. Answers the row count.
+  analyze(self: Table): f64 {
+    ensureStatsTable(self.conn);
+    const tableSql = quotedIdentifier("table", self.name);
+    let rowCount = 0;
+    const countStmt = self.conn.prepare("SELECT COUNT(*) AS \"n\" FROM " + tableSql);
+    try {
+      if (countStmt.step()) {
+        const value = countStmt.rowObject()["n"];
+        if (kind value === "number") rowCount = value;
+      }
+    } finally {
+      countStmt.finalize();
+    }
+    self.conn.exec('DELETE FROM "db_stats" WHERE "table_name" = ' +
+      placeholderFor(self.driver, 1), [self.name]);
+
+    const indexNames = self.indexes();
+    const columns: string[] = [];
+    const columnIndexes: string[] = [];
+    for (let i = 0; i < indexNames.length; i++) {
+      const cols = indexColumnNames(self.conn, self.driver, indexNames[i]);
+      for (let j = 0; j < cols.length; j++) {
+        if (!listHas(columns, cols[j])) {
+          columns.push(cols[j]);
+          columnIndexes.push(indexNames[i]);
+        }
+      }
+    }
+
+    if (columns.length === 0) {
+      self.conn.exec('INSERT INTO "db_stats"("table_name", "column_name", "row_count", ' +
+        '"distinct_count", "index_name") VALUES (' +
+        placeholderFor(self.driver, 1) + ', ' + placeholderFor(self.driver, 2) + ', ' +
+        placeholderFor(self.driver, 3) + ', NULL, NULL)',
+        [self.name, "*", rowCount]);
+      return rowCount;
+    }
+
+    for (let i = 0; i < columns.length; i++) {
+      let distinct = 0;
+      const dStmt = self.conn.prepare("SELECT COUNT(DISTINCT " +
+        quotedIdentifier("column", columns[i]) + ") AS \"n\" FROM " + tableSql);
+      try {
+        if (dStmt.step()) {
+          const value = dStmt.rowObject()["n"];
+          if (kind value === "number") distinct = value;
+        }
+      } finally {
+        dStmt.finalize();
+      }
+      self.conn.exec('INSERT INTO "db_stats"("table_name", "column_name", "row_count", ' +
+        '"distinct_count", "index_name") VALUES (' +
+        placeholderFor(self.driver, 1) + ', ' + placeholderFor(self.driver, 2) + ', ' +
+        placeholderFor(self.driver, 3) + ', ' + placeholderFor(self.driver, 4) + ', ' +
+        placeholderFor(self.driver, 5) + ')',
+        [self.name, columns[i], rowCount, distinct, columnIndexes[i]]);
+    }
+    return rowCount;
+  }
+
+  // The stats rows analyze last wrote for this table, ordered by column name.
+  stats(self: Table): DynRow[] {
+    const stmt = self.conn.prepare('SELECT "column_name", "row_count", "distinct_count", ' +
+      '"index_name" FROM "db_stats" WHERE "table_name" = ' + placeholderFor(self.driver, 1) +
+      ' ORDER BY "column_name"');
+    try {
+      stmt.bind([self.name]);
+      const out: DynRow[] = [];
+      while (stmt.step()) out.push(stmt.rowObject());
+      return out;
+    } finally {
+      stmt.finalize();
+    }
   }
 
   // The engine's plan for the same compiled find and bound parameters.
