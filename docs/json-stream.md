@@ -1,4 +1,4 @@
-# json-stream — a streaming JSON reader
+# json-stream — a streaming JSON reader and writer
 
 `JSON.parse` reads one whole document into a value. When the text arrives in
 chunks — a response body being read, a JSON Lines log, a file larger than the
@@ -89,5 +89,19 @@ newline, so feeding the events of an NDJSON file reproduces the file's lines.
 reader or a writer; `JSON.close` releases either. `JSON.end` returns the empty
 final chunk after checking that no container is still open.
 
-The measured memory profile of a 100 MB stream against `JSON.stringify` lives
-beside the crush writer's in [formats](formats.md#streaming-writer-memory).
+| writer method | answers |
+| --- | --- |
+| `JSON.writer(options?)` | a writer handle; `options.depth` is the nesting ceiling, 1..256 (default 128) |
+| `JSON.push(handle, event)` | the JSON text chunk that event contributes; throws after `JSON.end` |
+| `JSON.end(handle)` | checks that the document is complete and returns an empty final chunk |
+| `JSON.close(handle)` | releases the handle |
+
+The writer refuses malformed event streams the way the reader refuses
+malformed text: a key outside an object, a second key before the first has a
+value, an `end-object` or `end-array` that does not match the open container, a
+value without a `document-end` before the next root value, a `document-end`
+inside a container, a value of the wrong type for its event, or nesting past
+`options.depth`.
+
+The measured memory profile of a 100 MB stream against `JSON.stringify` is in
+[formats](formats.md#streaming-json-writer-memory).
