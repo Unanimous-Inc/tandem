@@ -3382,6 +3382,12 @@ static bool stmt_cannot_panic(Node *st) {
     }
 }
 
+enum {
+    FACT_BAD_VAR = 1,   // the index variable is assigned or incremented
+    FACT_BAD_ARR = 2,   // the array is reassigned, or written through
+    FACT_BAD_CALL = 4,  // a call that is not a known-pure Math function
+};
+
 // The condition, body and step of a `for (let ...)`. Split out of the emitter
 // so a loop whose range guard was hoisted can carry the same code twice: once
 // with the body's subscripts unchecked and once exactly as written.
@@ -3432,8 +3438,16 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
         Node *cn = st->as.forLoop.cond;
         bool ordered = false;
         const char *pred = int_cmp_pred(cn->as.binary.op, &ordered);
-        if (si >= 0 && pred && ordered && cn->as.binary.right) {
-            Node *rhs = cn->as.binary.right;
+        Node *rhs = cn->as.binary.right;
+        bool fixed_bound = false;
+        if (rhs && rhs->kind == N_NUM) fixed_bound = true;
+        if (rhs && rhs->kind == N_NAME && rhs->as.name.sym &&
+            !rhs->as.name.sym->captured && !rhs->as.name.sym->needsGlobal) {
+            unsigned bf = 0;
+            scan_fact(st->as.forLoop.body, rhs->as.name.sym, NULL, &bf);
+            if (!(bf & (FACT_BAD_VAR | FACT_BAD_CALL))) fixed_bound = true;
+        }
+        if (si >= 0 && pred && ordered && fixed_bound) {
             Val bv = emit_expr(g, f, rhs);
             char *bd = unbox(g, f, bv, rhs->t ? rhs->t : T_f64, rhs->line,
                              rhs->col);
@@ -5235,12 +5249,6 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
 // the array (which can grow its length), any call that is not a known-pure
 // Math function, and any `new`, `await` or `yield` refuses the fact and leaves
 // the ordinary checked path in place. A refusal costs nothing but the check.
-
-enum {
-    FACT_BAD_VAR = 1,   // the index variable is assigned or incremented
-    FACT_BAD_ARR = 2,   // the array is reassigned, or written through
-    FACT_BAD_CALL = 4,  // a call that is not a known-pure Math function
-};
 
 // ---- a loop's array headers ----------------------------------------------
 //
