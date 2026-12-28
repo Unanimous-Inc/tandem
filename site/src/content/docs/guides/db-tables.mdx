@@ -334,6 +334,20 @@ returns the plan rows for the same compiled find; on SQLite their `detail`
 shows `SEARCH ... USING INDEX` and falls back to `SCAN` after `dropIndex`. No
 index hint goes into the SQL text.
 
+## Analyze and plan
+
+`table.analyze()` records the row count and a distinct-value count for every
+indexed column in the reserved `db_stats` table and returns the row count;
+`table.stats()` returns those rows. `table.autoIndex(options)` creates
+`idx_auto_<table>_<column>` for an equality predicate on a base-table column
+that no index leads with, refreshes statistics and returns the created names.
+`find`, `findOne` and `plan` call it before compiling.
+
+`table.plan(options)` returns the engine plan text plus a `reason:` line: the
+detail names the chosen index (`USING INDEX idx_...`) or reports `SCAN`, and
+the reason says whether the plan is index-backed, has no equality predicate, or
+has no WHERE predicate to index. No index hint is written into the SQL text.
+
 ## A complete example against SQLite
 
 This program opens an in-memory SQLite database, creates a table, and walks
@@ -439,6 +453,9 @@ one joined table:
   table columns: no expression or partial indexes, no index hints, no
   `IF NOT EXISTS` and no concurrent builds; the planner is the engine's own and
   `explain` exposes it;
+- `db_stats` is reserved for `analyze`'s row and distinct counts; auto-index
+  covers equality predicates on base-table columns only, not join keys or
+  ranges;
 - no schema language and no migrations: tables are created by `CREATE TABLE`
   through `conn.exec`;
 - no relations, no lazy loading, no identity map: `find` answers plain rows;
