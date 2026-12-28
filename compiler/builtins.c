@@ -1343,6 +1343,7 @@ static const MethodInfo TUI_METHODS[] = {
     {"key", M_TUI_KEY, FAM_HOST, ret_object, false},
     {"mouse", M_TUI_MOUSE, FAM_HOST, ret_boolean, false},
     {"restore", M_TUI_RESTORE, FAM_HOST, ret_string, false},
+    {"input", M_TUI_INPUT, FAM_HOST, ret_object, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 

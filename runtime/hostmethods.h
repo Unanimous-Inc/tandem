@@ -955,6 +955,7 @@
     X(M_TUI_KEY, 1311) \
     X(M_TUI_MOUSE, 1312) \
     X(M_TUI_RESTORE, 1313) \
+    X(M_TUI_INPUT, 1314) \
     /* host: dyn 2200..2219. Loading a compiled Tandem library at run time: */ \
     /* open a library by path or by name, take a callable for one exported */ \
     /* symbol after checking its signature, and list what is loaded. The */ \
@@ -1006,7 +1007,7 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_BOOL_MIN M_BOOL_TOSTRING
 #define M_BOOL_MAX M_BOOL_TOSTRING
 #define M_TUI_MIN M_TUI_START
-#define M_TUI_MAX M_TUI_RESTORE
+#define M_TUI_MAX M_TUI_INPUT
 #define M_HOST2_MIN M_BASE64_ENCODE
 #define M_HOST2_MAX M_CRYPTO_EQUAL
 #define M_STR2_MIN M_STR_BYTELENGTH
@@ -1107,7 +1108,7 @@ _Static_assert(M_PROMISE_MIN == M_PROMISE_THEN && M_PROMISE_MAX == M_PROMISE_CAT
 _Static_assert(M_NUM_MIN == M_NUM_TOFIXED && M_NUM_MAX == M_NUM_TOEXPONENTIAL, "m_num must stay 72..75");
 _Static_assert(M_BOOL_MIN == M_BOOL_TOSTRING && M_BOOL_MAX == M_BOOL_TOSTRING, "m_bool must stay 76..76");
 _Static_assert(M_HOST2_MIN == M_BASE64_ENCODE && M_HOST2_MAX == M_CRYPTO_EQUAL, "m_host2 must stay 77..94");
-_Static_assert(M_TUI_MIN == M_TUI_START && M_TUI_MAX == M_TUI_RESTORE, "m_tui must stay 1300..1313");
+_Static_assert(M_TUI_MIN == M_TUI_START && M_TUI_MAX == M_TUI_INPUT, "m_tui must stay 1300..1314");
 // m_image and m_canvas sit past m_tui and in front of the 2000 block: the two
 // ranges may not overlap m_tui, which owns 1300..1313.
 _Static_assert(M_IMAGE_MIN == M_IMAGE_DECODE && M_IMAGE_MAX == 1399, "m_image must stay 1380..1399");

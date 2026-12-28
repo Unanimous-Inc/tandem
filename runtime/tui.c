@@ -752,6 +752,63 @@ static Value tui_next_key(int timeout) {
     }
 }
 
+// ---- the text input -------------------------------------------------------
+
+// A single-line text field is the first widget with state of its own: the text
+// that was typed, the caret inside it, the placeholder that shows while it is
+// empty and the mask that hides what was typed. The state lives in an object
+// that `tui.input()` answers, not in the runtime, because a form has more than
+// one field and a second field is a second object, not a second terminal.
+//
+// The object is a plain record, so a program reads and writes it the way it
+// reads any record: `field.value`, `field.cursor`, `field.focused`.
+//
+//   value        string  what was typed
+//   cursor       number  a byte offset into `value`, always on a character
+//   placeholder  string  drawn while the value is empty
+//   mask         string  when non-empty, the character drawn in place of every
+//                        character of the value
+//   fitted       number  how far the text has scrolled to keep the caret in
+//                        the box, a byte offset into `value`
+//   focused      boolean whether this is the field the keys go to
+
+static Str *input_str(Value f, const char *key) {
+    Value v = tandem_objmap_get(f, key, 0, 0);
+    return is_str(v) ? str_view(v) : NULL;
+}
+
+static double input_num(Value f, const char *key, double fallback) {
+    Value v = tandem_objmap_get(f, key, 0, 0);
+    return is_num(v) ? to_double(v) : fallback;
+}
+
+static bool input_is(Str *s, const char *lit) {
+    size_t n = strlen(lit);
+    return s && s->len == n && memcmp(s->data, lit, n) == 0;
+}
+
+// `tui.input(options?)` -- a field: `{ value?, placeholder?, mask? }`.
+static Value tui_input_new(Value opts) {
+    Str *value = NULL, *placeholder = NULL, *mask = NULL;
+    if (opts != V_UNDEF) {
+        if (!is_objmap(opts)) {
+            tandem_panic("Type error: tui.input takes an options object", 0, 0);
+        }
+        value = input_str(opts, "value");
+        placeholder = input_str(opts, "placeholder");
+        mask = input_str(opts, "mask");
+    }
+    Value f = tandem_objmap_new();
+    tandem_objmap_set(f, "value", tandem_str_new(value ? value->data : "", value ? value->len : 0));
+    tandem_objmap_set(f, "cursor", from_double((double)(value ? value->len : 0)));
+    tandem_objmap_set(f, "placeholder",
+                      tandem_str_new(placeholder ? placeholder->data : "", placeholder ? placeholder->len : 0));
+    tandem_objmap_set(f, "mask", tandem_str_new(mask ? mask->data : "", mask ? mask->len : 0));
+    tandem_objmap_set(f, "fitted", from_double(0));
+    tandem_objmap_set(f, "focused", V_FALSE);
+    return f;
+}
+
 // ---- the namespace -------------------------------------------------------
 
 static void tui_start(void) {
@@ -932,6 +989,8 @@ Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
         case M_TUI_PRESENT:
             if (!tuist.cur) tui_alloc(tuist.cols, tuist.rows);
             return tui_present();
+        case M_TUI_INPUT:
+            return tui_input_new(argc >= 1 ? a0 : V_UNDEF);
         case M_TUI_FEED: {
             tui_need(argc, 1, "tui.feed");
             Str *s = tui_str(a0, "tui.feed");
