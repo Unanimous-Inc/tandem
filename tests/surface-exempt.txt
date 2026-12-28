@@ -27,3 +27,14 @@ canvas.clear docs/ui.md documents the native ui library's pixel canvas, a differ
 canvas.text docs/ui.md documents the native ui library's pixel canvas, a different surface that this tree does not have; this canvas draws text with fillText and strokeText
 canvas.textWidth docs/ui.md documents the native ui library's pixel canvas, a different surface that this tree does not have; this canvas measures text with measureText
 canvas.setClip docs/ui.md documents the native ui library's pixel canvas, a different surface that this tree does not have; this canvas clips with clip
+
+# The streaming JSON reader is declared on the JSON host and answered by its own
+# runtime/jsonstream.c dispatcher, the same way fs.* keeps its module to itself:
+# the range is contiguous and the register's family names are single segments.
+JSON.reader declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
+JSON.push declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
+JSON.next declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
+JSON.end declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
+JSON.done declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
+JSON.close declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
+JSON.position declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
