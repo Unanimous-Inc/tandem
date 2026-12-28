@@ -1202,6 +1202,15 @@ TDM
         fi
     fi
 
+    # --keep asks for the merged runtime beside the output, so it compiles and
+    # is never served from the cache.
+    if XDG_CACHE_HOME="$bcache" "$tandem" build --keep "$work/level/b.tdm" \
+            -o "$work/level/bout/kept" >"$work/level/b6.err" 2>&1 &&
+        [ -f "$work/level/bout/kept.merged.bc" ]; then
+        ok build-keep
+    else
+        bad build-keep "expected kept.merged.bc beside the output: $(tr '\n' '|' <"$work/level/b6.err")"
+    fi
 fi
 
 # ---------------------------------------------------------------- toolchain
