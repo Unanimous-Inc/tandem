@@ -33,6 +33,10 @@ export const OG_IMAGES = {
     src: '/media/og-install.png',
     alt: 'Cyanotype card on Field Cobalt: Install Tandem on Linux x86-64 and macOS.',
   },
+  releases: {
+    src: '/media/og-releases.png',
+    alt: 'Cyanotype card on Field Cobalt: Tandem Releases, the latest release with every asset and install command.',
+  },
   sponsors: {
     src: '/media/og-sponsors.png',
     alt: 'Cyanotype card on Field Cobalt: Tandem sponsors, Sentry and OSS Club.',
