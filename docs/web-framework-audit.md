@@ -1,15 +1,16 @@
 # What a web framework needs, against what the runtime has today
 
-An audit taken at main `9e6b8a79` (26 Dec 2026), after the web stack
-(#559-#562) and bare std imports landed: what `std/` and the runtime already
+Updated at main `454d487` (28 Dec 2026): what `std/` and the runtime already
 give someone building a server-rendered web framework in tandem, what is
 partial, and what is missing. Each line names the evidence: a module, a case in
 `tests/cases`, or a function.
 
-The starting point is present and tested: one connection loop with keep-alive
-and chunked framing (`std/net/http`), a session manager (`std/web/session`),
-static files and uploads (`std/web/assets`), an OAuth client (`std/net/oauth`),
-and the runtime's own sockets, cookies, WebSocket and HTTP/2 primitives.
+The starting point is present and tested: one connection loop with keep-alive,
+chunked framing and request streaming (`std/net/http`), routing and middleware
+(`std/web/router`), a session manager (`std/web/session`), static files and
+uploads (`std/web/assets`), templates (`std/web/template`), an OAuth client
+(`std/net/oauth`), and the runtime's own sockets, cookies, WebSocket and HTTP/2
+primitives.
 
 | need | state | evidence |
 | --- | --- | --- |
