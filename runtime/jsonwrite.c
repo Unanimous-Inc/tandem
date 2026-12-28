@@ -274,15 +274,19 @@ static Value jw_push_event(JWriter *w, Value ev) {
         if (!jw_putc(w, ':')) return V_UNDEF;
         w->state[i] = 1;
     } else if (t->len == 6 && memcmp(t->data, "string", 6) == 0) {
+        if (!is_str(val)) {
+            tandem_throw(tandem_error_new("json: a string event needs a string value"));
+            return V_UNDEF;
+        }
         if (!jw_begin_value(w)) return V_UNDEF;
         if (!jw_quoted(w, val)) return V_UNDEF;
         jw_scalar_done(w);
     } else if (t->len == 6 && memcmp(t->data, "number", 6) == 0) {
-        if (!jw_begin_value(w)) return V_UNDEF;
         if (!is_num(val)) {
             tandem_throw(tandem_error_new("json: a number event needs a number value"));
             return V_UNDEF;
         }
+        if (!jw_begin_value(w)) return V_UNDEF;
         double d = to_double(val);
         char num[64];
         if (d != d || d == (double)INFINITY || d == -(double)INFINITY) {
@@ -293,11 +297,11 @@ static Value jw_push_event(JWriter *w, Value ev) {
         }
         jw_scalar_done(w);
     } else if (t->len == 7 && memcmp(t->data, "boolean", 7) == 0) {
-        if (!jw_begin_value(w)) return V_UNDEF;
         if (!is_imm(val) || (imm_code(val) != 0 && imm_code(val) != 1)) {
             tandem_throw(tandem_error_new("json: a boolean event needs true or false"));
             return V_UNDEF;
         }
+        if (!jw_begin_value(w)) return V_UNDEF;
         if (imm_code(val) == 1) {
             if (!jw_put(w, "true", 4)) return V_UNDEF;
         } else {
