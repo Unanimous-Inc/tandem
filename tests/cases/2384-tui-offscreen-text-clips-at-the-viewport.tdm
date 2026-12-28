@@ -67,7 +67,13 @@ fn framesOf(n: f64, count: f64): f64 {
     tui.clear();
     tui.text(0, 0, "header " + String(f), 7, -1);
     for (let i = 0; i < n; i++) {
-      tui.text(1, 1 + i, "2026-12-28 12:00:00 INFO worker 3 request 12345 finished in 12 ms", 7, -1);
+      tui.text(
+        1,
+        1 + i,
+        "2026-12-28 12:00:00 INFO worker 3 request 12345 finished in 12 ms",
+        7,
+        -1
+      );
     }
     tui.present();
   }
