@@ -1,0 +1,12 @@
+// Boot the notes app on 127.0.0.1:3000. Run from the repository root:
+//
+//   bin/tandem run examples/web/notes/main.tdm
+//
+// Then open http://127.0.0.1:3000/.
+
+import * as notes from "./app.tdm";
+
+const app = notes.createApp("examples/web/notes");
+const server = app.createServer({ port: 3000 });
+println("notes listening on http://127.0.0.1:" + String(server.port));
+await server.start();

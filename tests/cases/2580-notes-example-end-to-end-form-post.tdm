@@ -1,0 +1,84 @@
+//! stdout: ^notes ok$
+// The full notes example over the real HTTP/1.1 server: a form post guarded
+// by the session CSRF token, a db-layer table answering the list, a detail
+// page, JSON answers, a static mount, the delete route and a clean 404.
+import * as notes from "../../examples/web/notes/app.tdm";
+
+const app = notes.createApp("examples/web/notes");
+const server = app.createServer({ port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const home = http.get(base + "/");
+assert(home.status === 200);
+assert(home.body.indexOf("<h1>Notes</h1>") >= 0);
+assert(home.body.indexOf("No notes yet") >= 0);
+assert(home.headers["set-cookie"] !== undefined);
+const cookie = home.headers["set-cookie"].split(";")[0];
+const marker = "name=\"_csrf\" value=\"";
+const at = home.body.indexOf(marker);
+assert(at >= 0);
+const csrf = home.body.slice(at + marker.length, home.body.indexOf("\"", at + marker.length));
+assert(csrf.length >= 43);
+
+// A form post without the token is refused; with it the note lands and the
+// redirect sends the browser back to the list.
+const refused = http.post(
+  base + "/notes",
+  "title=First+note",
+  { "content-type": "application/x-www-form-urlencoded", cookie: cookie }
+);
+assert(refused.status === 403);
+const created = http.post(
+  base + "/notes",
+  "title=First+note&body=Hello+%26+%3Cworld%3E&_csrf=" + encodeURIComponent(csrf),
+  { "content-type": "application/x-www-form-urlencoded", cookie: cookie },
+  { redirect: 0 }
+);
+assert(created.status === 303);
+assert(created.headers["location"] === "/");
+
+const list = http.get(base + "/", { cookie: cookie });
+assert(list.status === 200);
+assert(list.body.indexOf("1 note(s) in memory") >= 0);
+assert(list.body.indexOf("First note") >= 0);
+assert(list.body.indexOf("Hello &amp; &lt;world&gt;") >= 0);
+assert(list.body.indexOf("/notes/1/delete") >= 0);
+
+const detail = http.get(base + "/notes/1");
+assert(detail.status === 200);
+assert(detail.body.indexOf("<h1>First note</h1>") >= 0);
+assert(detail.body.indexOf("Hello &amp; &lt;world&gt;") >= 0);
+assert(detail.body.indexOf("Delete this note") >= 0);
+
+const api = http.get(base + "/api/notes");
+assert(api.status === 200);
+assert(api.headers["content-type"] === "application/json; charset=utf-8");
+const rows = JSON.parse(api.body);
+assert(rows.length === 1);
+assert(rows[0].title === "First note");
+assert(rows[0].body === "Hello & <world>");
+
+const health = http.get(base + "/health");
+assert(health.status === 200);
+const doc = JSON.parse(health.body);
+assert(doc.ok === true && doc.notes === 1);
+assert(doc.requests >= 5);
+
+const style = http.get(base + "/static/style.css");
+assert(style.status === 200 && style.body.indexOf("font-family") >= 0);
+
+const removed = http.post(
+  base + "/notes/1/delete",
+  "_csrf=" + encodeURIComponent(csrf),
+  { "content-type": "application/x-www-form-urlencoded", cookie: cookie },
+  { redirect: 0 }
+);
+assert(removed.status === 303);
+assert(removed.headers["location"] === "/");
+assert(http.get(base + "/").body.indexOf("No notes yet") >= 0);
+assert(JSON.parse(http.get(base + "/api/notes").body).length === 0);
+assert(http.get(base + "/notes/1").status === 404);
+
+server.stop();
+println("notes ok");

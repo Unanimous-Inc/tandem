@@ -2043,6 +2043,51 @@ fi
 # through TANDEM_UPDATE_SITE, so the whole download, hash and swap path runs
 # with no network. What a real release adds on top is the tarball's contents,
 # which these cases make as small as they can be.
+# ---------------------------------------------------------- new webapp
+#
+# `tandem new webapp <dir>` writes a project that builds against std/web/app
+# through a relative import. The generated tree is checked with the compiler
+# that wrote it, and a non-empty target is refused instead of overwritten.
+if wanted new; then
+    if out=$("$tandem" new webapp -h 2>&1) && printf '%s' "$out" | grep -q 'Usage: tandem new webapp <dir>'; then
+        ok "new (webapp usage)"
+    else
+        bad "new (webapp usage)" "expected the webapp usage, got: $(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    if out=$("$tandem" new webapp "$work/scaffold" --std "$root/std" 2>&1) &&
+        [ -f "$work/scaffold/app.tdm" ] &&
+        [ -f "$work/scaffold/views/layout.html" ] &&
+        [ -f "$work/scaffold/views/home.html" ] &&
+        [ -f "$work/scaffold/public/style.css" ] &&
+        [ -f "$work/scaffold/README.md" ] &&
+        printf '%s' "$out" | grep -q 'tandem new webapp: wrote a working app'; then
+        ok "new (writes the webapp tree)"
+    else
+        bad "new (writes the webapp tree)" "expected app.tdm, views, public and README, got: $(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    if out=$("$tandem" check "$work/scaffold/app.tdm" 2>&1); then
+        ok "new (generated app typechecks)"
+    else
+        bad "new (generated app typechecks)" "$(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    if out=$("$tandem" new webapp "$work/scaffold" --std "$root/std" 2>&1); then rc=0; else rc=$?; fi
+    if [ "$rc" != 0 ] && printf '%s' "$out" | grep -q 'is not empty'; then
+        ok "new (refuses a non-empty target)"
+    else
+        bad "new (refuses a non-empty target)" "exit $rc: $(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    if out=$("$tandem" new nope "$work/nope" 2>&1); then rc=0; else rc=$?; fi
+    if [ "$rc" != 0 ] && printf '%s' "$out" | grep -q "unknown template 'nope'"; then
+        ok "new (refuses an unknown template)"
+    else
+        bad "new (refuses an unknown template)" "exit $rc: $(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+fi
+
 if wanted update; then
     case "$(uname -s)/$(uname -m)" in
         Linux/x86_64) release_target=linux-x86_64 ;;
