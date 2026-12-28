@@ -82,11 +82,10 @@ static void trim_newline(char *s) {
 }
 
 // Run the compiler as a child and capture its stderr for the browser page.
-static int dev_build(Dev *d) {
+static int run_tandem_build(const char *app, const char *out, char *error, size_t error_cap) {
     int pipefd[2];
     if (pipe(pipefd) != 0) {
-        d->failed = 1;
-        snprintf(d->error, sizeof d->error, "could not create the build pipe: %s", strerror(errno));
+        snprintf(error, error_cap, "could not create the build pipe: %s", strerror(errno));
         return 0;
     }
     char self[PATH_MAX];
@@ -95,16 +94,15 @@ static int dev_build(Dev *d) {
     if (pid < 0) {
         close(pipefd[0]);
         close(pipefd[1]);
-        d->failed = 1;
-        snprintf(d->error, sizeof d->error, "could not start the build: %s", strerror(errno));
+        snprintf(error, error_cap, "could not start the build: %s", strerror(errno));
         return 0;
     }
     if (pid == 0) {
         close(pipefd[0]);
         dup2(pipefd[1], STDERR_FILENO);
         close(pipefd[1]);
-        execl(self, self, "build", d->app, "-o", d->out, (char *)NULL);
-        fprintf(stderr, "tandem web dev: could not run %s: %s\n", self, strerror(errno));
+        execl(self, self, "build", app, "-o", out, (char *)NULL);
+        fprintf(stderr, "tandem: could not run %s: %s\n", self, strerror(errno));
         _exit(127);
     }
     close(pipefd[1]);
@@ -125,18 +123,25 @@ static int dev_build(Dev *d) {
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        error[0] = 0;
+        return 1;
+    }
+    if (used == 0) {
+        snprintf(error, error_cap, "the Tandem build failed");
+    } else {
+        trim_newline(buf);
+        snprintf(error, error_cap, "%s", buf);
+        fprintf(stderr, "%s\n", buf);
+    }
+    return 0;
+}
+
+static int dev_build(Dev *d) {
+    if (run_tandem_build(d->app, d->out, d->error, sizeof d->error)) {
         d->failed = 0;
-        d->error[0] = 0;
         return 1;
     }
     d->failed = 1;
-    if (used == 0) {
-        snprintf(d->error, sizeof d->error, "the Tandem build failed");
-    } else {
-        trim_newline(buf);
-        snprintf(d->error, sizeof d->error, "%s", buf);
-        fprintf(stderr, "%s\n", buf);
-    }
     return 0;
 }
 
