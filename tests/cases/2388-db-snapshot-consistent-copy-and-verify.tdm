@@ -1,0 +1,50 @@
+//! stdout: ^db snapshot consistent ok$
+// A snapshot is a consistent, independently readable copy of the committed
+// state: it sees rows committed before the snapshot (including rows still in
+// the WAL), never rows committed after it, passes SQLite's integrity check,
+// and does not disturb the live connection.
+
+import * as db from "../../lib/db/db.tdm";
+import * as snap from "../../lib/db/snapshot.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-snap-");
+const path = dir + "/app.db";
+const copyPath = dir + "/copy.db";
+
+const conn = sql.open(path, { durable: true });
+conn.exec('CREATE TABLE "items"("id" INTEGER PRIMARY KEY, "name" TEXT NOT NULL)', []);
+const items = db.table(conn, "items");
+items.create({ name: "one" });
+items.create({ name: "two" });
+items.create({ name: "three" });
+
+// Committed rows still sitting in the WAL are part of the snapshot.
+const made = snap.snapshot(conn, copyPath);
+assert(made.path === copyPath);
+assert(made.bytes === fs.statSync(copyPath).size);
+assert(made.bytes > 0);
+
+const check = snap.verifySnapshot(copyPath);
+assert(check.integrity === "ok", check.integrity);
+assert(check.bytes === made.bytes && check.path === copyPath);
+
+// The snapshot is readable on its own and stops at the point it was taken.
+const frozen = sql.open(copyPath, { readOnly: true });
+assert(db.table(frozen, "items").find().length === 3);
+frozen.close();
+
+items.create({ name: "four" });
+items.update({ name: "TWO" }, { where: { name: "two" } });
+assert(items.find().length === 4);
+
+const after = sql.open(copyPath, { readOnly: true });
+const frozenRows = db.table(after, "items").find({ order: [{ by: "id" }] });
+assert(frozenRows.length === 3, "snapshot changed: " + String(frozenRows.length));
+assert(frozenRows[1]["name"] === "two", String(frozenRows[1]["name"]));
+after.close();
+
+assert(conn.integrityCheck() === "ok");
+conn.close();
+fs.rmSync(dir, { recursive: true, force: true });
+println("db snapshot consistent ok");
