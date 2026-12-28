@@ -44,24 +44,21 @@ tui.box(-20, 0, 5, 5, 7);
 tui.box(45, 0, 5, 5, 7);
 assert(tui.present() === "");
 
-// The frame is the same bytes whether the 10,000 off-screen rows were asked
-// for or not.
-fn offscreenFrame(n: f64): f64 {
-  tui.clear();
-  tui.text(0, 0, "header", 7, -1);
-  for (let i = 0; i < n; i++) {
-    tui.text(1, 1 + i, "2026-12-28 12:00:00 INFO worker 3 request 12345 finished in 12 ms", 7, -1);
-  }
-  return tui.present().length;
+// With a frame already on screen, 10,000 rows below the viewport change
+// nothing the terminal is sent -- the frame is the same bytes whether they
+// were asked for or not.
+tui.clear();
+tui.text(0, 0, "header", 7, -1);
+assert(tui.present().indexOf("header") >= 0);
+for (let i = 0; i < 10000; i++) {
+  tui.text(1, 1 + i, "2026-12-28 12:00:00 INFO worker 3 request 12345 finished in 12 ms", 7, -1);
 }
+assert(tui.present() === "");
 
-tui.clear();
-tui.present();
-const without = offscreenFrame(0);
-tui.clear();
-tui.present();
-const withAll = offscreenFrame(10000);
-assert(without === withAll && without > 0);
+// A row inside the viewport is still drawn after that: the clip drops what is
+// off the grid, not the frame.
+tui.text(1, 1, "visible", 7, -1);
+assert(tui.present().indexOf("visible") >= 0);
 
 // The cost follows the visible frame: 20x the rows must not cost 20x the time.
 fn framesOf(n: f64, count: f64): f64 {
