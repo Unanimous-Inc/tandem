@@ -2,7 +2,7 @@ import type { APIRoute } from 'astro';
 import { docHref, loadDocs } from '../lib/docs';
 import { canonicalUrl } from '../lib/seo';
 
-const STATIC_PATHS = ['/', '/language/', '/benchmarks/', '/install/', '/sponsors/', '/docs/'];
+const STATIC_PATHS = ['/', '/language/', '/benchmarks/', '/install/', '/releases/', '/sponsors/', '/docs/'];
 
 const escapeXml = (value: string) =>
   value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

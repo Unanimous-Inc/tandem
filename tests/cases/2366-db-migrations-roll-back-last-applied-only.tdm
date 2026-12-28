@@ -1,0 +1,111 @@
+//! stdout: ^db migrations rollback ok$
+// The down path reverts exactly the last applied migration, runs its down body
+// and deletes its record atomically, walks back one step at a time, refuses a
+// migration that has no down, and answers null when there is nothing applied.
+
+import * as migrate from "../../lib/db/migrate.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-rollback-");
+const path = dir + "/app.db";
+const conn = sql.open(path, { durable: true });
+
+fn tableExists(name: string): boolean {
+  const rows = conn.query('SELECT "name" FROM "sqlite_master" WHERE "type" = ? AND "name" = ?', ["table", name]);
+  return rows.length > 0;
+}
+
+fn noop(c: sql.Connection): void {}
+
+const downs: string[] = [];
+const migrations: any[] = [
+  {
+    version: 1,
+    name: "create users",
+    up: (c: sql.Connection): void => {
+      c.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "name" TEXT NOT NULL)', []);
+    },
+    down: (c: sql.Connection): void => {
+      downs.push("users");
+      c.exec('DROP TABLE "users"', []);
+    } },
+  {
+    version: 2,
+    name: "create notes",
+    up: (c: sql.Connection): void => {
+      c.exec('CREATE TABLE "notes"("id" INTEGER PRIMARY KEY, "body" TEXT NOT NULL)', []);
+    },
+    down: (c: sql.Connection): void => {
+      downs.push("notes");
+      c.exec('DROP TABLE "notes"', []);
+    } }
+];
+
+const up = migrate.migrate(conn, migrations);
+assert(up.applied.join(",") === "1,2");
+assert(tableExists("users") && tableExists("notes"));
+
+// First rollback reverts version 2 only.
+const one = migrate.rollback(conn, migrations);
+assert(one !== null);
+if (one !== null) {
+  assert(one.version === 2 && one.name === "create notes");
+}
+assert(downs.join(",") === "notes");
+assert(tableExists("users") && !tableExists("notes"));
+let st = migrate.status(conn, migrations);
+assert(st.applied.join(",") === "1" && st.pending.join(",") === "2");
+assert(conn.integrityCheck() === "ok");
+
+// Second rollback reverts version 1; a third has nothing to do.
+const two = migrate.rollback(conn, migrations);
+assert(two !== null && two.version === 1 && two.name === "create users");
+assert(downs.join(",") === "notes,users");
+assert(!tableExists("users"));
+assert(migrate.rollback(conn, migrations) === null);
+st = migrate.status(conn, migrations);
+assert(st.applied.length === 0 && st.pending.join(",") === "1,2");
+
+// A migration with no down is refused and its record stays.
+const noDown: any[] = [
+  {
+    version: 1,
+    name: "irreversible",
+    up: (c: sql.Connection): void => {
+      c.exec('CREATE TABLE "keep"("id" INTEGER PRIMARY KEY)', []);
+    } }
+];
+migrate.migrate(conn, noDown);
+let message = "";
+try {
+  migrate.rollback(conn, noDown);
+} catch (err) {
+  message = err is Error ? err.message : "";
+}
+assert(message.includes("migration 1 (irreversible) has no down function"), message);
+assert(migrate.status(conn, noDown).applied.join(",") === "1");
+assert(tableExists("keep"));
+
+// An applied version missing from the supplied list is refused too.
+const withSecond: any[] = [
+  { version: 1, name: "irreversible", up: noop },
+  { version: 2, name: "never ran", up: noop, down: noop }
+];
+migrate.migrate(conn, withSecond);
+const otherList: any[] = [
+  { version: 1, name: "something else", up: noop, down: noop }
+];
+let missingMessage = "";
+try {
+  migrate.rollback(conn, otherList);
+} catch (err) {
+  missingMessage = err is Error ? err.message : "";
+}
+assert(
+  missingMessage.includes("migration 2 applied, but it is not in the migration list"),
+  missingMessage
+);
+
+conn.close();
+fs.rmSync(dir, { recursive: true, force: true });
+println("db migrations rollback ok");

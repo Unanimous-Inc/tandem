@@ -295,6 +295,66 @@ rolled back whole. `conn.checkpoint(mode)` moves the WAL into the database file
 and `conn.integrityCheck()` answers `ok` on a consistent database. The details
 and refusals are in [durability.md](durability.md).
 
+## Migrations
+
+`lib/db/migrate.tdm` is a versioned schema migration runner over the same
+`sql.Connection`. A migration list is contiguous numbered steps from 1, and
+each step has an `up` body and an optional `down`:
+
+```tandem
+import * as migrate from "../lib/db/migrate.tdm";
+
+const migrations: any[] = [
+  {
+    version: 1,
+    name: "create users",
+    up: (conn: sql.Connection): void => {
+      conn.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "name" TEXT NOT NULL)', []);
+    },
+    down: (conn: sql.Connection): void => {
+      conn.exec('DROP TABLE "users"', []);
+    },
+  },
+  {
+    version: 2,
+    name: "seed users",
+    up: (conn: sql.Connection): void => {
+      conn.exec('INSERT INTO "users"("name") VALUES (?)', ["Ada"]);
+    },
+    down: (conn: sql.Connection): void => {
+      conn.exec('DELETE FROM "users" WHERE "name" = ?', ["Ada"]);
+    },
+  },
+];
+
+migrate.migrate(conn, migrations);
+const back = migrate.rollback(conn, migrations); // reverts version 2 only
+```
+
+The runner:
+
+- validates the whole list before touching the database: whole version
+  numbers from one, non-empty names, `up` functions, no duplicate number and
+  no gap, sorted by version so the list may be passed in any order;
+- creates and maintains `schema_migrations` (`version`, `name`, `applied_at`)
+  as the record of what ran;
+- applies pending steps in version order, wrapping each step's `up` body and
+  its record insert in one `conn.transaction`, so a failing step leaves
+  neither its schema change nor its record behind;
+- skips steps already recorded, so a second run is idempotent and answers
+  `{ applied, skipped }`;
+- runs `PRAGMA integrity_check` after applying (on `bsqlite`) and raises
+  `MigrationError` with code `MIGRATION_INTEGRITY` unless the answer is `ok`;
+- `rollback(conn, migrations)` reverts only the last applied migration through
+  its `down` body and deletes its record in one transaction, answers
+  `{ version, name }`, answers `null` when nothing is applied, and refuses a
+  migration with no `down` or an applied version missing from the supplied
+  list;
+- `status(conn, migrations)` answers `{ applied, pending }`.
+
+Every refusal is a thrown `MigrationError` with code `MIGRATION_REFUSED`
+(`MIGRATION_INTEGRITY` for the post-apply check).
+
 ## Refusals
 
 Every refusal is a thrown `DbError` (`sql.SqlError` from the value check)

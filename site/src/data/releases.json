@@ -1,0 +1,129 @@
+{
+  "source": "github",
+  "repo": "Unanimous-Inc/tandem",
+  "syncedAt": "2026-12-28T08:00:56.902Z",
+  "latest": {
+    "tag": "v4.13.0",
+    "version": "4.13.0",
+    "name": "Tandem 4.13.0",
+    "publishedAt": "2026-12-23T23:06:04Z",
+    "url": "https://github.com/Unanimous-Inc/tandem/releases/tag/v4.13.0",
+    "prerelease": false,
+    "assets": [
+      {
+        "name": "tandem-4.13.0-linux-x86_64.tar.gz",
+        "size": 883774,
+        "url": "https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0/tandem-4.13.0-linux-x86_64.tar.gz",
+        "platform": "Linux x86-64",
+        "kind": "Archive"
+      },
+      {
+        "name": "tandem-4.13.0-x86_64.AppImage",
+        "size": 1686008,
+        "url": "https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0/tandem-4.13.0-x86_64.AppImage",
+        "platform": "Linux x86-64",
+        "kind": "AppImage"
+      },
+      {
+        "name": "tandem_4.13.0_amd64.deb",
+        "size": 587208,
+        "url": "https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0/tandem_4.13.0_amd64.deb",
+        "platform": "Linux x86-64",
+        "kind": "Debian package"
+      },
+      {
+        "name": "tandem-4.13.0-macos-arm64.tar.gz",
+        "size": 838820,
+        "url": "https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0/tandem-4.13.0-macos-arm64.tar.gz",
+        "platform": "macOS Apple silicon",
+        "kind": "Archive"
+      },
+      {
+        "name": "tandem-4.13.0-macos-x86_64.tar.gz",
+        "size": 854583,
+        "url": "https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0/tandem-4.13.0-macos-x86_64.tar.gz",
+        "platform": "macOS Intel",
+        "kind": "Archive"
+      },
+      {
+        "name": "install.sh",
+        "size": 8501,
+        "url": "https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0/install.sh",
+        "platform": "Linux, macOS",
+        "kind": "Installer script"
+      },
+      {
+        "name": "install-macos.command",
+        "size": 1666,
+        "url": "https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0/install-macos.command",
+        "platform": "macOS",
+        "kind": "Double-click installer"
+      },
+      {
+        "name": "SHA256SUMS",
+        "size": 495,
+        "url": "https://github.com/Unanimous-Inc/tandem/releases/download/v4.13.0/SHA256SUMS",
+        "platform": "All assets",
+        "kind": "Checksums"
+      }
+    ]
+  },
+  "earlier": [
+    {
+      "tag": "v4.12.1",
+      "version": "4.12.1",
+      "name": "Tandem 4.12.1",
+      "publishedAt": "2026-12-23T20:19:38Z",
+      "url": "https://github.com/Unanimous-Inc/tandem/releases/tag/v4.12.1",
+      "prerelease": false
+    },
+    {
+      "tag": "v4.12.0",
+      "version": "4.12.0",
+      "name": "Tandem 4.12.0",
+      "publishedAt": "2026-12-18T19:11:13Z",
+      "url": "https://github.com/Unanimous-Inc/tandem/releases/tag/v4.12.0",
+      "prerelease": false
+    },
+    {
+      "tag": "v4.11.0",
+      "version": "4.11.0",
+      "name": "Tandem 4.11.0",
+      "publishedAt": "2026-12-17T22:16:13Z",
+      "url": "https://github.com/Unanimous-Inc/tandem/releases/tag/v4.11.0",
+      "prerelease": false
+    },
+    {
+      "tag": "v4.10.1",
+      "version": "4.10.1",
+      "name": "Tandem 4.10.1",
+      "publishedAt": "2026-12-17T19:08:33Z",
+      "url": "https://github.com/Unanimous-Inc/tandem/releases/tag/v4.10.1",
+      "prerelease": false
+    },
+    {
+      "tag": "v4.10.0",
+      "version": "4.10.0",
+      "name": "Tandem 4.10.0",
+      "publishedAt": "2026-12-17T17:16:52Z",
+      "url": "https://github.com/Unanimous-Inc/tandem/releases/tag/v4.10.0",
+      "prerelease": false
+    },
+    {
+      "tag": "v4.10.0-SNAPSHOT-1",
+      "version": "4.10.0-SNAPSHOT-1",
+      "name": "Tandem 4.10.0-SNAPSHOT-1",
+      "publishedAt": "2026-12-17T15:14:02Z",
+      "url": "https://github.com/Unanimous-Inc/tandem/releases/tag/v4.10.0-SNAPSHOT-1",
+      "prerelease": true
+    },
+    {
+      "tag": "v4.9.100",
+      "version": "4.9.100",
+      "name": "Tandem 4.9.100",
+      "publishedAt": "2026-12-17T10:10:42Z",
+      "url": "https://github.com/Unanimous-Inc/tandem/releases/tag/v4.9.100",
+      "prerelease": false
+    }
+  ]
+}

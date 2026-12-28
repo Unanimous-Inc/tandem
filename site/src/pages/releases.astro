@@ -1,0 +1,221 @@
+---
+import BaseLayout from '../layouts/Base.astro';
+import CodeSample from '../components/CodeSample.astro';
+import { OG_IMAGES } from '../lib/seo';
+import {
+  RELEASES_PAGE_URL,
+  earlierReleases,
+  formatAssetSize,
+  formatReleaseDate,
+  latestRelease,
+  releases,
+} from '../data/releases';
+
+const installOneLiner =
+  'curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh';
+const brewInstall = 'brew install unanimous-inc/tandem/tandem';
+const previousTag = earlierReleases[0]?.version;
+const pinExample = previousTag
+  ? `curl -fsSL https://github.com/Unanimous-Inc/tandem/releases/latest/download/install.sh | sh -s -- --version ${previousTag}`
+  : '';
+const latestDate = formatReleaseDate(latestRelease.publishedAt);
+const syncedDate = formatReleaseDate(releases.syncedAt);
+const description = `Tandem ${latestRelease.version}, released ${latestDate}: every asset for Linux x86-64, macOS arm64 and macOS x86_64, the install commands, and the earlier releases. Rolling release: the latest is the only supported version.`;
+---
+
+<BaseLayout
+  title="Releases"
+  description={description}
+  image={OG_IMAGES.releases}
+  canonical="/releases"
+>
+  <section class="cy-page-head">
+    <div class="cy-container">
+      <span class="cy-eyebrow">Releases</span>
+      <h1 class="cy-display-2">Tandem {latestRelease.version}.</h1>
+      <p class="cy-page-lead">
+        The latest release, published {latestDate}. Every download below is a file attached to that GitHub release.
+      </p>
+      <p class="cy-hint site-rolling-note">
+        Rolling release: the latest version is the supported version. Older releases are unsupported; there is no LTS.
+      </p>
+      <div class="cy-btn-group">
+        <a class="cy-btn cy-btn--primary" href="#downloads" data-magnetic>Download {latestRelease.version}</a>
+        <a class="cy-btn cy-btn--secondary" href={latestRelease.url}>Release notes</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule" id="downloads">
+    <div class="cy-container">
+      <article class="cy-card site-release-latest">
+        <div class="cy-card__top">
+          <span class="cy-card__kicker">Latest release</span>
+          <span class="cy-badge cy-badge--cobalt">Rolling release</span>
+        </div>
+        <div class="site-release-latest__head">
+          <h2 class="cy-card__title">Tandem {latestRelease.version}</h2>
+          <p class="site-release-latest__meta">
+            <span>Published <time datetime={latestRelease.publishedAt}>{latestDate}</time></span>
+            <span aria-hidden="true">·</span>
+            <a href={latestRelease.url}>Release notes</a>
+            <span aria-hidden="true">·</span>
+            <span>Tag <code>{latestRelease.tag}</code></span>
+          </p>
+        </div>
+        {
+          latestRelease.assets.length > 0 ? (
+            <div class="site-release-table-wrap">
+              <table class="site-release-table" aria-label={`Assets attached to the ${latestRelease.tag} release`}>
+                <thead>
+                  <tr>
+                    <th scope="col">Asset</th>
+                    <th scope="col">Platform</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Size</th>
+                    <th scope="col">File</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {latestRelease.assets.map((asset) => (
+                    <tr>
+                      <td class="site-release-table__name">
+                        <code>{asset.name}</code>
+                      </td>
+                      <td class="site-release-table__platform">{asset.platform}</td>
+                      <td class="site-release-table__platform">{asset.kind}</td>
+                      <td class="site-release-table__size">{formatAssetSize(asset.size)}</td>
+                      <td>
+                        <a href={asset.url} aria-label={`Download ${asset.name}`}>Download</a>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p class="cy-hint">No assets are attached to this release.</p>
+          )
+        }
+        <p class="cy-hint">
+          There is no Windows build. On Windows, use WSL. Checksums for every archive are in{' '}
+          <code>SHA256SUMS</code> on the same release.
+        </p>
+      </article>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule" id="install">
+    <div class="cy-container">
+      <div class="cy-section-head">
+        <span class="cy-eyebrow">Install</span>
+        <h2 class="cy-display-3">Install the latest release.</h2>
+        <p class="cy-section-lead">
+          Two commands cover every platform a release builds for. Requirements, the source build and the agent prompt
+          are on the <a href="/install">install page</a>.
+        </p>
+      </div>
+      <div class="site-release-grid">
+        <article class="cy-card site-release-card">
+          <div class="cy-card__top">
+            <span class="cy-card__kicker">Linux and macOS</span>
+            <span class="cy-badge cy-badge--muted">install.sh</span>
+          </div>
+          <h3 class="cy-card__title">With install.sh</h3>
+          <CodeSample code={installOneLiner} lang="bash" label="shell" />
+          <p class="cy-card__body">
+            <code>install.sh</code> reads the machine it runs on, picks the archive for it, checks it against the
+            release's <code>SHA256SUMS</code>, and installs the compiler with its runtime sources beside it.
+          </p>
+        </article>
+        <article class="cy-card site-release-card">
+          <div class="cy-card__top">
+            <span class="cy-card__kicker">macOS</span>
+            <span class="cy-badge cy-badge--muted">Homebrew</span>
+          </div>
+          <h3 class="cy-card__title">With Homebrew</h3>
+          <CodeSample code={brewInstall} lang="bash" label="shell" />
+          <p class="cy-card__body">
+            The tap's formula points at the two macOS archives, so the same line installs Apple silicon or Intel.
+          </p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule" id="policy">
+    <div class="cy-container">
+      <div class="site-grid-2">
+        <div class="site-stack">
+          <span class="cy-eyebrow">Version policy</span>
+          <h2 class="cy-display-4">Rolling release.</h2>
+          <p>
+            Tandem is a rolling release: the latest release is the only supported version. There is no LTS branch. When
+            a new release lands, older versions stop being supported, though their files stay on GitHub.
+          </p>
+          <p>
+            An install from a release updates itself with <code>tandem update</code>, which fetches the latest release
+            and checks it against its <code>SHA256SUMS</code>.
+          </p>
+        </div>
+        <div class="site-stack">
+          <span class="cy-eyebrow">Update and pin</span>
+          <h2 class="cy-display-4">Stay current or pin a tag.</h2>
+          <CodeSample code={'tandem update'} lang="bash" label="shell" />
+          {
+            pinExample && (
+              <>
+                <p>
+                  To install a specific older tag, pass <code>--version</code> to <code>install.sh</code>. Pinning keeps
+                  that build, but only the latest release is supported.
+                </p>
+                <CodeSample code={pinExample} lang="bash" label="shell" />
+              </>
+            )
+          }
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="cy-section cy-section--rule" id="earlier">
+    <div class="cy-container">
+      <div class="cy-section-head">
+        <span class="cy-eyebrow">Earlier releases</span>
+        <h2 class="cy-display-3">Previous releases.</h2>
+        <p class="cy-section-lead">
+          Unsupported, kept for reference and for pinning a build. Each row links to its release notes and files on
+          GitHub.
+        </p>
+      </div>
+      {
+        earlierReleases.length > 0 ? (
+          <ul class="site-release-list">
+            {earlierReleases.map((release) => (
+              <li>
+                <span class="site-release-list__tag">{release.tag}</span>
+                {release.prerelease && <span class="cy-badge cy-badge--muted">pre-release</span>}
+                <time datetime={release.publishedAt}>{formatReleaseDate(release.publishedAt)}</time>
+                <a class="site-release-list__link" href={release.url}>
+                  Release notes
+                </a>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p class="cy-hint">No earlier releases are listed.</p>
+        )
+      }
+      <div class="site-section-actions">
+        <a class="cy-btn cy-btn--secondary" href={RELEASES_PAGE_URL}>All releases on GitHub</a>
+      </div>
+      <p class="cy-hint site-release-source">
+        {
+          releases.source === 'github'
+            ? `Release data was fetched from GitHub at build time (${syncedDate}). Tandem is MIT licensed.`
+            : `GitHub was unreachable at build time, so this page shows the committed snapshot from ${syncedDate}. Tandem is MIT licensed.`
+        }
+      </p>
+    </div>
+  </section>
+</BaseLayout>

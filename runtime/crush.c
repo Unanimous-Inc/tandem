@@ -1779,6 +1779,122 @@ static const char *crush_build_tree(CrushTree *tree, CBuf *out) {
     return NULL;
 }
 
+static bool crush_fwrite_all(FILE *f, const void *p, size_t n) {
+    return n == 0 || fwrite(p, 1, n, f) == n;
+}
+
+// The streaming writer: read one 256 KiB block at a time, emit its record
+// immediately, and keep only per-block metadata (40 bytes per block) until
+// the index is written. The whole file is never held in memory.
+static const char *crush_build_file(const char *in_path, const char *out_path,
+                                    const unsigned char *name, size_t name_len,
+                                    uint64_t *written) {
+    crush_crc_init();
+    FILE *in = fopen(in_path, "rb");
+    if (!in) return "cannot open the input file";
+    FILE *out = fopen(out_path, "wb");
+    if (!out) {
+        fclose(in);
+        return "cannot open the output file";
+    }
+    static const unsigned char magic[6] = {'C', 'R', 'U', 'S', 'H', 1};
+    unsigned char hdr[12];
+    memcpy(hdr, magic, 6);
+    hdr[6] = 1;  // flags: blocks may reference an earlier identical block
+    hdr[7] = CRUSH_BLOCK_LOG2;
+    uint32_t hc = crush_crc32c(hdr, 8);
+    hdr[8] = (unsigned char)hc;
+    hdr[9] = (unsigned char)(hc >> 8);
+    hdr[10] = (unsigned char)(hc >> 16);
+    hdr[11] = (unsigned char)(hc >> 24);
+    const char *err = NULL;
+    CBuf idx;
+    memset(&idx, 0, sizeof idx);
+    idx.ok = true;
+    CBuf rec;
+    memset(&rec, 0, sizeof rec);
+    rec.ok = true;
+    BuildState st;
+    memset(&st, 0, sizeof st);
+    st.content = 0xFFFFFFFFu;
+    unsigned char *buf = (unsigned char *)malloc(CRUSH_BLOCK_SIZE);
+    if (!buf) err = "out of memory compressing";
+    if (!err && !crush_fwrite_all(out, hdr, sizeof hdr)) err = "cannot write the output file";
+    uint64_t out_off = sizeof hdr;
+    while (!err) {
+        size_t nread = fread(buf, 1, CRUSH_BLOCK_SIZE, in);
+        if (nread == 0) break;
+        err = crush_write_block(&st, &rec, buf, nread);
+        if (err) break;
+        BlockRec *b = &st.blocks[st.nblocks - 1];
+        b->off = out_off;
+        if (!rec.ok || !crush_fwrite_all(out, rec.data, rec.len)) {
+            err = "cannot write the output file";
+            break;
+        }
+        out_off += rec.len;
+        rec.len = 0;
+    }
+    if (!err && ferror(in)) err = "cannot read the input file";
+    if (!err) {
+        cbuf_byte(&idx, 1);
+        cbuf_varint(&idx, 1);
+        cbuf_varint(&idx, name_len);
+        cbuf_put(&idx, name, name_len);
+        cbuf_varint(&idx, 0644);
+        cbuf_varint(&idx, 0);
+        cbuf_varint(&idx, 0);
+        cbuf_varint(&idx, st.content_len);
+        cbuf_varint(&idx, st.nblocks);
+        int64_t prev_id = 0;
+        for (size_t i = 0; i < st.nblocks; i++) {
+            int64_t id = (int64_t)i;
+            cbuf_varint(&idx, zigzag_encode(id - prev_id));
+            prev_id = id;
+        }
+        cbuf_varint(&idx, st.nblocks);
+        uint64_t prev_off = 0;
+        for (size_t i = 0; i < st.nblocks; i++) {
+            cbuf_varint(&idx, st.blocks[i].off - prev_off);
+            cbuf_varint(&idx, st.blocks[i].rec_len);
+            cbuf_varint(&idx, st.blocks[i].raw_len);
+            cbuf_byte(&idx, st.blocks[i].kind);
+            if (st.blocks[i].kind == CRUSH_KIND_REF) cbuf_varint(&idx, st.blocks[i].target);
+            prev_off = st.blocks[i].off;
+        }
+        cbuf_varint(&idx, 0);
+        cbuf_varint(&idx, 0);
+        if (!idx.ok) err = "out of memory compressing";
+    }
+    if (!err) {
+        uint64_t index_off = out_off;
+        CBuf tail;
+        memset(&tail, 0, sizeof tail);
+        tail.ok = true;
+        static const unsigned char tmagic[4] = {'C', 'R', 'Z', 'E'};
+        cbuf_put(&tail, tmagic, 4);
+        cbuf_u64(&tail, index_off);
+        cbuf_u32(&tail, (uint32_t)idx.len);
+        cbuf_u32(&tail, crush_crc32c(idx.data, idx.len));
+        cbuf_u64(&tail, st.content_len);
+        cbuf_u32(&tail, st.content ^ 0xFFFFFFFFu);
+        if (!tail.ok || !crush_fwrite_all(out, idx.data, idx.len) ||
+            !crush_fwrite_all(out, tail.data, tail.len))
+            err = "cannot write the output file";
+        free(tail.data);
+        *written = index_off + idx.len + 32;
+    }
+    free(buf);
+    free(rec.data);
+    free(idx.data);
+    free(st.blocks);
+    free(st.seen);
+    fclose(in);
+    if (fclose(out) != 0 && !err) err = "cannot write the output file";
+    if (err) unlink(out_path);
+    return err;
+}
+
 static const char *crush_build(const unsigned char *in, size_t n, const unsigned char *name,
                                size_t name_len, CBuf *out) {
     CrushTree tree;
@@ -2730,6 +2846,43 @@ static Value crush_compress_dir(Value pathv) {
     return r;
 }
 
+static Value crush_compress_file(Value inpv, Value outpv, Value namev) {
+    if (!is_str(inpv) || !is_str(outpv)) {
+        tandem_throw(tandem_error_new("Type error: crush.compressFile expects two paths"));
+        return V_UNDEF;
+    }
+    Str *is = str_view(tandem_str_from_value(inpv));
+    Str *os = str_view(tandem_str_from_value(outpv));
+    char *in_path = crush_strdup_n(is->data, is->len);
+    char *out_path = crush_strdup_n(os->data, os->len);
+    if (!in_path || !out_path) {
+        free(in_path);
+        free(out_path);
+        tandem_throw(tandem_error_new("crush.compressFile: out of memory"));
+        return V_UNDEF;
+    }
+    const char *base = strrchr(in_path, '/');
+    base = base ? base + 1 : in_path;
+    const unsigned char *name = (const unsigned char *)base;
+    size_t name_len = strlen(base);
+    if (is_str(namev)) {
+        Str *ns = str_view(tandem_str_from_value(namev));
+        name = (const unsigned char *)ns->data;
+        name_len = ns->len;
+    }
+    uint64_t written = 0;
+    const char *err = crush_build_file(in_path, out_path, name, name_len, &written);
+    free(in_path);
+    free(out_path);
+    if (err) {
+        char msg[220];
+        snprintf(msg, sizeof msg, "crush.compressFile: %s", err);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    return from_double((double)written);
+}
+
 static Value crush_decompress(Value blob) {
     if (!is_str(blob)) {
         tandem_throw(tandem_error_new("Type error: crush.decompress expects a string"));
@@ -2753,7 +2906,6 @@ static Value crush_decompress(Value blob) {
 
 Value tandem_crush_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
     (void)argc;
-    (void)a2;
     switch (id) {
     case M_CRUSH_COMPRESS:
         return crush_compress(a0, a1);
@@ -2767,6 +2919,8 @@ Value tandem_crush_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
         return crush_extract(a0);
     case M_CRUSH_EXTRACT_TO:
         return crush_extract_to(a0, a1);
+    case M_CRUSH_COMPRESS_FILE:
+        return crush_compress_file(a0, a1, a2);
     default:
         tandem_throw(tandem_error_new("crush: unknown method"));
         return V_UNDEF;

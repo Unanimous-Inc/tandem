@@ -88,6 +88,26 @@ screenshots or layout across runs, does not judge GPU rendering, video
 playback or scroll animation (those stay a manual check), and views the site
 only at the four audited widths.
 
+## Releases page
+
+`/releases` is generated at build time from the project's GitHub releases. The
+page reads `src/data/releases.json`, which `scripts/build-releases.mjs` writes
+from `https://api.github.com/repos/Unanimous-Inc/tandem/releases` before every
+`bun run build` and `bun run dev`. The fetch is unauthenticated; set
+`GITHUB_TOKEN` (or `GH_TOKEN`) to use a token when the shared IP is rate
+limited. If the network or the API fails, the script writes
+`src/data/releases.fallback.json` instead, so the build still succeeds and the
+page shows the latest known release with a note that it is the committed
+snapshot.
+
+    bun scripts/build-releases.mjs
+    TANDEM_RELEASES_API=http://127.0.0.1:9/releases bun run build   # exercise the fallback
+
+`TANDEM_RELEASES_API` and `TANDEM_RELEASES_TIMEOUT_MS` override the endpoint
+and the request timeout. The generated JSON carries the latest release with its
+assets (name, size, platform, kind, download URL) and the earlier releases as a
+compact list. The navbar, footer and sheet revision read the same latest tag.
+
 ## Open Graph cards
 
 `scripts/og-card.html` is the 1200x630 social card template in the Cyanotype
@@ -95,8 +115,8 @@ language (Field Cobalt field, blueprint grid, Anton title, IBM Plex Mono meta,
 the logo-on-field lockup). `scripts/build-og.mjs` renders it in headless
 Chromium once per section and writes the PNGs to `public/media/`:
 `og-card.png` for the home page and 404, `og-docs.png` for the docs, and
-`og-language.png`, `og-benchmarks.png`, `og-install.png` and `og-sponsors.png`
-for those pages. It needs `playwright-core` and a Chromium binary, as the QA
+`og-language.png`, `og-benchmarks.png`, `og-install.png`, `og-releases.png` and
+`og-sponsors.png` for those pages. It needs `playwright-core` and a Chromium binary, as the QA
 audit does.
 
     bun scripts/build-og.mjs

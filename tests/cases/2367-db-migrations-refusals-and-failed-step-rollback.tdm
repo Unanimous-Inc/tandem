@@ -1,0 +1,124 @@
+//! stdout: ^db migrations refusals ok$
+// Numbering is refused before the database is touched (gap, missing 1,
+// duplicate, bad version, missing up/name), a failing migration rolls back its
+// own schema change and record while earlier steps stay applied, and a check on
+// the record table proves the refusal left nothing behind.
+
+import * as migrate from "../../lib/db/migrate.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-migrate-refuse-");
+const path = dir + "/app.db";
+const conn = sql.open(path, { durable: true });
+
+fn refusal(body: () => void): string {
+  try {
+    body();
+  } catch (err) {
+    if (err is Error) return err.message;
+    return "not an Error";
+  }
+  return "accepted";
+}
+
+fn tableExists(name: string): boolean {
+  const rows = conn.query('SELECT "name" FROM "sqlite_master" WHERE "type" = ? AND "name" = ?', ["table", name]);
+  return rows.length > 0;
+}
+
+const okUp = (c: sql.Connection): void => {};
+
+// ---- numbering refusals -------------------------------------------------
+
+const gap: any[] = [{ version: 1, name: "one", up: okUp }, { version: 3, name: "three", up: okUp }];
+const gapMsg = refusal(() => migrate.migrate(conn, gap));
+assert(gapMsg.includes("migration numbering has a gap: expected 2 after 1, found 3"), gapMsg);
+assert(!tableExists("schema_migrations"), "gap refusal touched the database");
+
+const start: any[] = [{ version: 2, name: "two", up: okUp }, { version: 3, name: "three", up: okUp }];
+const startMsg = refusal(() => migrate.migrate(conn, start));
+assert(startMsg.includes("migration numbering starts at 2 instead of 1"), startMsg);
+
+const dup: any[] = [{ version: 1, name: "one", up: okUp }, { version: 1, name: "again", up: okUp }];
+const dupMsg = refusal(() => migrate.migrate(conn, dup));
+assert(dupMsg.includes("duplicate migration number 1"), dupMsg);
+
+assert(
+  refusal(() => migrate.migrate(conn, [{ version: 0, name: "zero", up: okUp }])).includes("whole version number of one or more"),
+  "zero version"
+);
+assert(
+  refusal(() => migrate.migrate(conn, [{ version: 1.5, name: "half", up: okUp }])).includes("whole version number of one or more"),
+  "fractional version"
+);
+assert(
+  refusal(() => migrate.migrate(conn, [{ version: 1, name: "", up: okUp }])).includes("needs a non-empty name"),
+  "empty name"
+);
+assert(
+  refusal(() => migrate.migrate(conn, [{ version: 1, name: "x" }])).includes("needs an up function"),
+  "missing up"
+);
+assert(
+  refusal(() => migrate.migrate(conn, [{ version: 1, name: "x", up: okUp, down: "no" }])).includes("down must be a function"),
+  "bad down"
+);
+assert(
+  refusal(() => migrate.migrate(conn, "not a list")).includes("migrations must be a list"),
+  "not a list"
+);
+assert(!tableExists("schema_migrations"), "refusals touched the database");
+
+// ---- a failing migration leaves no partial state ------------------------
+
+const failing: any[] = [
+  {
+    version: 1,
+    name: "create widgets",
+    up: (c: sql.Connection): void => {
+      c.exec('CREATE TABLE "widgets"("id" INTEGER PRIMARY KEY, "name" TEXT)', []);
+    },
+    down: (c: sql.Connection): void => {
+      c.exec('DROP TABLE "widgets"', []);
+    } },
+  {
+    version: 2,
+    name: "half done",
+    up: (c: sql.Connection): void => {
+      c.exec('CREATE TABLE "half"("id" INTEGER PRIMARY KEY)', []);
+      c.exec('INSERT INTO "widgets"("name") VALUES (?)', ["first"]);
+      throw new Error("boom");
+    } }
+];
+
+let failed = "";
+try {
+  migrate.migrate(conn, failing);
+} catch (err) {
+  failed = err is Error ? err.message : "";
+}
+assert(failed === "boom", "failure message: " + failed);
+assert(tableExists("widgets"), "migration 1 should stay applied");
+assert(!tableExists("half"), "half-applied schema survived");
+const rows = conn.query('SELECT "version" FROM "schema_migrations" ORDER BY "version"', []);
+assert(rows.length === 1 && (rows[0][0] as f64) === 1);
+const widgets = conn.query('SELECT "name" FROM "widgets"', []);
+assert(widgets.length === 0, "rows written by the failed step survived");
+const st = migrate.status(conn, failing);
+assert(st.applied.join(",") === "1" && st.pending.join(",") === "2");
+assert(conn.integrityCheck() === "ok");
+
+// Retrying the same list runs version 2 again and fails at the same place,
+// because version 1 is skipped rather than re-applied.
+let retried = "";
+try {
+  migrate.migrate(conn, failing);
+} catch (err) {
+  retried = err is Error ? err.message : "";
+}
+assert(retried === "boom", "retry message: " + retried);
+assert(migrate.status(conn, failing).applied.join(",") === "1");
+
+conn.close();
+fs.rmSync(dir, { recursive: true, force: true });
+println("db migrations refusals ok");

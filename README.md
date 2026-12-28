@@ -91,8 +91,10 @@ your own project.
   the rest of the document family), the [db table API](docs/db-api.md) over
   SQLite and PostgreSQL and [durable connections](docs/durability.md),
   [routing and middleware](docs/web-router.md),
-  [HTML templates](docs/web-template.md) and the
-  [application layer](docs/web-framework.md) for server-rendered pages,
+  [HTML templates](docs/web-template.md), the
+  [application layer](docs/web-framework.md) and the
+  [development server](docs/web-dev.md) (`tandem web dev`) for
+  server-rendered pages,
   [no-std mode](docs/no-std.md) (core, alloc and std tiers, with the runtime
   left out of a core binary) and its [core-binary guide](docs/no-std-guide.md), and
   [reference divergences](docs/reference-divergences.md).

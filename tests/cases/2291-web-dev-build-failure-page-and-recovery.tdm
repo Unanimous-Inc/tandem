@@ -1,0 +1,76 @@
+//! exit: 0
+//! env: ROOT=$ROOT
+//! timeout: 420
+// A failed build prints a clean terminal error and serves a build-error page;
+// fixing the source triggers a rebuild, clears the page, and serves the app.
+const root = "/tmp/tandem-case-2291";
+fs.rm(root, { recursive: true, force: true });
+fs.mkdir(root, { recursive: true });
+const app = root + "/app.tdm";
+fs.writeFile(app, "fn broken( {\n");
+fs.writeFile(root + "/index.html", "<!doctype html><html><body><h1>recovered</h1></body></html>");
+
+const probe = net.listen(0);
+const port = net.localPort(probe);
+net.close(probe);
+
+const tandem = os.getenv("ROOT") + "/bin/tandem";
+const pid = process.spawn(tandem, ["web", "dev", app, "--root", root,
+  "--port", String(port), "--interval", "60"]);
+
+let output = "";
+let errors = "";
+let ready = false;
+const start = Date.now();
+while (Date.now() - start < 180000) {
+  const p = process.poll(pid);
+  if (p.stdout !== undefined) output += p.stdout;
+  if (p.stderr !== undefined) errors += p.stderr;
+  if (output.indexOf("tandem web dev: http") >= 0) {
+    ready = true;
+    break;
+  }
+  await delay(25);
+}
+assert(ready, "dev server did not start: " + output);
+const afterStart = process.poll(pid);
+if (afterStart.stderr !== undefined) errors += afterStart.stderr;
+assert(errors.indexOf("build failed") >= 0, "terminal error missing: " + errors);
+
+const failed = http.get("http://127.0.0.1:" + String(port) + "/");
+assert(failed.status === 500);
+assert(failed.body.indexOf("Build failed") >= 0);
+assert(failed.body.indexOf("EventSource(\"/__tandem/reload\")") >= 0);
+
+const sse = net.connect("127.0.0.1", port);
+net.send(sse, "GET /__tandem/reload HTTP/1.1\r\nHost: x\r\n\r\n");
+let head = "";
+while (head.indexOf("\r\n\r\n") < 0) {
+  const chunk = net.recv(sse, 4096);
+  if (chunk.length === 0) break;
+  head += chunk;
+}
+assert(head.indexOf("text/event-stream") >= 0);
+fs.writeFile(app, "println(\"fixed\");\n");
+let signal = "";
+const fixStart = Date.now();
+while (Date.now() - fixStart < 180000) {
+  if (net.available(sse) > 0) {
+    const chunk = net.recv(sse, 4096);
+    if (chunk.length === 0) break;
+    signal += chunk;
+    if (signal.indexOf("event: reload") >= 0) break;
+  } else {
+    await delay(25);
+  }
+}
+assert(signal.indexOf("event: reload") >= 0, "no reload after recovery: " + signal);
+net.close(sse);
+
+const recovered = http.get("http://127.0.0.1:" + String(port) + "/");
+assert(recovered.status === 200, "last status " + String(recovered.status));
+assert(recovered.body.indexOf("<h1>recovered</h1>") >= 0);
+
+process.kill(pid, "SIGTERM");
+process.wait(pid);
+println("web dev failure page ok");

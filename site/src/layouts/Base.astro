@@ -6,6 +6,7 @@ import '../styles/v3.css';
 import Navbar from '../components/Navbar.astro';
 import Footer from '../components/Footer.astro';
 import LanguageCards from '../components/LanguageCards.astro';
+import { latestRelease } from '../data/releases';
 import {
   OG_HEIGHT,
   OG_IMAGES,
@@ -95,7 +96,7 @@ const serializeJsonLd = (block: JsonLd) => JSON.stringify(block).replace(/</g, '
       <span class="site-sheet__edge site-sheet__edge--t"></span>
       <span class="site-sheet__edge site-sheet__edge--b"></span>
       <span class="site-sheet__code site-sheet__code--l">TANDEM · SHEET 01 · SCALE 1:1</span>
-      <span class="site-sheet__code site-sheet__code--r">REV 4.13.0 · UNANIMOUS-INC · MIT</span>
+      <span class="site-sheet__code site-sheet__code--r">REV {latestRelease.version} · UNANIMOUS-INC · MIT</span>
       <span class="site-sheet__reg site-sheet__reg--tl" aria-hidden="true"></span>
       <span class="site-sheet__reg site-sheet__reg--br" aria-hidden="true"></span>
     </div>

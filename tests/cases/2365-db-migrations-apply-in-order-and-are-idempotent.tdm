@@ -1,0 +1,94 @@
+//! stdout: ^db migrations apply ok$
+// The migration runner against a file database: out-of-order input is applied
+// by version in order, each step is recorded in schema_migrations and visible
+// in the schema, a second run is idempotent, and the file reopens with the
+// history intact.
+
+import * as db from "../../lib/db/db.tdm";
+import * as migrate from "../../lib/db/migrate.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-migrate-");
+const path = dir + "/app.db";
+const events: string[] = [];
+
+const migrations: any[] = [
+  {
+    version: 3,
+    name: "create posts",
+    up: (conn: sql.Connection): void => {
+      events.push("posts");
+      conn.exec(
+        'CREATE TABLE "posts"("id" INTEGER PRIMARY KEY, "user_id" INTEGER NOT NULL, "body" TEXT NOT NULL)',
+        []
+      );
+    },
+    down: (conn: sql.Connection): void => {
+      conn.exec('DROP TABLE "posts"', []);
+    } },
+  {
+    version: 1,
+    name: "create users",
+    up: (conn: sql.Connection): void => {
+      events.push("users");
+      conn.exec('CREATE TABLE "users"("id" INTEGER PRIMARY KEY, "name" TEXT NOT NULL)', []);
+    },
+    down: (conn: sql.Connection): void => {
+      conn.exec('DROP TABLE "users"', []);
+    } },
+  {
+    version: 2,
+    name: "seed users",
+    up: (conn: sql.Connection): void => {
+      events.push("seed");
+      conn.exec('INSERT INTO "users"("name") VALUES (?)', ["Ada"]);
+    },
+    down: (conn: sql.Connection): void => {
+      conn.exec('DELETE FROM "users" WHERE "name" = ?', ["Ada"]);
+    } }
+];
+
+const conn = sql.open(path, { durable: true });
+
+const first = migrate.migrate(conn, migrations);
+assert(first.applied.join(",") === "1,2,3", "applied: " + first.applied.join(","));
+assert(first.skipped.length === 0);
+assert(events.join(",") === "users,seed,posts", "order: " + events.join(","));
+
+const recorded = conn.query('SELECT "version", "name" FROM "schema_migrations" ORDER BY "version"', []);
+assert(recorded.length === 3);
+assert((recorded[0][0] as f64) === 1 && recorded[0][1] === "create users");
+assert((recorded[1][0] as f64) === 2 && recorded[1][1] === "seed users");
+assert((recorded[2][0] as f64) === 3 && recorded[2][1] === "create posts");
+
+const users = db.table(conn, "users");
+assert(users.find().length === 1);
+users.create({ name: "Grace" });
+const posts = db.table(conn, "posts");
+posts.create({ user_id: 1, body: "hello" });
+assert(posts.find().length === 1);
+
+// Second run: nothing applied, every version skipped, data untouched.
+const second = migrate.migrate(conn, migrations);
+assert(second.applied.length === 0, "second applied: " + second.applied.join(","));
+assert(second.skipped.join(",") === "1,2,3", "second skipped: " + second.skipped.join(","));
+assert(users.find().length === 2);
+assert(conn.query('SELECT "version" FROM "schema_migrations"', []).length === 3);
+
+const st = migrate.status(conn, migrations);
+assert(st.applied.join(",") === "1,2,3");
+assert(st.pending.length === 0);
+assert(conn.integrityCheck() === "ok");
+conn.close();
+
+// The file reopens with the history and data intact.
+const again = sql.open(path, { durable: true });
+const st2 = migrate.status(again, migrations);
+assert(st2.applied.join(",") === "1,2,3");
+assert(st2.pending.length === 0);
+assert(db.table(again, "users").find().length === 2);
+assert(again.integrityCheck() === "ok");
+again.close();
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("db migrations apply ok");
