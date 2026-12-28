@@ -51,7 +51,7 @@ tui.clear();
 tui.text(0, 0, "header", 7, -1);
 assert(tui.present().indexOf("header") >= 0);
 for (let i = 0; i < 10000; i++) {
-  tui.text(1, 1 + i, "2026-12-28 12:00:00 INFO worker 3 request 12345 finished in 12 ms", 7, -1);
+  tui.text(1, 10 + i, "2026-12-28 12:00:00 INFO worker 3 request 12345 finished in 12 ms", 7, -1);
 }
 assert(tui.present() === "");
 
