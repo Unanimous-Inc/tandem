@@ -326,3 +326,5 @@ Two groups in `tests/tooling.sh` cover the wasm32-wasip1 build:
   `~/.local/opt/wasi/wasi-sysroot-35.0+m`) and skips cleanly when either is
   absent.
 | 2358-2360 | `tests/cases`, core-tier raw I/O: 2358 reads stdin and writes it to stdout byte by byte through readByte/writeByte, 2359 upper-cases ASCII on the same raw syscall path, and 2360 checks that readByte returns -1 at end of input (claimed for case 2358, cases 2358-2360 used) |
+| 2500-2503 | `tests/cases`, the fused Map/Set text-and-number key path: 2500 checks insert and lookup over inline, heap, negative, fractional, large and non-ASCII keys and the stored key's flags; 2501 keeps a same-named user `has`/`set` method and a Set lookup working; 2502 falls back when a statically string expression is undefined at run time; 2503 proves repeated lookups retain the map size and a duplicate insert updates the value |
+| 2504 | `tests/cases`, numeric Map/Set fast path: SameValueZero for 0/-0 and NaN, Set.add dedup, and a user class with its own numeric `has`/`add` methods |
