@@ -10,7 +10,7 @@ const dir = fs.mkdtempSync("/tmp/tandem-db-rollback-");
 const path = dir + "/app.db";
 const conn = sql.open(path, { durable: true });
 
-function tableExists(name: string): boolean {
+fn tableExists(name: string): boolean {
   const rows = conn.query(
     'SELECT "name" FROM "sqlite_master" WHERE "type" = ? AND "name" = ?', ["table", name]);
   return rows.length > 0;
