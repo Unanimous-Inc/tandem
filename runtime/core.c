@@ -2516,8 +2516,7 @@ static bool check_strings_on(void) {
     return check_strings_mode == 1;
 }
 
-static void array_check_strings(Arr *a, const char *site) {
-    if (check_strings_mode == 0) return;
+static void array_check_strings_slow(Arr *a, const char *site) {
     if (!check_strings_on()) return;
     if (array_block(a)->kind != BLOCK_KIND_STRINGS) return;
     for (uint32_t i = 0; i < a->len; i++) {
@@ -2528,6 +2527,15 @@ static void array_check_strings(Arr *a, const char *site) {
             abort();
         }
     }
+}
+
+// The checked build is off (mode 0) in every ordinary run, so the whole check
+// is one predictable test at the call site and the recount stays out of line:
+// a push, a fill and a set each carry this, and the call that kept it out of
+// line was a measurable share of a matrix row's construction.
+static inline void array_check_strings(Arr *a, const char *site) {
+    if (check_strings_mode == 0) return;
+    array_check_strings_slow(a, site);
 }
 
 // Whether every element written into an array so far is a string, and the way
