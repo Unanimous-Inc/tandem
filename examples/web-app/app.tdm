@@ -14,44 +14,57 @@ import * as appkit from "../../std/web/app.tdm";
 
 const entries: any[] = [];
 
-const app = new appkit.App({
-  name: "guestbook",
-  layout: "layout",
-  views: "examples/web-app/views",
-  staticPrefix: "/static",
-  staticRoot: "examples/web-app/public",
-  sessions: new session.Sessions({
-    mode: "server",
-    cookie: { secure: false },
-  }, crypto.randomHex(32), new session.MemoryStore()),
-});
+const app = new appkit.App(
+  {
+    name: "guestbook",
+    layout: "layout",
+    views: "examples/web-app/views",
+    staticPrefix: "/static",
+    staticRoot: "examples/web-app/public",
+    sessions: new session.Sessions(
+      { mode: "server", cookie: { secure: false } },
+      crypto.randomHex(32),
+      new session.MemoryStore()
+    ) }
+);
 
-app.use((ctx, next) => {
-  ctx.req.headers.set("x-request-path", ctx.path);
-  return next();
-});
-
-app.get("/", (req, ctx) => {
-  const who = ctx.session !== null ? ctx.session.get("who") : null;
-  const data = new Map();
-  data.set("title", "Guestbook");
-  data.set("entries", entries);
-  data.set("note", who === null ? "Sign with a name of your choice." : "Welcome back, " + who + ".");
-  return ctx.render("home", data);
-});
-
-app.post("/entries", (req, ctx) => {
-  const form = ctx.form();
-  const message = (form.get("message") ?? "").trim();
-  const who = (form.get("who") ?? "anonymous").trim();
-  if (message.length === 0) {
-    throw new web.HttpError(422, "a guestbook entry needs a message");
+app.use(
+  (ctx, next) => {
+    ctx.req.headers.set("x-request-path", ctx.path);
+    return next();
   }
-  entries.push({ message: message, who: who });
-  if (ctx.session !== null) ctx.session.set("who", who);
-  ctx.cookie("last_message", message, { secure: false });
-  return ctx.redirect("/", 303);
-});
+);
+
+app.get(
+  "/",
+  (req, ctx) => {
+    const who = ctx.session !== null ? ctx.session.get("who") : null;
+    const data = new Map();
+    data.set("title", "Guestbook");
+    data.set("entries", entries);
+    data.set(
+      "note",
+      who === null ? "Sign with a name of your choice." : "Welcome back, " + who + "."
+    );
+    return ctx.render("home", data);
+  }
+);
+
+app.post(
+  "/entries",
+  (req, ctx) => {
+    const form = ctx.form();
+    const message = (form.get("message") ?? "").trim();
+    const who = (form.get("who") ?? "anonymous").trim();
+    if (message.length === 0) {
+      throw new web.HttpError(422, "a guestbook entry needs a message");
+    }
+    entries.push({ message: message, who: who });
+    if (ctx.session !== null) ctx.session.set("who", who);
+    ctx.cookie("last_message", message, { secure: false });
+    return ctx.redirect("/", 303);
+  }
+);
 
 app.get("/health", (req, ctx) => ctx.jsonResponse({ ok: true, entries: entries.length }));
 
@@ -73,16 +86,18 @@ const csrf = home.body.slice(at + marker.length, home.body.indexOf("\"", at + ma
 
 // A POST without the token is refused; with it the entry lands and the
 // redirect sends the browser back to the page.
-const refused = http.post(base + "/entries", "message=hi&who=ada", {
-  "content-type": "application/x-www-form-urlencoded",
-  cookie: cookie,
-});
+const refused = http.post(
+  base + "/entries",
+  "message=hi&who=ada",
+  { "content-type": "application/x-www-form-urlencoded", cookie: cookie }
+);
 assert(refused.status === 403);
-const created = http.post(base + "/entries",
-  "message=hello+there&who=ada&_csrf=" + encodeURIComponent(csrf), {
-    "content-type": "application/x-www-form-urlencoded",
-    cookie: cookie,
-  }, { redirect: 0 });
+const created = http.post(
+  base + "/entries",
+  "message=hello+there&who=ada&_csrf=" + encodeURIComponent(csrf),
+  { "content-type": "application/x-www-form-urlencoded", cookie: cookie },
+  { redirect: 0 }
+);
 assert(created.status === 303);
 assert(created.headers["location"] === "/");
 const page = http.get(base + "/", { cookie: cookie });
