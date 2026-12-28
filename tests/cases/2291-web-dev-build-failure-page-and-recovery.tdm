@@ -1,0 +1,60 @@
+//! exit: 0
+// A failed build prints a clean terminal error and serves a build-error page;
+// fixing the source triggers a rebuild, clears the page, and serves the app.
+const root = "/tmp/tandem-case-2291";
+fs.rm(root, { recursive: true, force: true });
+fs.mkdir(root, { recursive: true });
+const app = root + "/app.tdm";
+fs.writeFile(app, "fn broken( {\n");
+fs.writeFile(root + "/index.html", "<!doctype html><html><body><h1>recovered</h1></body></html>");
+
+const probe = net.listen(0);
+const port = net.localPort(probe);
+net.close(probe);
+
+const tandem = os.getenv("ROOT") + "/bin/tandem";
+const pid = process.spawn(tandem, ["web", "dev", app, "--root", root,
+  "--port", String(port), "--interval", "60"]);
+
+let output = "";
+let errors = "";
+let ready = false;
+const start = Date.now();
+while (Date.now() - start < 15000) {
+  const p = process.poll(pid);
+  if (p.stdout !== undefined) output += p.stdout;
+  if (p.stderr !== undefined) errors += p.stderr;
+  if (output.indexOf("tandem web dev: http") >= 0) {
+    ready = true;
+    break;
+  }
+  await delay(25);
+}
+assert(ready, "dev server did not start: " + output);
+const afterStart = process.poll(pid);
+if (afterStart.stderr !== undefined) errors += afterStart.stderr;
+assert(errors.indexOf("build failed") >= 0, "terminal error missing: " + errors);
+
+const failed = http.get("http://127.0.0.1:" + String(port) + "/");
+assert(failed.status === 500);
+assert(failed.body.indexOf("Build failed") >= 0);
+assert(failed.body.indexOf("EventSource(\"/__tandem/reload\")") >= 0);
+
+fs.writeFile(app, "println(\"fixed\");\n");
+let recovered = false;
+let lastStatus = 0;
+const fixStart = Date.now();
+while (Date.now() - fixStart < 15000) {
+  const res = http.get("http://127.0.0.1:" + String(port) + "/");
+  lastStatus = res.status;
+  if (res.status === 200 && res.body.indexOf("<h1>recovered</h1>") >= 0) {
+    recovered = true;
+    break;
+  }
+  await delay(100);
+}
+assert(recovered, "did not recover, last status " + String(lastStatus));
+
+process.kill(pid, "SIGTERM");
+process.wait(pid);
+println("web dev failure page ok");
