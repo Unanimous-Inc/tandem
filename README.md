@@ -90,7 +90,8 @@ your own project.
   [filesystem](docs/filesystem.md), [tooling](docs/tooling.md) and
   [formats](docs/formats.md) (TOON, the preferred default, beside JSON and
   the rest of the document family), the [db table API](docs/db-api.md) over
-  SQLite and PostgreSQL, [HTML templates](docs/web-template.md) for
+  SQLite and PostgreSQL and [durable connections](docs/durability.md),
+  [HTML templates](docs/web-template.md) for
   server-rendered pages,
   [no-std mode](docs/no-std.md) (core, alloc and std tiers, with the runtime
   left out of a core binary), and

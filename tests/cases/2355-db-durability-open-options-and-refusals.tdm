@@ -1,0 +1,91 @@
+//! stdout: ^db durability options ok$
+// The durability open path: durable preset selects WAL + synchronous=FULL,
+// explicit options override it, the readers report what SQLite actually
+// applied, checkpoint and integrityCheck answer, and every bad option is
+// refused before the handle opens.
+
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-options-");
+
+fn refusal(body: () => void): string {
+  try {
+    body();
+  } catch (err) {
+    if (err is Error) return err.message;
+    return "not an Error";
+  }
+  return "accepted";
+}
+
+// ---- the durable preset -------------------------------------------------
+
+const durablePath = dir + "/durable.db";
+const durable = sql.open(durablePath, { durable: true });
+assert(durable.journalMode() === "wal", durable.journalMode());
+assert(durable.synchronous() === "full", durable.synchronous());
+durable.exec('CREATE TABLE "t"("id" INTEGER PRIMARY KEY, "v" TEXT)', []);
+durable.exec('INSERT INTO "t"("v") VALUES (?)', ["a"]);
+
+const mark = durable.checkpoint("truncate");
+assert(mark.busy === 0, "checkpoint busy: " + String(mark.busy));
+assert(mark.log >= 0 && mark.checkpointed >= 0, "checkpoint counts: " + String(mark.log));
+assert(durable.integrityCheck() === "ok");
+durable.close();
+
+const reopened = sql.open(durablePath, { durable: true });
+assert(reopened.journalMode() === "wal");
+assert(reopened.integrityCheck() === "ok");
+assert(reopened.query('SELECT "v" FROM "t"', []).length === 1);
+reopened.close();
+
+// ---- explicit options override the preset --------------------------------
+
+const explicit = sql.open(dir + "/explicit.db", {
+  durable: true,
+  synchronous: "normal",
+  busyTimeout: 2500,
+});
+assert(explicit.journalMode() === "wal");
+assert(explicit.synchronous() === "normal");
+explicit.close();
+
+// Mode names are case-insensitive and the reader normalises them.
+const upper = sql.open(dir + "/upper.db", { journalMode: "WAL", synchronous: "EXTRA" });
+assert(upper.journalMode() === "wal");
+assert(upper.synchronous() === "extra");
+const passive = upper.checkpoint("passive");
+assert(passive.busy === 0);
+let badCheckpoint = "";
+try {
+  upper.checkpoint("sideways");
+} catch (err) {
+  badCheckpoint = err is Error ? err.message : "";
+}
+assert(badCheckpoint.includes("unknown checkpoint mode 'sideways'"), badCheckpoint);
+upper.close();
+
+const rollback = sql.open(dir + "/rollback.db", { journalMode: "delete", synchronous: "normal" });
+assert(rollback.journalMode() === "delete");
+assert(rollback.synchronous() === "normal");
+rollback.close();
+
+// ---- refusals ------------------------------------------------------------
+
+assert(refusal(() => sql.open(dir + "/a.db", { journalMode: "fancy" }))
+  .includes("unknown journal mode 'fancy'"), "unknown journal mode");
+assert(refusal(() => sql.open(dir + "/b.db", { synchronous: "maximum" }))
+  .includes("unknown synchronous mode 'maximum'"), "unknown synchronous mode");
+assert(refusal(() => sql.open(":memory:", { durable: true }))
+  .includes("durable requires a database file, not :memory:"), "durable memory");
+assert(refusal(() => sql.open(durablePath, { readOnly: true, durable: true }))
+  .includes("durable requires a writable connection"), "durable readOnly");
+assert(refusal(() => sql.open(durablePath, { readOnly: true, journalMode: "wal" }))
+  .includes("read-only open cannot set journalMode or synchronous"), "readOnly journal");
+assert(refusal(() => sql.open(dir + "/c.db", { busyTimeout: -1 }))
+  .includes("busyTimeout must be a whole number"), "negative busy timeout");
+assert(refusal(() => sql.open(dir + "/d.db", { busyTimeout: 1.5 }))
+  .includes("busyTimeout must be a whole number"), "fractional busy timeout");
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("db durability options ok");

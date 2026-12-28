@@ -179,6 +179,16 @@ SELECT "id", "name" FROM "users" WHERE "age" >= ? AND "name" LIKE ? LIMIT ?
 with parameters `[18, "A%", 10]`, and the same call on PostgreSQL emits
 `$1`, `$2`, `$3` in the same places.
 
+## Durability
+
+The table handle inherits the connection's durability. Open a SQLite connection
+with `open(path, { durable: true })` and every write it makes goes through a
+write-ahead-log commit that SQLite flushes before answering, so a killed
+process reopens with its committed transactions intact and an open transaction
+rolled back whole. `conn.checkpoint(mode)` moves the WAL into the database file
+and `conn.integrityCheck()` answers `ok` on a consistent database. The details
+and refusals are in [durability.md](durability.md).
+
 ## Refusals
 
 Every refusal is a thrown `DbError` (`sql.SqlError` from the value check)

@@ -1,0 +1,97 @@
+//! stdout: ^db durability recovery ok$
+//! timeout: 120
+// A runner process writes committed seed rows and then loops committing
+// batches of rows. It signals from inside a batch's open transaction and the
+// parent kills it with SIGKILL at that moment. Reopening the durable database
+// must recover the WAL, pass SQLite's integrity check, keep every committed
+// batch whole, and never expose part of the killed transaction.
+
+import * as db from "../../lib/db/db.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const BATCH_ROWS = 60;
+const role = os.getenv("DB_DURATION_ROLE");
+
+if (role === "writer") {
+  const path = String(os.getenv("DB_DURATION_PATH"));
+  const conn = sql.open(path, { durable: true });
+  conn.exec('CREATE TABLE IF NOT EXISTS "ledger"("batch" INTEGER NOT NULL, "seq" INTEGER NOT NULL, "payload" TEXT NOT NULL)', []);
+  const rows = db.table(conn, "ledger");
+
+  conn.transaction(() => {
+    for (let i = 0; i < 10; i++) rows.create({ batch: 0, seq: i, payload: "seed" });
+  });
+  fs.writeFileSync(path + ".ready", "ready");
+
+  const payload = "x".repeat(1024);
+  let batch = 1;
+  while (true) {
+    const current = batch;
+    conn.transaction(() => {
+      for (let i = 0; i < BATCH_ROWS; i++) {
+        rows.create({ batch: current, seq: i, payload: payload });
+        if (i === 20) fs.writeFileSync(path + ".writing", String(current));
+      }
+    });
+    batch += 1;
+    fs.rmSync(path + ".writing", { force: true });
+  }
+} else {
+  const dir = fs.mkdtempSync("/tmp/tandem-db-crash-");
+  const path = dir + "/app.db";
+  const child = process.spawn(os.argv0, [], {
+    env: { DB_DURATION_ROLE: "writer", DB_DURATION_PATH: path },
+  });
+
+  const started = Date.now();
+  while (!fs.existsSync(path + ".ready") && Date.now() - started < 10000) {
+    await delay(5);
+  }
+  if (!fs.existsSync(path + ".ready")) {
+    process.kill(child, "SIGKILL");
+    process.wait(child);
+    assert(false, "writer never finished its seed commit");
+  }
+
+  const writingStart = Date.now();
+  while (!fs.existsSync(path + ".writing") && Date.now() - writingStart < 10000) {
+    await delay(1);
+  }
+  if (!fs.existsSync(path + ".writing")) {
+    process.kill(child, "SIGKILL");
+    process.wait(child);
+    assert(false, "writer never signalled inside a batch transaction");
+  }
+
+  process.kill(child, "SIGKILL");
+  const ended = process.wait(child);
+  assert(ended.signal === "SIGKILL" || ended.code === null,
+    "writer was not killed: code " + String(ended.code) + " signal " + String(ended.signal));
+
+  const conn = sql.open(path, { durable: true });
+  assert(conn.journalMode() === "wal");
+  const verdict = conn.integrityCheck();
+  assert(verdict === "ok", "integrity check: " + verdict);
+
+  const rows = db.table(conn, "ledger");
+  const seed = rows.find({ where: { batch: 0 } });
+  assert(seed.length === 10, "seed rows after recovery: " + String(seed.length));
+
+  const counts = conn.query(
+    'SELECT "batch", COUNT(*) AS "n" FROM "ledger" GROUP BY "batch" ORDER BY "batch"', []);
+  assert(counts.length >= 1, "no rows survived recovery");
+  let later = 0;
+  for (let i = 0; i < counts.length; i++) {
+    const batch = counts[i][0] as f64;
+    const count = counts[i][1] as f64;
+    if (batch === 0) continue;
+    assert(count === BATCH_ROWS,
+      "batch " + String(batch) + " recovered with " + String(count) + " rows, not " + String(BATCH_ROWS));
+    later += 1;
+  }
+
+  assert(later >= 0);
+  conn.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+  println("db durability recovery ok");
+}

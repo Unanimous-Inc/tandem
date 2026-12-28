@@ -39,6 +39,82 @@ export interface OpenOptions {
   // statement. Thirty-two plans is a program's whole query surface in almost
   // every case.
   cache?: f64;
+  // Crash safety. `durable: true` asks for write-ahead logging and
+  // synchronous=FULL on a writable database file, so a committed transaction
+  // survives a killed process. Explicit `journalMode` / `synchronous` values
+  // override the preset.
+  durable?: boolean;
+  // `delete`, `truncate`, `persist`, `memory`, `wal` or `off`.
+  journalMode?: string;
+  // `off`, `normal`, `full` or `extra`.
+  synchronous?: string;
+  // Milliseconds a statement waits for a lock; the runtime default is 5000.
+  busyTimeout?: f64;
+}
+
+// One durability request after validation: empty strings mean "leave the
+// engine default alone", and a negative timeout means the same for the wait.
+interface DurabilityPlan {
+  journal: string;
+  synchronous: string;
+  busyTimeout: f64;
+}
+
+// What a WAL checkpoint answers: whether it was blocked, how many frames were
+// in the log and how many reached the database file.
+export interface CheckpointResult {
+  busy: f64;
+  log: f64;
+  checkpointed: f64;
+}
+
+const JOURNAL_MODES: string[] = ["delete", "truncate", "persist", "memory", "wal", "off"];
+const SYNCHRONOUS_MODES: string[] = ["off", "normal", "full", "extra"];
+const CHECKPOINT_MODES: string[] = ["passive", "full", "restart", "truncate"];
+
+fn chosenMode(value: string, what: string, allowed: string[]): string {
+  const mode = value.toLowerCase();
+  for (let i = 0; i < allowed.length; i++) {
+    if (allowed[i] === mode) return mode;
+  }
+  throw refused("bsqlite: unknown " + what + " '" + value + "'; the values are " +
+    allowed.join(", "), "SQLITE_MISUSE");
+}
+
+// Every open option that touches the journal is refused on a read-only or
+// memory connection before the handle is opened, so a refused option never
+// leaks a database handle and a memory database never claims to be durable.
+fn planDurability(options: OpenOptions, path: string): DurabilityPlan {
+  let journal = "";
+  if (options.journalMode !== undefined) {
+    journal = chosenMode(options.journalMode, "journal mode", JOURNAL_MODES);
+  }
+  let sync = "";
+  if (options.synchronous !== undefined) {
+    sync = chosenMode(options.synchronous, "synchronous mode", SYNCHRONOUS_MODES);
+  }
+  let timeout: f64 = -1;
+  if (options.busyTimeout !== undefined) {
+    if (kind options.busyTimeout !== "number" || !Number.isInteger(options.busyTimeout) ||
+        options.busyTimeout < 0) {
+      throw refused("bsqlite: busyTimeout must be a whole number of milliseconds, zero or more", "SQLITE_MISUSE");
+    }
+    timeout = options.busyTimeout;
+  }
+  if (options.durable === true) {
+    if (path === ":memory:") {
+      throw refused("bsqlite: durable requires a database file, not :memory:", "SQLITE_MISUSE");
+    }
+    if (options.readOnly === true) {
+      throw refused("bsqlite: durable requires a writable connection", "SQLITE_MISUSE");
+    }
+    if (journal === "") journal = "wal";
+    if (sync === "") sync = "full";
+  }
+  if (options.readOnly === true && (journal !== "" || sync !== "")) {
+    throw refused("bsqlite: a read-only open cannot set journalMode or synchronous", "SQLITE_MISUSE");
+  }
+  return { journal: journal, synchronous: sync, busyTimeout: timeout };
 }
 
 // The result codes where the connection itself is what is wrong, so a caller
@@ -80,6 +156,69 @@ fn refused(message: string, code: string, query: string = ""): sql.SqlError {
 
 fn refusedFatal(message: string, code: string): sql.SqlError {
   return new sql.SqlError(message, code, "bsqlite", "", "", true);
+}
+
+// ---- durability ---------------------------------------------------------
+
+// A PRAGMA that answers no row worth reading.
+fn pragmaExec(db: f64, text: string): void {
+  try {
+    sqlite.exec(db, text);
+  } catch (err) {
+    throw failure(db, err, text);
+  }
+}
+
+// The first column of the first row a PRAGMA answers, as text.
+fn pragmaText(db: f64, text: string): string {
+  let handle: f64 = 0;
+  try {
+    handle = sqlite.prepare(db, text);
+  } catch (err) {
+    throw failure(db, err, text);
+  }
+  try {
+    if (!sqlite.step(handle)) {
+      throw refused("bsqlite: " + text + " answered no row", "SQLITE_ERROR", text);
+    }
+    const value = sqlite.column(handle, 0);
+    if (kind value === "string") return value as string;
+    return String(value);
+  } catch (err) {
+    if (err is sql.SqlError) throw err;
+    throw failure(db, err, text);
+  } finally {
+    sqlite.finalize(handle);
+  }
+}
+
+fn synchronousName(value: string): string {
+  if (value === "0") return "off";
+  if (value === "1") return "normal";
+  if (value === "2") return "full";
+  if (value === "3") return "extra";
+  return value;
+}
+
+// The validated options are applied once, right after the handle opens. The
+// journal mode's answer is checked: asking for WAL on a filesystem that cannot
+// provide it must fail at the open rather than leave a caller believing it has
+// a durable connection.
+fn applyDurability(db: f64, plan: DurabilityPlan): void {
+  if (plan.journal !== "") {
+    const text = "PRAGMA journal_mode = " + plan.journal.toUpperCase();
+    const got = pragmaText(db, text);
+    if (got.toLowerCase() !== plan.journal) {
+      throw refused("bsqlite: journal_mode is '" + got + "', not the requested '" +
+        plan.journal + "'", "SQLITE_ERROR", text);
+    }
+  }
+  if (plan.synchronous !== "") {
+    pragmaExec(db, "PRAGMA synchronous = " + plan.synchronous.toUpperCase());
+  }
+  if (plan.busyTimeout >= 0) {
+    pragmaExec(db, "PRAGMA busy_timeout = " + String(plan.busyTimeout));
+  }
 }
 
 // ---- statements ---------------------------------------------------------
@@ -319,6 +458,7 @@ export class BsqliteConnection implements sql.Connection {
 
   constructor(self: BsqliteConnection, path: string, options: OpenOptions = {}) {
     self.source = path;
+    const plan = planDurability(options, path);
     let handle: f64 = 0;
     try {
       handle = sqlite.openWith(path, {
@@ -333,6 +473,15 @@ export class BsqliteConnection implements sql.Connection {
     }
     self.db = handle;
     self.limit = options.cache === undefined ? 32 : options.cache;
+    try {
+      applyDurability(handle, plan);
+    } catch (err) {
+      try {
+        sqlite.close(handle);
+      } catch (inner) {
+      }
+      throw err;
+    }
   }
 
   // The statement cache, made once. It holds this connection's own `prepare`,
@@ -450,6 +599,58 @@ export class BsqliteConnection implements sql.Connection {
   lastInsertRowid(self: BsqliteConnection): f64 { return sqlite.lastInsertRowid(self.db); }
   cached(self: BsqliteConnection): f64 { return self.cache().size(); }
   path(self: BsqliteConnection): string { return self.source; }
+
+  // The journal mode the connected database actually uses, lower case:
+  // `wal` after a durable open.
+  journalMode(self: BsqliteConnection): string {
+    self.refuseWhenClosed("journalMode");
+    return pragmaText(self.db, "PRAGMA journal_mode").toLowerCase();
+  }
+
+  // The synchronous level as the option spells it: `off`, `normal`, `full` or
+  // `extra`.
+  synchronous(self: BsqliteConnection): string {
+    self.refuseWhenClosed("synchronous");
+    const n = pragmaText(self.db, "PRAGMA synchronous");
+    return synchronousName(n);
+  }
+
+  // Move the write-ahead log into the database file. `mode` is `passive`
+  // (the default), `full`, `restart` or `truncate`; the last one resets the
+  // log to empty once everything is copied. The three counts are SQLite's own
+  // answers.
+  checkpoint(self: BsqliteConnection, mode: string = "passive"): CheckpointResult {
+    self.refuseWhenClosed("checkpoint");
+    const chosen = chosenMode(mode, "checkpoint mode", CHECKPOINT_MODES).toUpperCase();
+    const text = "PRAGMA wal_checkpoint(" + chosen + ")";
+    let handle: f64 = 0;
+    try {
+      handle = sqlite.prepare(self.db, text);
+    } catch (err) {
+      throw failure(self.db, err, text);
+    }
+    try {
+      if (!sqlite.step(handle)) {
+        throw refused("bsqlite: " + text + " answered no row", "SQLITE_ERROR", text);
+      }
+      const busy = sqlite.column(handle, 0) as f64;
+      const log = sqlite.column(handle, 1) as f64;
+      const checkpointed = sqlite.column(handle, 2) as f64;
+      return { busy: busy, log: log, checkpointed: checkpointed };
+    } catch (err) {
+      if (err is sql.SqlError) throw err;
+      throw failure(self.db, err, text);
+    } finally {
+      sqlite.finalize(handle);
+    }
+  }
+
+  // SQLite's own integrity check: `ok` on a consistent database file, or the
+  // first problem it found.
+  integrityCheck(self: BsqliteConnection): string {
+    self.refuseWhenClosed("integrityCheck");
+    return pragmaText(self.db, "PRAGMA integrity_check");
+  }
 
   private refuseWhenClosed(self: BsqliteConnection, what: string): void {
     if (self.shut) {
