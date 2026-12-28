@@ -80,7 +80,7 @@ load 3.7-5.1), 60 frames, five runs each, median of the run medians and p95s:
 
 Both frames sit under the 16 ms budget after the clip. Before it, the log
 frame decoded all 10,000 rows of UTF-8 every frame and spent 1.3x the budget at
-the median and 2.1x at p95 to show 29 of them. `tests/cases/2384-tui-offscreen-text-clips-at-the-viewport.tdm`
+the median and 2.1x at p95 to show 29 of them. `tests/cases/2640-tui-offscreen-text-clips-at-the-viewport.tdm`
 pins the output and the cost.
 
 ## Key events
