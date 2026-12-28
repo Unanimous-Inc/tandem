@@ -771,6 +771,26 @@ int repl_command(void) {
             s.lines = 0;
             continue;
         }
+        if (strcmp(body, ":reload") == 0) {
+            // Rebuild the session's program from its source: the cached binary
+            // every line runs is removed and compiled again from what the
+            // session has accepted, so a failure here is the session's state
+            // reported before it is needed.
+            if (s.lines == 0) {
+                fputs("nothing to reload\n", stdout);
+                continue;
+            }
+            unlink(g_binary_path);
+            Buf source;
+            buf_init(&source);
+            buf_add(&source, s.session.data ? s.session.data : "", s.session.len);
+            buf_char(&source, 0);
+            int rc = compile_session(source.data, false);
+            free(source.data);
+            if (rc == 0)
+                printf("reloaded %d line%s\n", s.lines, s.lines == 1 ? "" : "s");
+            continue;
+        }
         if (body[0] == ':') {
             fprintf(stderr, "unknown command %s (try :help)\n", body);
             continue;
