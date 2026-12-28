@@ -81,7 +81,7 @@ both(db.compileFind("bsqlite", "users", {
   order: [{ by: "name" }, { by: "id", desc: true }],
   limit: 10,
   offset: 20,
-}), 'SELECT * FROM "users" ORDER BY "name" ASC, "id" DESC LIMIT ? OFFSET ?', "10|20");
+}), 'SELECT * FROM "users" ORDER BY "name" ASC, "id" DESC, "rowid" ASC LIMIT ? OFFSET ?', "10|20");
 
 both(db.compileFind("pg", "users", {
   order: [{ by: "name" }],
