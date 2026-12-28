@@ -1,0 +1,43 @@
+//! stdout: ^allocator bulk blocks ok$
+//
+// A linked chain of heap objects makes many small calls through the arena and
+// then keeps the chain alive across a collection. The allocation fast path,
+// the free-list reuse and chunk growth must all preserve every value.
+class Node {
+  value: f64;
+  next: Node | null;
+  constructor(self: Node, value: f64, next: Node | null) {
+    self.value = value;
+    self.next = next;
+  }
+}
+
+fn chain(n: f64, step: f64): Node | null {
+  let head: Node | null = null;
+  for (let i = 0; i < n; i++) {
+    head = new Node(i * step, head);
+  }
+  return head;
+}
+
+fn total(head: Node | null): f64 {
+  let sum = 0;
+  let cur = head;
+  while (cur !== null) {
+    sum += cur.value;
+    cur = cur.next;
+  }
+  return sum;
+}
+
+const first = chain(20000, 3);
+assert(total(first) === 599970000, "the first chain sums to 3 * (0 + ... + 19999)");
+const second = chain(5000, 2);
+assert(total(second) === 24995000, "the second chain sums to 2 * (0 + ... + 4999)");
+
+for (let k = 0; k < 3; k++) memory.collect();
+assert(total(first) === 599970000, "the held first chain survives collections");
+assert(total(second) === 24995000, "the held second chain survives collections");
+assert(total(chain(1000, 7)) === 3496500, "a fresh chain built after collections is exact");
+
+println("allocator bulk blocks ok");

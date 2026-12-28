@@ -168,7 +168,7 @@ static size_t arena_limit = 0;
 // The allocator's total budget. A chunk is 64 MiB, or whatever is left of the
 // budget when that is smaller; the environment override is for tests and
 // embedders that need a tighter box than the default.
-static size_t arena_limit_bytes(void) {
+static __attribute__((noinline)) size_t arena_limit_bytes(void) {
     if (arena_limit) return arena_limit;
     size_t limit = TANDEM_ARENA_LIMIT_DEFAULT;
     const char *env = getenv("TANDEM_ARENA_LIMIT");
@@ -180,7 +180,7 @@ static size_t arena_limit_bytes(void) {
     return arena_limit = limit;
 }
 
-static void arena_limit_oom(void) {
+static __attribute__((noinline, noreturn)) void arena_limit_oom(void) {
     fprintf(stderr, "Tandem: out of memory: arena limit reached (%zu bytes)\n",
             arena_limit_bytes());
     exit(1);
@@ -730,7 +730,7 @@ static void wasm_recycle_chunks(void) {
 }
 #endif
 
-static bool arena_new_chunk(size_t want) {
+static __attribute__((noinline)) bool arena_new_chunk(size_t want) {
     size_t limit = arena_limit_bytes();
     if (arena_total >= limit || want > limit - arena_total) return false;
 #if defined(__wasm__)
@@ -813,7 +813,7 @@ static bool arena_new_chunk(size_t want) {
 }
 
 // Reuses a freed block, splitting it when the remainder is worth keeping.
-static void *free_take(size_t want) {
+static __attribute__((always_inline)) inline void *free_take(size_t want) {
     if (want <= GC_EXACT_MAX) {
         size_t bin = want / 8;
         assert(bin < GC_EXACT_BINS);
@@ -864,6 +864,37 @@ static void *free_take(size_t want) {
     return NULL;
 }
 
+// The slow allocation path: the current chunk cannot hold the request, so
+// grow one (or reclaim a freed block when the arena budget refuses to grow)
+// and place the block. Kept out of line so the allocation fast path keeps its
+// lean prologue.
+static __attribute__((noinline)) void *tandem_alloc_slow(size_t size, size_t total) {
+    Chunk *cur = chunks;
+    size_t used = cur ? (size_t)(arena_ptr - cur->base) : 0;
+    if (!arena_new_chunk(total)) {
+        if (gc_enabled) {
+            gc_collect();
+            void *reused = free_take(size);
+            if (reused) {
+                gc_allocated += size;
+                return reused;
+            }
+        }
+        arena_limit_oom();
+    }
+    if (cur) cur->used = used;
+    Block *b = (Block *)arena_ptr;
+    note_block_start(chunks, (char *)b);
+    b->size = (uint32_t)size;
+    b->mark = 0;
+    b->magic = BLOCK_MAGIC ^ b->size;
+    b->kind = BLOCK_KIND_BYTES;
+    void *payload = arena_ptr + sizeof(Block);
+    arena_ptr += total;
+    gc_allocated += size;
+    return payload;
+}
+
 void *tandem_alloc(size_t size) {
     size = (size + 7u) & ~(size_t)7u;
     if (size == 0) size = 8;
@@ -878,23 +909,8 @@ void *tandem_alloc(size_t size) {
         }
     }
     size_t total = size + sizeof(Block);
-    if ((size_t)(arena_end - arena_ptr) < total) {
-        // Record the old chunk's usage before arena_ptr moves to the new one.
-        Chunk *cur = chunks;
-        size_t used = cur ? (size_t)(arena_ptr - cur->base) : 0;
-        if (!arena_new_chunk(total)) {
-            if (gc_enabled) {
-                gc_collect();
-                void *reused = free_take(size);
-                if (reused) {
-                    gc_allocated += size;
-                    return reused;
-                }
-            }
-            arena_limit_oom();
-        }
-        if (cur) cur->used = used;
-    }
+    if ((size_t)(arena_end - arena_ptr) < total)
+        return tandem_alloc_slow(size, total);
     Block *b = (Block *)arena_ptr;
     note_block_start(chunks, (char *)b);
     b->size = (uint32_t)size;

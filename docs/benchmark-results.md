@@ -1,11 +1,11 @@
 # Benchmark results: Tandem against C and Python
 
-## The verdict: wall-clock time, the twenty-two rows at `838b800d` (27 December 2026)
+## The verdict: wall-clock time, the twenty-two rows at `d2f9356` (27 December 2026)
 
-**2 of 22 rows are at or under 1.00x on this pass: `bintree` 14 x2 (0.481x), `bintree` 16 x4 (0.617x). The other 20
+**2 of 22 rows are at or under 1.00x on this pass: `bintree` 14 x2 (0.68x), `bintree` 16 x4 (0.62x). The other 20
 are above 1.00x** and named with their reasons under "The 20 rows over 1.00x
 (the exception list)" below. Geomean tandem/C over the twenty-two rows is
-2.030x.
+2.076x.
 
 **The timed table is the verdict; the retired-instruction table underneath is
 the diagnostic that explains a row.** A row passes when Tandem's median wall
@@ -15,60 +15,64 @@ pass carries the repeat count that gave at least 50 ms of Tandem work; the
 repeat count is a column in the table and the Tandem timed total (`tandem ms x
 repeat`) is printed beside it.
 
-One fresh pass at **`838b800d6840cbf0ad1a04659620c208e90b034fab4550594209db350ba2c107`**
-(the merge of #672 onto main, 27 December 2026), measured as 15 interleaved
-rounds per row of new main, previous main `b5281b97` and the C twin on one
-pinned core (`taskset -c 0`), with the arm order rotated every round. Tandem
+One fresh pass at **`d2f935633f4983ea5d73180452bf8b573b36813c077330e90dd737168487e626`**
+(current main after #704, #705, #712, #713, #716 and #717, 27 December 2026),
+measured as 15 interleaved rounds per row of new main, previous main
+`b5281b97` and the C twin on one pinned core (`taskset -c 0`), with the arm
+order rotated every round; the two passing `bintree` rows were re-measured at
+31 rounds because the 15-round pass put them inside the load scatter. Tandem
 was built from each tree by its own compiler (`TANDEM_CC=/usr/bin/clang-23`,
 emitted program at the default `-O3`, runtime at `-O2`), each C twin from
 `benchmarks/<row>.c` by `clang-23 -O2 -lm`. Every row is the **median** of the
 interleaved rounds, timings in milliseconds from each program's own monotonic
 clock. Machine: `beasted`, x86-64, Intel Core i7-7600U (2 cores / 4 threads),
-15 GiB; the 1-minute load at the start of a row was **32.93 to 58.63**
-(other lanes shared the box), printed per row below. The `delta vs b5281b97`
-column is the median paired branch-vs-previous-main delta in the same rounds,
-so the landing of #672 is visible row by row.
-Python was not re-timed on this pass; the headline table compares new main with the previous main and the C twin.
+15 GiB; the 1-minute load across the pass was **11.82 to 15.07** (other lanes
+shared the box), printed per row below. The `delta vs b5281b97` column is the
+median paired branch-vs-previous-main delta in the same rounds, so every
+landing since `b5281b97` is visible row by row. Python was not re-timed on this
+pass; the headline table compares new main with the previous main and the C
+twin.
 
 | workload | size | tandem ms | C ms | tandem/C | at 1.00x | reps | repeat | Tandem timed total ms | prev main ms | delta vs `b5281b97` | load |
 | --- | --- | ---: | ---: | ---: | :--: | ---: | ---: | ---: | ---: | ---: | --- |
-| levenshtein-matrix | 8 4000 | 10.070 | 1.584 | 6.36x | fail | 15 | 22 | 221.5 | 12.050 | -16.4% | 50.79-52.82 |
-| levenshtein-matrix | 32 300 | 8.904 | 1.387 | 6.42x | fail | 15 | 37 | 329.4 | 10.220 | -12.9% | 47.90-50.41 |
-| levenshtein-matrix | 128 20 | 4.121 | 1.533 | 2.69x | fail | 15 | 48 | 197.8 | 6.134 | -32.8% | 45.10-47.90 |
-| levenshtein-matrix | 512 1 | 2.713 | 1.153 | 2.35x | fail | 15 | 46 | 124.8 | 4.132 | -34.3% | 44.53-45.10 |
-| levenshtein-matrix | 2048 1 | 75.768 | 32.542 | 2.33x | fail | 15 | 3 | 227.3 | 97.755 | -22.5% | 41.66-44.53 |
-| levenshtein-rows | 8 4000 | 8.143 | 3.268 | 2.49x | fail | 15 | 67 | 545.6 | 7.095 | +14.8% | 38.87-41.66 |
-| levenshtein-rows | 32 300 | 2.919 | 1.540 | 1.90x | fail | 15 | 76 | 221.8 | 3.136 | -6.9% | 35.81-38.87 |
-| levenshtein-rows | 128 20 | 5.716 | 2.391 | 2.39x | fail | 15 | 73 | 417.3 | 3.416 | +67.3% | 34.26-35.81 |
-| levenshtein-rows | 512 1 | 4.398 | 1.569 | 2.80x | fail | 15 | 59 | 259.5 | 5.249 | -16.2% | 33.49-34.56 |
-| levenshtein-rows | 2048 1 | 65.719 | 19.564 | 3.36x | fail | 15 | 4 | 262.9 | 60.255 | +9.1% | 33.36-33.61 |
-| levenshtein-batch | one run | 7.695 | 2.931 | 2.62x | fail | 15 | 33 | 253.9 | 5.833 | +31.9% | 32.93-34.29 |
-| nbody | 200000 | 70.609 | 67.221 | 1.05x | fail | 15 | 3 | 211.8 | 78.941 | -10.6% | 34.27-36.77 |
-| nbody | 1000000 | 389.184 | 350.859 | 1.11x | fail | 15 | 1 | 389.2 | 495.420 | -21.5% | 35.74-37.28 |
-| bintree | 14 2 | 10.391 | 21.587 | 0.48x | pass | 15 | 26 | 270.2 | 11.999 | -13.5% | 36.93-40.57 |
-| bintree | 16 4 | 79.583 | 128.946 | 0.62x | pass | 15 | 3 | 238.7 | 82.555 | -3.6% | 40.01-41.00 |
-| collection | 20000 | 0.944 | 0.761 | 1.24x | fail | 15 | 215 | 203.0 | 0.821 | +14.9% | 39.61-40.01 |
-| collection | 50000 | 2.166 | 1.633 | 1.33x | fail | 15 | 79 | 171.1 | 2.201 | -1.6% | 38.45-39.88 |
-| collection | 100000 | 5.583 | 3.647 | 1.53x | fail | 15 | 34 | 189.8 | 4.763 | +17.2% | 38.45-43.90 |
-| collection | 200000 | 12.011 | 7.999 | 1.50x | fail | 15 | 20 | 240.2 | 12.713 | -5.5% | 43.90-51.60 |
-| collection | 1000000 | 64.442 | 37.668 | 1.71x | fail | 15 | 3 | 193.3 | 59.352 | +8.6% | 51.60-54.76 |
-| string-parts | one run | 0.505 | 0.057 | 8.86x | fail | 15 | 212 | 107.1 | 0.550 | -8.2% | 51.93-54.37 |
-| map-set | one run | 2053.133 | 1174.419 | 1.75x | fail | 15 | 1 | 2053.1 | 1870.287 | +9.7% | 50.39-58.63 |
+| levenshtein-matrix | 8 4000 | 10.667 | 1.586 | 6.73x | fail | 15 | 22 | 234.7 | 13.261 | -24.2% | 12.91-13.88 |
+| levenshtein-matrix | 32 300 | 4.660 | 0.691 | 6.74x | fail | 15 | 37 | 172.4 | 7.609 | -43.9% | 12.57-13.41 |
+| levenshtein-matrix | 128 20 | 2.654 | 0.763 | 3.48x | fail | 15 | 48 | 127.4 | 2.577 | +1.8% | 12.20-12.57 |
+| levenshtein-matrix | 512 1 | 2.695 | 1.037 | 2.60x | fail | 15 | 46 | 124.0 | 2.686 | +4.5% | 12.20-13.15 |
+| levenshtein-matrix | 2048 1 | 60.846 | 15.668 | 3.88x | fail | 15 | 3 | 182.5 | 58.145 | +7.4% | 13.15-13.77 |
+| levenshtein-rows | 8 4000 | 3.092 | 1.203 | 2.57x | fail | 15 | 67 | 207.2 | 2.431 | +16.6% | 12.85-13.71 |
+| levenshtein-rows | 32 300 | 2.379 | 0.906 | 2.63x | fail | 15 | 76 | 180.8 | 1.440 | +64.2% | 12.71-12.73 |
+| levenshtein-rows | 128 20 | 2.263 | 0.928 | 2.44x | fail | 15 | 73 | 165.2 | 1.383 | +65.7% | 12.59-12.73 |
+| levenshtein-rows | 512 1 | 1.781 | 0.753 | 2.36x | fail | 15 | 59 | 105.1 | 1.655 | +8.8% | 12.59-13.50 |
+| levenshtein-rows | 2048 1 | 28.964 | 12.541 | 2.31x | fail | 15 | 4 | 115.9 | 30.103 | -5.1% | 13.50-13.87 |
+| levenshtein-batch | one run | 5.310 | 2.049 | 2.59x | fail | 15 | 33 | 175.2 | 3.364 | +41.0% | 13.87-14.12 |
+| nbody | 200000 | 53.397 | 44.061 | 1.21x | fail | 15 | 3 | 160.2 | 52.954 | -8.2% | 14.03-15.07 |
+| nbody | 1000000 | 204.196 | 160.673 | 1.27x | fail | 15 | 1 | 204.2 | 203.373 | -2.7% | 14.02-15.07 |
+| bintree | 14 2 | 5.403 | 7.978 | 0.68x | pass | 31 | 26 | 140.5 | 5.104 | +3.2% | 13.82-14.42 |
+| bintree | 16 4 | 40.873 | 66.438 | 0.62x | pass | 31 | 3 | 122.6 | 35.680 | +10.0% | 13.44-14.04 |
+| collection | 20000 | 0.539 | 0.466 | 1.16x | fail | 15 | 215 | 115.9 | 0.554 | +9.4% | 13.56-14.04 |
+| collection | 50000 | 1.792 | 1.422 | 1.26x | fail | 15 | 79 | 141.6 | 1.626 | +13.1% | 12.65-13.56 |
+| collection | 100000 | 6.022 | 3.879 | 1.55x | fail | 15 | 34 | 204.8 | 5.442 | +14.5% | 12.65-13.85 |
+| collection | 200000 | 13.824 | 8.972 | 1.54x | fail | 15 | 20 | 276.5 | 13.457 | +9.1% | 13.85-14.33 |
+| collection | 1000000 | 56.808 | 28.102 | 2.02x | fail | 15 | 3 | 170.4 | 49.971 | +10.9% | 14.19-14.47 |
+| string-parts | one run | 0.156 | 0.048 | 3.26x | fail | 15 | 349 | 54.5 | 0.427 | -61.5% | 13.69-14.19 |
+| map-set | one run | 1329.702 | 766.387 | 1.74x | fail | 15 | 1 | 1329.7 | 1258.312 | +4.0% | 11.82-13.69 |
 
 The C column is each row's C baseline built in this pass: `clang-23 -O2 -lm` on
 `benchmarks/<row>.c`. `collection` and `string-parts` repeated their workload
 inside the timer; their per-rep figures include the cost of the heap garbage
 that accumulates across the repetitions.
 
-**What #672 changed.** No row crossed the 1.00x line: `bintree` 14 x2 and
-`bintree` 16 x4 remain the only passing rows. The paired deltas show the
-string-heavy rows moving against the previous main: `levenshtein-matrix` 8
-x4000 -16.4%, 128 x20 -32.8%, 512 -34.3%, 2048 -22.5%; `levenshtein-rows` 8
-x4000 +14.8%, 128 x20 +67.3%, 512 -16.2%; `levenshtein-batch` +31.9%;
-`string-parts` -8.2%; `map-set` +9.7%. The rows that do not touch short
-strings (`nbody`, `bintree`, `collection`) scatter from -21.5% to +17.2% under
-the box's load, so only deltas beyond that scatter should be read as the
-landing's effect.
+**What changed since `b5281b97`.** No row crossed the 1.00x line: `bintree` 14
+x2 and `bintree` 16 x4 remain the only passing rows. The string work landed:
+`string-parts` -61.5% (0.427 ms to 0.156 ms a repetition), `levenshtein-matrix`
+8 x4000 -24.2% and 32 x300 -43.9%, `levenshtein-rows` 2048 -5.1%, `nbody`
+200000 -8.2% and 1000000 -2.7%. The delta column also records the rows that
+moved the other way: `levenshtein-rows` 32 x300 +64.2% and 128 x20 +65.7%,
+`levenshtein-batch` +41.0%, and `bintree` 16 x4 +10.0% on its 31-round
+re-measurement (IQR +5.4% to +15.5%). That last one is a passing row with a
+delta above the 2% gate and is the finding to read out of this pass; the
+remaining rows scatter from -8.2% to +14.5% under the shared box.
 
 ### The 20 rows over 1.00x (the exception list)
 
@@ -76,31 +80,31 @@ Every row over 1.00x is named here with the reason it is still over the line.
 The instruction table below is the diagnostic that explains the emitter-side
 gap; it is not the pass mark.
 
-- **`levenshtein-matrix` 8 x4000 (6.36x), 32 x300 (6.42x), 128 x20 (2.69x),
-  512 (2.35x), 2048 (2.33x); `levenshtein-rows` 8 x4000 (2.49x), 32 x300
-  (1.90x), 128 x20 (2.39x), 512 (2.80x), 2048 (3.36x); `levenshtein-batch`
-  (2.63x).** The per-cell loop still pays the checked character read (two
+- **`levenshtein-matrix` 8 x4000 (6.73x), 32 x300 (6.74x), 128 x20 (3.48x),
+  512 (2.60x), 2048 (3.88x); `levenshtein-rows` 8 x4000 (2.57x), 32 x300
+  (2.63x), 128 x20 (2.44x), 512 (2.36x), 2048 (2.31x); `levenshtein-batch`
+  (2.59x).** The per-cell loop still pays the checked character read (two
   range tests plus the ASCII flag), the double induction counter conversions
   and a boxed call boundary; the diagnostic instruction table shows the same
   gap on every row (0.997x to 3.87x). `levenshtein-rows` 2048 is the outlier on
   the wall clock: its retired-instruction ratio is 0.997x (parity) yet it takes
-  3.36x the C wall time, so its remaining gap is time per instruction (cache /
+  2.31x the C wall time, so its remaining gap is time per instruction (cache /
   code layout), not an instruction-count gap; it stays excepted until that is
   explained.
-- **`nbody` 200000 (1.05x), 1000000 (1.11x).** The five-body kernel is ~1.2x
+- **`nbody` 200000 (1.21x), 1000000 (1.27x).** The five-body kernel is ~1.2x
   slower on wall time (1.10x on retired instructions): the boxed numeric ABI
   keeps the inner body from inlining the way clang inlines the C twin.
-- **`collection` 20000 (1.24x), 50000 (1.33x), 100000 (1.53x), 200000 (1.50x),
-  1000000 (1.71x).** Three closure callbacks per element through
-  `tandem_arr_method` plus one heap `Str` per element make the pipeline a flat
-  ~1.3-1.5x at every size; the repeated timed region also carries the GC of its
+- **`collection` 20000 (1.16x), 50000 (1.26x), 100000 (1.55x), 200000 (1.54x),
+  1000000 (2.02x).** Three closure callbacks per element through
+  `tandem_arr_method` plus one heap `Str` per element make the pipeline about
+  1.2-2.0x at every size; the repeated timed region also carries the GC of its
   own garbage.
-- **`string-parts` (8.86x).** Under the 50 ms floor this row no longer passes:
-  the C twin writes its 800 KB buffer cache-hot in 0.027 ms a repetition,
-  against Tandem's `Builder` at 0.258 ms a repetition. The earlier 0.86x
-  reading came from a single sub-millisecond timed region dominated by cold
-  allocation and page faults; the floor removed it.
-- **`map-set` (1.75x).** The row builds a million map keys as `"k" + n` and
+- **`string-parts` (3.26x).** The row clears the 50 ms floor at repeat 349
+  (Tandem timed total 54.5 ms): the C twin writes its 800 KB buffer in 0.048 ms
+  a repetition, against Tandem's `Builder` at 0.156 ms. #712 and #716 closed
+  most of the old 8.86x gap (-61.5% against `b5281b97`), but the row remains
+  above the line and stays an exception.
+- **`map-set` (1.74x).** The row builds a million map keys as `"k" + n` and
   looks each one up. To reach 1.00x the language would have to stop
   materializing a fresh string per key: a map keyed by a composite (text,
   number) value, or a string type whose short values live inside the value
@@ -1474,3 +1478,32 @@ fails against the C twin (about 0.03 ms median at the same repeat). The old
 `tandem_builder_lit_begin/cursor/end` cursor helpers are now unused and were
 removed; the emitter calls `tandem_builder_lit_fill` only.
 
+
+## Paired measurement: arena limit out of the allocation fast path (28 December 2026)
+
+The re-time above left `bintree` 16 x4 as the one passing row with a delta
+above the 2% gate: +10.0% against `b5281b97` (IQR +5.4% to +15.5%) on the
+31-round re-measurement. Bisecting the landings between `b5281b97` and
+`d2f9356` with `icount` on `benchmarks/bintree.tdm` (depth 16, 4 rounds)
+traced it to #706 (`lang/nostd-heap-cost`): the arena-limit code was inlined
+into `tandem_alloc`, so every allocation carried a wider prologue and a stack
+canary. Retired instructions:
+
+| tree | retired instructions | delta |
+| --- | ---: | ---: |
+| `b5281b97` | 167,154,207 | base |
+| #704 and #705 | 167,161,418 | +0.0% |
+| #706 (`lang/nostd-heap-cost`) | 179,741,095 | +7.5% |
+| current main `d2f9356` | 179,748,656 | +7.5% |
+| fix | 166,105,507 | -0.6% vs `b5281b97`, -7.6% vs `d2f9356` |
+
+The fix keeps `arena_limit_bytes`, `arena_new_chunk`, `arena_limit_oom` and the
+whole slow allocation path out of line, keeps `free_take` inlined, and lets the
+fast path match its pre-#706 shape; the slow path still runs the
+collection-and-retry on the arena budget as documented in `docs/no-std.md`.
+Paired wall check of the fixed binary against `d2f9356` on `taskset -c 0`,
+501 alternating rounds, load 12.17-12.91: **40.847 ms -> 39.202 ms, paired
+median -4.11% (IQR -8.04% to -0.13%)**. Against `b5281b97` the fixed build
+retires 0.63% fewer instructions; the 1001-round wall run under load 13.10-19.23
+read +3.49% (IQR +0.61% to +7.08%), inside the box's scatter. The row remains
+a pass.

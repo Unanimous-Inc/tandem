@@ -1,0 +1,27 @@
+//! stdout: ^allocator reuse ok$
+//
+// Small numeric and string arrays are built, collected and built again so the
+// free lists hand their blocks back. Every surviving value and every reused
+// slot must read back what it was given.
+let bad = 0;
+const kept: string[] = [];
+for (let round = 0; round < 80; round++) {
+  const nums: f64[] = [];
+  for (let i = 0; i < 40; i++) nums.push(round * 100 + i);
+  if (nums.length !== 40) bad++;
+  if (nums[0] !== round * 100) bad++;
+  if (nums[39] !== round * 100 + 39) bad++;
+
+  const words: string[] = [];
+  for (let i = 0; i < 24; i++) words.push("r" + i);
+  if (words.length !== 24) bad++;
+  if (words[0] !== "r0") bad++;
+  if (words[23] !== "r23") bad++;
+
+  if (round % 20 === 0) kept.push("kept-" + round);
+  if (round % 10 === 0) memory.collect();
+}
+for (let i = 0; i < kept.length; i++) {
+  if (kept[i] !== "kept-" + (i * 20)) bad++;
+}
+println(bad === 0 ? "allocator reuse ok" : "allocator reuse bad " + bad);
