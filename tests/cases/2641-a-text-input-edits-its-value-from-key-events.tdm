@@ -1,0 +1,117 @@
+// tui.input is a field with a caret: keys move the caret, type at it and
+// delete around it, and the field answers true only for the keys it took.
+//
+// The keys here are real events from the parser, fed as a terminal sends them,
+// so the widget is tested against the records a program actually gets.
+
+tui.resize(40, 6);
+
+const f = tui.input();
+
+// A fresh field: empty, caret at 0, and not the one the keys go to.
+assert(f.value === "");
+assert(f.cursor === 0);
+assert(f.focused === false);
+tui.feed("a");
+assert(tui.inputKey(f, tui.key()) === false, "an unfocused field takes no key");
+assert(f.value === "");
+
+f.focused = true;
+
+// Typing inserts at the caret and leaves the caret after what was typed.
+tui.feed("hello");
+for (let i = 0; i < 5; i++) {
+  assert(tui.inputKey(f, tui.key()) === true);
+}
+assert(f.value === "hello");
+assert(f.cursor === 5);
+
+// left, right, home and end move the caret and change nothing else.
+tui.feed("\x1b[D");
+tui.inputKey(f, tui.key());
+assert(f.cursor === 4);
+tui.feed("\x1b[H");
+tui.inputKey(f, tui.key());
+assert(f.cursor === 0);
+tui.feed("\x1b[C");
+tui.inputKey(f, tui.key());
+assert(f.cursor === 1);
+tui.feed("\x1b[F");
+tui.inputKey(f, tui.key());
+assert(f.cursor === 5);
+assert(f.value === "hello");
+
+// A character typed in the middle goes in at the caret, not at the end.
+tui.feed("\x1b[D\x1b[D");
+tui.inputKey(f, tui.key());
+tui.inputKey(f, tui.key());
+assert(f.cursor === 3);
+tui.feed("!");
+tui.inputKey(f, tui.key());
+assert(f.value === "hel!lo");
+assert(f.cursor === 4);
+
+// Backspace takes the character before the caret, delete the one after it.
+tui.feed("\x7f");
+tui.inputKey(f, tui.key());
+assert(f.value === "hello");
+assert(f.cursor === 3);
+tui.feed("\x1b[3~");
+tui.inputKey(f, tui.key());
+assert(f.value === "helo");
+assert(f.cursor === 3);
+
+// A space is a character like any other, though its name is "space".
+tui.feed(" ");
+tui.inputKey(f, tui.key());
+assert(f.value === "hel o");
+assert(f.cursor === 4);
+
+// ctrl-left and ctrl-right step a word, and ctrl-w deletes the word before the
+// caret.
+tui.inputSet(f, "one two three");
+assert(f.value === "one two three");
+assert(f.cursor === 13);
+tui.feed("\x17");
+tui.inputKey(f, tui.key());
+assert(f.value === "one two ");
+assert(f.cursor === 8);
+tui.feed("\x17");
+tui.inputKey(f, tui.key());
+assert(f.value === "one ");
+tui.feed("\x1b[1;5D");
+tui.inputKey(f, tui.key());
+assert(f.cursor === 0);
+tui.feed("\x1b[1;5C");
+tui.inputKey(f, tui.key());
+assert(f.cursor === 4);
+
+// Keys the field does not use stay with the screen, and change nothing.
+tui.feed("\t");
+assert(tui.inputKey(f, tui.key()) === false, "tab is the screen's");
+tui.feed("\r");
+assert(tui.inputKey(f, tui.key()) === false, "return is the screen's");
+tui.feed("\x1b");
+assert(tui.inputKey(f, tui.key()) === false, "escape is the screen's");
+assert(f.value === "one ");
+assert(f.cursor === 4);
+
+// A character is one step of the caret even when it is several bytes.
+tui.inputSet(f, "");
+tui.feed("é");
+tui.inputKey(f, tui.key());
+assert(f.value === "é");
+assert(f.cursor === 2, "the caret counts bytes");
+tui.feed("\x1b[D");
+tui.inputKey(f, tui.key());
+assert(f.cursor === 0, "left steps the whole character");
+tui.feed("\x1b[3~");
+tui.inputKey(f, tui.key());
+assert(f.value === "", "delete takes the whole character");
+
+// A field built with a value starts with the caret after it.
+const g = tui.input({ value: "abc" });
+assert(g.value === "abc");
+assert(g.cursor === 3);
+assert(g.placeholder === "");
+assert(g.mask === "");
