@@ -1,0 +1,68 @@
+//! exit: 0
+//! env: ROOT=$ROOT
+//! timeout: 300
+// A built out-dir serves one fingerprinted URL both plain and gzip: the build
+// emits a smaller .gz sibling, the assets handler negotiates it by
+// Accept-Encoding, and the ETag is the content hash with If-None-Match 304.
+const fixture = os.getenv("ROOT") + "/tests/fixtures/web-build-app";
+const base = "/tmp/tandem-case-2600";
+fs.rm(base, { recursive: true, force: true });
+const root = base + "/root";
+const out = base + "/dist";
+fs.mkdir(root, { recursive: true });
+const css = "body { color: #123456; }\n".repeat(200);
+fs.writeFile(root + "/index.html", "<!doctype html><html><body><link rel=\"stylesheet\" href=\"style.css\"></body></html>");
+fs.writeFile(root + "/style.css", css);
+
+const tandem = os.getenv("ROOT") + "/bin/tandem";
+const built = process.wait(process.spawn(tandem, ["web", "build", fixture + "/app.tdm",
+  "--root", root, "--out", out]));
+assert(built.code === 0, "build failed: " + built.stderr);
+const publicDir = out + "/public";
+const files = fs.readdirSync(publicDir);
+const names = files.filter((f: string) => f.startsWith("style.") && f.endsWith(".css"));
+assert(names.length === 1, "no hashed css: " + files.join(","));
+const cssName = names[0];
+const gzName = cssName + ".gz";
+assert(fs.existsSync(publicDir + "/" + gzName), "no precompressed gzip sibling");
+const plainSize = fs.stat(publicDir + "/" + cssName).size;
+const gzSize = fs.stat(publicDir + "/" + gzName).size;
+assert(gzSize < plainSize, "gzip sibling is not smaller: " + String(gzSize) + " vs " + String(plainSize));
+
+const probe = net.listen(0);
+const port = net.localPort(probe);
+net.close(probe);
+const pid = process.spawn(out + "/server", [String(port)], { cwd: out });
+await delay(1000);
+const url = "http://127.0.0.1:" + String(port) + "/" + cssName;
+
+const plain = http.get(url);
+assert(plain.status === 200, "plain status " + String(plain.status));
+assert(plain.body === css);
+assert(plain.headers["content-encoding"] === undefined);
+assert(plain.headers["content-type"] === "text/css; charset=utf-8");
+assert(plain.headers["cache-control"] === "public, max-age=31536000, immutable");
+const etag = plain.headers["etag"];
+assert(etag === "\"" + crypto.sha256(css) + "\"", "etag not content hash: " + String(etag));
+assert(plain.headers["vary"] === undefined);
+
+const packed = http.get(url, { "accept-encoding": "gzip" }, { gzip: false });
+assert(packed.status === 200, "gzip status " + String(packed.status));
+assert(packed.headers["content-encoding"] === "gzip", "no gzip encoding");
+assert(packed.headers["vary"] === "accept-encoding");
+assert(packed.headers["content-type"] === "text/css; charset=utf-8");
+assert(packed.headers["cache-control"] === "public, max-age=31536000, immutable");
+assert(packed.headers["etag"] === etag, "gzip changed the ETag");
+assert(packed.body.byteLength() === gzSize, "gzip body is not the .gz sibling");
+
+const cached = http.get(url, { "if-none-match": etag }, { gzip: false });
+assert(cached.status === 304, "plain revalidation status " + String(cached.status));
+assert(cached.headers["etag"] === etag);
+assert(cached.body === "" || cached.body === undefined);
+const cachedGzip = http.get(url, { "if-none-match": etag, "accept-encoding": "gzip" }, { gzip: false });
+assert(cachedGzip.status === 304, "gzip revalidation status " + String(cachedGzip.status));
+assert(cachedGzip.headers["etag"] === etag);
+
+process.kill(pid, "SIGTERM");
+process.wait(pid);
+println("web gzip and etag ok plain=" + String(plainSize) + " gz=" + String(gzSize));
