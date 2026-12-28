@@ -35,10 +35,19 @@ print(String(crush.extractFiles(argv[0], argv[1])));
 
 def make_input(path, size):
     # A fixed-seed byte stream: every block differs, so the archive has to
-    # carry all of it and the whole-archive path really pays for the size.
-    import random
-    with open(path, "wb") as f:
-        f.write(random.Random(123456789).randbytes(size))
+    # carry all of it and the whole-archive path really pays for the size. The
+    # bytes are written by a child so the parent stays small: a child forked
+    # from this script inherits its footprint, and wait4 reports that too.
+    code = (
+        "import random, sys\n"
+        "r = random.Random(123456789)\n"
+        "left = int(sys.argv[2])\n"
+        "with open(sys.argv[1], 'wb') as f:\n"
+        "    while left:\n"
+        "        b = r.randbytes(min(left, 1 << 20))\n"
+        "        f.write(b); left -= len(b)\n"
+    )
+    subprocess.run([sys.executable, "-c", code, path, str(size)], check=True)
     return os.path.getsize(path)
 
 
