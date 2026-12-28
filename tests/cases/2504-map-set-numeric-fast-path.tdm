@@ -1,0 +1,38 @@
+// Numeric Map/Set lookups and Set.add take the fused path: SameValueZero still
+// holds for `-0` and NaN, and a receiver with its own `has` or `add` method
+// keeps the ordinary call.
+
+const m = new Map();
+m.set(0, "zero");
+m.set(NaN, "nan");
+assert(m.has(0) === true);
+assert(m.has(-0) === true);
+assert(m.has(NaN) === true);
+assert(m.has(1) === false);
+
+const s = new Set();
+s.add(7);
+s.add(7);
+s.add(0);
+assert(s.size === 2);
+assert(s.has(7) === true);
+assert(s.has(0) === true);
+assert(s.has(-0) === true);
+assert(s.has(8) === false);
+
+class Tally {
+  total: f64 = 0;
+  add(self: Tally, n: f64): Tally {
+    self.total = self.total + n;
+    return self;
+  }
+  has(self: Tally, n: f64): boolean {
+    return self.total === n;
+  }
+}
+const t = new Tally();
+const back = t.add(5);
+assert(back === t);
+assert(t.total === 5);
+assert(t.has(5) === true);
+assert(t.has(6) === false);
