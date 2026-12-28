@@ -8181,11 +8181,13 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
     label_line(f, fast);
     char *fastval = NULL;
     if (as_weight) {
-        // The weight is the mismatch 0.0/1.0, computed from the two byte
-        // values in the integer domain: a boolean conversion any other way is
-        // folded by InstCombine into `select double 0.0, 1.0`, which the
-        // backend lowers to a data-dependent branch. Both indices are whole
-        // here (the guard insists), so the bytes decide.
+        // The weight is the mismatch 0.0/1.0, computed as
+        // min(|code_a - code_b|, 1) in the double domain. Any conversion of a
+        // boolean -- even through clamp(|a-b|, 1) in integers -- is folded by
+        // InstCombine back into `select double 0.0, 1.0`, which the backend
+        // lowers to a data-dependent branch; the floating-point form survives
+        // as subsd/andpd/minsd. Both indices are whole here (the guard
+        // insists), so the bytes decide.
         char *ia = NULL;
         if (!shadow_index(f, node_a, &ia)) {
             ia = tmp(f);
@@ -8205,19 +8207,18 @@ static char *emit_str_char_eq(IRGen *g, FnEmitter *f, char *a, char *ai, char *b
         char *cb = tmp(f);
         emit(f, "%s = load i8, ptr %s, align 1", cb, pb);
         char *c1 = tmp(f);
-        emit(f, "%s = zext i8 %s to i32", c1, ca);
+        emit(f, "%s = uitofp i8 %s to double", c1, ca);
         char *c2 = tmp(f);
-        emit(f, "%s = zext i8 %s to i32", c2, cb);
+        emit(f, "%s = uitofp i8 %s to double", c2, cb);
         char *dif = tmp(f);
-        emit(f, "%s = sub i32 %s, %s", dif, c1, c2);
-        declare(g, "llvm.abs.i32", "i32 (i32, i1)");
-        declare(g, "llvm.smin.i32", "i32 (i32, i32)");
+        emit(f, "%s = fsub double %s, %s", dif, c1, c2);
+        declare(g, "llvm.fabs.f64", "double (double)");
+        declare(g, "llvm.minnum.f64", "double (double, double)");
         char *ad = tmp(f);
-        emit(f, "%s = call i32 @llvm.abs.i32(i32 %s, i1 true)", ad, dif);
-        char *cl = tmp(f);
-        emit(f, "%s = call i32 @llvm.smin.i32(i32 %s, i32 1)", cl, ad);
+        emit(f, "%s = call double @llvm.fabs.f64(double %s)", ad, dif);
         char *w = tmp(f);
-        emit(f, "%s = uitofp i32 %s to double", w, cl);
+        emit(f, "%s = call double @llvm.minnum.f64(double %s, double 1.000000e+00)",
+             w, ad);
         if (neg) {
             char *inv = tmp(f);
             emit(f, "%s = fsub double 0x3FF0000000000000, %s", inv, w);
