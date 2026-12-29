@@ -116,5 +116,31 @@ The buckets the lowering lanes close, from the same run's grouped failures:
   resolvable through the own backend, and `-g` produced no debug info in case
   239.
 
+## Refreshing the ledger
+
+1. Build the compiler at the commit the counts will name (`make -j2` under the
+   shared lock) and run:
+
+   ```
+   TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tmp/own-suite.md
+   ```
+
+2. Replace every suite row with that run's result, passed and failed counts,
+   and record the full 64-character commit in the line beginning `Counts
+   recorded at commit`. Run the capability case subsets at the same commit and
+   update their counts too.
+3. Verify:
+
+   ```
+   bash tests/tooling.sh own-parity
+   bash tests/own-parity-check.sh --tally /tmp/own-suite.md
+   ```
+
+A pull request that makes a bucket pass ticks the row in that same pull
+request (tick rule). When every row in this file is green, the flip is the one
+line in `compiler/build.c` that makes `build_backend()` answer `1` with no
+environment override, together with the `backend (the default stays LLVM)`
+check in `tests/tooling.sh`.
+
 Run the guard with `bash tests/tooling.sh own-parity`; compare a fresh tally
 with `bash tests/own-parity-check.sh --tally <file>`.
