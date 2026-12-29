@@ -33,7 +33,7 @@ that `https://` and `wss://` load.
 
 ```sh
 make            # builds bin/tandem
-make -j         # the same, with the seventeen translation units built in parallel
+make -j         # the same, with the compiler's translation units built in parallel
 ```
 
 The compiler is in `compiler/` and the runtime is in `runtime/`; the runtime is
@@ -52,7 +52,7 @@ make test-pool        # the worker pool's unit tests
 make test-pool-tsan   # the same under ThreadSanitizer
 make test-guard       # the stack-overflow guard's unit tests (part of make test)
 make test-gc
-make examples         # all thirteen example programs
+make examples         # all fourteen example programs
 make bench            # native against hand-written C
 make bench-legacy     # the older -O3 table
 make bench-suite      # the Tandem vs C vs Python suite
@@ -99,9 +99,9 @@ The creator also documents `TANDEM_GC_OFF=1` to disable collection and
 ## The runtime cache
 
 The runtime is compiled once and cached under `$XDG_CACHE_HOME/tandem` (or
-`~/.cache/tandem`) by a hash of its sources. The build driver serialises the
-module to LLVM IR, invokes clang with `-O3` by default, and links the runtime
-in; the second build of a program reuses the cached runtime.
+`~/.cache/tandem`) by a hash of its sources. The build driver lowers the
+module to IR, runs the code generator with `-O3` by default, and links the
+runtime in; the second build of a program reuses the cached runtime.
 
 A `tandem` binary is not self-contained: at build time it compiles the runtime
 from `<its TANDEM_RUNTIME_DIR>/runtime`, so a binary saved under `/tmp` builds

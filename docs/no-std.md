@@ -187,12 +187,12 @@ x.tdm:3:1: println needs the std tier, and this program links only the core tier
 
 An array literal, string, class or closure is refused with `the alloc tier`;
 `fs`, `net`, `http`, `crypto`, timers and `print` are refused with `the std
-tier`. The refusal happens before clang is started, so a no-std build cannot
+tier`. The refusal happens before the code generator is started, so a no-std build cannot
 fall back to linking the runtime by accident.
 
 ## What the binary looks like
 
-A `core` build is one LLVM module generated from the program alone. The build
+A `core` build is one IR module generated from the program alone. The build
 step:
 
 1. never compiles the runtime sources and never reads the runtime cache;
@@ -206,7 +206,7 @@ collector, string table, host object or runtime string in the symbol list. The
 binary is a few kilobytes instead of the hundreds of kilobytes a full runtime
 build carries.
 
-An `alloc` build is the ordinary IR generator linked against only the alloc
+An `alloc` build is the ordinary code generator linked against only the alloc
 runtime subset. That subset contains the collector and heap, strings, arrays,
 objects, classes, closures, exceptions, `Math`, `JSON`, the `Object`/`Array`
 statics and `Map`/`Set`. It is compiled with `TANDEM_ALLOC_TIER` so the std host

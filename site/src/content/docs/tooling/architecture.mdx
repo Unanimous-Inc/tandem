@@ -12,9 +12,14 @@ runtime is linked into every program that is built.
 ## The pipeline
 
 ```text
-source → tokens → AST → analysis → native code → executable
-         lexer.c  parser.c  analyze.c   irgen.c    build.c
+source → tokens → AST → analysis → IR → native code → executable
+         lexer.c  parser.c  analyze.c   irgen.c / ir.c  build.c
 ```
+
+Today `irgen.c` emits textual LLVM IR and `build.c` compiles it with
+`clang -O3`; the v5 own backend lands beside it behind `--backend=own`
+(`ir.c`, `x64.c`, `elf.c`), and [docs/without-llvm.md](docs/without-llvm.md)
+is the plan that removes LLVM and clang.
 
 - `compiler/lexer.c`, `compiler/parser.c` — front end.
 - `compiler/types.c` — the static type lattice, subtyping, and the annotation
@@ -23,8 +28,10 @@ source → tokens → AST → analysis → native code → executable
   hierarchies, static types, constant folding, dead-code removal, and check
   elimination. It runs to a fixpoint, because a variable's type depends on
   every write to it.
-- `compiler/irgen.c` — code generation: functions and module initialisers are
-  lowered into the compiler's intermediate representation.
+- `compiler/irgen.c`, `compiler/ir.c` — code generation: functions and module
+  initialisers are lowered into LLVM IR (the default) or the own typed SSA IR.
+- `compiler/x64.c`, `compiler/elf.c` — the own x86-64 emitter and ELF64 object
+  writer (in flight under `--backend=own`).
 - `compiler/build.c`, `compiler/main.c` — the driver: runtime caching, the
   build toolchain, and the command line.
 - `runtime/*.c` — the runtime, compiled once and cached by a hash of its
@@ -39,21 +46,25 @@ HTTP, crypto.
 1. **A language.** A TypeScript-flavoured surface with classes, interfaces,
    generics, coroutines, async/await, exceptions, modules, closures and a
    handful of carefully chosen host objects.
-2. **A compiler.** Seventeen C translation units — lexer, parser, type system,
-   analyser, IR generator, module loader, builtin tables, build driver,
-   utilities, CLI, the source tools (formatter, linter, package loader, REPL),
-   the test runner, the self-updater and the shared-library loader — that turn
-   source into native code.
-3. **A runtime.** Forty-two C sources that implement the dynamic half of the
-   language: values and the heap, strings, arrays, classes, coroutines and the
-   scheduler, crypto, compression, the network stack, the file system, the
-   process and its signals, regular expressions, the worker pool, SQLite, the
-   image codecs and canvas, the terminal grid, and the built-in encoders.
-4. **A tool.** One binary, `bin/tandem`, with `run`, `build`, `ir`, `asm` and
-   the source tools, and a Makefile that builds it.
-5. **A body of evidence.** Several hundred test cases, 13 example programs,
-   paired benchmarks against hand-written C, two demos, and two table
-   generators. Without these, the first four are only intentions.
+2. **A compiler.** 40 C sources and 20 headers under `compiler/` — lexer,
+   parser, type system, analyser, LLVM IR generator, own IR and x86-64
+   backend, ELF writer, module loader, builtin tables, build driver, the
+   source tools (formatter, linter, package loader, REPL), the test runner,
+   the self-updater, the shared-library loader and the CLI — that turn source
+   into native code.
+3. **A runtime.** 48 C sources and 12 headers under `runtime/` that implement
+   the dynamic half of the language: values and the heap, strings, arrays,
+   classes, coroutines and the scheduler, crypto, compression, the network
+   stack, the file system, the process and its signals, regular expressions,
+   the worker pool, SQLite, the image codecs and canvas, the terminal grid,
+   and the built-in encoders.
+4. **A tool.** One binary, `bin/tandem`, with `run`, `build`, `check`, `ir`,
+   `asm`, `wasm`, the source tools, `web`, `test`, `exports`, `objdump` and
+   `update`, and a Makefile that builds it.
+5. **A body of evidence.** Over a thousand test cases, 14 example programs,
+   paired benchmarks against hand-written C, the demos under `demos/`, and
+   the table generators under `tools/`. Without these, the first four are only
+   intentions.
 
 The primitive type names used below (`f64`, `i64`, ...) are on `main` and
 unreleased: the installed 4.13.0 release accepts only `number` for a numeric
