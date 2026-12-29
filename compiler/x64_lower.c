@@ -765,7 +765,9 @@ static IrVal emit_call(L *l, Node *n) {
             args[k] = emit_inst(l, ir_const_int(&l->b, sig->params[k], 0));
         argc = (int)sig->nparams;
     }
-    return emit_inst(l, ir_call(&l->b, fm->name, sig, args, (uint32_t)argc, 0));
+    IrVal callv = emit_inst(l, ir_call(&l->b, fm->name, sig, args, (uint32_t)argc, 0));
+    exc_check(l);
+    return callv;
 }
 
 static IrVal emit_std_binary(L *l, Node *n, BinOp op, IrVal a, IrVal b) {
