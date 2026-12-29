@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Unit tests for compiler/ir.c: the v5 typed SSA IR, its arena-backed builder,
+# canonical text printer and text parser. Runs without the compiler binary.
+#
+#   ./tests/ir-tests.sh          normal build
+#   IR_ASAN=1 ./tests/ir-tests.sh  AddressSanitizer + UBSan build
+
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+cc=${CC:-cc}
+
+if [ "${IR_ASAN:-0}" = 1 ]; then
+    cflags="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer"
+else
+    cflags="-O2 -g"
+fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# shellcheck disable=SC2086
+$cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
+    -o "$tmp/ir_test" "$here/ir_test.c" "$root/compiler/ir.c" || exit 1
+
+"$tmp/ir_test"

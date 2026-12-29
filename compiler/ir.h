@@ -19,7 +19,7 @@
 //
 //   module {
 //     global @counter align 8 size 8
-//     global const @msg align 1 size 5 data 68 65 6c 6c 6f
+//     const global @msg align 1 size 5 data 104 101 108 108 111
 //     extern global @ext align 8 size 8
 //     declare @exit(i64) -> void
 //     declare variadic @tandem_printf(ptr, ...) -> i32
@@ -51,9 +51,12 @@
 //                                         ugt uge ord uno
 //   %v = <conv> %a to <ty>                trunc zext sext sitofp uitofp fptosi
 //                                         fptoui
+//   %v = inttoptr %a                      i64 -> ptr
+//   %v = ptrtoint %a                      ptr -> i64
+//   %v = bitcast %a to <ty>               same-width i64 <-> f64
 //   %v = alloca <bytes> align <align>
 //   %v = load <ty> %ptr align <align>
-//   store %val, %ptr align <align>
+//   store %val, %ptr align <align>        stored width is %val's type
 //   %v = gep %base, %off                  byte offset; %off is i64
 //   %v = global @name
 //   memcpy %dst, %src, %len align <align>
@@ -66,16 +69,19 @@
 //   %v = phi <ty> [%a, bb1], [%b, bb2]
 //   %v = call [pure] [safepoint] [tail] @name(<arg>...) -> <ty>
 //   %v = calli [pure] [safepoint] [tail] %fn(<arg>...) -> <ty>
+//                                         (always includes `-> <ty>`, void too)
+//   memcpy/memset arguments take i8 values for the byte; switch cases are
+//   preserved in text order.
 //
 // Calls carry their explicit signature through the arguments' types; a variadic
 // call separates fixed from variadic arguments with `|`:
 //
 //   %v = call @tandem_printf(ptr %0 | i64 %1, f64 %2) -> i32
 //
-// A call whose result type is void is written without `%v =`, and `-> void`
-// is omitted. Function parameter values are the first values of the function in
-// declaration order (`%0`, `%1`, ...). Block labels must be unique in a
-// function; the first block is the entry block.
+// A call whose result type is void is written without `%v =`. Function
+// parameter values are the first values of the function in declaration order
+// (`%0`, `%1`, ...). Block labels must be unique in a function; the first
+// block is the entry block. Comments start with `;` and run to end of line.
 
 #ifndef TANDEM_IR_H
 #define TANDEM_IR_H
@@ -130,6 +136,7 @@ typedef enum {
     IR_NEG, IR_FNEG,
     IR_ICMP, IR_FCMP,
     IR_TRUNC, IR_ZEXT, IR_SEXT, IR_SITOFP, IR_UITOFP, IR_FPTOSI, IR_FPTOUI,
+    IR_INTOP, IR_PTRTOI, IR_BITCAST,
     IR_ALLOCA, IR_LOAD, IR_STORE, IR_GEP, IR_GLOBAL, IR_MEMCPY, IR_MEMSET,
     IR_BR, IR_CONDBR, IR_SWITCH, IR_RET, IR_UNREACHABLE, IR_PHI,
     IR_CALL, IR_CALLI,
@@ -378,6 +385,11 @@ IrInst *ir_icmp(IrBuilder *b, IrPred pred, IrVal a, IrVal c); // -> i1
 IrInst *ir_fcmp(IrBuilder *b, IrPred pred, IrVal a, IrVal c); // -> i1
 // op is IR_TRUNC/IR_ZEXT/IR_SEXT/IR_SITOFP/IR_UITOFP/IR_FPTOSI/IR_FPTOUI.
 IrInst *ir_conv(IrBuilder *b, IrOp op, IrVal v, IrType to);
+// Tagged value / pointer conversions: i64 <-> ptr.
+IrInst *ir_inttoptr(IrBuilder *b, IrVal v); // -> ptr
+IrInst *ir_ptrtoint(IrBuilder *b, IrVal v); // -> i64
+// Same-width bit reinterpretation (i64 <-> f64), no instruction on x86-64.
+IrInst *ir_bitcast(IrBuilder *b, IrVal v, IrType to);
 
 // Memory. align must be 0 or a power of two; load/store size comes from the
 // instruction type.

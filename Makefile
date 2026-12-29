@@ -58,9 +58,15 @@ test: bin/tandem
 	./tests/negative.sh
 	./tests/differential.sh
 
-# The tooling checks on their own: fmt, lint, check, repl, pkg.
+# The tooling checks on their own: fmt, lint, check, repl, pkg, and the v5
+# own-IR unit tests (builder, canonical printer, parser).
 test-tools: bin/tandem
 	./tests/tooling.sh
+	./tests/ir-tests.sh
+
+# The own-IR unit tests on their own.
+test-ir:
+	./tests/ir-tests.sh
 
 # The documents' machine-checkable claims against this compiler: SPEC.md's
 # keyword list, primitive type names and flag table, and every Tandem block in
