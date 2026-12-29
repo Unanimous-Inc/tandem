@@ -458,3 +458,35 @@ on `beasted`, carries machine, flags, reps, load and the C baseline per row,
 and does not land if a passing row is more than 2% slower. The first pass is
 the own backend at its default `-O3` plus the frame-slot `-O0` column, so the
 optimizer's contribution is visible as a number rather than claimed.
+
+## 9. Stages, order, and what "lands green" means
+
+**Calendar:** this is the v5 arc. No stage below starts before v4.14 ships
+(Shahzain, 29 December 2026); this document lands now so the work has a shape
+when v4.14 is out. Each stage is its own PR (or small stack), lands green at
+its head, and leaves `main` shippable.
+
+| stage | what it lands | "lands green" means |
+| --- | --- | --- |
+| S1. Own IR | `compiler/ir.h`, `compiler/ir.c`: typed SSA, passes entry points, verifier; `tandem ir` prints it; verifier runs on every compile | every suite passes unchanged at the head; verifier refusal cases in 2500-2519; the LLVM path still builds until S4 |
+| S2. x86-64 core | `compiler/x64.c`: frame-slot backend, integer core, own assembly listing (`tandem asm`) | all core-tier cases and `examples/01-hello.tdm` (core) build and run under `--backend=own`; `-O0` output compared against the case expectations; default backend unchanged |
+| S3. Full x86-64 | f64, tagged values and layouts, runtime calls, GC stack maps, exceptions, coroutines, closures, C ABI | `TANDEM_BACKEND=own` passes `tests/run.sh`, `negative.sh`, `differential.sh`, `cabi.sh`, `no-std.sh`, `gc-tests.sh`, `guard-tests.sh`, `docs.sh` |
+| S4. ELF64 + object reader | `compiler/elf.c`, `compiler/objdump.c`; own objects linked by lld; `--backend=own` becomes the default | suite passes through own objects; `readelf` cross-check of sections/symbols/relocations; a stub-clang compile succeeds with clang not invoked for the program |
+| S5. Optimization and the 22 rows | local promotion, folding, leaf inline, DCE, bounds-check elision, counter narrowing; measured pass per row | the 22-row table re-timed on `beasted` against clean main, all 22 deltas named, no passing row >2% slower, each owned row's gap named and closed or still listed; compile time measured against clang -O3 |
+| S6. Runtime in Tandem | runtime files ported one by one, differential against their C twins; release ships Tandem runtime source (prebuilt objects in the interim) | `tests/no-toolchain.sh` and the `debian:trixie-slim` CI job green with no C compiler on `PATH`; no stub invoked; `DT_NEEDED` free of LLVM libraries |
+| S7. arm64 + Mach-O | `compiler/arm64.c`, Mach-O writer; macOS CI runs the suite | the same suite green on `macos-15-intel` (and an arm64 runner once added), own writer linking through `ld64.lld` |
+| S8. Own linker | integrate the winner from `Unanimous-Inc/tandem-ld` (thread `jam_01MAZHJWR6NP76FBDJC5MNNW4X`); default only if fastest on the published link benchmark | the link-time benchmark table has it first; every linked binary in the suite runs; LLD remains the fallback flag |
+| S9. Delete LLVM | remove the LLVM text emitter, clang probes, `llvm-link`/`llc`, clang from `release.yml`, packaging dependencies, and the doc/install text that promises clang | suite green at the head; `tests/no-toolchain.sh` green; release builds and verifies its archive without clang anywhere in the workflow |
+
+The gates are cumulative: later stages do not waive earlier ones. Two details
+that are part of the green bar rather than a later cleanup:
+
+- **No hidden clang.** From S4 on, a Tandem program compile must not invoke
+  clang. Until S6 the runtime's C is still compiled by clang through the cache;
+  that is the only remaining clang invocation, and it is named in the PR body
+  until S6 removes it.
+- **No silent performance change.** S4's switch of the default backend is a
+  codegen change: it carries the 22-row table against clean main like any
+  other. The own backend may land slower than clang at first; the switch to
+  default waits until the table shows no passing row more than 2% slower and
+  every over-1.00x row has a named stage that owns its gap.
