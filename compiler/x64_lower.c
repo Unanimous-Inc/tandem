@@ -70,6 +70,7 @@ typedef struct {
     IrVal this_val;
     IrBlock *catch_blocks[64];
     int ncatch;
+    bool is_entry;
     int *gsyms;
     int ngsyms, capgsyms;
     // C-string literals passed by address to runtime member lookups.
@@ -2170,6 +2171,7 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     free(l->vars);
     l->f = sav_f;
     l->b = sav_b;
+    bool sav_is_entry = l->is_entry;
     l->vars = sav_vars;
     l->nvars = sav_nvars;
     l->capvars = sav_capvars;
@@ -2180,6 +2182,7 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     l->ret = sav_ret;
     l->terminated = sav_term;
     return irf;
+    l->is_entry = false;
 }
 
 static void lower_fn(L *l, FnNode *fn) {
@@ -2268,6 +2271,7 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
     for (int mi = 0; mi < prog->initOrder.len; mi++) {
         Module *mm = prog->initOrder.data[mi];
         for (int i = 0; i < mm->body.len; i++) {
+    l->is_entry = sav_is_entry;
             Node *st = mm->body.data[i];
             if (st->kind == N_DECL)
                 init_add(&l, st->as.decl.sym ? st->as.decl.sym->id : -1,
@@ -2406,3 +2410,4 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
     free(l.cstr_names);
     return mod;
 }
+    l.is_entry = true;
