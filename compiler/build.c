@@ -8,6 +8,7 @@
 #include "irlower.h"
 #include "version.h"
 #include "x64.h"
+#include "irlower.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -1077,7 +1078,10 @@ static int build_alloc(const char *out_path, const char *opt, bool keep, bool de
 // the link for the std tier; the core tier is the whole binary).
 static int build_own(const char *out_path, const char *opt, bool keep, bool debug,
                      Analyzed *analyzed, int tier) {
-    IrModule *mod = x64_lower_program(analyzed, tier);
+    // The core tier uses the S1 lowering; the std slice still uses the
+    // temporary lowering until its own path lands.
+    IrModule *mod = tier == TIER_CORE ? ir_lower_core(analyzed, tier)
+                                      : x64_lower_program(analyzed, tier);
     if (!mod) return 1;
     Buf asm_text;
     buf_init(&asm_text);
@@ -1110,6 +1114,7 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
             argv[n++] = (char *)cc_name();
             argv[n++] = (char *)opt;
             argv[n++] = obj_path;
+            argv[n++] = (char *)"-no-pie";
             argv[n++] = (char *)"-o";
             argv[n++] = (char *)out_path;
             argv[n] = NULL;
@@ -1125,6 +1130,7 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
             if (ld) argv[n++] = (char *)ld;
             argv[n++] = obj_path;
             for (int i = 0; objs[i] && n < 140; i++) argv[n++] = objs[i];
+            argv[n++] = (char *)"-no-pie";
             argv[n++] = (char *)"-o";
             argv[n++] = (char *)out_path;
             if (debug) argv[n++] = (char *)"-g";

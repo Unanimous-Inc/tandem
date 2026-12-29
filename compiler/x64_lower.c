@@ -240,6 +240,9 @@ static IrType ast_type(Node *n) {
 }
 
 static IrVal as_type(L *l, IrVal v, IrType from, IrType to) {
+    // In the std slice every value is a boxed i64 Value; static-number
+    // conversions would reinterpret those bits as machine numbers.
+    if (l->std_tier) return v;
     if (from == to || v == IR_NOVAL) return v;
     if (to == IR_T_I64 && from == IR_T_I1)
         return emit_inst(l, ir_conv(&l->b, IR_ZEXT, v, IR_T_I64));
