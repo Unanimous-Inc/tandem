@@ -598,3 +598,26 @@ range is dropped from the predicate, a dispatcher arm is renamed, and a row no
 compiler table carries is added, each caught by name. Cases 1790-1793 are the
 same question end to end — each name called through an `any` receiver, with the
 reference's answers pinned, and the refusals pinned beside them.
+
+---
+
+## Runtime link gate (Darwin)
+
+`tests/tooling.sh darwin-link` is part of the default tooling run. It guards
+the three ways produced programs have broken at link time on macOS:
+
+- **undefined weak symbols** — every runtime object linked into a produced
+  program is compiled and scanned with `nm`; an undefined weak reference such
+  as the old `__start_tandem_gc_maps` fails the gate, and the GC map boundary
+  symbols must be defined.
+- **compiler-only dependencies** — `tandem_exe_path` must be defined in a
+  runtime object, not only in `compiler/build.c`, so the produced program
+  carries it on Darwin.
+- **constructs clang rejects on Darwin** — the gate scans `runtime/` and
+  `compiler/x64*` for alias attributes, `weak_import` and undefined weak
+  arrays.
+
+Each probe has a control object or source fixture that must be reported, so a
+clean answer means the check ran and could have failed. There is no Darwin
+sysroot on the Linux build host, so the gate inspects objects and source
+instead of cross-compiling.

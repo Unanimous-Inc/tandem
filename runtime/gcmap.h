@@ -3,10 +3,11 @@
 // compiler/x64_gc.c emits one record per collector safepoint (a call that can
 // allocate or collect) into the ELF section `tandem_gc_maps`, with the strong
 // labels `tandem_gc_maps_begin` and `tandem_gc_maps_end` bounding the array.
-// runtime/core.c carries weak definitions of both labels aliased to one empty
-// site: a program built by the LLVM path has no map section and its collector
-// falls back to the conservative word scan unchanged, and ld64 on Darwin links
-// the definitions where GNU ld accepts an undefined weak reference.
+// runtime/core.c carries weak definitions of both labels as two separate
+// empty arrays (no alias attribute, which clang refuses on Darwin): a program
+// built by the LLVM path has no map section and its collector falls back to
+// the conservative word scan unchanged, and ld64 on Darwin links the
+// definitions where GNU ld accepts an undefined weak reference.
 //
 // A record names the address of the call instruction itself (`call_pc`), the
 // function's frame size, and the set of eight-byte frame slots whose live

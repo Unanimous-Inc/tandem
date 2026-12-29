@@ -280,15 +280,14 @@ bool tandem_exe_path(char *buf, size_t cap) {
 
 // The own backend emits a TandemGcSite array into the `tandem_gc_maps`
 // section and delimits it with tandem_gc_maps_begin/end (gcmap.h). The weak
-// definitions here alias one empty site so a program built by the LLVM path
-// (or any program with no maps) links unchanged, and the own backend's strong
-// labels replace them. Definitions, not undefined weak references: ld64 on
-// Darwin refuses the latter at link time.
-static const TandemGcSite tandem_gc_maps_none[1] = {{0}};
-extern const TandemGcSite tandem_gc_maps_begin[1]
-    __attribute__((weak, alias("tandem_gc_maps_none")));
-extern const TandemGcSite tandem_gc_maps_end[1]
-    __attribute__((weak, alias("tandem_gc_maps_none")));
+// definitions below let a program built by the LLVM path (or any program with
+// no maps) link unchanged, and the own backend's strong labels replace them.
+// Definitions, not undefined weak references: ld64 on Darwin refuses the
+// latter at link time. They are two separate empty arrays (no alias attribute,
+// which clang refuses on Darwin); gc_collect checks the leading record before
+// it trusts a non-zero span between them.
+const TandemGcSite tandem_gc_maps_begin[1] __attribute__((weak)) = {{0}};
+const TandemGcSite tandem_gc_maps_end[1] __attribute__((weak)) = {{0}};
 static const TandemGcSite *stack_sites = NULL;
 static size_t nstack_sites = 0;
 
@@ -675,7 +674,10 @@ static void gc_collect(void) {
     const char *map_hi = (const char *)tandem_gc_maps_end;
     if (!stack_sites && map_hi > map_lo) {
         size_t bytes = (size_t)(map_hi - map_lo);
-        if (bytes >= sizeof(TandemGcSite))
+        const TandemGcSite *first = (const TandemGcSite *)map_lo;
+        if (bytes >= sizeof(TandemGcSite) && first->call_pc != 0 &&
+            first->version == TANDEM_GCMAP_VERSION && first->slot_words >= 1u &&
+            first->slot_words <= TANDEM_GCMAP_MAX_WORDS)
             tandem_gc_set_stack_maps(map_lo, bytes);
     }
     // Maps cover the main C stack only; a coroutine stack stays conservative.
