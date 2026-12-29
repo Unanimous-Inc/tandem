@@ -126,6 +126,34 @@ if [ -n "$bad_rows" ]; then
     err "malformed ledger row(s): $(printf '%s' "$bad_rows" | tr '\n' '; ')"
 fi
 
+# The capability table has the same PASS/green consistency rule and a cases
+# column that is either a passed/total pair or a dash. A ledger with no
+# capability rows is not a ledger.
+awk -F'|' '
+    function trim(s) { gsub(/^[ \t\r]+|[ \t\r]+$/, "", s); return s }
+    /^## / { in_cap = ($0 ~ /^## Capabilities/); next }
+    in_cap && /^\|/ {
+        name = trim($2)
+        if (name == "" || name == "capability") next
+        if (name ~ /^-+$/ || name ~ /:-/) next
+        printf "%s\t%s\t%s\t%s\t%s\n", name, trim($3), trim($4), trim($5), trim($6)
+    }
+' "$ledger" > "$work/cap-rows"
+if [ ! -s "$work/cap-rows" ]; then
+    err "the ledger has no capability rows under its Capabilities heading"
+fi
+bad_caps=$(awk -F'\t' '
+    $2 != "PASS" && $2 != "FAIL" { print $1 ": LLVM status is \"" $2 "\""; next }
+    $3 != "PASS" && $3 != "FAIL" { print $1 ": own status is \"" $3 "\""; next }
+    $4 !~ /^([0-9]+\/[0-9]+|—|-)$/ { print $1 ": cases is \"" $4 "\""; next }
+    $5 != "green" && $5 != "open" { print $1 ": state is \"" $5 "\""; next }
+    $3 == "PASS" && $5 != "green" { print $1 ": own PASS is not ticked green"; next }
+    $3 == "FAIL" && $5 == "green" { print $1 ": own FAIL is ticked green" }
+' "$work/cap-rows")
+if [ -n "$bad_caps" ]; then
+    err "malformed capability row(s): $(printf '%s' "$bad_caps" | tr '\n' '; ')"
+fi
+
 # The counts belong to a named commit. A short hash is refused: it can collide
 # or be misread, and the point is to be able to re-read that exact tree.
 commit=$(awk -F'`' '/^Counts recorded at commit / { print $2; exit }' "$ledger")
