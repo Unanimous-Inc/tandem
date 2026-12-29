@@ -418,6 +418,10 @@ jobs:
             exit 1
           fi
 
+      - name: Run the folded negative f64 literal case
+        if: steps.changes.outputs.run == 'true'
+        run: ./bin/tandem run tests/cases/2561-negative-integer-literal-to-f64.tdm
+
       - name: Cross-compile the arm64 slice in a clean copy of the tree
         if: steps.changes.outputs.run == 'true'
         run: |

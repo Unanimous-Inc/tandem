@@ -1,0 +1,17 @@
+//! stdout: ^negative f64 literal ok$
+//
+// A negative integer literal is folded before the f64 exactness check, so its
+// N_NUM has no source text. Its value still has to pass the 2^53 window on
+// every host C library, not only where strtoll("") leaves errno alone.
+let bad = 0;
+
+let a: f64 = -1;
+let b: f64 = -0;
+let c: f64 = -42;
+let d: f64 = -9007199254740992;
+
+if (a !== -1) bad++;
+if (b !== 0) bad++;
+if (c !== -42) bad++;
+if (d !== -9007199254740992) bad++;
+println(bad === 0 ? "negative f64 literal ok" : "negative f64 literal bad");

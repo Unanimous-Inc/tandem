@@ -3403,16 +3403,24 @@ static int utf8_cp_count(const char *s, size_t len) {
 // neighbour by the time it is here, so the digits are what decide.
 static bool int_literal_within_window(Node *v) {
     const char *s = v->as.num.text ? v->as.num.text : "";
-    char buf[64];
-    size_t j = 0;
-    for (size_t i = 0; s[i] && j + 1 < sizeof buf; i++)
-        if (s[i] != '_') buf[j++] = s[i];
-    buf[j] = 0;
-    errno = 0;
-    char *end = NULL;
-    long long iv = strtoll(buf, &end, 0);
-    if (errno != 0 || !end || *end) return false;
-    return iv >= -9007199254740992LL && iv <= 9007199254740992LL;
+    if (*s) {
+        char buf[64];
+        size_t j = 0;
+        for (size_t i = 0; s[i] && j + 1 < sizeof buf; i++)
+            if (s[i] != '_') buf[j++] = s[i];
+        buf[j] = 0;
+        errno = 0;
+        char *end = NULL;
+        long long iv = strtoll(buf, &end, 0);
+        if (errno == 0 && end && end != buf && *end == 0)
+            return iv >= -9007199254740992LL && iv <= 9007199254740992LL;
+    }
+    // A folded literal has no source text; its value already came from the
+    // double. Checking it here keeps the rule independent of the C library's
+    // handling of an empty string (macOS sets EINVAL, Linux leaves errno 0).
+    double d = v->as.num.value;
+    return d == d && d >= -9007199254740992.0 && d <= 9007199254740992.0 &&
+           d == (double)(long long)d;
 }
 
 // The range an integer width accepts, written for the fix clause of a refused
