@@ -134,3 +134,57 @@ count or types do not match the callee signature; a `load`/`store` has an
 alignment larger than its width; a local slot is created outside the entry
 block; a referenced global is undeclared. The refusals are cases in the
 codegen block (2500-2519) with the IR text attached.
+
+## 2. x86-64 code generation
+
+One emitter, `compiler/x64.c`, from our IR to x86-64 assembly or machine code.
+It starts with the smallest slice that runs a real program and grows until the
+whole suite passes through it.
+
+**The first slice.** Integer core, `core` tier only: functions and direct
+calls, i64 arithmetic and comparisons, `if`/`while`/`break`/`continue`,
+locals, globals, `return`, `exit`. What it must run: the core-tier cases
+`tests/no-std.sh` builds today, including `examples/01-hello.tdm` compiled at
+the core tier. A second slice adds `f64` (SSE2), then the tagged value and
+memory model (fields, arrays, strings through the runtime), then the runtime
+ABI in full: calls, varargs, closures and indirect calls, heap allocation with
+collector stack maps, exceptions (`setjmp`/`longjmp` already in the runtime),
+coroutines (context switch over a saved `rsp`), and the C-ABI entry points
+`tests/cabi.sh` and `tests/ffi.sh` need.
+
+**ABI.** x86-64 System V as the platform defines it: arguments in
+`rdi, rsi, rdx, rcx, r8, r9` and `xmm0`-`xmm7`, integer return in `rax`,
+float return in `xmm0`, 16-byte stack alignment at every call, `rbx`, `rbp`,
+`r12`-`r15` callee-saved. The runtime is C with the same ABI, so every
+`tandem_*` call is an ordinary SysV call; variadic runtime functions get `al`
+set to the number of SSE argument registers. The red zone is not used.
+TLS for the collector's thread state goes through `%fs`.
+
+**Register allocation.** Two steps, both in the same emitter:
+
+1. **Frame-slot backend** (`-O0`, and the default for the first slice): every
+   virtual register gets a frame slot; code is emitted with two scratch
+   registers and `mov`/`op`/`mov` around each instruction. Correct, simple, and
+   the oracle the allocator is tested against.
+2. **Linear-scan allocator** over virtual-register live intervals on the
+   reverse-postorder numbering, with the fixed registers (argument registers,
+   rax/rdx for mul/div/shift, scratch) reserved and callee-saved registers
+   assigned across calls; spill slots when a value has no register. No graph
+   colouring in the first version. `-O2` and `-O3` turn on the linear scan and
+   the IR passes above; `-O0` stays the frame-slot oracle.
+
+Instruction selection is per IR instruction with a small pattern table: immediate
+forms (`add rax, imm32`, `cmp`, `test`), scaled-index addressing for array
+and field loads (`[base + index*scale + disp]`), `setcc` to materialise a
+comparison, `jcc` fused with `icmp` + `condbr`, `idiv` for division, `ucomisd`
+and its branch for `fcmp`. No instruction scheduler at first: blocks are
+emitted in IR order and every memory operation stays ordered relative to calls
+and to loads/stores it may alias.
+
+**How semantics stay pinned.** The own backend runs the same suites as the
+LLVM path before it is allowed to replace it, in this order: the case files
+under `tests/cases/` (`tests/run.sh`), `tests/differential.sh` against the
+reference interpreter, `tests/negative.sh`, `tests/cabi.sh`, `tests/no-std.sh`,
+`tests/gc-tests.sh` and `tests/guard-tests.sh`, then `tests/docs.sh`. Until the
+switch, `--backend=llvm|own` selects the path; after it, the LLVM path is
+deleted rather than kept as a fallback, per the decision above.
