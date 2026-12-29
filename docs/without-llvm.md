@@ -63,3 +63,74 @@ source -> lexer.c -> parser.c -> analyze.c/types.c -> irgen.c (LLVM IR text)
   `packaging/aur/PKGBUILD` depends on `clang`; `packaging/deb/build.sh`,
   `packaging/appimage/build.sh` and `install.sh` copy and look for that
   directory.
+
+## 1. Our IR
+
+The compiler gets its own intermediate representation, in
+`compiler/ir.h`/`compiler/ir.c`, built in memory and printable as text
+(`tandem ir`, the way `tandem ir` prints LLVM IR today). The text form is
+canonical so the verifier and the code generator can be tested on it directly.
+
+**Shape.** Typed SSA over a flat list of basic blocks per function. Every value
+is a numbered virtual register with a type. The types are the ones the language
+already has: `void`, `i1`, `i8`, `i16`, `i32`, `i64`, `f64`, and `ptr`.
+Signedness is an operation property (`sdiv`/`udiv`, `slt`/`ult`), the way
+`compiler/types.c` already carries width and signedness separately.
+
+The instructions are the dozen families the current lowering needs, in our
+vocabulary:
+
+- constants and arithmetic: `const`, `add`, `sub`, `mul`, `sdiv`, `udiv`,
+  `srem`, `urem`, `and`, `or`, `xor`, `shl`, `lshr`, `ashr`, `fadd`, `fsub`,
+  `fmul`, `fdiv`, `frem`, `neg`, `fneg`;
+- comparisons: `icmp <pred>`, `fcmp <pred>`;
+- conversions: `trunc`, `zext`, `sext`, `sitofp`, `uitofp`, `fptosi`, `fptoui`;
+- memory: `load`, `store`, `gep` (byte offset), `global` (address of a
+  module symbol), `memcpy`, `memset`;
+- control: `br`, `condbr`, `switch`, `ret`, `unreachable`, `phi`;
+- calls: `call` (known target) and `calli` (computed function value), with an
+  explicit signature. Calls carry `pure` only for the handful of functions that
+  are actually pure (`llvm.sqrt` is the only one today); everything else is
+  effectful and ordered;
+- runtime edges: allocation calls are marked as the collector's safepoints.
+
+There are no aggregate SSA values: structs, arrays and strings stay memory
+layouts behind pointers, exactly as they are today, so `runtime/layout.h` and
+the object layouts it shares with the runtime do not change.
+
+**What is kept from `irgen.c`.** The decisions, not the syntax:
+
+- tagged i64 values (`TAG_IMM`/`TAG_PTR` and the oven encoding shared with
+  `runtime/tandem.h`), raw `f64` only where the static type is `f64`, boxing at
+  the boundary to anything dynamic;
+- field slots named to the optimiser as non-overlapping (`MK_FIELD`, TBAA
+  fields), same layouts;
+- direct calls for functions the compiler can see, module initialisers and the
+  dependency-order entry (`tandem_entry`);
+- the inline rule from #632: a leaf function with one call site is inlined;
+- the partition scheme and the runtime symbol declarations.
+
+**What changes.** The IR is not LLVM text, and it drops LLVM's machinery:
+alloca-based locals are promoted in our own local-promotion pass instead of
+mem2reg; TBAA metadata, `noundef`/`nocapture`-style attributes, opaque-pointer
+GEP chains and `-O3`-level LLVM passes are gone. The passes are ours, each
+optional and separately measured, in this order:
+
+1. local promotion (address-taken slots stay slots);
+2. constant folding and branch folding;
+3. leaf inline (the #632 rule, now in our IR);
+4. small dead-code elimination and unused-block removal;
+5. copy propagation / redundant load elimination within a block;
+6. later, as the table asks for it: range-based bounds-check elision,
+   integer loop-counter width narrowing, and strength reduction.
+
+**The verifier.** `verify()` runs after emission and before any pass or code
+generator, and `tandem ir --verify` runs it on text input. It refuses with a
+named diagnostic when: a value is used before its definition or outside its
+dominance; a `phi`'s incoming count does not match the predecessor list; a
+block does not end in exactly one terminator or has instructions after it; an
+operand's type does not match what the instruction requires; a call's argument
+count or types do not match the callee signature; a `load`/`store` has an
+alignment larger than its width; a local slot is created outside the entry
+block; a referenced global is undeclared. The refusals are cases in the
+codegen block (2500-2519) with the IR text attached.
