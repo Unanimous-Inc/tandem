@@ -84,8 +84,31 @@ fit there. Its floor is the 120-byte header plus its code, and the remaining
 bytes are the six write call sequences, the `_start` stub and the `writeByte`
 stub.
 
+## What the freestanding path does about the platform
+
+- **libc:** not linked. The `_start` stub, the `writeByte`/`readByte` stubs and
+  the exit use direct Linux syscalls. There is no malloc, no libc startup and
+  no dynamic loader.
+- **argv and envp:** the stub does not read the initial process stack, so the
+  core tier has no argv surface, matching its no-std contract. Programs that
+  need `argv`, environment or the std host are std-tier and get the full
+  build automatically.
+- **dynamic linking:** static `ET_EXEC` with one `PT_LOAD`; no `PT_INTERP`, no
+  `PT_DYNAMIC`, no relocation table and no section headers.
+- **panic messages:** the core tier has no formatted panic; an arithmetic trap
+  is the program's own problem and failure is reported through its exit status.
+  Richer tiers keep the runtime's panic and diagnostic text because they fall
+  back to the full build path.
+- **LLVM path:** this PR does not change the explicit `--backend llvm` default
+  binary. Making the LLVM default emit tiny core binaries would require either
+  routing LLVM-compiled programs through the own IR/own writer or adding an
+  equivalent single-segment writer on the LLVM side; std/alloc LLVM binaries
+  also need the runtime port before they can be reduced.
+
 ## Testing
 
 `tests/tiny.sh` checks the 80-byte exit floor and its exit status, the hello
 output and byte bound, no section headers, the gcd program against its normal
-build, and the refusal of a non-core tier.
+build, the own-backend default, `--tiny` as an accepted core switch, the
+std-tier fallback (including `--tiny` on std) and that the explicit LLVM core
+path still builds its full binary.
