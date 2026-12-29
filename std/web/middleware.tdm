@@ -143,7 +143,8 @@ export fn after(hook: fn): fn {
 export fn requestLogger(options: any = {}): fn {
   const given: any = options;
   const sink = optionValue(given, "sink", null);
-  const custom = kind sink === "function" ? sink as fn : null;
+  let custom: fn | null = null;
+  if (kind sink === "function") custom = sink as fn;
   return async (ctx: app.Context, next: fn) => {
     const started = Date.now();
     try {
