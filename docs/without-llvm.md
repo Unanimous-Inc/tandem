@@ -523,9 +523,9 @@ The gates are cumulative: later stages do not waive earlier ones. Two details
 that are part of the green bar rather than a later cleanup:
 
 - **No hidden clang.** From S4 on, a Tandem program compile must not invoke
-  clang. Until S6 the runtime's C is still compiled by clang through the cache;
+  clang. Until S5 the runtime's C is still compiled by clang through the cache;
   that is the only remaining clang invocation, and it is named in the PR body
-  until S6 removes it.
+  until S5 removes it.
 - **No silent performance change.** S4's switch of the default backend is a
   codegen change: it carries the 22-row table against clean main like any
   other. The own backend may land slower than clang at first; the switch to
@@ -554,7 +554,7 @@ cached):
 
 The backend step is effectively the whole compile: 4 ms of front end and IR
 emission on one side, 35.4 s of clang on the other. That is the bar the own
-backend is measured against in S5, in both directions: the table above says
+backend is measured against in S9, in both directions: the table above says
 what clang's `-O3` costs in compile time; the own compiler's build time is
 reported beside it at its first measurement.
 
