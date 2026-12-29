@@ -688,7 +688,6 @@ static IrVal emit_builtin_call(L *l, Node *n, int bid) {
         return emit_builtin_call_mem(l, nm, args);
     char fnname[64];
     snprintf(fnname, sizeof fnname, "tandem_b_%s", nm);
-    NodeVec *args = &n->as.call.args;
     IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
     IrVal vals[8];
     vals[0] = undef;
