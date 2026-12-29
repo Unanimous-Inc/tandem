@@ -2102,6 +2102,9 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     l->nloops = 0;
     l->ret = IR_T_I64;
     l->terminated = false;
+    l->has_this = fn->owner != NULL;
+    l->this_val = 0;
+    l->ncatch = 0;
     ir_builder_init(&l->b, l->mod, irf);
     IrBlock *entry = ir_func_entry(irf);
     ir_builder_at(&l->b, entry);
