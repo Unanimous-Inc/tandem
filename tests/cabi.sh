@@ -139,7 +139,7 @@ above=2
 callback=18
 callback_error=none
 null_callback_ret=0
-null_callback_error=callback argument 'cb' is null
+null_callback_error=callback argument "'"'"'cb"'"'"' is null
 kept_call=0
 kept_error=DynError: a C callback is only valid during the call that received it'
 expect "the C host calls the module" "$out" "$want"
