@@ -6,14 +6,11 @@
 // contract, captured as text, so the test also pins the assembly this unit
 // emits for every runtime entry point in the table.
 
-#include "runtime/tandem.h"
 #include "x64_rt.h"
 
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
-
-#include "x64_rt_signatures.h"
 
 // ---- minimal x64 backend contract, captured as text ----------------------
 
