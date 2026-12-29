@@ -1,0 +1,15 @@
+// Native runtime classes loaded as globals by the own backend.
+const d = new Date(1700000000000);
+assert(d.getTime() === 1700000000000);
+
+const m = new Map();
+m.set("k", { x: 1 });
+assert(m.get("k").x === 1 && m.size === 1);
+
+const s = new Set();
+s.add("a");
+assert(s.has("a") && s.size === 1);
+
+const copied: any = structuredClone(m);
+assert(copied.get("k").x === 1 && copied.get("k") !== m.get("k"));
+println("native classes ok");
