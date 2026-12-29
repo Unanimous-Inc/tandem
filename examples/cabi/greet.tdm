@@ -112,3 +112,11 @@ export fn keep(cb: fn(i32, string): i32): void {
 export fn useSaved(n: i32): i32 {
   return saved(n, "late");
 }
+
+// Four integers and two doubles: integer arguments fill rdi..rcx while the
+// doubles take xmm0 and xmm1, so the boundary exercises both register files in
+// one call.
+export fn spread(a: i32, b: i32, c: i32, d: i32, x: f64, y: f64): f64 {
+  let n: i32 = a + b + c + d;
+  return n + x * 10.0 + y * 100.0;
+}

@@ -146,6 +146,11 @@ test-cabi: bin/tandem
 test-x64-abi:
 	./tests/x64-abi.sh
 
+# The own backend's C-ABI call planner: SysV classification and call placement
+# for scalars and structs passed by value, checked against the system compiler.
+test-x64-cabi:
+	./tests/x64-cabi.sh
+
 # The worker-pool unit tests drive the pool directly from a C main thread.
 test-pool:
 	./tests/pool-tests.sh

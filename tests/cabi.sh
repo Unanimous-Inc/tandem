@@ -136,6 +136,7 @@ doubled=2,4,6,8
 scaled=3,6,9,12
 input_after=1,2,3,4
 above=2
+spread=36.25
 callback=18
 callback_error=none
 null_callback_ret=0
@@ -211,6 +212,7 @@ total=10
 doubled=2,4,6,8
 scaled=3,6,9,12
 above=2
+spread=36.25
 caught=module refused the request'
     expect "the Tandem host declares the interface and calls the module" "$out" "$want"
 fi

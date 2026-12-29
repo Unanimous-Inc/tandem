@@ -2604,6 +2604,21 @@ if wanted sse; then
     fi
 fi
 
+# ----------------------------------------------------------------- x64-cabi
+#
+# The own backend's C-ABI call planner (compiler/x64_cabi.c): the SysV x86-64
+# argument and return placement, including structs passed by value. The script
+# builds its unit test with the system C compiler and runs a generated assembly
+# caller and callee against C functions built by that compiler.
+
+if wanted x64-cabi; then
+    if out=$("$here/x64-cabi.sh" 2>&1); then
+        ok x64-cabi
+    else
+        bad x64-cabi "$(printf '%s' "$out" | tr '\n' '|')"
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
