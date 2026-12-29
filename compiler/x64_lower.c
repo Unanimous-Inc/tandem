@@ -344,6 +344,23 @@ static bool const_num(Node *n, double *out) {
 
 // ---- strings and globals --------------------------------------------------
 
+static uint32_t utf8_cp_len(const char *s, size_t len) {
+    uint32_t n = 0;
+    for (size_t i = 0; i < len;) {
+        unsigned char c = (unsigned char)s[i];
+        size_t k = 1;
+        if (c >= 0xC2 && c <= 0xDF) k = 2;
+        else if (c >= 0xE0 && c <= 0xEF) k = 3;
+        else if (c >= 0xF0 && c <= 0xF4) k = 4;
+        if (i + k > len) k = 1;
+        for (size_t j = 1; j < k; j++)
+            if (((unsigned char)s[i + j] & 0xC0) != 0x80) k = 1;
+        i += k;
+        n++;
+    }
+    return n;
+}
+
 static const char *intern_string(L *l, const char *s, size_t len) {
     for (int i = 0; i < l->nstrs; i++)
         if (l->str_lens[i] == len && memcmp(l->str_vals[i], s, len) == 0)
