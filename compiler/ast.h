@@ -1282,8 +1282,16 @@ typedef enum {
     CABIK_I32 = 4, CABIK_U32 = 5, CABIK_I64 = 6, CABIK_U64 = 7,
     CABIK_F64 = 8, CABIK_BOOL = 9, CABIK_CHAR = 10,
     CABIK_VOID = 11, CABIK_STRING = 12, CABIK_CSTRING = 13,
-    CABIK_PTR = 14, CABIK_SLICE = 15,
+    CABIK_PTR = 14, CABIK_SLICE = 15, CABIK_CALLBACK = 16,
 } CAbiKind;
+// The shape of a C function pointer passed to a Tandem export: a scalar,
+// string, cstring or ptr parameter list and a scalar or void return. The
+// pointer is valid only for the call that receives it.
+typedef struct CAbiCallSig {
+    int nparams;
+    CAbiKind *params;
+    CAbiKind ret;
+} CAbiCallSig;
 CAbiSurface *cabi_surface(Analyzed *a);
 int cabi_surface_len(CAbiSurface *s);
 CAbiExport *cabi_surface_at(CAbiSurface *s, int i);
@@ -1297,6 +1305,7 @@ CAbiKind cabi_export_ret(CAbiExport *e);
 CAbiKind cabi_export_ret_elem(CAbiExport *e);
 CAbiKind cabi_export_param(CAbiExport *e, int i);
 CAbiKind cabi_export_param_elem(CAbiExport *e, int i);
+CAbiCallSig *cabi_export_param_cb(CAbiExport *e, int i);
 // The canonical signature text of a declared or exported function.
 char *cabi_fn_sig(FnNode *fn);
 // The C ABI kind of one annotation, or -1 when it has none.

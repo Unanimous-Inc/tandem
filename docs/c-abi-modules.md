@@ -1,11 +1,11 @@
 # Tandem modules as shared objects: the C ABI
 
-**Status:** implemented through the second slice: `tandem build --c-shared`,
+**Status:** implemented through the third slice: `tandem build --c-shared`,
 the `TDMCAB1` manifest (ABI 2), the fixed init/free/free_str/free_array/
 last_error entries, `extern module` declarations with the loader checks, the
 conversion of scalars, `char`, `string` and scalar slices with the ownership
-rule below, the C header, `tandem exports --json`, and `tests/cabi.sh` +
-`examples/cabi/`. Anything under "Out of scope" is still not implemented. This
+rule below, call-scoped C callbacks, the C header, `tandem exports --json`, and
+`tests/cabi.sh` + `examples/cabi/`. Anything under "Out of scope" is still not implemented. This
 is the third loadable thing in the tree, beside `docs/ffi.md` (`extern`) and
 `docs/dynamic-libraries.md` (`--shared` + `dyn`).
 
@@ -132,6 +132,7 @@ its own spellings; the mapping is fixed by this table.
 | `i32[]`, `f64[]`, `u8[]`, … | `tdm_i32_slice { const int32_t *ptr; size_t len; }` etc. (`tdm_slice` layout in the header) | pointer + length of contiguous scalar elements, copied at the boundary; owned and released with `tdm_<module>_free_array` as a return |
 | `cstring` | `char *` | a raw address, passed through; the FFI rule applies |
 | `ptr` | `void *` | an opaque address, passed through |
+| `fn(P1, …, Pn): R` as an export parameter | `typedef R (*tdm_<module>_cb_<export>_<n>)(C(P1), …);` | a C function pointer called by the module during the call; never retained past it (see callbacks below) |
 
 Anything not in this table is refused in a `--c-shared` build and in an
 `extern module` declaration: object literals and records, class instances and
@@ -314,13 +315,44 @@ export boundary:
 | `T[]` argument (`T` numeric) | caller | caller | borrowed pointer+length, copied in by the stub |
 | `T[]` return | module | caller | `tdm_<module>_free_array(tdm_T_slice)` |
 | `cstring` / `ptr` | whoever owns the address | that owner | passed through unchanged, never freed by the other side |
+| callback parameter (`fn(...): R`) | the C host | the C host | the pointer is valid for the call only; the stub wraps it and invalidates the wrapper when the call returns |
+
+### Callbacks
+
+A C host can pass a function pointer to an export that annotates the
+parameter with a function type. The C spelling is a function-pointer typedef
+in the generated header, one per callback parameter
+(`tdm_<module>_cb_<export>_<n>`), with the scalar and string parameter types
+mapped by the table above:
+
+- The callback's parameters are `i8`..`u64`, `f64`, `boolean`, `char`,
+  `string` (borrowed `tdm_str` for the duration of the callback), `cstring` and
+  `ptr`; its return is a scalar (`i8`..`u64`, `f64`, `boolean`, `char`) or
+  `void`. Arrays and slices are not callback parameters, and a callback does
+  not return a string, slice or pointer in this cut.
+- The module calls the pointer synchronously during the export call, as many
+  times as the Tandem code does, and the value it returns is an ordinary Tandem
+  value in the module. The thread is the caller's.
+- **A null callback is refused** before any Tandem code runs: the export
+  returns its zero value and sets last-error to `callback argument '<name>' is
+  null` (a Tandem caller sees an `Error` with that message).
+- **The pointer is never retained past the call.** The stub wraps the pointer
+  in a call-scoped Tandem function value and clears its target when the export
+  returns; a Tandem function that stored the callback in a field or global and
+  later calls it gets `ECALLBACK` ("a C callback is only valid during the call
+  that received it") instead of a call into freed caller memory.
+- A callback parameter is only an export-side type: an `extern module`
+  declaration (the Tandem-to-module direction) refuses it, and an exported
+  callback cannot be composed into a callback-returning callback.
 
 ## Out of scope for the first cut
 
 - Generics and type parameters across the boundary; erased generics have no C
   spelling.
-- Closures, function values and callbacks in either direction — a function
-  pointer from C into Tandem or the reverse.
+- Closures and function values in either direction except the call-scoped C
+  function pointer above: no Tandem closure crosses to C, no callback is
+  returned, stored or called from another thread, and no callback takes an
+  array or slice or returns a string, slice or pointer.
 - Class instances, records, object literals, interfaces, `Map`/`Set`, tuples,
   unions, `any`/`unknown`: no pointer to a GC object crosses, so none of these.
 - Structs by value or by pointer (`repr(C)` records come later with their own
@@ -349,7 +381,8 @@ export boundary:
 - `compiler/parser.c` `parse_extern_decl` gains the `extern module … from … { … }`
   form; `compiler/analyze.c` typechecks calls; `compiler/types.c`
   `ann_to_string` supplies the signature text both sides compare.
-- `runtime/hostmethods.h` gains `TDM_CABI_MAGIC "TDMCAB1"` and `TDM_CABI 1`.
+- `runtime/hostmethods.h` gains `TDM_CABI_MAGIC "TDMCAB1"` and `TDM_CABI`
+  (2 since the typed release entries and the named fixed entries).
 - `runtime/cabi.c` holds the conversions, the per-thread last-error slot, the
   init flag and the release entries; the loader (manifest read, search order,
   `dlopen`, check) mirrors `runtime/dyn.c`.

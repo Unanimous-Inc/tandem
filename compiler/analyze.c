@@ -1173,6 +1173,12 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
                         compile_error(param->line, param->col,
                                       "A rest parameter cannot cross a C ABI boundary: the C "
                                       "signature has a fixed arity");
+                    if (param->ann && param->ann->kind == ANN_FN)
+                        compile_error(param->line, param->col,
+                                      "Parameter '%s' of declared function '%s' is a callback: "
+                                      "a C function pointer is passed by a C host to an "
+                                      "exported function, not declared on the Tandem side",
+                                      param->name, fn->name);
                     CAbiKind elem;
                     int kk = param->ann ? cabi_kind_ann(param->ann, &elem) : -1;
                     if (kk < 0 || kk == CABIK_VOID)

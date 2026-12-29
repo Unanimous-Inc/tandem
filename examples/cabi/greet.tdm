@@ -86,3 +86,29 @@ export fn above(xs: f64[], limit: f64): i32 {
   }
   return n;
 }
+
+// Callbacks: a C host passes a function pointer and the module calls it during
+// this call. The pointer is never stored past it.
+fn noopCb(n: i32, s: string): i32 {
+  return 0;
+}
+
+let saved: fn(i32, string): i32 = noopCb;
+
+export fn apply(cb: fn(i32, string): i32, n: i32): i32 {
+  let total: i32 = 0;
+  let i = 0;
+  while (i < n) {
+    total = total + cb(i, "item" + String(i));
+    i = i + 1;
+  }
+  return total;
+}
+
+export fn keep(cb: fn(i32, string): i32): void {
+  saved = cb;
+}
+
+export fn useSaved(n: i32): i32 {
+  return saved(n, "late");
+}

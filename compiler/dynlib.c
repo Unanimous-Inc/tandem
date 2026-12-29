@@ -411,6 +411,7 @@ struct CAbiExport {
     CAbiKind retElem;
     CAbiKind *params;
     CAbiKind *paramElems;
+    CAbiCallSig **paramCbs;
     int nparams;
 };
 
@@ -458,6 +459,43 @@ static const char *cabi_elem_name(CAbiKind k) {
         case CABIK_CHAR: return "char";
         default: return "?";
     }
+}
+
+static int cabi_kind_of(TypeAnn *ann, CAbiKind *elem);
+
+// A function type annotation as a C callback signature, or NULL when the
+// shape cannot cross: the parameters are scalars, string, cstring or ptr and
+// the return is a scalar or void. Strings come back by value, slices do not
+// come back from a callback in this cut.
+static CAbiCallSig *cabi_call_sig(TypeAnn *ann) {
+    if (!ann || ann->kind != ANN_FN) return NULL;
+    if (ann->as.fn.nparams > 6) return NULL;
+    CAbiCallSig *cs = (CAbiCallSig *)calloc(1, sizeof *cs);
+    if (!cs) fatal_error("out of memory");
+    cs->nparams = ann->as.fn.nparams;
+    cs->params = ann->as.fn.nparams
+                     ? (CAbiKind *)calloc((size_t)ann->as.fn.nparams, sizeof(CAbiKind))
+                     : NULL;
+    for (int i = 0; i < ann->as.fn.nparams; i++) {
+        CAbiKind elem;
+        int k = cabi_kind_of(ann->as.fn.params[i], &elem);
+        if (k < 0 || k == CABIK_VOID || k == CABIK_SLICE || k == CABIK_CALLBACK) {
+            free(cs->params);
+            free(cs);
+            return NULL;
+        }
+        cs->params[i] = (CAbiKind)k;
+    }
+    CAbiKind relem;
+    int rk = cabi_kind_of(ann->as.fn.ret, &relem);
+    if (rk < 0 || rk == CABIK_SLICE || rk == CABIK_CALLBACK || rk == CABIK_STRING ||
+        rk == CABIK_CSTRING || rk == CABIK_PTR) {
+        free(cs->params);
+        free(cs);
+        return NULL;
+    }
+    cs->ret = (CAbiKind)rk;
+    return cs;
 }
 
 // The C ABI kind of one Tandem annotation, or -1 when it has none.
@@ -605,12 +643,29 @@ CAbiSurface *cabi_surface(Analyzed *a) {
         item.paramElems = fn->params.len
                               ? (CAbiKind *)calloc((size_t)fn->params.len, sizeof(CAbiKind))
                               : NULL;
+        item.paramCbs = fn->params.len
+                            ? (CAbiCallSig **)calloc((size_t)fn->params.len,
+                                                     sizeof(CAbiCallSig *))
+                            : NULL;
         for (int p = 0; p < fn->params.len; p++) {
             Param *par = fn->params.data[p];
             if (par->rest)
                 compile_error(par->line, par->col,
                               "A rest parameter cannot cross a C ABI boundary: the C "
                               "signature has a fixed arity");
+            if (par->ann && par->ann->kind == ANN_FN) {
+                CAbiCallSig *cs = cabi_call_sig(par->ann);
+                if (!cs)
+                    compile_error(par->line, par->col,
+                                  "Parameter '%s' of exported '%s' has type %s, which has no "
+                                  "C callback spelling here; a callback takes i8..u64, f64, "
+                                  "boolean, char, string, cstring or ptr parameters and "
+                                  "returns a scalar or void",
+                                  par->name, e->name, ann_to_string(par->ann));
+                item.params[p] = CABIK_CALLBACK;
+                item.paramCbs[p] = cs;
+                continue;
+            }
             CAbiKind elem = -1;
             int k = par->ann ? cabi_kind_of(par->ann, &elem) : -1;
             if (k < 0 || k == CABIK_VOID)
@@ -667,6 +722,19 @@ int cabi_write_header(CAbiSurface *s, const char *path) {
     int nseen = 0;
     for (int i = 0; i < s->len; i++) {
         CAbiExport *e = &s->items[i];
+        for (int p = 0; p < e->nparams; p++) {
+            if (e->params[p] != CABIK_CALLBACK) continue;
+            CAbiCallSig *cs = e->paramCbs[p];
+            int rok = 1;
+            const char *cret = cabi_kind_type(cs->ret, &rok);
+            fprintf(f, "typedef %s (*tdm_%s_cb_%s_%d)(", cret, s->module_name, e->name, p);
+            for (int k = 0; k < cs->nparams; k++) {
+                if (k) fprintf(f, ", ");
+                int pok = 1;
+                fprintf(f, "%s", cabi_kind_type(cs->params[k], &pok));
+            }
+            fprintf(f, ");\n");
+        }
         for (int p = 0; p <= e->nparams; p++) {
             bool is_ret = p == e->nparams;
             CAbiKind kind = is_ret ? e->ret : e->params[p];
@@ -691,9 +759,13 @@ int cabi_write_header(CAbiSurface *s, const char *path) {
         for (int p = 0; p < e->nparams; p++) {
             if (p) fprintf(f, ", ");
             int pok = 1;
-            const char *pt = e->params[p] == CABIK_SLICE
-                                 ? str_fmt("tdm_%s_slice", cabi_elem_name(e->paramElems[p]))
-                                 : cabi_kind_type(e->params[p], &pok);
+            const char *pt;
+            if (e->params[p] == CABIK_CALLBACK)
+                pt = str_fmt("tdm_%s_cb_%s_%d", s->module_name, e->name, p);
+            else if (e->params[p] == CABIK_SLICE)
+                pt = str_fmt("tdm_%s_slice", cabi_elem_name(e->paramElems[p]));
+            else
+                pt = cabi_kind_type(e->params[p], &pok);
             fprintf(f, "%s a%d", pt, p);
         }
         fprintf(f, ");\n");
@@ -725,4 +797,7 @@ CAbiKind cabi_export_param(CAbiExport *e, int i) {
 }
 CAbiKind cabi_export_param_elem(CAbiExport *e, int i) {
     return i >= 0 && i < e->nparams ? e->paramElems[i] : CABIK_VOID;
+}
+CAbiCallSig *cabi_export_param_cb(CAbiExport *e, int i) {
+    return e && i >= 0 && i < e->nparams && e->paramCbs ? e->paramCbs[i] : NULL;
 }

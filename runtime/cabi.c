@@ -832,3 +832,44 @@ void tandem_cabi_free_array(void *handle, const void *p, uint64_t len) {
     if (h && h->free_array_fn) h->free_array_fn((TdmSlice){p, len});
     else tandem_cabi_free_value(handle, (void *)p);
 }
+
+// ---- callbacks -------------------------------------------------------------
+//
+// A C function pointer travels into an export as a Tandem closure whose code
+// pointer is a generated trampoline and whose first cell holds the address.
+// The closure is created at the call's entry and its cell is cleared when the
+// call returns, so a Tandem function that stores the callback somewhere cannot
+// call it after the boundary call that received it: the trampoline then finds
+// no target and raises ECALLBACK.
+
+Value tandem_cabi_callback_new(void *trampoline, int nparams, void *fnptr) {
+    Value v = tandem_closure_new(trampoline, (uint32_t)nparams, 0, 1, (uint32_t)nparams,
+                                 (uint32_t)nparams);
+    Fn *f = as_fn(v);
+    if (f) f->cells[0] = from_double((double)(uintptr_t)fnptr);
+    return v;
+}
+
+void *tandem_cabi_callback_target(Value self) {
+    if (!is_ptr(self) || ((Obj *)to_ptr(self))->tag != T_FN) return NULL;
+    Fn *f = as_fn(self);
+    if (!f || f->ncells < 1 || f->cells[0] == V_UNDEF) return NULL;
+    return (void *)(uintptr_t)to_double(f->cells[0]);
+}
+
+void tandem_cabi_callback_release(Value self) {
+    if (!is_ptr(self) || ((Obj *)to_ptr(self))->tag != T_FN) return;
+    Fn *f = as_fn(self);
+    if (f && f->ncells >= 1) f->cells[0] = V_UNDEF;
+}
+
+void tandem_cabi_callback_expired(void) {
+    tandem_dyn_error("ECALLBACK",
+                     "DynError: a C callback is only valid during the call that received it");
+}
+
+void tandem_cabi_null_callback(const char *name) {
+    char buf[160];
+    snprintf(buf, sizeof buf, "callback argument '%s' is null", name ? name : "?");
+    cabi_set_error(buf);
+}

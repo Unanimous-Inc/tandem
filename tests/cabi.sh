@@ -64,6 +64,14 @@ else
     bad "the header names both release entries" "$(grep 'free' "$work/libgreet.h" 2>/dev/null | tr '\n' '|')"
 fi
 
+if [ -f "$work/libgreet.h" ] &&
+        grep -q 'typedef int32_t (\*tdm_greet_cb_apply_0)(int32_t, tdm_str);' "$work/libgreet.h" &&
+        grep -q 'int32_t tdm_greet_apply(tdm_greet_cb_apply_0 a0, int32_t a1);' "$work/libgreet.h"; then
+    ok "the header spells the callback parameter as a C function pointer"
+else
+    bad "the header spells the callback parameter as a C function pointer" "$(grep 'apply' "$work/libgreet.h" 2>/dev/null | tr '\n' '|')"
+fi
+
 surface=$("$tandem" exports "$work/libgreet.so")
 case "$surface" in
     *"name greet"*"abi 2"*"fn add tdm_greet_add (i32, i32) => i32"*"free_str tdm_greet_free_str"*"free_array tdm_greet_free_array"*)
@@ -128,7 +136,12 @@ doubled=2,4,6,8
 scaled=3,6,9,12
 input_after=1,2,3,4
 above=2
-final_error=none'
+callback=18
+callback_error=none
+null_callback_ret=0
+null_callback_error=callback argument '"'"'cb'"'"' is null
+kept_call=0
+kept_error=DynError: a C callback is only valid during the call that received it'
 expect "the C host calls the module" "$out" "$want"
 
 # ---- ownership: every returned buffer is its own, freed by its own entry ----

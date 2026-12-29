@@ -1,0 +1,12 @@
+//! stdout: 14
+// A function-typed parameter takes one numeric and one string argument, and
+// the callback's return value is what the caller adds.
+fn score(n: i32, s: string): i32 {
+  return n * 2 + s.length;
+}
+
+export fn apply(cb: fn(i32, string): i32, n: i32): i32 {
+  return cb(n, "abcd");
+}
+
+println(String(apply(score, 5)));

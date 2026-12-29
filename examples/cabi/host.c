@@ -13,6 +13,12 @@
 typedef struct { const char *ptr; size_t len; } tdm_str;
 typedef struct { const void *ptr; size_t len; } tdm_slice;
 
+typedef int32_t (*tdm_greet_cb_apply_0)(int32_t, tdm_str);
+
+static int32_t cb_weighted(int32_t n, tdm_str s) {
+    return n + (int32_t)s.len;
+}
+
 static void *sym(void *h, const char *name) {
     void *p = dlsym(h, name);
     if (!p) {
@@ -48,6 +54,12 @@ int main(int argc, char **argv) {
         (tdm_slice (*)(tdm_slice, int32_t))sym(h, "tdm_greet_scale");
     int32_t (*greet_above)(tdm_slice, double) =
         (int32_t (*)(tdm_slice, double))sym(h, "tdm_greet_above");
+    int32_t (*greet_apply)(tdm_greet_cb_apply_0, int32_t) =
+        (int32_t (*)(tdm_greet_cb_apply_0, int32_t))sym(h, "tdm_greet_apply");
+    void (*greet_keep)(tdm_greet_cb_apply_0) =
+        (void (*)(tdm_greet_cb_apply_0))sym(h, "tdm_greet_keep");
+    int32_t (*greet_use_saved)(int32_t) =
+        (int32_t (*)(int32_t))sym(h, "tdm_greet_useSaved");
     int (*greet_init)(void) = (int (*)(void))sym(h, "tdm_greet_init");
     void (*greet_free_str)(tdm_str) = (void (*)(tdm_str))sym(h, "tdm_greet_free_str");
     void (*greet_free_array)(tdm_slice) = (void (*)(tdm_slice))sym(h, "tdm_greet_free_array");
@@ -116,7 +128,17 @@ int main(int argc, char **argv) {
     double fs[3] = {1.5, 2.5, 0.5};
     tdm_slice fsl = { fs, 3 };
     printf("above=%d\n", greet_above(fsl, 1.0));
-    printf("final_error=%s\n", greet_last_error() ? greet_last_error() : "none");
+
+    // Callback round trip: the module calls our function during the call and
+    // honors its return value; the pointer is not kept past the call.
+    printf("callback=%d\n", greet_apply(cb_weighted, 3));
+    printf("callback_error=%s\n",
+           greet_last_error() ? greet_last_error() : "none");
+    printf("null_callback_ret=%d\n", greet_apply(NULL, 2));
+    printf("null_callback_error=%s\n", greet_last_error());
+    greet_keep(cb_weighted);
+    printf("kept_call=%d\n", greet_use_saved(1));
+    printf("kept_error=%s\n", greet_last_error());
 
     dlclose(h);
     return 0;
