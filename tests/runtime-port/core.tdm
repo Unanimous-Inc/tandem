@@ -137,4 +137,79 @@ for (const s of strings) {
   eq_bool("str_is_ascii(" + s + ")", port.core_str_is_ascii(s), s.byteLength() === s.length);
 }
 
+// ---- arrays --------------------------------------------------------------
+
+const arrays: any[][] = [
+  [],
+  [1],
+  [1, 2, 3],
+  ["a", "b", "c"],
+  [1, "x", true, null, undefined],
+  [0, -0, 1.5, "é"],
+];
+
+for (let k = 0; k < arrays.length; k++) {
+  const a = arrays[k];
+  eq_num("array_length", port.core_array_length(a), a.length);
+  let i = -1;
+  while (i <= a.length + 1) {
+    const want = i < 0 || i >= a.length ? undefined : a[i];
+    eq(
+      "array_get",
+      String(port.core_array_get(a, i)),
+      String(want),
+    );
+    i++;
+  }
+  for (const from of [-2, 0, 1, a.length, a.length + 3]) {
+    const want = from <= 0 ? a.slice() : a.slice(from);
+    eq_arr("array_rest(" + String(from) + ")", port.core_array_rest(a, from), want);
+  }
+  for (const index of [0, 1, a.length + 1]) {
+    const got = a.slice();
+    const want = a.slice();
+    port.core_array_set(got, index, "z");
+    ref_array_set(want, index, "z");
+    eq_arr("array_set(" + String(index) + ")", got, want);
+  }
+}
+
+// The fill helpers answer the same array and the same handled/too-large flag.
+for (const from of [0, 1, 3]) {
+  for (const to of [-1, 0, from, from + 1, from + 2.5]) {
+    for (const inclusive of [false, true]) {
+      const got: any[] = ["start"];
+      const want: any[] = ["start"];
+      const gotFlag = port.core_array_fill_zero(got, from, to, inclusive);
+      let i = from;
+      if (inclusive) {
+        while (i <= to) { want.push(0); i++; }
+      } else {
+        while (i < to) { want.push(0); i++; }
+      }
+      eq_bool("fill_zero flag", gotFlag, true);
+      eq_arr("fill_zero(" + String(from) + "," + String(to) + "," + String(inclusive) + ")", got, want);
+
+      const got2: any[] = ["start"];
+      const want2: any[] = ["start"];
+      const gotFlag2 = port.core_array_fill_loop(got2, "v", from, to, inclusive);
+      let j = from;
+      if (inclusive) {
+        while (j <= to) { want2.push("v"); j++; }
+      } else {
+        while (j < to) { want2.push("v"); j++; }
+      }
+      eq_bool("fill_loop flag", gotFlag2, true);
+      eq_arr("fill_loop(" + String(from) + "," + String(to) + "," + String(inclusive) + ")", got2, want2);
+    }
+  }
+}
+
+// A trip count too large to be one allocation comes back false and changes
+// nothing, as the C twin refuses it.
+const big: any[] = ["x"];
+eq_bool("fill_zero refuse", port.core_array_fill_zero(big, 0, 20000000, false), false);
+eq_bool("fill_loop refuse", port.core_array_fill_loop(big, 1, 0, 20000000, false), false);
+eq_arr("refused fill leaves array", big, ["x"]);
+
 println("core differential: " + String(checks) + " checks, port and C twin agree");
