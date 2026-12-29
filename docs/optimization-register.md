@@ -80,6 +80,53 @@ verified and what happened. "Done" means code + test + docs in this tree.
   -4.11% (IQR -8.04% to -0.13%)**; the arena limit still collects and retries
   the free list before the OOM message. Cases 2350 and 2351.
 
+- **nbody passes C only with the opt-in host target; the loop mirrors are the
+  default-side gain** — 29 December 2026. The default build is generic and
+  keeps the whole-counter mirror (one subscript, and in the loop condition with
+  exact `ceil`/`floor` bounds), but skips it when the guard already carries the
+  counter as i64. In the 25-round default gate at `be8af375` (clean main
+  `e9156a6b`, load 3.19-11.59), `nbody 200000` is 1.113x C (base 1.284x;
+  24.113 vs 21.658 ms, IQR 22.601-30.497 ms) and `nbody 1000000` is 1.198x C
+  (base 1.300x; 132.392 vs 110.545 ms, IQR 113.680-170.718 ms). With
+  `TANDEM_NATIVE=1`, the earlier 25-round gate at `91c3bce2` put the pair at
+  0.960x and 0.964x (base 1.270x / 1.358x). The host target stays strictly
+  opt-in so the harness compares like with like; the loop changes are the
+  default. `bintree 14 2` reached +5.4% in the noisy 25-round gate, but its
+  generated IR is identical to main except for the path constant and a focused
+  101-round paired run gave +0.3% (6.079 -> 6.097 ms, IQR 5.626-6.938 to
+  5.740-7.082). Case 2560 pins the single-subscript counter.
+- **A single-subscript whole loop counter keeps its integer mirror** — 27
+  December 2026. The whole-counter mirror was kept only when the counter
+  appeared in at least two subscripts; nbody's outer loop uses it in one, so
+  the threshold is now one. The mirror steps beside the double counter and the
+  subscript reads the i64, removing a conversion per address; it is skipped
+  when the loop already runs the counter as i64 from a guarded range. Case 2560 pins
+  the sum, an in-place update, nested loops, a fractional limit and the final
+  value. **Measured** with the host target in place: instructions 98.95M ->
+  99.95M, cycles ~82.5M -> ~81.8M against C's ~81.0M; a 21-round direct
+  comparison at `200000` put the branch at 157.6 ms against C's 148.3 ms and
+  at `1000000` at 229.3 ms against C's 245.5 ms. The mirror's trade is one
+  extra induction step per outer iteration for fewer conversions in the
+  address.
+- **Generated programs can opt into the host CPU** — 27 December 2026.
+  `TANDEM_NATIVE=1` passes `-march=native`, `-ffp-contract=off` and the loop
+  unroll flags, so clang can use the host's AVX/SSE4 forms for the kernel and
+  runtime. It stays off by default: the C twin is plain `clang -O2`, so a
+  native default would tilt the 22-row harness and ship host-specific binaries. **Measured** on beasted at `200000` steps: instructions 129.95M ->
+  98.95M (-23.9%), cycles ~101M -> ~82.5M (-18.3%), against C's 118.79M and
+  ~81.0M. A direct paired wall check gave 118.4 ms against C's 110.1 ms
+  (1.075x) at `200000` and 180.2 ms against 173.5 ms (1.039x) at `1000000`, so
+  the flag closed most of the instruction gap but the 200k row was still not
+  under C by itself.
+- **`nbody` was the last pair above C: its profile before this unit** (27
+  December 2026). On clean main `aa2117b7` the `nbody 200000` row ran 129.95M
+  instructions and ~101M cycles against C's 118.79M and ~81.0M, and the 1M row
+  ran in the same ratio: the pair's loop is dominated by the interaction
+  arithmetic and the array header reads in the kernel, while the C twin takes
+  plain pointers and `-O2` scalar operations. Two seams were left: the
+  generated code never asked for the host CPU target, and a whole loop counter
+  needed two subscripts before an integer mirror was kept, so nbody's outer
+  `for (let i = 0; i < n; i++)` still converted the counter for each address.
 - **Packed small arrays: the header and its payload live in one block** — after
   4.13.0. An array with capacity at most 16 now allocates `sizeof(Arr) + cap *
   sizeof(Value)` bytes in one block; `Arr.flags` marks the payload as following

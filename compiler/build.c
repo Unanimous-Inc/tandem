@@ -1111,10 +1111,20 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     }
 
     for (int i = 0; i < parts; i++) {
-        char *argv[8];
+        char *argv[20];
         int n = 0;
         argv[n++] = (char *)cc_name();
         argv[n++] = (char *)opt;
+        const char *native = getenv("TANDEM_NATIVE");
+        if (native && *native && *native != '0') {
+            argv[n++] = (char *)"-march=native";
+            argv[n++] = (char *)"-ffp-contract=off";
+            argv[n++] = (char *)"-funroll-loops";
+            argv[n++] = (char *)"-mllvm";
+            argv[n++] = (char *)"-unroll-runtime";
+            argv[n++] = (char *)"-mllvm";
+            argv[n++] = (char *)"-unroll-count=2";
+        }
         if (debug) argv[n++] = (char *)"-g";
         argv[n++] = (char *)"-c";
         argv[n++] = ir_paths[i];

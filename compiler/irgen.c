@@ -2824,7 +2824,6 @@ static void emit_stmt_inner(IRGen *g, FnEmitter *f, Node *st) {
             int shadows_before = f->nshadows;
             hoist_string_headers(g, f, st);
             whole_var_push(f, st);
-            shadow_var_push(g, f, st);
             // One test of the whole loop's range in place of one per element,
             // with the untested body behind it and the original body on the
             // other branch. See loop_guard.
@@ -3382,6 +3381,12 @@ static bool stmt_cannot_panic(Node *st) {
     }
 }
 
+enum {
+    FACT_BAD_VAR = 1,   // the index variable is assigned or incremented
+    FACT_BAD_ARR = 2,   // the array is reassigned, or written through
+    FACT_BAD_CALL = 4,  // a call that is not a known-pure Math function
+};
+
 // The condition, body and step of a `for (let ...)`. Split out of the emitter
 // so a loop whose range guard was hoisted can carry the same code twice: once
 // with the body's subscripts unchecked and once exactly as written.
@@ -3396,8 +3401,11 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
     // bound is converted once here, in the preheader of the guarded copy; the
     // guard proved it whole and in range.
     int iv = loop_sym ? int_var_find(f, loop_sym) : -1;
+    int shadows_before = f->nshadows;
+    if (iv < 0) shadow_var_push(g, f, st);
     char *int_bound = NULL;
     const char *int_pred = NULL;
+    char *cond_slot = NULL;
     if (iv >= 0 && st->as.forLoop.cond &&
         st->as.forLoop.cond->kind == N_BINARY &&
         st->as.forLoop.cond->as.binary.left &&
@@ -3414,15 +3422,72 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
             int_bound = tmp(f);
             emit(f, "%s = fptosi double %s to i64", int_bound, bd);
             int_pred = pred;
+            cond_slot = f->intvars[iv].slot;
+        }
+    }
+    // The whole-counter mirror is kept for a single-subscript loop too. Let
+    // the condition read it: an integer compare is enough when the bound is
+    // rounded to the integer edge the double test would have stopped at.
+    if (!cond_slot && loop_sym && st->as.forLoop.cond &&
+        st->as.forLoop.cond->kind == N_BINARY &&
+        st->as.forLoop.cond->as.binary.left &&
+        st->as.forLoop.cond->as.binary.left->kind == N_NAME &&
+        st->as.forLoop.cond->as.binary.left->as.name.sym == loop_sym) {
+        int si = -1;
+        for (int i = f->nshadows - 1; i >= 0; i--)
+            if (f->shadows[i].sym == loop_sym) { si = i; break; }
+        Node *cn = st->as.forLoop.cond;
+        bool ordered = false;
+        const char *pred = int_cmp_pred(cn->as.binary.op, &ordered);
+        Node *rhs = cn->as.binary.right;
+        bool fixed_bound = false;
+        if (rhs && rhs->kind == N_NUM) fixed_bound = true;
+        if (rhs && rhs->kind == N_NAME && rhs->as.name.sym &&
+            !rhs->as.name.sym->captured && !rhs->as.name.sym->needsGlobal) {
+            unsigned bf = 0;
+            scan_fact(st->as.forLoop.body, rhs->as.name.sym, NULL, &bf);
+            if (!(bf & (FACT_BAD_VAR | FACT_BAD_CALL))) fixed_bound = true;
+        }
+        if (si >= 0 && pred && ordered && fixed_bound) {
+            Val bv = emit_expr(g, f, rhs);
+            char *bd = unbox(g, f, bv, rhs->t ? rhs->t : T_f64, rhs->line,
+                             rhs->col);
+            declare(g, "llvm.ceil.f64", "double (double)");
+            declare(g, "llvm.floor.f64", "double (double)");
+            char *rounded = tmp(f);
+            emit(f, "%s = call double @llvm.%s.f64(double %s)", rounded,
+                 strcmp(pred, "slt") == 0 ? "ceil" : "floor", bd);
+            char *ib = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", ib, rounded);
+            char *hi = tmp(f);
+            emit(f, "%s = fcmp ogt double %s, %s", hi, bd,
+                 double_lit(9000000000000000000.0));
+            char *lo = tmp(f);
+            emit(f, "%s = fcmp olt double %s, %s", lo, bd,
+                 double_lit(-9000000000000000000.0));
+            char *ord = tmp(f);
+            emit(f, "%s = fcmp ord double %s, %s", ord, bd, bd);
+            char *v1 = tmp(f);
+            emit(f, "%s = select i1 %s, i64 9223372036854775807, i64 %s", v1,
+                 hi, ib);
+            char *v2 = tmp(f);
+            emit(f, "%s = select i1 %s, i64 -9223372036854775808, i64 %s", v2,
+                 lo, v1);
+            int_bound = tmp(f);
+            emit(f, "%s = select i1 %s, i64 %s, i64 -9223372036854775808",
+                 int_bound, ord, v2);
+            int_pred = pred;
+            cond_slot = f->shadows[si].slot;
+            f->shadows[si].used = 1;
         }
     }
     br(f, cond);
     label_line(f, cond);
     if (st->as.forLoop.cond) {
         char *c;
-        if (int_pred) {
+        if (cond_slot) {
             char *jv = tmp(f);
-            emit(f, "%s = load i64, ptr %s, align 8", jv, f->intvars[iv].slot);
+            emit(f, "%s = load i64, ptr %s, align 8", jv, cond_slot);
             c = tmp(f);
             emit(f, "%s = icmp %s i64 %s, %s", c, int_pred, jv, int_bound);
         } else {
@@ -3449,6 +3514,7 @@ static void emit_for_body(IRGen *g, FnEmitter *f, Node *st, Sym *loop_sym,
     }
     if (st->as.forLoop.update) emit_expr(g, f, st->as.forLoop.update);
     if (loop_sym) shadow_step(g, f, loop_sym);
+    f->nshadows = shadows_before;
     f->nstrlens = strlens_before;
     br(f, cond);
 }
@@ -5186,12 +5252,6 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
 // Math function, and any `new`, `await` or `yield` refuses the fact and leaves
 // the ordinary checked path in place. A refusal costs nothing but the check.
 
-enum {
-    FACT_BAD_VAR = 1,   // the index variable is assigned or incremented
-    FACT_BAD_ARR = 2,   // the array is reassigned, or written through
-    FACT_BAD_CALL = 4,  // a call that is not a known-pure Math function
-};
-
 // ---- a loop's array headers ----------------------------------------------
 //
 // Every subscript in an edit-distance loop re-reads the array's length and its
@@ -6158,7 +6218,7 @@ static void shadow_var_push(IRGen *g, FnEmitter *f, Node *loop) {
     unsigned flags = 0;
     scan_fact(loop->as.forLoop.body, sym, NULL, &flags);
     if (flags & (FACT_BAD_VAR | FACT_BAD_CALL)) return;
-    if (count_whole_subscripts(loop->as.forLoop.body, sym) < 2) return;
+    if (count_whole_subscripts(loop->as.forLoop.body, sym) < 1) return;
     char *slot = alloca_(f, "i64", str_fmt("is%d", f->shadowCount++));
     if (start->kind == N_NUM) {
         emit(f, "store i64 %lld, ptr %s, align 8", (long long)start->as.num.value,
