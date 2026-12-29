@@ -530,6 +530,8 @@ static IrVal emit_builtin_call_mem(L *l, const char *nm, NodeVec *args);
 
 static IrVal emit_builtin_print(L *l, Node *n, bool newline) {
     NodeVec *args = &n->as.call.args;
+    if (args->len > 6)
+        return emit_builtin_call_mem(l, newline ? "println" : "print", args);
     IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
     IrVal vals[8];
     uint32_t argc = (uint32_t)args->len;
