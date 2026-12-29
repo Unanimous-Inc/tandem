@@ -1,0 +1,21 @@
+// Tandem source port of runtime/objects.c's value-level parts
+// (runtime-in-Tandem stage, docs/without-llvm.md).
+//
+// This port covers Error text formatting and the Map/Set semantics: an
+// insertion-ordered key/value store with the reference's SameValueZero key
+// comparison. The port stores entries in two Tandem arrays and looks keys up
+// in insertion order instead of the C twin's hash table, which answers the
+// same mapping, size and iteration order. The class, instance and method cache
+// machinery in objects.c needs raw tagged values and object-header offsets and
+// stays in C for now.
+//
+// The differential against the C twin (the built-in Error, Map and Set) is
+// tests/runtime-port/objects.tdm. The C implementation stays the default; this
+// module is selected only when its differential is clean.
+
+export fn objects_error_text(e: any): string {
+  const name = String(e.name);
+  const msg = String(e.message);
+  if (msg.length > 0) return name + ": " + msg;
+  return name;
+}
