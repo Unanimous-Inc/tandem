@@ -187,6 +187,11 @@ for s in "${suites[@]}"; do
                     if (reason == "") reason = $1
                     gsub(/[ \t]+/, " ", reason)
                     gsub(/^ | $/, "", reason)
+                    # A compiler diagnostic starts with where it happened; that
+                    # location is per case while the sentence is the reason, so
+                    # drop it and failures of one kind group together.
+                    gsub(/[^ ]*\.tdm:[0-9]+:[0-9]+: /, "", reason)
+                    gsub(/[^ ]*\.tdm:[0-9]+: /, "", reason)
                     if (!(reason in count)) order[++n] = reason
                     count[reason]++
                     if (count[reason] <= 3)
