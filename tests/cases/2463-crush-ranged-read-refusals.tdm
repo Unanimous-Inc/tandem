@@ -1,0 +1,87 @@
+// crush: ranged reads refuse what they cannot serve.
+//
+// A multi-file archive, an offset past the end, a negative offset or length,
+// a missing archive and a damaged block record each throw their own message.
+
+const root = fs.mkdtempSync(os.tmpdir() + "/tandem-crush-range-bad-");
+const tree = root + "/tree";
+fs.mkdirSync(tree);
+fs.writeFileSync(tree + "/a.txt", "a small file\n");
+fs.writeFileSync(tree + "/b.txt", "another small file\n");
+const dirArc = root + "/tree.cr";
+fs.writeFileSync(dirArc, crush.compressDir(tree));
+
+{
+  let caught = "";
+  try {
+    crush.readRange(dirArc, 0, 4);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("multi-file archive"), caught);
+}
+
+const line = "crush ranged read refusals: the same line over and over, which crush should make short\n";
+const big = line.repeat(5000);
+const src = root + "/input.txt";
+fs.writeFileSync(src, big);
+const arc = root + "/input.txt.cr";
+crush.compressFile(src, arc);
+const size = fs.statSync(src).size;
+
+{
+  let caught = "";
+  try {
+    crush.readRange(arc, size + 1, 10);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("past the end"), caught);
+}
+
+{
+  let caught = "";
+  try {
+    crush.readRange(arc, -1, 10);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("non-negative"), caught);
+  let caught2 = "";
+  try {
+    crush.readRange(arc, 0, -5);
+  } catch (e) {
+    caught2 = String(e);
+  }
+  assert(caught2.includes("non-negative"), caught2);
+}
+
+{
+  let caught = "";
+  try {
+    crush.readRange(root + "/absent.cr", 0, 4);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("cannot open the archive file"), caught);
+}
+
+{
+  // Damage the first block record; the index and its checksum stay whole, so
+  // the failure is the block's own CRC. Byte arrays keep the edit exact.
+  const bytes = fs.readFileBytes(arc);
+  bytes[12 + 8] = bytes[12 + 8] ^ 0x55;
+  const bad = root + "/bad.cr";
+  fs.writeFileSync(bad, bytes);
+  let caught = "";
+  try {
+    crush.readRange(bad, 0, 100);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught !== "", "a damaged block was accepted");
+  assert(caught.includes("checksum") || caught.includes("block") || caught.includes("record"), caught);
+}
+
+fs.rmSync(root, { recursive: true, force: true });
+println("crush ranged read refusals");

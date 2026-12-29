@@ -1,0 +1,34 @@
+// crush: ranged reads decode only the blocks that cover the range.
+//
+// crush.readRange(path, offset, length) returns the bytes of a single-file
+// archive's file in that range; the range is clamped at the end of the file,
+// zero length answers empty, and a range that crosses a 256 KiB block boundary
+// comes back whole. The archive here is several blocks long.
+
+const root = fs.mkdtempSync(os.tmpdir() + "/tandem-crush-range-");
+const line = "crush ranged reads: the same line over and over, which crush should make short\n";
+const big = line.repeat(6000);
+const src = root + "/input.txt";
+fs.writeFileSync(src, big);
+const arc = root + "/input.txt.cr";
+crush.compressFile(src, arc);
+const size = fs.statSync(src).size;
+
+{
+  const head = crush.readRange(arc, 0, 10);
+  assert(head === big.slice(0, 10), "head: " + head);
+  const tail = crush.readRange(arc, size - 9, 9);
+  assert(tail === big.slice(size - 9), "tail: " + tail);
+  // A range that starts in the middle of one block and ends in the next.
+  const from = 262100;
+  const len = 300;
+  const mid = crush.readRange(arc, from, len);
+  assert(mid === big.slice(from, from + len), "cross-block range differs");
+  // Past the end clamps to what the file holds; offset at the end is empty.
+  assert(crush.readRange(arc, size - 5, 999) === big.slice(size - 5), "clamped range differs");
+  assert(crush.readRange(arc, size, 10) === "", "offset at the end");
+  assert(crush.readRange(arc, 12345, 0) === "", "zero length");
+}
+
+fs.rmSync(root, { recursive: true, force: true });
+println("crush ranged reads");

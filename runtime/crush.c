@@ -2902,6 +2902,106 @@ static Value crush_extract_files(Value pathv, Value dirv) {
     return from_double((double)files);
 }
 
+// Random access: decode only the blocks that cover [offset, offset + length)
+// of the archive's single file, straight from the file. The index says where
+// each block record lives and how many original bytes it holds, so walking
+// the file's block list gives the byte range of every block without decoding
+// anything outside the request. Each decoded block's CRC-32C is checked; the
+// whole-content checksum is not, because the blocks that would feed it are
+// not read.
+static Value crush_read_range(Value pathv, Value offv, Value lenv) {
+    if (!is_str(pathv)) {
+        tandem_throw(tandem_error_new("Type error: crush.readRange expects an archive path"));
+        return V_UNDEF;
+    }
+    if (!is_num(offv) || !is_num(lenv)) {
+        tandem_throw(tandem_error_new("Type error: crush.readRange expects a byte offset and length"));
+        return V_UNDEF;
+    }
+    double doff = to_double(offv);
+    double dlen = to_double(lenv);
+    if (!(doff >= 0) || !(dlen >= 0) || doff > 9007199254740991.0 || dlen > 9007199254740991.0) {
+        tandem_throw(tandem_error_new("crush.readRange: offset and length must be non-negative integers"));
+        return V_UNDEF;
+    }
+    uint64_t offset = (uint64_t)doff;
+    uint64_t length = (uint64_t)dlen;
+    Str *ps = str_view(tandem_str_from_value(pathv));
+    char *path = crush_strdup_n(ps->data, ps->len);
+    if (!path) {
+        tandem_throw(tandem_error_new("crush.readRange: out of memory"));
+        return V_UNDEF;
+    }
+    FILE *fp = fopen(path, "rb");
+    free(path);
+    if (!fp) {
+        tandem_throw(tandem_error_new("crush.readRange: cannot open the archive file"));
+        return V_UNDEF;
+    }
+    CrushArchive a;
+    const char *err = crush_archive_open_file(fp, &a);
+    if (!err && a.nfiles != 1) {
+        err = a.nfiles == 0 ? "the archive holds no file" : "a multi-file archive needs extractFiles";
+    }
+    uint64_t end_byte = 0;
+    if (!err) {
+        const ArcFile *f = &a.files[0];
+        if (offset > f->size) {
+            err = "the offset is past the end of the file";
+        } else {
+            if (length > f->size - offset) length = f->size - offset;
+            end_byte = offset + length;
+        }
+    }
+    CBuf out;
+    memset(&out, 0, sizeof out);
+    out.ok = true;
+    if (!err && length) {
+        CrushSrc src;
+        src.buf = NULL;
+        src.n = 0;
+        src.fp = fp;
+        const ArcFile *f = &a.files[0];
+        uint64_t pos = 0;
+        for (size_t j = 0; j < f->nids && !err; j++) {
+            if (f->ids[j] >= a.nblocks) {
+                err = "block id outside the index";
+                break;
+            }
+            const BlockRec *b = &a.blocks[f->ids[j]];
+            uint64_t start = pos;
+            uint64_t end = start + b->raw_len;
+            pos = end;
+            if (end <= offset) continue;
+            if (start >= end_byte) break;
+            CBuf block;
+            memset(&block, 0, sizeof block);
+            block.ok = true;
+            err = crush_decode_block_src(&src, &a, f->ids[j], &block);
+            if (!err) {
+                uint64_t from = offset > start ? offset - start : 0;
+                uint64_t to = end_byte < end ? end_byte - start : b->raw_len;
+                if (to < from || !cbuf_put(&out, block.data + from, (size_t)(to - from)))
+                    err = "out of memory decompressing";
+            }
+            free(block.data);
+        }
+        if (!err && out.len != length) err = "the file's blocks do not cover the range";
+    }
+    crush_archive_free(&a);
+    fclose(fp);
+    if (err) {
+        free(out.data);
+        char msg[220];
+        snprintf(msg, sizeof msg, "crush.readRange: %s", err);
+        tandem_throw(tandem_error_new(msg));
+        return V_UNDEF;
+    }
+    Value r = tandem_str_new(out.len ? (const char *)out.data : "", out.len);
+    free(out.data);
+    return r;
+}
+
 static const char *crush_extract_single(const unsigned char *buf, size_t n, CBuf *out) {
     CrushArchive a;
     const char *err = crush_archive_open(buf, n, &a);
@@ -3069,6 +3169,8 @@ Value tandem_crush_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
         return crush_compress_file(a0, a1, a2);
     case M_CRUSH_EXTRACT_FILES:
         return crush_extract_files(a0, a1);
+    case M_CRUSH_READ_RANGE:
+        return crush_read_range(a0, a1, a2);
     default:
         tandem_throw(tandem_error_new("crush: unknown method"));
         return V_UNDEF;
