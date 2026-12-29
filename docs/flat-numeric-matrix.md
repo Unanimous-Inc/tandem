@@ -28,7 +28,7 @@ The recogniser takes the loop only when all of these are true:
 
 - the outer loop is `let i = 0`, `i <= bound` or `i < bound`, `i++`, with a
   side-effect-free bound;
-- the body is exactly three statements: a `const row: number[] = []`
+- the body is exactly three statements: a `const row: f64[] = []`
   declaration, a `row.push(0)` fill loop of the same counted shape starting at
   zero, and `d.push(row)`;
 - the matrix binding is an array of arrays of numbers;
