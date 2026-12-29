@@ -469,7 +469,6 @@ static void emit_terminator(X64Ctx *ctx, const IrInst *i, const IrBlock *cur,
 
 bool x64_emit_func(X64Ctx *ctx, const IrFunc *fn) {
     ctx->fn = fn;
-    ctx->label_seq = 0;
     layout_slots(ctx);
     emit_prologue(ctx, fn);
 
