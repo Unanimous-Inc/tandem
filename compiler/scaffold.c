@@ -245,7 +245,11 @@ static const char *README_MD =
     "`{ \"ok\": true }`, and `/static/style.css` is served from `public/`.\n"
     "\n"
     "The routes live in `app.tdm`, the templates in `views/` (loaded by file stem\n"
-    "and wrapped in `layout.html`), and the static file in `public/`.\n";
+    "and wrapped in `layout.html`), and the static file in `public/`. The\n"
+    "default app registers `std/web/middleware` layers in this order: a request\n"
+    "logger, a CORS allowlist for `http://127.0.0.1:3000` and\n"
+    "`http://localhost:3000`, and a 64 KiB request body limit that answers JSON\n"
+    "413.\n";
 
 int new_command(int argc, char **argv) {
     if (argc >= 2 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
@@ -329,9 +333,11 @@ int new_command(int argc, char **argv) {
                  "//   tandem run app.tdm\n"
                  "//\n"
                  "// Routes: GET / renders the home template through layout.html, GET /health\n"
-                 "// answers JSON, and /static is served from public/.\n"
+                 "// answers JSON, and /static is served from public/. Middleware runs\n"
+                 "// outermost first: request logging, the CORS allowlist, then the body limit.\n"
                  "\n"
                  "import * as appkit from \"%s/web/app.tdm\";\n"
+                 "import * as middleware from \"%s/web/middleware.tdm\";\n"
                  "\n"
                  "const app = new appkit.App({\n"
                  "  name: \"webapp\",\n"
@@ -340,6 +346,12 @@ int new_command(int argc, char **argv) {
                  "  staticPrefix: \"/static\",\n"
                  "  staticRoot: \"public\"\n"
                  "});\n"
+                 "\n"
+                 "app.use(middleware.requestLogger());\n"
+                 "app.use(middleware.cors({\n"
+                 "  origins: [\"http://127.0.0.1:3000\", \"http://localhost:3000\"]\n"
+                 "}));\n"
+                 "app.use(middleware.bodyLimit(64 * 1024));\n"
                  "\n"
                  "app.get(\"/\", (req, ctx) => {\n"
                  "  const data = new Map();\n"
@@ -352,7 +364,7 @@ int new_command(int argc, char **argv) {
                  "const server = app.createServer({ port: 3000 });\n"
                  "println(\"webapp listening on http://127.0.0.1:\" + String(server.port));\n"
                  "await server.start();\n",
-                 rel) < 0) {
+                 rel, rel) < 0) {
         fprintf(stderr, "tandem new webapp: out of memory\n");
         free(rel);
         return 1;

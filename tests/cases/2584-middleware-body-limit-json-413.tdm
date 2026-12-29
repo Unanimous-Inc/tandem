@@ -1,0 +1,45 @@
+//! stdout: ^body limit ok$
+// A body limit middleware refuses a request larger than its byte cap before
+// the route runs: 413 with a JSON error body regardless of Accept, no handler
+// side effect, while a body exactly at the cap still reaches the route.
+import * as middleware from "../../std/web/middleware.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+let hits = 0;
+const app = new appkit.App({ name: "limit-case" });
+app.use(middleware.bodyLimit(16));
+app.post(
+  "/echo",
+  (req, ctx) => {
+    hits++;
+    return ctx.jsonResponse({ bytes: req.body.length });
+  }
+);
+
+const server = app.createServer({ port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const exact = http.post(base + "/echo", "1234567890123456", { "content-type": "text/plain" });
+assert(exact.status === 200);
+assert(JSON.parse(exact.body).bytes === 16);
+assert(hits === 1);
+
+const tooBig = http.post(
+  base + "/echo",
+  "12345678901234567",
+  { "content-type": "text/plain", accept: "text/html" }
+);
+assert(tooBig.status === 413);
+assert(tooBig.headers["content-type"] === "application/json; charset=utf-8");
+const doc = JSON.parse(tooBig.body);
+assert(doc.status === 413 && doc.error === "payload too large" && doc.limit === 16);
+assert(hits === 1);
+
+// A request with no body is under any limit.
+const empty = http.post(base + "/echo", "", { "content-type": "text/plain" });
+assert(empty.status === 200 && JSON.parse(empty.body).bytes === 0);
+assert(hits === 2);
+
+server.stop();
+println("body limit ok");

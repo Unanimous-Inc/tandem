@@ -1,0 +1,95 @@
+//! stdout: ^cors ok$
+// CORS over an explicit origin allowlist: an allowed simple request gets the
+// Allow-Origin/Vary/credentials/expose headers, an allowed preflight answers
+// 204 with methods, headers and max-age, a disallowed simple request gets no
+// CORS headers, a disallowed preflight is a JSON 403, and a wildcard origin
+// without credentials answers `*` with no Vary.
+import * as middleware from "../../std/web/middleware.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+const app = new appkit.App({ name: "cors-case" });
+app.use(
+  middleware.cors(
+    {
+      origins: ["https://allowed.example"],
+      methods: ["GET", "POST"],
+      headers: ["Content-Type", "X-Token"],
+      maxAge: 300,
+      credentials: true,
+      expose: "X-Request-Id" }
+  )
+);
+app.get(
+  "/hello",
+  (req, ctx) => {
+    const res = ctx.text("hi");
+    res.set("x-request-id", "42");
+    return res;
+  }
+);
+app.post(
+  "/hello",
+  (req, ctx) => {
+    return ctx.text("posted");
+  }
+);
+
+const server = app.createServer({ port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const allowed = http.get(base + "/hello", { origin: "https://allowed.example" });
+assert(allowed.status === 200);
+assert(allowed.headers["access-control-allow-origin"] === "https://allowed.example");
+assert(allowed.headers["vary"] === "Origin");
+assert(allowed.headers["access-control-allow-credentials"] === "true");
+assert(allowed.headers["access-control-expose-headers"] === "X-Request-Id");
+assert(allowed.headers["x-request-id"] === "42");
+
+const preflight = http.request(
+  "OPTIONS",
+  base + "/hello",
+  {
+    origin: "https://allowed.example",
+    "access-control-request-method": "POST",
+    "access-control-request-headers": "X-Token" }
+);
+assert(preflight.status === 204);
+assert(preflight.headers["access-control-allow-origin"] === "https://allowed.example");
+assert(preflight.headers["access-control-allow-methods"] === "GET, POST");
+assert(preflight.headers["access-control-allow-headers"] === "Content-Type, X-Token");
+assert(preflight.headers["access-control-max-age"] === "300");
+assert(preflight.headers["access-control-allow-credentials"] === "true");
+assert(preflight.headers["vary"] === "Origin");
+assert(preflight.body.length === 0);
+
+const denied = http.get(base + "/hello", { origin: "https://other.example" });
+assert(denied.status === 200);
+assert(denied.headers["access-control-allow-origin"] === undefined);
+assert(denied.body === "hi");
+
+const deniedPreflight = http.request(
+  "OPTIONS",
+  base + "/hello",
+  { origin: "https://other.example", "access-control-request-method": "POST" }
+);
+assert(deniedPreflight.status === 403);
+assert(deniedPreflight.headers["content-type"] === "application/json; charset=utf-8");
+const deniedDoc = JSON.parse(deniedPreflight.body);
+assert(deniedDoc.status === 403 && deniedDoc.error === "origin not allowed");
+
+const wildApp = new appkit.App({ name: "cors-wild" });
+wildApp.use(middleware.cors({ origins: ["*"] }));
+wildApp.get("/", (req, ctx) => ctx.text("open"));
+const wildServer = wildApp.createServer({ port: 0 });
+const wildBase = "http://127.0.0.1:" + String(wildServer.port);
+const wildRunning = wildServer.start();
+const wild = http.get(wildBase + "/", { origin: "https://any.example" });
+assert(wild.status === 200);
+assert(wild.headers["access-control-allow-origin"] === "*");
+assert(wild.headers["access-control-allow-credentials"] === undefined);
+assert(wild.headers["vary"] === undefined);
+wildServer.stop();
+
+server.stop();
+println("cors ok");

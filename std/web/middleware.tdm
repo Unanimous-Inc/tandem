@@ -1,0 +1,246 @@
+#![tier = "std"]
+// Composable middleware for `std/web/app`: the before/after adapters
+// `before`, `after` and `chain`, plus three ready layers:
+//
+//   requestLogger  logs `{ method, path, status, ms }` after each answer,
+//                  including a thrown error's status before rethrowing it
+//   cors           serves Access-Control-* headers for an origin allowlist,
+//                  answering allowed preflights with 204 and disallowed
+//                  preflights with a JSON 403
+//   bodyLimit      refuses a body larger than the byte limit with a JSON 413
+//
+// Layers are `(ctx, next) => answer`. The first registered layer is outermost:
+// its before-code runs first and its after-code runs last.
+
+import * as http from "../net/http.tdm";
+import * as app from "./app.tdm";
+
+fn optionValue(given: any, name: string, fallback: any): any {
+  if (given === null || given === undefined) return fallback;
+  if (kind given !== "object" || Array.isArray(given)) return fallback;
+  const value = given[name];
+  if (value === undefined || value === null) return fallback;
+  return value;
+}
+
+fn stringOption(given: any, name: string, fallback: string): string {
+  const value = optionValue(given, name, fallback);
+  if (kind value !== "string") {
+    throw new Error("middleware: option '" + name + "' must be a string");
+  }
+  return value as string;
+}
+
+fn numberOption(given: any, name: string, fallback: f64): f64 {
+  const value = optionValue(given, name, fallback);
+  if (kind value !== "number") {
+    throw new Error("middleware: option '" + name + "' must be a number");
+  }
+  return value as f64;
+}
+
+fn booleanOption(given: any, name: string, fallback: boolean): boolean {
+  const value = optionValue(given, name, fallback);
+  if (kind value !== "boolean") {
+    throw new Error("middleware: option '" + name + "' must be true or false");
+  }
+  return value as boolean;
+}
+
+fn joinedOption(given: any, name: string, fallback: string): string {
+  const value = optionValue(given, name, fallback);
+  if (kind value === "string") return value as string;
+  if (Array.isArray(value)) {
+    const items = value as any[];
+    const parts: string[] = [];
+    for (const item of items) {
+      if (kind item !== "string") {
+        throw new Error("middleware: option '" + name + "' must hold strings");
+      }
+      parts.push(item as string);
+    }
+    return parts.join(", ");
+  }
+  throw new Error("middleware: option '" + name + "' must be a string or a list of strings");
+}
+
+fn originList(given: any): string[] {
+  const raw = optionValue(given, "origins", null);
+  if (Array.isArray(raw)) {
+    const out: string[] = [];
+    const items = raw as any[];
+    for (const item of items) {
+      if (kind item !== "string") {
+        throw new Error("middleware.cors: origins must be a list of origin strings");
+      }
+      out.push(item as string);
+    }
+    return out;
+  }
+  if (kind raw === "string") return [raw as string];
+  throw new Error("middleware.cors: origins must be an allowlist array such as [\"https://app.example\"]");
+}
+
+fn originAllowed(origins: string[], origin: string): boolean {
+  for (let i = 0; i < origins.length; i++) {
+    if (origins[i] === "*" || origins[i] === origin) return true;
+  }
+  return false;
+}
+
+fn appendVary(res: http.Response, token: string): void {
+  const existing = res.get("vary");
+  if (existing === null || existing.length === 0) {
+    res.set("vary", token);
+    return;
+  }
+  for (const part of existing.split(",")) {
+    if (part.trim().toLowerCase() === token.toLowerCase()) return;
+  }
+  res.set("vary", existing + ", " + token);
+}
+
+fn errorStatus(e: any): f64 {
+  if (e is http.HttpError) return (e as http.HttpError).status;
+  return 500;
+}
+
+// Compose layers in registration order; the first is outermost. `final` is
+// the tail called once every layer has called `next()`.
+fn runChain(layers: fn[], index: f64, ctx: app.Context, final: fn | null, fallback: any): any {
+  if (index >= layers.length) {
+    if (final !== null) return final(ctx);
+    if (kind fallback === "function") return fallback(ctx);
+    return null;
+  }
+  const layer = layers[index] as fn;
+  return layer(ctx, () => runChain(layers, index + 1, ctx, final, fallback));
+}
+
+export fn chain(layers: fn[], final: fn | null = null): fn {
+  return (ctx: app.Context, next: any = null) => runChain(layers, 0, ctx, final, next);
+}
+
+export fn before(hook: fn): fn {
+  return async (ctx: app.Context, next: fn) => {
+    await hook(ctx);
+    return next();
+  };
+}
+
+export fn after(hook: fn): fn {
+  return async (ctx: app.Context, next: fn) => {
+    const answer = await next();
+    const res = http.toResponse(answer);
+    await hook(ctx, res);
+    return res;
+  };
+}
+
+// Log one line per request after the answer is known. The default sink is
+// `log.info("request", entry)`; a custom `sink(entry)` receives the same
+// object `{ method, path, status, ms }`.
+export fn requestLogger(options: any = {}): fn {
+  const given: any = options;
+  const sink = optionValue(given, "sink", null);
+  let custom: fn | null = null;
+  if (kind sink === "function") custom = sink as fn;
+  return async (ctx: app.Context, next: fn) => {
+    const started = Date.now();
+    try {
+      const answer = await next();
+      const res = http.toResponse(answer);
+      const entry: any = {
+        method: ctx.method,
+        path: ctx.path,
+        status: res.status,
+        ms: Date.now() - started,
+      };
+      if (custom !== null) custom(entry);
+      else log.info("request", entry);
+      return res;
+    } catch (e) {
+      const entry: any = {
+        method: ctx.method,
+        path: ctx.path,
+        status: errorStatus(e),
+        ms: Date.now() - started,
+      };
+      if (custom !== null) custom(entry);
+      else log.info("request", entry);
+      throw e;
+    }
+  };
+}
+
+// CORS over an explicit origin allowlist. A simple request from an allowed
+// origin gets Allow-Origin, Vary: Origin (unless wildcard) and the optional
+// credentials/expose headers; a preflight GETs `Access-Control-Request-Method`
+// on OPTIONS and answers 204 with the methods, allowed request headers and
+// max-age. An origin not in the allowlist gets no CORS headers on a simple
+// request and a JSON 403 on a preflight.
+export fn cors(options: any = {}): fn {
+  const given: any = options;
+  const origins = originList(given);
+  const methods = joinedOption(given, "methods", "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS");
+  const headers = joinedOption(given, "headers", "Content-Type, Authorization, X-CSRF-Token");
+  const maxAge = numberOption(given, "maxAge", 600);
+  const credentials = booleanOption(given, "credentials", false);
+  const expose = joinedOption(given, "expose", "");
+  let wildcard = false;
+  for (let i = 0; i < origins.length; i++) {
+    if (origins[i] === "*") wildcard = true;
+  }
+  return async (ctx: app.Context, next: fn) => {
+    const origin = ctx.req.header("origin");
+    if (origin === null || origin.length === 0) return next();
+    const requested = ctx.req.header("access-control-request-method");
+    const preflight = ctx.method === "OPTIONS" && requested !== null;
+    if (!originAllowed(origins, origin)) {
+      if (preflight) {
+        return http.Response.json({ error: "origin not allowed", status: 403 }, 403);
+      }
+      return next();
+    }
+    const allowOrigin = wildcard && !credentials ? "*" : origin;
+    if (preflight) {
+      const res = new http.Response(204);
+      res.set("access-control-allow-origin", allowOrigin);
+      if (allowOrigin !== "*") appendVary(res, "Origin");
+      res.set("access-control-allow-methods", methods);
+      res.set("access-control-allow-headers", headers);
+      if (maxAge >= 0) res.set("access-control-max-age", String(maxAge));
+      if (credentials) res.set("access-control-allow-credentials", "true");
+      return res;
+    }
+    const answer = await next();
+    const res = http.toResponse(answer);
+    res.set("access-control-allow-origin", allowOrigin);
+    if (allowOrigin !== "*") appendVary(res, "Origin");
+    if (credentials) res.set("access-control-allow-credentials", "true");
+    if (expose.length > 0) res.set("access-control-expose-headers", expose);
+    return res;
+  };
+}
+
+// Refuse a request whose declared Content-Length or buffered body is larger
+// than `maxBytes` with a JSON 413 before the route runs. A body exactly at
+// the limit is allowed.
+export fn bodyLimit(maxBytes: f64 = 1048576): fn {
+  if (maxBytes < 0) {
+    throw new Error("middleware.bodyLimit: maxBytes must be zero or more");
+  }
+  return (ctx: app.Context, next: fn) => {
+    const req = ctx.req;
+    let tooLarge = false;
+    if (req.declaredLength >= 0 && req.declaredLength > maxBytes) tooLarge = true;
+    if (!tooLarge && req.bodyStream === null && req.body.length > maxBytes) tooLarge = true;
+    if (tooLarge) {
+      return http.Response.json(
+        { error: "payload too large", status: 413, limit: maxBytes },
+        413
+      );
+    }
+    return next();
+  };
+}

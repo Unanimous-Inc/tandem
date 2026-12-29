@@ -1,0 +1,93 @@
+//! stdout: ^middleware chain ok$
+// The composable before/after helpers and the chain order of the three
+// ready-made layers over real requests. Before-code runs outermost first and
+// after-code unwinds outermost last; with logger -> cors -> bodyLimit, a 413
+// is logged by the outer logger and carries the middle CORS headers, proving
+// both wrappers see the inner answer.
+import * as middleware from "../../std/web/middleware.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+const order: string[] = [];
+const first = middleware.before(
+  (ctx: any) => {
+    order.push("before:first");
+  }
+);
+const second = middleware.after(
+  (ctx: any, res: any) => {
+    order.push("after:second:" + String(res.status));
+  }
+);
+const third = middleware.before(
+  (ctx: any) => {
+    order.push("before:third");
+  }
+);
+const fourth = middleware.after(
+  (ctx: any, res: any) => {
+    order.push("after:fourth");
+  }
+);
+
+const composed = middleware.chain([first, second, third, fourth]);
+const app = new appkit.App({ name: "chain-case" });
+app.use(composed);
+app.get("/", (req, ctx) => ctx.text("ok"));
+
+const server = app.createServer({ port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+const home = http.get(base + "/");
+assert(home.status === 200 && home.body === "ok");
+assert(order.join(",") === "before:first,before:third,after:fourth,after:second:200");
+
+server.stop();
+
+const entries: any[] = [];
+const stack = new appkit.App({ name: "stack-case" });
+stack.use(
+  middleware.requestLogger(
+    {
+      sink: (entry: any) => {
+        entries.push(entry);
+      } }
+  )
+);
+stack.use(middleware.cors({ origins: ["https://app.example"] }));
+stack.use(middleware.bodyLimit(8));
+stack.get("/api", (req, ctx) => ctx.jsonResponse({ ok: true }));
+stack.post("/api", (req, ctx) => ctx.jsonResponse({ bytes: req.body.length }));
+
+const stackServer = stack.createServer({ port: 0 });
+const stackBase = "http://127.0.0.1:" + String(stackServer.port);
+const stackRunning = stackServer.start();
+
+const allowed = http.request("GET", stackBase + "/api", { origin: "https://app.example" });
+assert(allowed.status === 200);
+assert(allowed.headers["access-control-allow-origin"] === "https://app.example");
+
+const refused = http.post(
+  stackBase + "/api",
+  "123456789",
+  { "content-type": "text/plain", origin: "https://app.example" }
+);
+assert(refused.status === 413);
+assert(refused.headers["content-type"] === "application/json; charset=utf-8");
+assert(refused.headers["access-control-allow-origin"] === "https://app.example");
+const doc = JSON.parse(refused.body);
+assert(doc.status === 413 && doc.error === "payload too large" && doc.limit === 8);
+
+const accepted = http.post(
+  stackBase + "/api",
+  "12345678",
+  { "content-type": "text/plain", origin: "https://app.example" }
+);
+assert(accepted.status === 200 && JSON.parse(accepted.body).bytes === 8);
+
+assert(entries.length === 3);
+assert(entries[0].status === 200 && entries[0].path === "/api");
+assert(entries[1].status === 413 && entries[1].path === "/api");
+assert(entries[2].status === 200 && entries[2].path === "/api");
+
+stackServer.stop();
+println("middleware chain ok");

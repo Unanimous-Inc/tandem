@@ -121,6 +121,36 @@ answering when a layer wants to inspect it.
 A handler that throws an `http.HttpError` keeps its status and message; any
 other thrown value is a `500` whose message is hidden unless `debug` is on.
 
+## Middleware helpers (`std/web/middleware`)
+
+`std/web/middleware` is the composable layer between the App and its routes.
+Layers are `(ctx, next) => answer`; the first layer registered with `app.use`
+is outermost. Before-code runs in registration order, after-code runs in
+reverse order as the answers unwind.
+
+| helper | what it does |
+| --- | --- |
+| `chain(layers, final?)` | compose an array of layers into one middleware; the first is outermost and `final(ctx)` is the tail after the last `next()` |
+| `before(hook)` | run `await hook(ctx)` before `next()`, then return the downstream answer |
+| `after(hook)` | await `next()`, convert the answer with `http.toResponse`, run `await hook(ctx, res)`, and return the response |
+| `requestLogger({ sink? })` | time each request and emit `{ method, path, status, ms }` after the answer is known; the default sink is `log.info("request", entry)`, and a custom `sink(entry)` replaces it. A thrown error is logged with its status (`HttpError.status` or 500) and rethrown to the App's error page |
+| `cors({ origins, methods?, headers?, maxAge?, credentials?, expose? })` | require an `origins` allowlist (`*` is allowed). For an allowed Origin, a simple request gets `Access-Control-Allow-Origin` (the origin, or `*` for a wildcard without credentials), `Vary: Origin` when echoing, optional `Access-Control-Allow-Credentials: true` and `Access-Control-Expose-Headers`. A preflight (`OPTIONS` with `Access-Control-Request-Method`) answers `204` with the allow-headers/methods/max-age; a disallowed preflight is a JSON `403` and a disallowed simple request passes through with no CORS headers |
+| `bodyLimit(maxBytes)` | refuse a request whose declared `Content-Length` or buffered body is larger than `maxBytes` with `413` and the JSON document `{ error: "payload too large", status: 413, limit: maxBytes }` before the route runs. A body exactly at the limit is allowed; streaming bodies are still bounded by the server's own limit |
+
+The project written by `tandem new webapp` wires the three layers in this
+order: `requestLogger()`, `cors({ origins: [...] })`, then
+`bodyLimit(64 * 1024)`. With that order a request refused by the body limit is
+logged by the outer logger and still carries the CORS headers set by the
+middle layer.
+
+```tandem
+import * as middleware from "../../std/web/middleware.tdm";
+
+app.use(middleware.requestLogger());
+app.use(middleware.cors({ origins: ["https://app.example"] }));
+app.use(middleware.bodyLimit(64 * 1024));
+```
+
 ## Context helpers
 
 | call | answer |
@@ -220,6 +250,8 @@ module's plain 404 (`not found`, `Cache-Control: no-cache`).
   requests; put request logging inside the route table or an outer server.
 - Error JSON is selected by `Accept`; a route that wants JSON errors regardless
   can override `onError`.
+- `bodyLimit` checks the declared length and any buffered body; a streaming
+  request body is bounded by the server's `limits.body`, not by this layer.
 
 ## Tests
 
@@ -234,6 +266,10 @@ module's plain 404 (`not found`, `Cache-Control: no-cache`).
 | `tests/cases/2378-router-resolve-match-table.tdm` | `Router.resolve` exact/HEAD/wildcard/405 table without running layers or handlers |
 | `tests/cases/2580-notes-example-end-to-end-form-post.tdm` | the `examples/web/notes` app over a live socket: CSRF form post, db-layer list/detail, JSON API, static mount, delete and 404 |
 | `tests/cases/2581-notes-example-refusals-and-ordering.tdm` | the notes example's 422/403 refusals, JSON 404s, oldest-first API order and delete behaviour |
+| `tests/cases/2582-middleware-request-logger-status-and-duration.tdm` | request logger entries with method, path, status and duration over real requests, including 404 and a thrown 418 |
+| `tests/cases/2583-middleware-cors-allowlist-and-preflight.tdm` | CORS allowlist: allowed simple and preflight headers, denied preflight 403 JSON, and wildcard origin |
+| `tests/cases/2584-middleware-body-limit-json-413.tdm` | body limit: exact-size pass, over-limit JSON 413 before the route, no side effect |
+| `tests/cases/2585-middleware-chain-order-and-integration.tdm` | before/after/chain order and logger -> cors -> bodyLimit stack over a real 413 and accepted request |
 
 Two examples ship in the tree: [`examples/web-app/`](../examples/web-app/) is a
 small guestbook and [`examples/web/notes/`](../examples/web/notes/) is the full

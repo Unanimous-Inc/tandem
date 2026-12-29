@@ -133,6 +133,7 @@ The table is generated from those declarations by `tools/module-tiers.sh`, and
 | std/net/oauth.tdm | std |
 | std/web/app.tdm | std |
 | std/web/assets.tdm | std |
+| std/web/middleware.tdm | std |
 | std/web/router.tdm | std |
 | std/web/session.tdm | std |
 | std/web/template.tdm | std |
