@@ -683,6 +683,9 @@ static IrVal emit_builtin_call(L *l, Node *n, int bid) {
         compile_error(n->line, n->col, "the own backend does not know builtin %d", bid);
         return IR_NOVAL;
     }
+    NodeVec *args = &n->as.call.args;
+    if (args->len > 6 && builtin_has_mem(nm))
+        return emit_builtin_call_mem(l, nm, args);
     char fnname[64];
     snprintf(fnname, sizeof fnname, "tandem_b_%s", nm);
     NodeVec *args = &n->as.call.args;
