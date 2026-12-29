@@ -2420,6 +2420,94 @@ export class Client {
     return new Response(500);
   }
 
+  async openStream(self: Client, method: string, url: string, options: any = {}): any {
+    const name = method.toUpperCase();
+    if (name.length === 0) throw new HttpError(400, "request method is empty");
+    for (const ch of name) {
+      if (!isTokenChar(ch.codePointAt(0))) throw new HttpError(400, "request method is not a token");
+    }
+    const u = parseClientUrl(url);
+    const headers = normalizeClientHeaders(options.headers);
+    const bodyBytes = clientBodyBytes(options.body);
+    const hasBody = options.body !== null && options.body !== undefined;
+    let timeout = self.limits.timeout;
+    if (kind options.timeout === "number") timeout = options.timeout as f64;
+    const deadline = timeout > 0 ? Date.now() + timeout : 0;
+
+    let fd = -1;
+    try {
+      fd = net.connect(u.host, u.port);
+    } catch (e) {
+      throw new HttpError(502, "could not connect to " + u.hostHeader() + ": " + String(e));
+    }
+    const conn = new PooledConnection(u.origin(), fd);
+    try {
+      const outHeaders: any = new Map();
+      for (const [key, value] of headers) outHeaders.set(key, value);
+      if (!outHeaders.has("host")) outHeaders.set("host", u.hostHeader());
+      if (!outHeaders.has("user-agent")) outHeaders.set("user-agent", "tandem");
+      if (!outHeaders.has("accept")) outHeaders.set("accept", "*/*");
+      if (!outHeaders.has("connection")) {
+        outHeaders.set("connection", self.keepAlive ? "keep-alive" : "close");
+      }
+      if (!outHeaders.has("cookie")) {
+        const cookieHeader = self.jar.header(u.host, u.path);
+        if (cookieHeader.length > 0) outHeaders.set("cookie", cookieHeader);
+      }
+      if (!outHeaders.has("accept-encoding")) outHeaders.set("accept-encoding", "identity");
+      if (hasBody) {
+        outHeaders.set("content-length", String(bodyBytes.length));
+      } else if (name === "POST" || name === "PUT" || name === "PATCH") {
+        outHeaders.set("content-length", "0");
+      }
+      let head = name + " " + u.path + " HTTP/1.1\r\n";
+      for (const [key, value] of outHeaders) head += key + ": " + value + "\r\n";
+      head += "\r\n";
+      if (deadline > 0 && Date.now() >= deadline) {
+        throw new HttpError(408, "the request timed out");
+      }
+      try {
+        net.send(conn.fd, head);
+        if (bodyBytes.length > 0) net.sendBytes(conn.fd, bodyBytes);
+      } catch (e) {
+        throw new HttpError(502, "could not send the request: " + String(e));
+      }
+      const probe = new ClientReader(conn.fd, deadline);
+      let raw = await probe.until(bytes.CRLFCRLF, self.limits.head);
+      if (raw === null) throw new HttpError(502, "connection closed before the response head");
+      let respHead = parseClientHead(raw, self.limits);
+      while (respHead.status >= 100 && respHead.status < 200) {
+        raw = await probe.until(bytes.CRLFCRLF, self.limits.head);
+        if (raw === null) throw new HttpError(502, "connection closed before the response head");
+        respHead = parseClientHead(raw, self.limits);
+      }
+      for (const field of respHead.fields) {
+        if (field.name === "set-cookie") self.jar.store(u.host, u.path, field.value);
+      }
+      let chunked = false;
+      let remaining = 0;
+      const noBody = name === "HEAD" || respHead.status === 204 || respHead.status === 304;
+      if (!noBody) {
+        const hasTE = respHead.all("transfer-encoding").length > 0;
+        const hasCL = respHead.all("content-length").length > 0;
+        if (!hasTE && !hasCL) {
+          throw new HttpError(502, "response has no Content-Length or chunked framing");
+        }
+        const frame = framing(respHead);
+        chunked = frame.chunked;
+        remaining = frame.length;
+      }
+      const reader = new Reader(conn.fd);
+      reader.buf = probe.buf;
+      reader.eof = probe.eof;
+      return new ClientStream(respHead.status, respHead.fields, u.text(), conn, reader,
+                              chunked, remaining, noBody);
+    } catch (e) {
+      conn.close();
+      throw e;
+    }
+  }
+
   async get(self: Client, url: string, options: any = {}): any {
     return await self.request("GET", url, options);
   }
@@ -2582,6 +2670,100 @@ export class Client {
   }
 }
 
+// A response whose body is read as it arrives instead of buffered whole. The
+// SSE reader is built on it; `read` answers the next chunk (at most 64 KiB) or
+// an empty array at the end, and `close` drops the connection.
+export class ClientStream {
+  status: f64 = 0;
+  fields: Field[] = [];
+  url: string = "";
+  conn: PooledConnection;
+  reader: Reader;
+  chunked: boolean = false;
+  remaining: f64 = 0;
+  bodyless: boolean = false;
+  ended: boolean = false;
+
+  constructor(self: ClientStream, status: f64, fields: Field[], url: string,
+              conn: PooledConnection, reader: Reader, chunked: boolean,
+              remaining: f64, bodyless: boolean) {
+    self.status = status;
+    self.fields = fields;
+    self.url = url;
+    self.conn = conn;
+    self.reader = reader;
+    self.chunked = chunked;
+    self.remaining = remaining;
+    self.bodyless = bodyless;
+  }
+
+  get(self: ClientStream, name: string): string | null {
+    const lower = name.toLowerCase();
+    for (const field of self.fields) {
+      if (field.name === lower) return field.value;
+    }
+    return null;
+  }
+
+  read(self: ClientStream): f64[] {
+    if (self.ended || self.bodyless) return [];
+    if (self.chunked) {
+      const line = self.reader.until(bytes.CRLF, MAX_LINE);
+      if (line === null) {
+        self.ended = true;
+        return [];
+      }
+      let text = bytes.asciiText(line);
+      const semi = text.indexOf(";");
+      if (semi >= 0) text = text.slice(0, semi);
+      text = text.trim();
+      if (text.length === 0 || !/^[0-9a-fA-F]+$/.test(text)) {
+        throw new HttpError(400, "invalid chunk size");
+      }
+      const size = parseInt(text, 16);
+      if (size === 0) {
+        for (;;) {
+          const trailer = self.reader.until(bytes.CRLF, MAX_LINE);
+          if (trailer === null) break;
+          if (trailer.length === 0) break;
+        }
+        self.ended = true;
+        return [];
+      }
+      const data = self.reader.exactly(size);
+      if (data.length !== size) {
+        self.ended = true;
+        return data;
+      }
+      const tail = self.reader.exactly(2);
+      if (tail.length !== 2 || tail[0] !== bytes.CR || tail[1] !== bytes.LF) {
+        throw new HttpError(400, "chunk is not followed by CRLF");
+      }
+      return data;
+    }
+    if (self.remaining <= 0) {
+      self.ended = true;
+      return [];
+    }
+    const want = self.remaining < 65536 ? self.remaining : 65536;
+    const data = self.reader.exactly(want);
+    if (data.length === 0) {
+      self.ended = true;
+      return [];
+    }
+    self.remaining -= data.length;
+    if (self.remaining <= 0) self.ended = true;
+    return data;
+  }
+
+  close(self: ClientStream): void {
+    if (!self.ended || self.conn.fd >= 0) {
+      self.conn.close();
+    }
+    self.ended = true;
+  }
+}
+
 export fn client(options: any = {}): Client {
   return new Client(options);
 }
@@ -2711,5 +2893,278 @@ export class CookieJar {
       parts.push(cookie.name + "=" + cookie.value);
     }
     return parts.join("; ");
+  }
+}
+
+// ---- server-sent events: writer ----------------------------------------
+
+// The server half of text/event-stream. It wraps the response Writer, so a
+// slow reader applies backpressure through the socket: event() does not return
+// until the runtime has handed the bytes to the connection. Every id-bearing
+// event is followed by a `: resync <id>` comment, and the stream opens with
+// `: resync 0`, so a reconnecting client can resume from the comment even when
+// it did not retain the event.
+export class SseWriter {
+  out: Writer;
+  lastId: string = "";
+  retry: f64 = 0;
+  pingEvery: f64 = 0;
+  lastWriteAt: f64 = 0;
+  eventsSent: f64 = 0;
+
+  constructor(self: SseWriter, out: Writer, options: any = {}) {
+    self.out = out;
+    if (kind options.retry === "number") self.retry = options.retry as f64;
+    if (kind options.pingEvery === "number") self.pingEvery = options.pingEvery as f64;
+  }
+
+  private send(self: SseWriter, text: string): void {
+    self.out.sendText(text);
+    self.lastWriteAt = Date.now();
+  }
+
+  start(self: SseWriter): void {
+    if (self.retry > 0) self.send("retry: " + String(self.retry) + "\n\n");
+    self.resync();
+  }
+
+  resync(self: SseWriter): void {
+    const id = self.lastId.length > 0 ? self.lastId : "0";
+    self.send(": resync " + id + "\n\n");
+  }
+
+  ping(self: SseWriter): void {
+    const id = self.lastId.length > 0 ? self.lastId : "0";
+    self.send(": ping " + id + "\n\n");
+  }
+
+  comment(self: SseWriter, text: string): void {
+    if (text.indexOf("\n") >= 0 || text.indexOf("\r") >= 0) {
+      throw new Error("sse: a comment cannot contain a newline");
+    }
+    self.send(": " + text + "\n\n");
+  }
+
+  event(self: SseWriter, data: string, options: any = {}): void {
+    if (self.pingEvery > 0 && self.lastWriteAt > 0 &&
+        Date.now() - self.lastWriteAt >= self.pingEvery) {
+      self.ping();
+    }
+    let id = "";
+    if (kind options.id === "string") id = options.id as string;
+    if (id.indexOf("\n") >= 0 || id.indexOf("\r") >= 0 || id.indexOf("\u0000") >= 0) {
+      throw new Error("sse: id cannot contain a newline or NUL");
+    }
+    let eventName = "";
+    if (kind options.event === "string") eventName = options.event as string;
+    if (eventName.indexOf("\n") >= 0 || eventName.indexOf("\r") >= 0) {
+      throw new Error("sse: event name cannot contain a newline");
+    }
+    let retry = self.retry;
+    let hasRetry = false;
+    if (kind options.retry === "number") {
+      retry = options.retry as f64;
+      hasRetry = true;
+      if (retry < 0 || retry !== Math.floor(retry)) {
+        throw new Error("sse: retry must be a non-negative integer");
+      }
+    }
+    let text = "";
+    if (id.length > 0) text += "id: " + id + "\n";
+    if (eventName.length > 0) text += "event: " + eventName + "\n";
+    if (hasRetry) text += "retry: " + String(retry) + "\n";
+    for (const line of data.split("\n")) {
+      let clean = line;
+      if (clean.endsWith("\r")) clean = clean.slice(0, clean.length - 1);
+      text += "data: " + clean + "\n";
+    }
+    text += "\n";
+    self.send(text);
+    if (hasRetry) self.retry = retry;
+    if (id.length > 0 && id !== self.lastId) {
+      self.lastId = id;
+      self.resync();
+    }
+    self.eventsSent++;
+  }
+}
+
+// ---- server-sent events: parser ----------------------------------------
+
+export class SseEvent {
+  id: string | null = null;
+  event: string = "message";
+  data: string = "";
+  retry: f64 = 0;
+  lastEventId: string = "";
+}
+
+// The line grammar of text/event-stream: fields, a blank line to dispatch,
+// comments ignored except a `: resync <id>` note, which updates the resume
+// cursor without producing an event.
+export class SseParser {
+  buf: f64[] = [];
+  events: SseEvent[] = [];
+  dataLines: string[] = [];
+  eventName: string = "";
+  eventId: string | null = null;
+  lastEventId: string = "";
+  retryMs: f64 = 1000;
+
+  feed(self: SseParser, chunk: f64[]): void {
+    for (const b of chunk) self.buf.push(b);
+    for (;;) {
+      let lf = -1;
+      for (let i = 0; i < self.buf.length; i++) {
+        if (self.buf[i] === 10) {
+          lf = i;
+          break;
+        }
+      }
+      if (lf < 0) break;
+      let line = bytes.sliceOf(self.buf, 0, lf);
+      self.buf = bytes.sliceOf(self.buf, lf + 1);
+      if (line.length > 0 && line[line.length - 1] === 13) {
+        line = bytes.sliceOf(line, 0, line.length - 1);
+      }
+      self.line(bytes.text(line));
+    }
+  }
+
+  private line(self: SseParser, line: string): void {
+    if (line.length === 0) {
+      if (self.dataLines.length > 0) {
+        const ev = new SseEvent();
+        ev.id = self.eventId;
+        ev.event = self.eventName.length > 0 ? self.eventName : "message";
+        ev.data = self.dataLines.join("\n");
+        ev.retry = self.retryMs;
+        ev.lastEventId = self.lastEventId;
+        self.events.push(ev);
+      }
+      self.dataLines = [];
+      self.eventName = "";
+      self.eventId = null;
+      return;
+    }
+    if (line.startsWith(":")) {
+      const note = line.slice(1).trim();
+      if (note.startsWith("resync ")) {
+        const id = note.slice(7).trim();
+        self.lastEventId = id === "0" ? "" : id;
+      }
+      return;
+    }
+    const colon = line.indexOf(":");
+    const field = colon < 0 ? line : line.slice(0, colon);
+    let value = colon < 0 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    if (field === "data") {
+      self.dataLines.push(value);
+    } else if (field === "event") {
+      self.eventName = value;
+    } else if (field === "id") {
+      if (value.indexOf("\u0000") < 0) {
+        self.lastEventId = value;
+        self.eventId = value;
+      }
+    } else if (field === "retry") {
+      if (/^[0-9]+$/.test(value)) self.retryMs = parseInt(value, 10);
+    }
+  }
+}
+
+// The client half: a small async stream consumer over Client.openStream. On
+// EOF or a failed read it closes the socket, waits for the server's `retry`
+// interval, reconnects, and sends the parser's last event id as Last-Event-ID.
+export class SseClient {
+  client: Client;
+  url: string;
+  options: any;
+  parser: SseParser = new SseParser();
+  stream: ClientStream | null = null;
+  closed: boolean = false;
+  failures: f64 = 0;
+  maxRetries: f64 = 5;
+
+  constructor(self: SseClient, client: Client, url: string, options: any = {}) {
+    self.client = client;
+    self.url = url;
+    self.options = options;
+    const parser = new SseParser();
+    if (kind options.retryMs === "number") parser.retryMs = options.retryMs as f64;
+    self.parser = parser;
+    if (kind options.maxRetries === "number") self.maxRetries = options.maxRetries as f64;
+  }
+
+  lastEventId(self: SseClient): string {
+    return self.parser.lastEventId;
+  }
+
+  close(self: SseClient): void {
+    self.closed = true;
+    if (self.stream !== null) {
+      (self.stream as ClientStream).close();
+      self.stream = null;
+    }
+  }
+
+  private async connect(self: SseClient): any {
+    const headers: any = {};
+    if (kind self.options.headers === "object" && self.options.headers !== null) {
+      for (const key of Object.keys(self.options.headers)) headers[key] = self.options.headers[key];
+    }
+    headers["accept"] = "text/event-stream";
+    headers["cache-control"] = "no-cache";
+    if (self.parser.lastEventId.length > 0) {
+      headers["last-event-id"] = self.parser.lastEventId;
+    }
+    const opts: any = { headers: headers };
+    if (kind self.options.timeout === "number") opts.timeout = self.options.timeout as f64;
+    const stream = await self.client.openStream("GET", self.url, opts);
+    const type = stream.get("content-type");
+    if (stream.status !== 200 ||
+        (type !== null && type.toLowerCase().indexOf("text/event-stream") < 0)) {
+      const status = stream.status;
+      stream.close();
+      throw new HttpError(502, "SSE endpoint answered " + String(status));
+    }
+    self.stream = stream;
+  }
+
+  async next(self: SseClient): any {
+    for (;;) {
+      if (self.closed) return null;
+      const ready = self.parser.events.shift();
+      if (ready !== undefined && ready !== null) return ready;
+      if (self.stream === null) {
+        try {
+          await self.connect();
+          self.failures = 0;
+        } catch (e) {
+          self.failures++;
+          if (self.maxRetries > 0 && self.failures > self.maxRetries) throw e;
+          await delay(self.parser.retryMs);
+          continue;
+        }
+      }
+      let chunk: f64[] = [];
+      try {
+        chunk = (self.stream as ClientStream).read();
+      } catch (e) {
+        (self.stream as ClientStream).close();
+        self.stream = null;
+        await delay(self.parser.retryMs);
+        continue;
+      }
+      if (chunk.length === 0) {
+        (self.stream as ClientStream).close();
+        self.stream = null;
+        await delay(self.parser.retryMs);
+        continue;
+      }
+      self.parser.feed(chunk);
+    }
+    return null;
   }
 }

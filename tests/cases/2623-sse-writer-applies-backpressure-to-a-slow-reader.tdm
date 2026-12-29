@@ -1,0 +1,56 @@
+//! exit: 0
+// A server producer that writes many large SSE events blocks while the client
+// has not read; once the client drains the stream, every event arrives in order.
+import * as web from "../../std/net/http.tdm";
+
+const total = 1500;
+const payload = "x".repeat(8192);
+let started = false;
+let finished = false;
+
+const server = web.create((req) => {
+  if (req.path !== "/slow") return new web.Response(404, "no");
+  const res = new web.Response(200)
+    .set("content-type", "text/event-stream")
+    .set("cache-control", "no-cache");
+  res.streamWith((out: web.Writer) => {
+    const sse = new web.SseWriter(out);
+    sse.start();
+    started = true;
+    for (let i = 0; i < total; i++) {
+      sse.event(payload, { id: String(i) });
+    }
+    finished = true;
+  });
+  return res;
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const client = new web.Client({ timeout: 2000 });
+const stream = await client.openStream("GET", base + "/slow", {
+  headers: { accept: "text/event-stream" },
+});
+while (!started) await delay(1);
+// Do not read for a while: the producer must be parked on the socket, not
+// building an unbounded queue in memory.
+await delay(100);
+assert(finished === false);
+
+const parser = new web.SseParser();
+for (;;) {
+  const chunk = stream.read();
+  if (chunk.length === 0) break;
+  parser.feed(chunk);
+}
+assert(finished === true);
+assert(parser.events.length === total);
+assert(parser.events[0].id === "0");
+assert(parser.events[0].data === payload);
+assert(parser.events[total - 1].id === String(total - 1));
+assert(parser.events[total - 1].data === payload);
+
+stream.close();
+client.close();
+server.stop();
+println("sse backpressure ok");

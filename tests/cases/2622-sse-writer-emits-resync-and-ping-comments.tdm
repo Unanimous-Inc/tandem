@@ -1,0 +1,48 @@
+//! exit: 0
+// The writer's wire text carries retry, id/event/data fields, an automatic
+// resync comment after an id change, and a keepalive ping comment.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+
+const server = web.create((req) => {
+  if (req.path !== "/raw") return new web.Response(404, "no");
+  const res = new web.Response(200)
+    .set("content-type", "text/event-stream")
+    .set("cache-control", "no-cache");
+  res.streamWith((out: web.Writer) => {
+    const sse = new web.SseWriter(out, { retry: 25 });
+    sse.start();
+    sse.event("alpha", { id: "7", event: "tick" });
+    sse.ping();
+    sse.event("beta", { id: "8" });
+  });
+  return res;
+}, { port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+
+const client = new web.Client({ timeout: 2000 });
+const stream = await client.openStream("GET", base + "/raw", {
+  headers: { accept: "text/event-stream" },
+});
+assert(stream.status === 200);
+let text = "";
+for (;;) {
+  const chunk = stream.read();
+  if (chunk.length === 0) break;
+  text += bytes.text(chunk);
+}
+stream.close();
+assert(text.indexOf("retry: 25\n") >= 0);
+assert(text.indexOf(": resync 0") >= 0);
+assert(text.indexOf("id: 7\n") >= 0);
+assert(text.indexOf("event: tick\n") >= 0);
+assert(text.indexOf("data: alpha\n") >= 0);
+assert(text.indexOf(": resync 7") >= 0);
+assert(text.indexOf(": ping 7") >= 0);
+assert(text.indexOf("id: 8\n") >= 0);
+assert(text.indexOf(": resync 8") >= 0);
+
+client.close();
+server.stop();
+println("sse writer wire ok");
