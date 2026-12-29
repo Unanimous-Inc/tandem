@@ -902,10 +902,7 @@ static IrVal emit_closure_value(L *l, FnNode *fn) {
     if (!irf) return IR_NOVAL;
     uint32_t ncap = (uint32_t)fn->captures.len;
     uint32_t flags = 0;
-    int nfixed = 0;
-    for (int i = 0; i < (int)fn->params.len; i++)
-        if (!fn->params.data[i]->isReceiver) nfixed++;
-    if (fn->info && fn->info->isMem && nfixed > 6) flags |= X64_FN_MEM;
+    if (fn->info && fn->info->isMem) flags |= X64_FN_MEM;
     if (fn->isGenerator) flags |= X64_FN_GEN;
     if (fn->isAsync) flags |= X64_FN_ASYNC;
     uint32_t min_args = fn->info ? (uint32_t)fn->info->minArgs : 0;
@@ -2307,10 +2304,7 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
             ir_store(&l->b, slot, 0, 8);
         }
     }
-    int nfixed = 0;
-    for (int i = 0; i < (int)fn->params.len; i++)
-        if (!fn->params.data[i]->isReceiver) nfixed++;
-    bool memcall = fn->info && fn->info->isMem && nfixed > 6;
+    bool memcall = fn->info && fn->info->isMem;
     bool has_rest = false;
     for (int i = 0; i < (int)fn->params.len; i++)
         if (fn->params.data[i]->rest) has_rest = true;
