@@ -2800,45 +2800,129 @@ fi
 
 # -------------------------------------------------------------- darwin-link
 #
-# A tandem program on Darwin failed to link over two symbols: the weak
-# __start_/__stop_tandem_gc_maps bounds (ld64 refuses an undefined weak
-# reference) and tandem_exe_path, which the compiler defined in build.c but the
-# runtime referenced from dyn.c/cabi.c. The runtime objects linked into every
-# program must carry weak *definitions* of the map bounds and a definition of
-# tandem_exe_path, and the Darwin branches must come from the target platform.
+# Produced programs have broken on Darwin three ways in a row: an undefined
+# weak symbol (x64_cabi_enter, __start_tandem_gc_maps), a dependency defined
+# only in the compiler binary instead of the produced program
+# (tandem_exe_path), and constructs clang rejects on Darwin (alias attribute,
+# weak_import, undefined weak arrays). There is no Darwin sysroot on this host,
+# so the gate inspects the runtime objects linked into produced programs and
+# scans the source for the rejected constructs. Controls prove each probe can
+# report a failure.
 if wanted darwin-link; then
     if command -v nm >/dev/null 2>&1; then
         tmplink=$(cd "$(mktemp -d)" && pwd -P)
-        # Same flags the compiler uses when it builds the runtime object.
-        rtflags="-O1 -c -fno-strict-aliasing -fno-omit-frame-pointer -DTANDEM_NO_SQLITE -DTANDEM_NO_ZSTD -DTANDEM_NO_LZMA -I $root/runtime"
-        # shellcheck disable=SC2086
-        if cc $rtflags "$root/runtime/core.c" -o "$tmplink/core.o" 2>"$tmplink/core.log"; then
-            undef=$(nm -P "$tmplink/core.o" | awk '$2 == "w" || $2 == "v" { print $1 }' | sort -u)
-            if [ -z "$undef" ]; then
-                ok "darwin-link (runtime/core.o carries no undefined weak symbol)"
+        rtflags="-O1 -c -fno-strict-aliasing -fno-omit-frame-pointer -pthread -DTANDEM_NO_SQLITE -DTANDEM_NO_ZSTD -DTANDEM_NO_LZMA -I $root/runtime"
+        undef_weak() {
+            nm -P "$@" 2>/dev/null | awk '$2 == "w" || $2 == "v" { print $1 }' | sort -u
+        }
+        def_syms() {
+            nm -P "$@" 2>/dev/null | awk '$2 ~ /^[TtDdBbRrVvWw]$/ { print $1 }' | sort -u
+        }
+        scan_alias() {
+            grep -nE '__attribute__[[:space:]]*\(\([^)]*alias[[:space:]]*\(' "$@" 2>/dev/null
+        }
+        scan_weak_import() {
+            grep -nE 'weak_import' "$@" 2>/dev/null
+        }
+        scan_weak_array() {
+            awk 'BEGIN { RS = ";" }
+                 { s = $0; gsub(/\n/, " ", s)
+                   if (s ~ /extern/ && s ~ /__attribute__\(\([^)]*weak/ && s ~ /\[/)
+                     print FILENAME ": weak array extern: " s }' "$@"
+        }
+
+        # Control: an object with an undefined weak reference must be reported.
+        printf 'extern int tdm_missing_hook(void) __attribute__((weak));\nint use(void) { return tdm_missing_hook ? tdm_missing_hook() : 0; }\n' >"$tmplink/control-weak.c"
+        if cc -c "$tmplink/control-weak.c" -o "$tmplink/control-weak.o" 2>"$tmplink/control.log"; then
+            in=$(undef_weak "$tmplink/control-weak.o")
+            if [ "$in" = "tdm_missing_hook" ]; then
+                ok "darwin-link (control: undefined weak symbol is reported)"
             else
-                bad darwin-link "undefined weak symbol(s) in runtime/core.o: $(printf '%s' "$undef" | tr '\n' ' ')"
-            fi
-            for sym in tandem_gc_maps_begin tandem_gc_maps_end; do
-                if nm -P "$tmplink/core.o" | awk -v s="$sym" '$1 == s && $2 ~ /^[VvWw]$/ { found = 1 } END { exit !found }'; then
-                    ok "darwin-link (runtime/core.o defines weak $sym)"
-                else
-                    bad darwin-link "runtime/core.o has no weak definition of $sym"
-                fi
-            done
-            if nm -P "$tmplink/core.o" | awk '$1 == "tandem_exe_path" && $2 ~ /^[TtDdBbRr]$/ { found = 1 } END { exit !found }'; then
-                ok "darwin-link (runtime/core.o defines tandem_exe_path)"
-            else
-                bad darwin-link "runtime/core.o has no definition of tandem_exe_path"
+                bad darwin-link "control weak object was not reported: $in"
             fi
         else
-            bad darwin-link "runtime/core.c did not compile: $(tr '\n' ' ' <"$tmplink/core.log")"
+            bad darwin-link "control weak object did not compile: $(tr '\n' ' ' <"$tmplink/control.log")"
         fi
-        rm -rf "$tmplink"
+        # Control: a reference without a definition must have no tandem_exe_path.
+        printf '#include <stddef.h>\n#include <stdbool.h>\nextern bool tandem_exe_path(char *, size_t);\nbool use_exe(char *b, size_t n) { return tandem_exe_path(b, n); }\n' >"$tmplink/control-exe.c"
+        if cc -c "$tmplink/control-exe.c" -o "$tmplink/control-exe.o" 2>"$tmplink/control.log"; then
+            if def_syms "$tmplink/control-exe.o" | grep -qx tandem_exe_path; then
+                bad darwin-link "control object falsely appeared to define tandem_exe_path"
+            else
+                ok "darwin-link (control: missing tandem_exe_path definition is reported)"
+            fi
+        else
+            bad darwin-link "control exe object did not compile: $(tr '\n' ' ' <"$tmplink/control.log")"
+        fi
+        # Control: the source probes must catch all three rejected constructs.
+        cat >"$tmplink/control-bad.c" <<'CTRL'
+extern int ghost[] __attribute__((weak));
+extern int mirror[] __attribute__((weak, alias("ghost")));
+extern int foreign(void) __attribute__((weak_import));
+CTRL
+        if [ -n "$(scan_alias "$tmplink/control-bad.c")" ] && \
+           [ -n "$(scan_weak_import "$tmplink/control-bad.c")" ] && \
+           [ -n "$(scan_weak_array "$tmplink/control-bad.c")" ]; then
+            ok "darwin-link (control: alias, weak_import and undefined weak arrays are reported)"
+        else
+            bad darwin-link "control source was not fully reported by the Darwin construct probes"
+        fi
 
-        # The Darwin branches must select the platform API, and the link-time
-        # boundary names must be the emitter's explicit labels, not GNU-ld-only
-        # section bounds.
+        # Compile every runtime source the produced program links, with the
+        # flags build.c uses, and inspect every object.
+        sources=$(sed -n '/RUNTIME_SOURCES\[\] = {/,/};/p' "$root/compiler/build.c" |
+            grep -o '"[a-z0-9_]*\.c"' | tr -d '"')
+        rt_objs=""
+        rt_compile_fail=""
+        for src in $sources; do
+            obj="$tmplink/${src%.c}.o"
+            # shellcheck disable=SC2086
+            if cc $rtflags "$root/runtime/$src" -o "$obj" 2>"$tmplink/rt.log"; then
+                rt_objs="$rt_objs $obj"
+            else
+                rt_compile_fail="$rt_compile_fail $src"
+            fi
+        done
+        if [ -n "$rt_compile_fail" ]; then
+            bad darwin-link "runtime objects did not compile:$rt_compile_fail: $(tr '\n' ' ' <"$tmplink/rt.log")"
+        else
+            undef=$(undef_weak $rt_objs)
+            if [ -z "$undef" ]; then
+                ok "darwin-link (no runtime object linked into a produced program has an undefined weak symbol)"
+            else
+                bad darwin-link "undefined weak symbol(s) in runtime objects: $(printf '%s' "$undef" | tr '\n' ' ')"
+            fi
+            boundary_undef=$(nm -P $rt_objs 2>/dev/null |
+                awk '($1 == "tandem_gc_maps_begin" || $1 == "tandem_gc_maps_end") && $2 !~ /^[VvWwRrDdBbTt]$/' | sort -u)
+            if [ -z "$boundary_undef" ] &&
+               def_syms $rt_objs | grep -qx tandem_gc_maps_begin &&
+               def_syms $rt_objs | grep -qx tandem_gc_maps_end; then
+                ok "darwin-link (both GC map boundary symbols are defined in the runtime objects)"
+            else
+                bad darwin-link "a GC map boundary symbol is undefined in the runtime objects"
+            fi
+            if def_syms $rt_objs | grep -qx tandem_exe_path; then
+                ok "darwin-link (tandem_exe_path is defined in a runtime object)"
+            else
+                bad darwin-link "tandem_exe_path is not defined in any runtime object"
+            fi
+        fi
+
+        # Source gate over runtime/ and compiler/x64*: nothing there may use a
+        # construct clang rejects on Darwin.
+        src_files=$(ls "$root"/runtime/*.c "$root"/runtime/*.h "$root"/compiler/x64*.c "$root"/compiler/x64*.h 2>/dev/null)
+        bad_src=""
+        if [ -n "$(scan_alias $src_files)" ]; then bad_src="$bad_src alias-attribute"; fi
+        if [ -n "$(scan_weak_import $src_files)" ]; then bad_src="$bad_src weak_import"; fi
+        if [ -n "$(scan_weak_array $src_files)" ]; then bad_src="$bad_src undefined-weak-array"; fi
+        if [ -z "$bad_src" ]; then
+            ok "darwin-link (runtime/ and compiler/x64* avoid Darwin-rejected constructs)"
+        else
+            bad darwin-link "Darwin-rejected construct(s) in runtime/ or compiler/x64*: $bad_src"
+        fi
+
+        # The Darwin branch itself: the executable path uses the Mach-O API,
+        # and no alias attribute is active when __APPLE__ is defined.
         if grep -q "_NSGetExecutablePath" "$root/runtime/core.c" && \
            grep -q "tandem_gc_maps_begin" "$root/compiler/x64_gc.c" && \
            grep -q "tandem_gc_maps_end" "$root/compiler/x64_gc.c"; then
@@ -2846,12 +2930,43 @@ if wanted darwin-link; then
         else
             bad darwin-link "Darwin branch or map boundary labels missing from the source"
         fi
+        if awk '
+            BEGIN { depth = 0; active = 1; bad = 0 }
+            {
+                line = $0
+                if (line ~ /^[ \t]*#(if|ifdef|ifndef)/) {
+                    stack[++depth] = active
+                    if (line ~ /__APPLE__/) {
+                        if (line ~ /ifndef/) active = 0
+                        else if (line ~ /!/) active = 0
+                        else active = active && 1
+                    }
+                } else if (line ~ /^[ \t]*#else/) {
+                    if (depth > 0) active = stack[depth] && !active
+                } else if (line ~ /^[ \t]*#elif/) {
+                    if (depth > 0) active = stack[depth] && !active
+                } else if (line ~ /^[ \t]*#endif/) {
+                    if (depth > 0) active = stack[depth--]
+                } else if (active && line ~ /alias[ \t]*\(/) {
+                    bad = 1
+                }
+            }
+            END { exit bad }
+        ' "$root/runtime/core.c"; then
+            ok "darwin-link (no alias attribute under __APPLE__ in runtime/core.c)"
+        else
+            bad darwin-link "runtime/core.c uses an alias attribute in the Darwin branch"
+        fi
+
+        # No runtime file may fall back to the GNU-ld section bounds or a local
+        # extern for tandem_exe_path.
         if grep -q "__start_tandem_gc_maps\|__stop_tandem_gc_maps\|extern bool tandem_exe_path" \
                 "$root/runtime/core.c" "$root/runtime/dyn.c" "$root/runtime/cabi.c"; then
             bad darwin-link "GNU-ld section bounds or local tandem_exe_path extern remain in the runtime"
         else
             ok "darwin-link (no GNU-ld map bounds or local tandem_exe_path extern in the runtime)"
         fi
+        rm -rf "$tmplink"
     else
         skip_group darwin-link "no nm here"
     fi
