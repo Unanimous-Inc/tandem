@@ -1,0 +1,14 @@
+//! stdout: ^row col 3$
+// The fused path evaluates the base, then the row subscript, then the column
+// subscript, once each, before reading the cell.
+fn rowAt(): f64 {
+  print("row ");
+  return 1;
+}
+fn colAt(): f64 {
+  print("col ");
+  return 0;
+}
+const d: f64[][] = [[1, 2], [3, 4]];
+const v = d[rowAt()][colAt()];
+println(v);
