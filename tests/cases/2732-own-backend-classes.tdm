@@ -1,0 +1,23 @@
+// Class declarations, instance fields, methods, constructors and static
+// members through the own backend's class lowering.
+class Point {
+  x: f64 = 0;
+  y: f64 = 0;
+  static made: f64 = 0;
+
+  constructor(self: Point, x: f64, y: f64) {
+    self.x = x;
+    self.y = y;
+    Point.made++;
+  }
+
+  sum(self: Point): f64 { return self.x + self.y; }
+}
+
+const p = new Point(3, 4);
+assert(p.x === 3 && p.y === 4);
+assert(p.sum() === 7);
+const q = new Point(1, 2);
+assert(q.sum() === 3 && Point.made === 2);
+assert(p is Point);
+println("classes ok");
