@@ -3152,6 +3152,9 @@ Value tandem_os_method_many(uint32_t id, int argc, Value *argv) {
 
 Value tandem_os_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
+    Value tdm_out = V_UNDEF;
+    if (tandem_tdm_try("os", id, argc, a0, a1, a2, a3, a4, a5, &tdm_out))
+        return tdm_out;
     if (id == M_OS_EXEC || id == M_OS_EXEC_FILE || id == M_OS_SPAWN)
         return os_async_method(id, argc, a0, a1, a2, a3, a4, a5);
 

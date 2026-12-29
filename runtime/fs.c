@@ -3859,6 +3859,9 @@ static Value fs_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
 
 Value tandem_fs_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                        Value a3, Value a4, Value a5) {
+    Value tdm_out = V_UNDEF;
+    if (tandem_tdm_try("fs", id, argc, a0, a1, a2, a3, a4, a5, &tdm_out))
+        return tdm_out;
     if (id == M_FS_SCAN_FILES_ASYNC) return scan_files_async(argc, a0, a1);
     if (id >= M_FS_ASYNC_MIN && id <= M_FS_ASYNC_MAX)
         return fs_async_method(id, argc, a0, a1, a2, a3, a4, a5);

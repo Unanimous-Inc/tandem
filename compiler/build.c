@@ -2033,6 +2033,25 @@ static bool program_cache_key(const char *path, const char *opt, bool debug, boo
     if (fast) hash_bytes(&h, "fast", 4);
     hash_bytes(&h, cc_name(), strlen(cc_name()));
     hash_bytes(&h, runtime_dir(), strlen(runtime_dir()));
+    // The runtime sources are linked into every program, so a runtime edit
+    // changes the binary this key names. Hashing the directory alone let a
+    // cached program outlive a changed runtime C file.
+    for (int i = 0; RUNTIME_SOURCES[i]; i++) {
+        size_t len = 0;
+        char *text = read_whole(str_fmt("%s/%s", runtime_dir(), RUNTIME_SOURCES[i]), &len);
+        if (!text) { free(text); return false; }
+        hash_bytes(&h, RUNTIME_SOURCES[i], strlen(RUNTIME_SOURCES[i]));
+        hash_bytes(&h, text, len);
+        free(text);
+    }
+    for (int i = 0; RUNTIME_HEADERS[i]; i++) {
+        size_t len = 0;
+        char *text = read_whole(str_fmt("%s/%s", runtime_dir(), RUNTIME_HEADERS[i]), &len);
+        if (!text) { free(text); return false; }
+        hash_bytes(&h, RUNTIME_HEADERS[i], strlen(RUNTIME_HEADERS[i]));
+        hash_bytes(&h, text, len);
+        free(text);
+    }
     for (int i = 0; i < cli_libs.len; i++) {
         hash_bytes(&h, "lib:", 4);
         hash_bytes(&h, cli_libs.data[i], strlen(cli_libs.data[i]));

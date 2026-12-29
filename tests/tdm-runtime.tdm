@@ -1,0 +1,79 @@
+// The differential fixture for the Tandem-written fs/os/process port
+// (runtime/tdm/*.tdm). tests/tdm-runtime.sh runs this program twice: once on
+// the C runtime and once with TANDEM_RUNTIME_TDM=fs,os,process, and requires
+// identical output. Keep the operations here inside the ported surface, and
+// keep the output independent of the temporary directory's random name.
+
+const base = fs.mkdtempSync("/tmp/tdm-runtime-case-");
+
+fn rel(s: string): string {
+  return s.replaceAll(base, "<base>");
+}
+
+fn show(label: string, action: fn): void {
+  try {
+    println(label + "=" + String(action()));
+  } catch (e) {
+    println(label + "!" + rel(String(e)));
+  }
+}
+
+const f = base + "/a.txt";
+show("mkdtemp", () => { return base.startsWith("/tmp/tdm-runtime-case-"); });
+show("exists-no", () => { return fs.existsSync(f); });
+fs.writeFileSync(f, "hello\ntandem\n");
+show("read", () => { return fs.readFileSync(f); });
+show("exists-yes", () => { return fs.existsSync(f); });
+fs.appendFileSync(f, "tail\n");
+show("append", () => { return fs.readFileSync(f); });
+show("missing-read", () => { return fs.readFileSync(base + "/missing.txt"); });
+show("missing-exists", () => { return fs.existsSync(base + "/missing.txt"); });
+fs.mkdirSync(base + "/sub");
+show("mkdir", () => { return fs.existsSync(base + "/sub"); });
+show("mkdir-again", () => { fs.mkdirSync(base + "/sub"); return "ok"; });
+fs.renameSync(f, base + "/b.txt");
+show("rename", () => { return fs.readFileSync(base + "/b.txt"); });
+fs.copyFileSync(base + "/b.txt", base + "/c.txt");
+show("copy", () => { return fs.readFileSync(base + "/c.txt"); });
+fs.symlinkSync(base + "/b.txt", base + "/link.txt");
+show("readlink", () => { return rel(fs.readlinkSync(base + "/link.txt")); });
+show("realpath", () => { return rel(fs.realpathSync(base + "/link.txt")); });
+fs.chmodSync(base + "/c.txt", 384);
+fs.truncateSync(base + "/c.txt", 5);
+show("truncate", () => { return fs.readFileSync(base + "/c.txt"); });
+fs.unlinkSync(base + "/c.txt");
+show("unlink", () => { return fs.existsSync(base + "/c.txt"); });
+show("unlink-missing", () => { fs.unlinkSync(base + "/c.txt"); return "ok"; });
+fs.rmSync(base + "/link.txt");
+show("rm-file", () => { return fs.existsSync(base + "/link.txt"); });
+fs.rmSync(base + "/not-there", { force: true });
+show("rm-force", () => { return "ok"; });
+fs.rmdirSync(base + "/sub");
+show("rmdir", () => { return fs.existsSync(base + "/sub"); });
+
+show("cwd", () => { return fs.cwd() === process.cwd(); });
+const start = process.cwd();
+fs.chdir(base);
+show("chdir", () => { return process.cwd() === fs.realpathSync(base); });
+process.chdir(start);
+show("chdir-back", () => { return process.cwd() === start; });
+const start2 = os.cwd();
+os.chdir(base);
+show("os-chdir", () => { return os.cwd() === fs.realpathSync(base); });
+os.chdir(start2);
+
+show("env-unset", () => { return os.getenv("TANDEM_TDM_RUNTIME_CASE"); });
+show("env-set", () => { os.setenv("TANDEM_TDM_RUNTIME_CASE", "value"); return os.getenv("TANDEM_TDM_RUNTIME_CASE"); });
+show("env-unset-now", () => { os.unsetenv("TANDEM_TDM_RUNTIME_CASE"); return os.getenv("TANDEM_TDM_RUNTIME_CASE"); });
+show("tmpdir", () => { return os.tmpdir(); });
+show("hostname", () => { return os.hostname().length > 0; });
+show("pid", () => { return os.getpid() > 0; });
+show("uid", () => { return os.getuid() === os.geteuid(); });
+show("login", () => { return os.getlogin() === undefined || os.getlogin().length > 0; });
+show("signal-name", () => { return String(process.signalName(15)); });
+show("signal-number", () => { return process.signalNumber("SIGTERM"); });
+show("signal-number-short", () => { return process.signalNumber("term"); });
+show("signal-unknown-number", () => { return String(process.signalName(999)); });
+show("signal-unknown-name", () => { return process.signalNumber("SIGBOGUS"); });
+
+fs.rmSync(base, { recursive: true, force: true });

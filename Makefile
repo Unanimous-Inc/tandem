@@ -65,6 +65,7 @@ test: bin/tandem
 	./tests/negative.sh
 	./tests/ir-verify.sh
 	./tests/differential.sh
+	./tests/tdm-runtime.sh
 	./tests/no-toolchain.sh
 
 # The S5 landing gate on its own: a build with no C compiler or LLVM tool
@@ -114,6 +115,10 @@ test-negative: bin/tandem
 # The same computation through Tandem and a reference interpreter.
 test-differential: bin/tandem
 	./tests/differential.sh
+
+# Runtime files ported to Tandem, compared against their C twins.
+test-tdm-runtime: bin/tandem
+	./tests/tdm-runtime.sh
 
 # Bounded allocation in a loop must not grow the live set. Separate from `test`
 # because each case allocates millions of objects and would dominate the run.

@@ -663,3 +663,129 @@ Value tandem_dyn_libs(void) {
     }
     return out;
 }
+
+// ---- Tandem-written runtime modules (docs/without-llvm.md S5/S6) ----------
+//
+// An interim hook for the runtime-in-Tandem port: when the environment names
+// a module (`TANDEM_RUNTIME_TDM=fs,os,process`) and the directory holding its
+// compiled `--shared` library (`TANDEM_RUNTIME_TDM_DIR`), a host method
+// dispatcher calls the Tandem implementation first. The Tandem side exposes
+// one function, `dispatch(args)`, where args is `[id, argc, a0..a5]`; it
+// answers `[handled, value]` or `[false, undefined]` when the operation is
+// left to the C twin. The C twin still owns the default path until the port
+// is clean, and an exception raised in Tandem is left pending for the
+// generated code that called the host method.
+
+typedef Value (*TdmModuleFn)(Value self, int argc, Value a0, Value a1, Value a2,
+                             Value a3, Value a4, Value a5);
+
+typedef struct TdmModule {
+    const char *name;
+    void *handle;
+    TdmModuleFn dispatch;
+    int state; // 0 not tried, 1 loaded, -1 unavailable
+} TdmModule;
+
+static TdmModule tdm_modules[] = {{"fs", NULL, NULL, 0},
+                                  {"os", NULL, NULL, 0},
+                                  {"process", NULL, NULL, 0}};
+
+// `TANDEM_RUNTIME_TDM` is a comma-separated module list; an empty or unset
+// value leaves every C twin in charge.
+static bool tdm_module_enabled(const char *name) {
+    const char *env = getenv("TANDEM_RUNTIME_TDM");
+    if (!env || !*env) return false;
+    size_t n = strlen(name);
+    const char *p = env;
+    while (*p) {
+        while (*p == ',' || *p == ' ') p++;
+        const char *start = p;
+        while (*p && *p != ',' && *p != ' ') p++;
+        if ((size_t)(p - start) == n && memcmp(start, name, n) == 0) return true;
+    }
+    return false;
+}
+
+// Load one module once. A module that cannot be loaded on the machine is left
+// unavailable so the C twin answers; the point of the switch is comparison,
+// not making a build fail for a missing optional library.
+static TdmModule *tdm_module(const char *name) {
+    TdmModule *m = NULL;
+    for (size_t i = 0; i < sizeof tdm_modules / sizeof tdm_modules[0]; i++)
+        if (strcmp(tdm_modules[i].name, name) == 0) m = &tdm_modules[i];
+    if (!m || !tdm_module_enabled(name)) return NULL;
+    if (m->state != 0) return m->state == 1 ? m : NULL;
+    const char *dir = getenv("TANDEM_RUNTIME_TDM_DIR");
+    if (!dir || !*dir) {
+        m->state = -1;
+        return NULL;
+    }
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s.so", dir, name);
+    void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!handle) {
+        m->state = -1;
+        return NULL;
+    }
+    TdmLoad load = (TdmLoad)dlsym(handle, "tdm_lib_load");
+    if (load) {
+        Value nothing[6] = {V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF};
+        load(V_UNDEF, 0, nothing);
+    }
+    m->dispatch = (TdmModuleFn)dlsym(handle, "tdm_export_dispatch");
+    if (!m->dispatch) {
+        dlclose(handle);
+        m->state = -1;
+        return NULL;
+    }
+    m->handle = handle;
+    m->state = 1;
+    return m;
+}
+
+bool tandem_tdm_try(const char *module, uint32_t id, int argc, Value a0, Value a1,
+                    Value a2, Value a3, Value a4, Value a5, Value *out) {
+    TdmModule *m = tdm_module(module);
+    if (!m) return false;
+    Value args = tandem_array_new(8);
+    tandem_array_push(args, from_double((double)id));
+    tandem_array_push(args, from_double((double)argc));
+    tandem_array_push(args, a0);
+    tandem_array_push(args, a1);
+    tandem_array_push(args, a2);
+    tandem_array_push(args, a3);
+    tandem_array_push(args, a4);
+    tandem_array_push(args, a5);
+    Value r = m->dispatch(V_UNDEF, 1, args, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF,
+                          V_UNDEF);
+    if (tandem_exception_flag) {
+        *out = V_UNDEF;
+        return true;
+    }
+    if (!is_arr(r)) return false;
+    Arr *arr = as_arr(r);
+    if (arr->len < 2 || arr->data[0] != V_TRUE) return false;
+    *out = arr->data[1];
+    // A trace line for the differential suite: one `module id` per call the
+    // Tandem module owned, so a matching output proves the ported path ran.
+    const char *log = getenv("TANDEM_RUNTIME_TDM_LOG");
+    if (log && *log) {
+        FILE *fp = fopen(log, "a");
+        if (fp) {
+            fprintf(fp, "%s %u\n", module, (unsigned)id);
+            fclose(fp);
+        }
+    }
+    return true;
+}
+
+// The errno value after a libc call, so a ported operation can build the same
+// message the C twin does. This is a bridge, not a Tandem API: the port reads
+// it through an `extern "c"` declaration.
+int tandem_tdm_errno(void) { return errno; }
+
+// Null-address tests for the Tandem runtime port: an `extern` pointer value is
+// a Foreign wrapper whatever C returned, so a Tandem `=== null` never sees a
+// C NULL. The port asks through these.
+int tandem_tdm_ptr_null(void *p) { return p ? 0 : 1; }
+int tandem_tdm_cstr_null(const char *p) { return p ? 0 : 1; }
