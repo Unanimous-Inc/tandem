@@ -2088,7 +2088,8 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
     uint64_t key = 0;
     char *pubdir = NULL;
     char *pub_bin = NULL;
-    if (build_backend() != 1 && !keep && program_cache_key(path, opt, debug, true, &key)) {
+    if (build_backend() != 1 && !g_tiny && !keep &&
+        program_cache_key(path, opt, debug, true, &key)) {
         char *root = cache_root();
         mkdir_p(root);
         pubdir = str_fmt("%s/run-%016" PRIx64, root, key);
