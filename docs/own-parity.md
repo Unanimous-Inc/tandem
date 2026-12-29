@@ -141,6 +141,3 @@ request (tick rule). When every row in this file is green, the flip is the one
 line in `compiler/build.c` that makes `build_backend()` answer `1` with no
 environment override, together with the `backend (the default stays LLVM)`
 check in `tests/tooling.sh`.
-
-Run the guard with `bash tests/tooling.sh own-parity`; compare a fresh tally
-with `bash tests/own-parity-check.sh --tally <file>`.
