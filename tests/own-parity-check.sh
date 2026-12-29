@@ -14,7 +14,8 @@
 # - a suite row's status or count is not one of the forms the ledger uses;
 # - a PASS suite row is not ticked green, or a FAIL row claims green;
 # - the ledger does not name the full commit its counts were recorded at, or
-#   that commit is not in this tree's history;
+#   that commit is not in this tree's history (in a shallow clone whose history
+#   stops before that commit, the check accepts the sha's shape and says so);
 # - --tally FILE is given and a row's result, passed or failed count differs
 #   from that run's tally (the file tests/own-suite.sh writes with --out).
 #
@@ -157,10 +158,17 @@ fi
 # The counts belong to a named commit. A short hash is refused: it can collide
 # or be misread, and the point is to be able to re-read that exact tree.
 commit=$(awk -F'`' '/^Counts recorded at commit / { print $2; exit }' "$ledger")
+commit_note=""
 if ! printf '%s' "$commit" | grep -qE '^[0-9a-f]{40,64}$'; then
     err "the ledger does not name the commit its counts were recorded at (a line: Counts recorded at commit \`<full sha>\`)"
-elif ! git -C "$root" cat-file -e "$commit^{commit}" 2>/dev/null; then
+elif printf '%s' "$commit" | grep -qE '^0+$'; then
     err "the recorded commit $commit is not in this tree's history"
+elif ! git -C "$root" cat-file -e "$commit^{commit}" 2>/dev/null; then
+    if [ "$(git -C "$root" rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+        commit_note=" (commit object absent in this shallow clone; sha shape checked only)"
+    else
+        err "the recorded commit $commit is not in this tree's history"
+    fi
 fi
 
 # With a tally from a real run, the counts in the table must be exactly that
@@ -201,5 +209,5 @@ if [ "$fail" != 0 ]; then
 fi
 short=$(printf '%s' "$commit" | cut -c1-8)
 count=$(printf '%s\n' "$known" | grep -c .)
-printf 'own-parity-check: %s suites listed; counts recorded at %s\n' "$count" "$short"
+printf 'own-parity-check: %s suites listed; counts recorded at %s%s\n' "$count" "$short" "$commit_note"
 exit 0
