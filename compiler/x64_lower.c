@@ -222,6 +222,27 @@ static const char *intern_cstring(L *l, const char *s) {
     return l->cstr_names[l->ncstrs - 1];
 }
 
+static void extern_global_store32(L *l, const char *name, IrVal v) {
+    if (!ir_module_find_global(l->mod, name))
+        ir_module_global(l->mod, ir_strdup(l->mod, name), 4, 4, false, true, NULL, 0);
+    IrVal addr = emit_inst(l, ir_global_addr(&l->b, name));
+    ir_store(&l->b, addr, v, 4);
+}
+
+static void extern_global_store64(L *l, const char *name, IrVal v) {
+    if (!ir_module_find_global(l->mod, name))
+        ir_module_global(l->mod, ir_strdup(l->mod, name), 8, 8, false, true, NULL, 0);
+    IrVal addr = emit_inst(l, ir_global_addr(&l->b, name));
+    ir_store(&l->b, addr, v, 8);
+}
+
+static IrVal extern_global_load32(L *l, const char *name) {
+    if (!ir_module_find_global(l->mod, name))
+        ir_module_global(l->mod, ir_strdup(l->mod, name), 4, 4, false, true, NULL, 0);
+    IrVal addr = emit_inst(l, ir_global_addr(&l->b, name));
+    return emit_inst(l, ir_load(&l->b, addr, IR_T_I32, 4));
+}
+
 static IrVal extern_global_load(L *l, const char *name) {
     if (!ir_module_find_global(l->mod, name))
         ir_module_global(l->mod, ir_strdup(l->mod, name), 8, 8, false, true, NULL, 0);
