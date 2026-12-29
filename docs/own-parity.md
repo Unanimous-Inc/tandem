@@ -15,6 +15,9 @@ answer through the own path.
 This file is a ledger, not a status note. Every row below is a gate. The
 default backend stays LLVM until every row is green.
 
+At `2fb8006c` (29 December 2026), 4 of 8 suites are green and 0 of 18
+capability rows are green. The default stays LLVM.
+
 ## The rules
 
 **Tick rule.** A row turns green only when its suite is fully `PASS` through
