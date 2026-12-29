@@ -99,8 +99,8 @@ your own project.
   server-rendered pages,
   [no-std mode](docs/no-std.md) (core, alloc and std tiers, with the runtime
   left out of a core binary), its [core-binary guide](docs/no-std-guide.md),
-  the v5.1 [tiny executable mode](docs/tiny-binaries.md) (`--tiny`, off by
-  default), and [reference divergences](docs/reference-divergences.md).
+  the v5.1 [tiny executable mode](docs/tiny-binaries.md) (the own backend's
+  core-tier default; `--tiny` remains accepted), and [reference divergences](docs/reference-divergences.md).
 - [docs/zed.md](docs/zed.md) — using Tandem in Zed: the extension, the language
   server, snippets and the project tasks.
 - Benchmarks: against `clang -O2` C over 22 workloads, 2 of 22 rows are at or

@@ -656,7 +656,7 @@ tandem version                    print the version
 | `--c-shared` | `build` writes a C ABI module: plain C exports, a `TDMCAB1` manifest and a self-contained runtime (`docs/c-abi-modules.md`) |
 | `--c-header <p>` | with `--c-shared`, write the C header to `p` |
 | `--no-std` | build without the standard library (the core tier) |
-| `--tiny` | (v5.1, `build`) freestanding single-segment ELF with no linker, off by default (core tier, own backend; `docs/tiny-binaries.md`) |
+| `--tiny` | (v5.1, `build`) freestanding single-segment ELF; the own backend's default for the core tier (accepted for compatibility; full output for richer tiers; `docs/tiny-binaries.md`) |
 | `--verify` | run the IR verifier on the emitted module and report the first failure |
 | `--tier <t>` | runtime tier: core, alloc or std (default: std) |
 | `--backend <b>` | code generator: `llvm` (default) or `own`; `TANDEM_BACKEND` sets the same switch |

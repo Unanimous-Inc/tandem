@@ -16,7 +16,7 @@ are slower or noisier.
 | layout | `tests/layout-tests.sh` | tagged value encoding and struct/tuple/array layouts for the own backend (`make test-layout`) |
 | negative | `tests/negative.sh` | the compiler **refuses** bad programs, at compile time |
 | differential | `tests/differential.sh` | Tandem and a reference language agree, or differ on the record |
-| tiny | `tests/tiny.sh` | the v5.1 `--tiny` writer: the 80-byte constant-exit floor, a write+exit hello, a core program beside its normal build, and the non-core refusal |
+| tiny | `tests/tiny.sh` | the v5.1 tiny writer: the 80-byte constant-exit floor, a write+exit hello, a core program beside its normal build, the own-backend default, `--tiny` compatibility and the std-tier fallback |
 | own backend | `tests/own-suite.sh` | the eight suites under `TANDEM_BACKEND=own`, and the tally of which pass and the named reason for each failure (`docs/without-llvm.md`) |
 | own parity ledger | `tests/own-parity-check.sh` | `docs/own-parity.md` lists every suite the own-suite runner knows, names the commit its counts came from, and matches a run tally when one is passed (`tests/tooling.sh own-parity`) |
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
