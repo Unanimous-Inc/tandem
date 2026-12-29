@@ -623,6 +623,20 @@ first appears in; the release note follows the tag.
   `malloc` while the language keeps doubles in a row per line. Cases 2540-2543.
   The full 22-row table is in `docs/benchmark-results.md`.
 
+
+- **Flat numeric matrix build** — 29 December 2026 (open PR). The recognised
+  row loop (`docs/flat-numeric-matrix.md`) is one `tandem_matrix_new(rows, cols)`
+  call: every zero row is carved in one arena advance, packed when the row is
+  at most 16 cells and two blocks above that; the row binding and the outer
+  counter must be used nowhere else, and the row width may not mention the
+  counter, or the loop stays general. Quiet gate against main `6a95650` (100
+  interleaved rounds, load 1.88-2.29 for the matrix rows): `8 4000` -11.4%,
+  `32 300` -21.2%, `128 20` -11.8%, `512 1` -2.0%, `2048 1` -36.1%; retired
+  instructions on `8 4000` 16.75M -> 14.04M (-16.2%). Passing `bintree` rows
+  +0.7% and -2.2%, every other row inside the scatter. Rows now 5.12x, 4.20x,
+  2.87x, 2.40x, 1.99x against C. Cases 2544-2547. Full table in
+  `docs/benchmark-results.md`.
+
 ## Measured and not shipped
 
 Work that was built, measured, and left out because the number did not earn its
