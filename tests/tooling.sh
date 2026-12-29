@@ -1290,7 +1290,7 @@ if wanted x64-rt; then
     if out=$($cc -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter \
         -I "$root/compiler" -I "$root" \
         -o "$work/x64_rt_test" "$root/tests/x64_rt_test.c" \
-        "$root/compiler/x64_rt.c" 2>&1); then
+        "$root/compiler/x64_rt.c" "$root/compiler/ir.c" 2>&1); then
         if out=$("$work/x64_rt_test" 2>&1); then
             ok "x64_rt ($out)"
         else

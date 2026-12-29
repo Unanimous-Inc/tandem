@@ -1,8 +1,8 @@
 // Unit test for compiler/x64_rt.c: the runtime function list, System V
 // argument marshalling, result handling and the safepoint predicate.
 //
-// Built and run by tests/tooling.sh (group x64-rt) with only x64_rt.c linked
-// beside this file: the x64 helpers below are the frame-slot backend's
+// Built and run by tests/tooling.sh (group x64-rt) with x64_rt.c and ir.c
+// linked beside this file: the x64 helpers below are the frame-slot backend's
 // contract, captured as text, so the test also pins the assembly this unit
 // emits for every runtime entry point in the table.
 
@@ -53,26 +53,6 @@ void x64_store_slot(X64Ctx *ctx, IrVal v, const char *reg) {
 }
 
 int x64_new_label(X64Ctx *ctx) { return ctx->label_seq++; }
-
-// ir.h accessors x64_rt.c references: only the variadic path needs value types,
-// and the return-type name is used in diagnostics.
-IrType ir_val_type(const IrFunc *f, IrVal v) {
-    return f && v < f->nvalues ? f->values[v].type : IR_T_I64;
-}
-
-const char *ir_type_name(IrType t) {
-    switch (t) {
-        case IR_T_VOID: return "void";
-        case IR_T_I1: return "i1";
-        case IR_T_I8: return "i8";
-        case IR_T_I16: return "i16";
-        case IR_T_I32: return "i32";
-        case IR_T_I64: return "i64";
-        case IR_T_F64: return "f64";
-        case IR_T_PTR: return "ptr";
-        default: return "?";
-    }
-}
 
 // ---- test helpers ---------------------------------------------------------
 
