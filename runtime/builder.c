@@ -68,7 +68,7 @@ static void b_set_ascii(Builder *b, bool a) {
 }
 
 static size_t block_size_for(size_t cap) {
-    return (sizeof(Str) + cap + 1 + 7u) & ~(size_t)7u;
+    return tdm_str_bytes(cap);
 }
 
 // Move the text into a Str block with room for `need` bytes, doubling from 64.

@@ -1229,8 +1229,7 @@ static bool str_bytes_are_ascii(const char *data, size_t len) {
 }
 
 static Str *str_alloc(size_t len, size_t cap) {
-    size_t size = sizeof(Str) + cap + 1;
-    size = (size + 7u) & ~(size_t)7u;
+    size_t size = tdm_str_bytes(cap);
     Str *s = (Str *)tandem_alloc(size);
     tandem_gc_block_is_atom(s);
     s->h.tag = T_STR;
@@ -2578,7 +2577,7 @@ static void array_payload_write(Arr *a, Value v) {
 static inline bool array_packed_bump(size_t cap, bool numbers, Value *out) {
     if (cap > ARR_PACK_MAX) return false;
     if (cap < 4) cap = 4;
-    size_t size = (sizeof(Arr) + cap * sizeof(Value) + 7u) & ~(size_t)7u;
+    size_t size = tdm_array_packed_bytes(cap);
     size_t bin = size / 8u;
     if (!gc_enabled || gc_allocated >= gc_threshold || bin >= GC_EXACT_BINS ||
         free_exact[bin] ||
@@ -2619,7 +2618,7 @@ static Value array_new_typed(size_t cap, bool numbers) {
         // non-numeric case zeroes the tail so the collector may scan the whole
         // block safely; a numeric block is skipped, and any write that could put
         // a pointer in changes the kind before the collector next sees it.
-        Arr *a = (Arr *)tandem_alloc(sizeof(Arr) + cap * sizeof(Value));
+        Arr *a = (Arr *)tandem_alloc(tdm_array_packed_bytes(cap));
         a->h.tag = T_ARR;
         a->h.size = sizeof(Arr);
         a->len = 0;
@@ -2641,7 +2640,7 @@ static Value array_new_typed(size_t cap, bool numbers) {
     a->len = 0;
     a->cap = (uint32_t)cap;
     a->flags = 0;
-    a->data = (Value *)tandem_alloc(cap * sizeof(Value));
+    a->data = (Value *)tandem_alloc(tdm_array_buffer_bytes(cap));
     array_block(a)->kind = numbers ? BLOCK_KIND_NUMBERS : BLOCK_KIND_STRINGS;
     return ptr_value(a);
 }

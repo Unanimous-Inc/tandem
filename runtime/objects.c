@@ -211,7 +211,7 @@ Value tandem_inst_new(Value cls) {
     if (!is_class(cls))
         tandem_panic_value("Type error: expected a class but got ", cls, "", 0, 0);
     Class *c = as_class(cls);
-    size_t size = sizeof(Inst) + sizeof(Value) * (size_t)c->nfields;
+    size_t size = tdm_inst_bytes(c->nfields);
     tandem_census_add(SITE_INST, size);
     Inst *inst = (Inst *)tandem_alloc(size);
     inst->h.tag = T_INST;
