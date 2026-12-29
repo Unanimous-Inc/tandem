@@ -1142,8 +1142,10 @@ static void format_call(Pbuf *b, const IrInst *i) {
     bool variadic = sig && sig->variadic;
     pb_str(b, "(");
     for (uint32_t k = 0; k < i->u.call.nargs; k++) {
-        if (k) pb_str(b, ", ");
-        if (variadic && k == nfixed) pb_str(b, "| ");
+        if (variadic && k == nfixed)
+            pb_str(b, "| ");
+        else if (k)
+            pb_str(b, ", ");
         IrType at = (k < nfixed && sig)
                         ? sig->params[k]
                         : ir_val_type(i->block->func, i->u.call.args[k]);
@@ -1328,7 +1330,6 @@ static void print_func_text(Pbuf *b, const IrFunc *f, const char *ind) {
         pb_str(b, ind);
         pb_str(b, "declare ");
         if (f->is_internal) pb_str(b, "internal ");
-        if (f->sig && f->sig->variadic) pb_str(b, "variadic ");
         pb_printf(b, "@%s", f->name);
         print_sig_types(b, f->sig);
         pb_printf(b, " -> %s\n", ir_type_name(f->sig ? f->sig->ret : IR_T_VOID));
