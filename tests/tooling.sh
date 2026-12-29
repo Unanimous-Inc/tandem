@@ -3084,11 +3084,20 @@ if wanted own-parity; then
     mkdir -p "$sx/tests" "$sx/docs"
     cp "$here/own-parity-check.sh" "$here/own-suite.sh" "$sx/tests/"
     cp "$ledger" "$sx/docs/own-parity.md"
-    if git -C "$sx" init -q && git -C "$sx" add -A && git -C "$sx" commit -q -m one; then
-        oldsha=$(git -C "$sx" rev-parse HEAD)
+    # The fixture commits are written with hash-object so the control needs no
+    # git identity (a CI runner has none).
+    if git -C "$sx" init -q && git -C "$sx" symbolic-ref HEAD refs/heads/main &&
+       git -C "$sx" add -A; then
+        tree1=$(git -C "$sx" write-tree)
+        oldsha=$(printf 'tree %s\nauthor a <a@b> 0 +0000\ncommitter a <a@b> 0 +0000\n\none\n' "$tree1" |
+            git -C "$sx" hash-object -w -t commit --stdin)
         sed "s/^Counts recorded at commit \`[0-9a-f]*\`/Counts recorded at commit \`$oldsha\`/" \
             "$ledger" > "$sx/docs/own-parity.md"
-        if git -C "$sx" add -A && git -C "$sx" commit -q -m two &&
+        git -C "$sx" add -A
+        tree2=$(git -C "$sx" write-tree)
+        newsha=$(printf 'tree %s\nparent %s\nauthor a <a@b> 0 +0000\ncommitter a <a@b> 0 +0000\n\ntwo\n' "$tree2" "$oldsha" |
+            git -C "$sx" hash-object -w -t commit --stdin)
+        if git -C "$sx" update-ref refs/heads/main "$newsha" &&
            git clone -q --depth 1 "file://$sx" "$sc"; then
             if bash "$sc/tests/own-parity-check.sh" >"$pw/shallow.out" 2>&1 &&
                grep -q 'shallow clone' "$pw/shallow.out"; then
