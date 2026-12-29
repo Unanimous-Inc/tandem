@@ -643,6 +643,11 @@ typedef struct {
 void tandem_dyn_error(const char *code, const char *message);
 Value tandem_dyn_open(Value spec, int line, int col);
 Value tandem_dyn_sym(Value lib, Value name, Value expect, int line, int col);
+
+// The interim Tandem-runtime bridge (runtime/dyn.c): see the comment there.
+bool tandem_tdm_try(const char *module, uint32_t id, int argc, Value a0, Value a1,
+                    Value a2, Value a3, Value a4, Value a5, Value *out);
+int tandem_tdm_errno(void);
 Value tandem_dyn_value(Value lib, Value name, Value expect, int line, int col);
 Value tandem_dyn_libs(void);
 // The manifest a compiled library carries, read out of the file without
