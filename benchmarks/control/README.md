@@ -42,6 +42,15 @@ where one side was optimised harder than the other is not a comparison. Ratio is
 | `regex-match` | 1410 ms | 135 ms | 10.44 | 10.44x slower | POSIX `regexec` |
 | `matmul` | 2882 ms | 665 ms | 4.33 | 4.33x slower | plain `i-j-k` loop |
 
+`str-sort` was added with the runtime's string-array sort path (28 December,
+beasted, `clang 23.1.7`, three rounds, load 12 at start, both sides `-O2`):
+before the change Tandem measured **461 ms** against C's 231 ms (**2.00x
+slower**); after it **187 ms** against C's 248 ms (**0.75, 1.33x faster**). The
+other rows run in the same session — `sort-1m` 554 -> 521 ms, `string-concat`
+161 -> 179, `hashmap` 371 -> 399, `array-reduce` 150 -> 179 — moved with the
+load on both sides rather than with the change, and none of them takes the
+string-array path (`sort-1m` compares numbers through a comparator).
+
 Two rows are Tandem wins, both for the same reason and both worth stating
 plainly rather than hiding:
 
@@ -104,6 +113,7 @@ through the object model against a struct offset.
 | `json-parse` | parse a document of 120,000 three-field objects into a DOM, then checksum | `n` |
 | `hashmap` | insert 800k string keys, then look up all of them | `n` |
 | `sort-1m` | sort a million integers | `n` |
+| `str-sort` | sort 300k words built from a 12-word vocabulary with the default compare | `n` |
 | `array-reduce` | sum and max over 4M doubles, 16 passes | `n passes` |
 | `field-access` | ten passes over 1M two-field objects, then a sum | `n` |
 | `string-concat` | build 500k fresh strings, fold each length into a hash, drop it | `n` |
