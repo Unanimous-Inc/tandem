@@ -10,7 +10,7 @@ are slower or noisier.
 | cases | `tests/run.sh` | programs do what they say |
 | front fuzz | `tests/front-fuzz.sh` | the lexer, parser and checker under ASan/UBSan on random bytes and mutated programs (`make test-front-fuzz`) |
 | stdlib fuzz | `tests/stdlib-fuzz.sh` | HTML escaping, URL decoding, router matching and session cookie parsing under ASan/UBSan on adversarial bytes, plus a corpus-seeded front-end pass over `tests/cases` (`make test-stdlib-fuzz`) |
-| tooling | `tests/tooling.sh` | `tandem fmt`, `lint`, `check`, `repl`, `pkg`, and the Zed project tasks |
+| tooling | `tests/tooling.sh` | `tandem fmt`, `lint`, `check`, `repl`, `pkg`, the Zed project tasks, and the Darwin runtime link gate |
 | guard | `tests/guard-tests.sh` | the stack-overflow guard's C paths |
 | layout | `tests/layout-tests.sh` | tagged value encoding and struct/tuple/array layouts for the own backend (`make test-layout`) |
 | negative | `tests/negative.sh` | the compiler **refuses** bad programs, at compile time |
