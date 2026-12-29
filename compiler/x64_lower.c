@@ -2117,10 +2117,31 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
         ir_store(&l->b, slot, cell, 8);
         var_add_cell(l, cs ? cs->id : -1, slot);
     }
-    for (int i = 0; i < (int)fn->params.len && i < 6; i++) {
-        Param *p = fn->params.data[i];
+    if (fn->recvParam && fn->recvParam->sym && !var_find(l, fn->recvParam->sym->id)) {
         IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
-        IrVal arg = (IrVal)(2 + i);
+        int sid = fn->recvParam->sym->id;
+        if (fn->recvParam->sym->captured) {
+            IrVal cell = x64_closure_cell_new(&l->b, 0);
+            ir_store(&l->b, slot, cell, 8);
+            var_add_cell(l, sid, slot);
+        } else {
+            var_add(l, sid, slot, IR_T_I64, false, NULL);
+            ir_store(&l->b, slot, 0, 8);
+        }
+    }
+    int argi = 0;
+    for (int i = 0; i < (int)fn->params.len; i++) {
+        Param *p = fn->params.data[i];
+        IrVal arg;
+        if (p->isReceiver) {
+            arg = 0;
+        } else if (argi < 6) {
+            arg = (IrVal)(2 + argi);
+            argi++;
+        } else {
+            continue;
+        }
+        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
         int sid = p->sym ? p->sym->id : -1;
         if (p->sym && p->sym->captured) {
             IrVal cell = x64_closure_cell_new(&l->b, arg);
@@ -2153,6 +2174,9 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     l->nvars = sav_nvars;
     l->capvars = sav_capvars;
     l->nloops = sav_nloops;
+    l->has_this = sav_has_this;
+    l->this_val = sav_this_val;
+    l->ncatch = sav_ncatch;
     l->ret = sav_ret;
     l->terminated = sav_term;
     return irf;
@@ -2165,6 +2189,7 @@ static void lower_fn(L *l, FnNode *fn) {
     l->f = irf;
     l->nvars = 0;
     l->nloops = 0;
+    l->ncatch = 0;
     ir_builder_init(&l->b, l->mod, irf);
     IrBlock *entry = ir_func_entry(irf);
     ir_builder_at(&l->b, entry);
@@ -2265,8 +2290,10 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
         Module *mm = prog->initOrder.data[mi];
         for (int i = 0; i < mm->body.len; i++) {
             Node *st = mm->body.data[i];
-            if (st->kind != N_DECL) continue;
-            Sym *s = st->as.decl.sym;
+            Sym *s = NULL;
+            if (st->kind == N_DECL) s = st->as.decl.sym;
+            else if (st->kind == N_CLASS_DECL && st->as.classDecl.cls)
+                s = st->as.classDecl.cls->sym;
             if (!s) continue;
             char gname[64];
             snprintf(gname, sizeof gname, ".Lg%d", s->id);
