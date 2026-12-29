@@ -9,6 +9,7 @@
 #include "x64.h"
 #include "ast.h"
 #include "builtins.h"
+#include "x64_closure.h"
 
 #include <stdarg.h>
 #include <stdlib.h>
@@ -27,6 +28,7 @@ typedef struct {
     IrType ty;
     bool is_global;
     const char *gname;
+    bool is_cell;  // the slot holds a Cell value (a captured variable)
 } Var;
 
 typedef struct {
@@ -92,7 +94,33 @@ static void var_add(L *l, int sym_id, IrVal ptr, IrType ty, bool is_global,
         l->capvars = l->capvars ? l->capvars * 2 : 32;
         l->vars = (Var *)realloc(l->vars, (size_t)l->capvars * sizeof(Var));
     }
-    l->vars[l->nvars++] = (Var){sym_id, ptr, ty, is_global, gname};
+    l->vars[l->nvars++] = (Var){sym_id, ptr, ty, is_global, gname, false};
+}
+
+static IrVal emit_inst(L *l, IrInst *i);
+
+static void var_add_cell(L *l, int sym_id, IrVal ptr) {
+    var_add(l, sym_id, ptr, IR_T_I64, false, NULL);
+    l->vars[l->nvars - 1].is_cell = true;
+}
+
+static IrVal var_read(L *l, Var *v) {
+    if (v->is_cell) {
+        IrVal cell = emit_inst(l, ir_load(&l->b, v->ptr, IR_T_I64, 8));
+        return x64_closure_cell_get(&l->b, cell);
+    }
+    if (l->std_tier)
+        return emit_inst(l, ir_load(&l->b, v->ptr, IR_T_I64, 8));
+    return emit_inst(l, ir_load(&l->b, v->ptr, v->ty, 8));
+}
+
+static void var_write(L *l, Var *v, IrVal val) {
+    if (v->is_cell) {
+        IrVal cell = emit_inst(l, ir_load(&l->b, v->ptr, IR_T_I64, 8));
+        x64_closure_cell_set(&l->b, cell, val);
+        return;
+    }
+    ir_store(&l->b, v->ptr, val, 8);
 }
 
 static Var *var_find(L *l, int sym_id) {
@@ -363,7 +391,8 @@ static void declare_locals(L *l, Node *n) {
             IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
             IrType ty = ast_type(n->as.decl.init);
             if (l->std_tier) ty = IR_T_I64;
-            var_add(l, s->id, slot, ty, false, NULL);
+            if (s->captured) var_add_cell(l, s->id, slot);
+            else var_add(l, s->id, slot, ty, false, NULL);
         }
         if (n->as.decl.init) declare_locals(l, n->as.decl.init);
         return;
@@ -384,7 +413,8 @@ static void declare_locals(L *l, Node *n) {
         Sym *s = n->as.forOf.sym;
         if (s && !var_find(l, s->id)) {
             IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
-            var_add(l, s->id, slot, IR_T_I64, false, NULL);
+            if (s->captured) var_add_cell(l, s->id, slot);
+            else var_add(l, s->id, slot, IR_T_I64, false, NULL);
         }
         declare_locals(l, n->as.forOf.body);
         return;
@@ -415,6 +445,7 @@ static void declare_locals(L *l, Node *n) {
 static IrVal emit_expr(L *l, Node *n);
 static void emit_stmt(L *l, Node *n);
 static bool cur_block_terminated(L *l);
+static IrFunc *ensure_closure_fn(L *l, FnNode *fn);
 
 static IrVal emit_builtin_print(L *l, Node *n, bool newline) {
     NodeVec *args = &n->as.call.args;
@@ -563,6 +594,15 @@ static IrVal emit_call(L *l, Node *n) {
         compile_error(n->line, n->col, "the own backend cannot resolve this call yet");
         return IR_NOVAL;
     }
+    if (l->std_tier && target && !target->isDecl) {
+        IrVal fnv = as_type(l, emit_expr(l, callee), ast_type(callee), IR_T_I64);
+        uint32_t argc = 0;
+        IrVal argv = emit_argv_ptr(l, &n->as.call.args, &argc);
+        IrVal args[5] = {fnv, i32_const(l, (int)argc), argv,
+                         i32_const(l, n->line), i32_const(l, n->col)};
+        IrType pt[5] = {IR_T_I64, IR_T_I32, IR_T_PTR, IR_T_I32, IR_T_I32};
+        return rt_call(l, "tandem_call", IR_T_I64, pt, args, 5);
+    }
     FnMap *fm = fn_find(l, target);
     if (!fm) {
         compile_error(n->line, n->col, "the own backend cannot resolve '%s'", target->name);
@@ -703,11 +743,7 @@ static IrVal emit_expr(L *l, Node *n) {
                 compile_error(n->line, n->col, "'%s' has no storage in the own backend", s->name);
                 return IR_NOVAL;
             }
-            if (l->std_tier) {
-                IrVal p = v->ptr;
-                return emit_inst(l, ir_load(&l->b, p, IR_T_I64, 8));
-            }
-            return emit_inst(l, ir_load(&l->b, v->ptr, v->ty, 8));
+            return var_read(l, v);
         }
         case N_BINARY: {
             BinOp op = n->as.binary.op;
@@ -785,7 +821,7 @@ static IrVal emit_expr(L *l, Node *n) {
                 Sym *s = t->as.name.sym;
                 Var *v = var_find(l, s->id);
                 if (!v) { compile_error(n->line, n->col, "no storage for increment"); return IR_NOVAL; }
-                IrVal old = emit_inst(l, ir_load(&l->b, v->ptr, v->ty, 8));
+                IrVal old = var_read(l, v);
                 if (l->std_tier) {
                     double d = 1.0;
                     uint64_t bits = 0;
@@ -795,7 +831,7 @@ static IrVal emit_expr(L *l, Node *n) {
                     IrType pt[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
                     IrVal nv = rt_call(l, op == OP_INC ? "tandem_add" : "tandem_sub",
                                        IR_T_I64, pt, a, 4);
-                    ir_store(&l->b, v->ptr, nv, 8);
+                    var_write(l, v, nv);
                     return nv;
                 }
                 IrType it = (l->std_tier || v->ty == IR_T_I1) ? IR_T_I64 : v->ty;
@@ -881,7 +917,7 @@ static IrVal emit_expr(L *l, Node *n) {
             Sym *s = t->as.name.sym;
             Var *v = var_find(l, s->id);
             if (!v) { compile_error(n->line, n->col, "no storage for postfix"); return IR_NOVAL; }
-            IrVal old = emit_inst(l, ir_load(&l->b, v->ptr, v->ty, 8));
+            IrVal old = var_read(l, v);
             if (l->std_tier) {
                 double d = 1.0;
                 uint64_t bits = 0;
@@ -891,7 +927,7 @@ static IrVal emit_expr(L *l, Node *n) {
                 IrType pt[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
                 IrVal nv = rt_call(l, n->as.postfix.op == OP_INC ? "tandem_add" : "tandem_sub",
                                    IR_T_I64, pt, a, 4);
-                ir_store(&l->b, v->ptr, nv, 8);
+                var_write(l, v, nv);
                 return old;
             }
             IrType it = (l->std_tier || v->ty == IR_T_I1) ? IR_T_I64 : v->ty;
@@ -912,7 +948,7 @@ static IrVal emit_expr(L *l, Node *n) {
                 IrVal val = emit_expr(l, n->as.assign.value);
                 IrType vt = ast_type(n->as.assign.value);
                 IrVal conv = as_type(l, val, vt, v->ty);
-                ir_store(&l->b, v->ptr, conv, 8);
+                var_write(l, v, conv);
                 return conv;
             }
             if (l->std_tier && t->kind == N_INDEX) {
@@ -1077,8 +1113,33 @@ static IrVal emit_expr(L *l, Node *n) {
             for (int k = 0; k < items->len; k++) {
                 Node *el = items->data[k];
                 if (el->kind == N_SPREAD) {
-                    compile_error(el->line, el->col, "spread in an array literal is not lowered yet");
-                    return IR_NOVAL;
+                    Node *src = el->as.spread.arg;
+                    IrVal sv = as_type(l, emit_expr(l, src), ast_type(src), IR_T_I64);
+                    IrVal a3[3] = {sv, i32_const(l, el->line), i32_const(l, el->col)};
+                    IrType p3[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+                    IrVal itstate = rt_call(l, "tandem_iter_begin", IR_T_I64, p3, a3, 3);
+                    IrBlock *sl = ir_block_new(l->f, NULL);
+                    IrBlock *sb = ir_block_new(l->f, NULL);
+                    IrBlock *sd = ir_block_new(l->f, NULL);
+                    ir_br(&l->b, sl);
+                    l->terminated = true;
+                    ir_builder_at(&l->b, sl);
+                    l->terminated = false;
+                    IrType p1[1] = {IR_T_I64};
+                    IrVal itv = rt_call(l, "tandem_iter_step", IR_T_I64, p1, &itstate, 1);
+                    IrVal dn = rt_call(l, "tandem_iter_done", IR_T_I1, p1, &itstate, 1);
+                    ir_condbr(&l->b, dn, sd, sb);
+                    l->terminated = true;
+                    ir_builder_at(&l->b, sb);
+                    l->terminated = false;
+                    IrVal pa[2] = {arr, itv};
+                    IrType pp[2] = {IR_T_I64, IR_T_I64};
+                    rt_call_void(l, "tandem_array_push", pp, pa, 2);
+                    ir_br(&l->b, sl);
+                    l->terminated = true;
+                    ir_builder_at(&l->b, sd);
+                    l->terminated = false;
+                    continue;
                 }
                 IrVal v = as_type(l, emit_expr(l, el), ast_type(el), IR_T_I64);
                 IrVal args[2] = {arr, v};
@@ -1137,6 +1198,39 @@ static IrVal emit_expr(L *l, Node *n) {
             }
             return acc == IR_NOVAL ? emit_string_literal(l, "", 0) : acc;
         }
+        case N_FN: {
+            if (!l->std_tier) {
+                compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
+                return IR_NOVAL;
+            }
+            FnNode *fn = n->as.fnExpr.fn;
+            if (!fn) return IR_NOVAL;
+            IrFunc *irf = ensure_closure_fn(l, fn);
+            if (!irf) return IR_NOVAL;
+            uint32_t ncap = (uint32_t)fn->captures.len;
+            uint32_t flags = 0;
+            if (fn->info && fn->info->isMem) flags |= X64_FN_MEM;
+            if (fn->isGenerator) flags |= X64_FN_GEN;
+            if (fn->isAsync) flags |= X64_FN_ASYNC;
+            uint32_t min_args = fn->info ? (uint32_t)fn->info->minArgs : 0;
+            uint32_t max_args = fn->info && fn->info->maxArgs != INT_MAX
+                                    ? (uint32_t)fn->info->maxArgs
+                                    : 0xffffffffu;
+            IrVal closure = x64_closure_new(&l->b, irf->name, (uint32_t)fn->params.len,
+                                            flags, ncap, min_args, max_args);
+            for (uint32_t k = 0; k < ncap; k++) {
+                Sym *cs = fn->captures.data[k];
+                Var *v = cs ? var_find(l, cs->id) : NULL;
+                if (!v || !v->is_cell) {
+                    compile_error(n->line, n->col, "cannot capture '%s' in the own backend",
+                                  cs && cs->name ? cs->name : "?");
+                    return IR_NOVAL;
+                }
+                IrVal cell = emit_inst(l, ir_load(&l->b, v->ptr, IR_T_I64, 8));
+                x64_closure_set_cell(&l->b, closure, k, cell);
+            }
+            return closure;
+        }
         case N_AWAIT: {
             if (!l->std_tier) {
                 compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
@@ -1172,10 +1266,21 @@ static void emit_decl(L *l, Node *n) {
         var_add(l, s->id, addr, IR_T_I64, true, ir_strdup(l->mod, gname));
         v = var_find(l, s->id);
     }
+    if (v->is_cell && !n->as.decl.init) {
+        IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+        IrVal cell = x64_closure_cell_new(&l->b, undef);
+        ir_store(&l->b, v->ptr, cell, 8);
+        return;
+    }
     if (n->as.decl.init) {
         IrVal init = emit_expr(l, n->as.decl.init);
         IrVal conv = as_type(l, init, ast_type(n->as.decl.init), v->ty);
-        ir_store(&l->b, v->ptr, conv, 8);
+        if (v->is_cell) {
+            IrVal cell = x64_closure_cell_new(&l->b, conv);
+            ir_store(&l->b, v->ptr, cell, 8);
+        } else {
+            ir_store(&l->b, v->ptr, conv, 8);
+        }
     }
 }
 
@@ -1373,7 +1478,12 @@ static void emit_stmt(L *l, Node *n) {
             l->terminated = false;
             Sym *sym = n->as.forOf.sym;
             Var *v = sym ? var_find(l, sym->id) : NULL;
-            if (v) ir_store(&l->b, v->ptr, item, 8);
+            if (v && v->is_cell) {
+                IrVal cell = x64_closure_cell_new(&l->b, item);
+                ir_store(&l->b, v->ptr, cell, 8);
+            } else if (v) {
+                ir_store(&l->b, v->ptr, item, 8);
+            }
             l->brk[l->nloops] = lend;
             l->cont[l->nloops] = lcond;
             l->nloops++;
@@ -1524,6 +1634,81 @@ static bool cur_block_terminated(L *l) {
     return b && b->last && ir_op_is_terminator(b->last->op);
 }
 
+static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
+    FnMap *fm = fn_find(l, fn);
+    if (fm) return fm->irf;
+    const char *name = fn_ir_name(l, fn);
+    IrSig *sig = x64_closure_code_sig(l->mod);
+    IrFunc *irf = ir_module_func(l->mod, name, sig, false);
+    fn_add(l, fn, irf, name);
+
+    IrFunc *sav_f = l->f;
+    IrBuilder sav_b = l->b;
+    Var *sav_vars = l->vars;
+    int sav_nvars = l->nvars, sav_capvars = l->capvars;
+    int sav_nloops = l->nloops;
+    IrType sav_ret = l->ret;
+    bool sav_term = l->terminated;
+
+    l->f = irf;
+    l->vars = NULL;
+    l->nvars = l->capvars = 0;
+    l->nloops = 0;
+    l->ret = IR_T_I64;
+    l->terminated = false;
+    ir_builder_init(&l->b, l->mod, irf);
+    IrBlock *entry = ir_func_entry(irf);
+    ir_builder_at(&l->b, entry);
+    install_globals(l);
+
+    for (int i = 0; i < fn->captures.len; i++) {
+        Sym *cs = fn->captures.data[i];
+        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+        IrVal cell = x64_closure_get_cell(&l->b, 0, (uint32_t)i);
+        ir_store(&l->b, slot, cell, 8);
+        var_add_cell(l, cs ? cs->id : -1, slot);
+    }
+    for (int i = 0; i < (int)fn->params.len && i < 6; i++) {
+        Param *p = fn->params.data[i];
+        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+        IrVal arg = (IrVal)(2 + i);
+        int sid = p->sym ? p->sym->id : -1;
+        if (p->sym && p->sym->captured) {
+            IrVal cell = x64_closure_cell_new(&l->b, arg);
+            ir_store(&l->b, slot, cell, 8);
+            var_add_cell(l, sid, slot);
+        } else {
+            var_add(l, sid, slot, IR_T_I64, false, NULL);
+            ir_store(&l->b, slot, arg, 8);
+        }
+    }
+    if (fn->boundSym && !var_find(l, fn->boundSym->id)) {
+        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+        ir_store(&l->b, slot, 0, 8);
+        var_add(l, fn->boundSym->id, slot, IR_T_I64, false, NULL);
+    }
+    if (fn->sym && !var_find(l, fn->sym->id)) {
+        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+        ir_store(&l->b, slot, 0, 8);
+        var_add(l, fn->sym->id, slot, IR_T_I64, false, NULL);
+    }
+    declare_locals(l, fn->body);
+    emit_stmt(l, fn->body);
+    if (!cur_block_terminated(l))
+        ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V)));
+
+    free(l->vars);
+    l->f = sav_f;
+    l->b = sav_b;
+    l->vars = sav_vars;
+    l->nvars = sav_nvars;
+    l->capvars = sav_capvars;
+    l->nloops = sav_nloops;
+    l->ret = sav_ret;
+    l->terminated = sav_term;
+    return irf;
+}
+
 static void lower_fn(L *l, FnNode *fn) {
     FnMap *fm = fn_find(l, fn);
     if (!fm) return;
@@ -1543,8 +1728,15 @@ static void lower_fn(L *l, FnNode *fn) {
         Param *p = fn->params.data[i];
         IrType pt = (uint32_t)i < irf->sig->nparams ? irf->sig->params[i] : IR_T_I64;
         IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
-        var_add(l, p->sym ? p->sym->id : -1, slot, pt, false, NULL);
-        ir_store(&l->b, slot, i, 8);
+        int sid = p->sym ? p->sym->id : -1;
+        if (p->sym && p->sym->captured) {
+            IrVal cell = x64_closure_cell_new(&l->b, (IrVal)i);
+            ir_store(&l->b, slot, cell, 8);
+            var_add_cell(l, sid, slot);
+        } else {
+            var_add(l, sid, slot, pt, false, NULL);
+            ir_store(&l->b, slot, (IrVal)i, 8);
+        }
     }
     declare_locals(l, fn->body);
     emit_stmt(l, fn->body);
