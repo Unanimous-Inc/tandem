@@ -1,9 +1,10 @@
 # Without LLVM: Tandem's own backend
 
-**Status: this is the v5 plan, and its first four stages are under way.** The
+**Status: this is the v5 plan, and its first five stages are under way.** The
 document landed as a design on 29 December 2026 with the calendar that none of
 its code stages start before v4.14 ships; Shahzain ordered S1 to S4 done the
-same day, so that calendar no longer holds. Section 9 carries a status beside
+same day, and then brought runtime-in-Tandem forward as S5, which also started
+that day, so that calendar no longer holds. Section 9 carries a status beside
 every stage, and a stage reads `landed` there only when its own gate has passed
 in this tree. Everything described under "Where the compiler is today" is what
 actually compiles on `main` until then.
@@ -327,7 +328,7 @@ the runtime:
 runtime objects once, in release CI, and ships them per platform instead of
 compiling C on the user's machine. That is a release packaging change, is
 reversible, and it lets the clang-free user machine be tested before the whole
-runtime is in Tandem. The compiler's own build stays a C build until stage 6;
+runtime is in Tandem. The compiler's own build stays a C build until stage 5;
 the no-clang promise is about *using* the compiler, and the CI job in section 6
 proves it with no C compiler on PATH.
 
@@ -397,7 +398,7 @@ The release stops shipping the compiler half of LLVM, and keeps the linker:
 - The compiler's `toolchain_dir()` lookup stays (for lld), and `cc_name()` /
   `llvm-link` / `llc` lookups are deleted with the code that used them.
 
-After the runtime port (stage 6) the archive's `runtime/` is Tandem source,
+After the runtime port (stage 5) the archive's `runtime/` is Tandem source,
 compiled by the Tandem compiler; during the interim it carries the prebuilt
 runtime objects from section 5. The macOS archive gets its lld from the same
 bundle (`ld64.lld`), not from Xcode.
@@ -417,27 +418,27 @@ average. Geomean is 2.076x and is not a target: every row is.
 
 | workload | size | tandem ms | C ms | tandem/C | gap to close | at 1.00x | owner stage |
 | --- | --- | ---: | ---: | ---: | ---: | :--: | --- |
-| levenshtein-matrix | 8 4000 | 10.667 | 1.586 | 6.73x | 85.1% | fail | S3, S5 |
-| levenshtein-matrix | 32 300 | 4.660 | 0.691 | 6.74x | 85.2% | fail | S3, S5 |
-| levenshtein-matrix | 128 20 | 2.654 | 0.763 | 3.48x | 71.3% | fail | S3, S5 |
-| levenshtein-matrix | 512 1 | 2.695 | 1.037 | 2.60x | 61.5% | fail | S3, S5 |
-| levenshtein-matrix | 2048 1 | 60.846 | 15.668 | 3.88x | 74.2% | fail | S3, S5 |
-| levenshtein-rows | 8 4000 | 3.092 | 1.203 | 2.57x | 61.1% | fail | S3, S5 |
-| levenshtein-rows | 32 300 | 2.379 | 0.906 | 2.63x | 62.0% | fail | S3, S5 |
-| levenshtein-rows | 128 20 | 2.263 | 0.928 | 2.44x | 59.0% | fail | S3, S5 |
-| levenshtein-rows | 512 1 | 1.781 | 0.753 | 2.36x | 57.6% | fail | S3, S5 |
-| levenshtein-rows | 2048 1 | 28.964 | 12.541 | 2.31x | 56.7% | fail | S3, S5 |
-| levenshtein-batch | one run | 5.310 | 2.049 | 2.59x | 61.4% | fail | S3, S5 |
-| nbody | 200000 | 53.397 | 44.061 | 1.21x | 17.4% | fail | S3, S5 |
-| nbody | 1000000 | 204.196 | 160.673 | 1.27x | 21.3% | fail | S3, S5 |
+| levenshtein-matrix | 8 4000 | 10.667 | 1.586 | 6.73x | 85.1% | fail | S3, S9 |
+| levenshtein-matrix | 32 300 | 4.660 | 0.691 | 6.74x | 85.2% | fail | S3, S9 |
+| levenshtein-matrix | 128 20 | 2.654 | 0.763 | 3.48x | 71.3% | fail | S3, S9 |
+| levenshtein-matrix | 512 1 | 2.695 | 1.037 | 2.60x | 61.5% | fail | S3, S9 |
+| levenshtein-matrix | 2048 1 | 60.846 | 15.668 | 3.88x | 74.2% | fail | S3, S9 |
+| levenshtein-rows | 8 4000 | 3.092 | 1.203 | 2.57x | 61.1% | fail | S3, S9 |
+| levenshtein-rows | 32 300 | 2.379 | 0.906 | 2.63x | 62.0% | fail | S3, S9 |
+| levenshtein-rows | 128 20 | 2.263 | 0.928 | 2.44x | 59.0% | fail | S3, S9 |
+| levenshtein-rows | 512 1 | 1.781 | 0.753 | 2.36x | 57.6% | fail | S3, S9 |
+| levenshtein-rows | 2048 1 | 28.964 | 12.541 | 2.31x | 56.7% | fail | S3, S9 |
+| levenshtein-batch | one run | 5.310 | 2.049 | 2.59x | 61.4% | fail | S3, S9 |
+| nbody | 200000 | 53.397 | 44.061 | 1.21x | 17.4% | fail | S3, S9 |
+| nbody | 1000000 | 204.196 | 160.673 | 1.27x | 21.3% | fail | S3, S9 |
 | bintree | 14 2 | 5.403 | 7.978 | 0.68x | pass (32% under) | pass | keep |
 | bintree | 16 4 | 40.873 | 66.438 | 0.62x | pass (38% under) | pass | keep |
-| collection | 20000 | 0.539 | 0.466 | 1.16x | 13.8% | fail | S3, S5 |
-| collection | 50000 | 1.792 | 1.422 | 1.26x | 20.6% | fail | S3, S5 |
-| collection | 100000 | 6.022 | 3.879 | 1.55x | 35.5% | fail | S3, S5 |
-| collection | 200000 | 13.824 | 8.972 | 1.54x | 35.1% | fail | S3, S5 |
-| collection | 1000000 | 56.808 | 28.102 | 2.02x | 50.5% | fail | S3, S5 |
-| string-parts | one run | 0.156 | 0.048 | 3.26x | 69.3% | fail | S3, S5 |
+| collection | 20000 | 0.539 | 0.466 | 1.16x | 13.8% | fail | S3, S9 |
+| collection | 50000 | 1.792 | 1.422 | 1.26x | 20.6% | fail | S3, S9 |
+| collection | 100000 | 6.022 | 3.879 | 1.55x | 35.5% | fail | S3, S9 |
+| collection | 200000 | 13.824 | 8.972 | 1.54x | 35.1% | fail | S3, S9 |
+| collection | 1000000 | 56.808 | 28.102 | 2.02x | 50.5% | fail | S3, S9 |
+| string-parts | one run | 0.156 | 0.048 | 3.26x | 69.3% | fail | S3, S9 |
 | map-set | one run | 1329.702 | 766.387 | 1.74x | 42.5% | fail | not codegen |
 
 What each group's gap is, and which stage owns it:
@@ -445,22 +446,22 @@ What each group's gap is, and which stage owns it:
 - **`levenshtein-matrix` and `levenshtein-rows` (10 rows, 56.7-85.2%).** The
   per-cell loop pays a checked character read (two range tests plus the ASCII
   flag), double induction-counter conversions, and a boxed call boundary.
-  S3 owns the memory/string lowering and the call ABI; S5 owns bounds-check
+  S3 owns the memory/string lowering and the call ABI; S9 owns bounds-check
   elision and loop-counter width narrowing. The `levenshtein-rows` 2048 row
   is the outlier: 0.997x in retired instructions yet 2.31x wall time, so its
-  gap is time per instruction (cache/code layout), not count -- S5 must
+  gap is time per instruction (cache/code layout), not count -- S9 must
   explain it row by row.
 - **`levenshtein-batch` (61.4%).** Same character read and boxed boundary as
   the rows above.
 - **`nbody` (17.4% and 21.3%).** The five-body kernel: the boxed numeric ABI
   keeps the inner body from inlining the way clang inlines the C twin. S3's
-  typed f64 fast path and S5's leaf inline own it.
+  typed f64 fast path and S9's leaf inline own it.
 - **`collection` (13.8% to 50.5%).** Three closure callbacks per element
   through `tandem_arr_method` plus one heap `Str` per element. S3's call and
-  closure lowering and S5's inline own the call path; the allocation is
-  runtime work that S6's runtime port must not lose.
+  closure lowering and S9's inline own the call path; the allocation is
+  runtime work that S5's runtime port must not lose.
 - **`string-parts` (69.3%).** A per-character read that still pays the
-  code-point guard and the builder's write path; S3 and S5, and the runtime
+  code-point guard and the builder's write path; S3 and S9, and the runtime
   write path stays what it is today.
 - **`bintree` (passes at 0.68x and 0.62x).** Passing rows: the own backend
   must keep them passing and may not make either more than 2% slower at any
@@ -469,7 +470,7 @@ What each group's gap is, and which stage owns it:
 - **`map-set` (42.5%).** Not a codegen gap. The row builds a million keys as
   `"k" + n`; closing it needs a language representation change (composite
   map keys or short strings inside the value slot) that has been priced and
-  declined twice. The own backend must not regress it; S5 reports it but does
+  declined twice. The own backend must not regress it; S9 reports it but does
   not own it.
 
 Every stage that touches the code generator runs this table against clean main
@@ -482,8 +483,11 @@ optimizer's contribution is visible as a number rather than claimed.
 
 **Calendar:** this is the v5 arc. The document landed with the calendar that no
 stage starts before v4.14 ships; on 29 December 2026 Shahzain ordered S1 to S4
-done the same day, and those four are in flight. Each stage is its own PR (or
-small stack), lands green at its head, and leaves `main` shippable.
+done the same day, and then reordered the remaining stages: runtime-in-Tandem
+comes forward as S5 and started the same day, arm64 and Mach-O move to S6, the
+own linker to S7, delete-LLVM to S8, and optimization drops to the last stage,
+S9. S1 to S5 are in flight. Each stage is its own PR (or small stack), lands
+green at its head, and leaves `main` shippable.
 
 | stage | what it lands | "lands green" means | status |
 | --- | --- | --- | --- |
@@ -491,11 +495,11 @@ small stack), lands green at its head, and leaves `main` shippable.
 | S2. x86-64 core | `compiler/x64.c`: frame-slot backend, integer core, own assembly listing (`tandem asm`) | all core-tier cases and `examples/01-hello.tdm` (core) build and run under `--backend=own`; `-O0` output compared against the case expectations; default backend unchanged | in flight |
 | S3. Full x86-64 | `compiler/x64.c`: f64, tagged values and layouts, runtime calls, GC stack maps, exceptions, coroutines, closures, C ABI | `TANDEM_BACKEND=own` passes `tests/run.sh`, `negative.sh`, `differential.sh`, `cabi.sh`, `no-std.sh`, `gc-tests.sh`, `guard-tests.sh`, `docs.sh` | in flight |
 | S4. ELF64 + object reader | `compiler/elf.c`, `compiler/objdump.c`, the `tandem objdump` reader; own objects linked by lld; `--backend=own` becomes the default | suite passes through own objects; `readelf` cross-check of sections/symbols/relocations; a stub-clang compile succeeds with clang not invoked for the program | in flight |
-| S5. Optimization and the 22 rows | local promotion, folding, leaf inline, DCE, bounds-check elision, counter narrowing; measured pass per row | the 22-row table re-timed on `beasted` against clean main, all 22 deltas named, no passing row >2% slower, each owned row's gap named and closed or still listed; compile time measured against clang -O3 | not started |
-| S6. Runtime in Tandem | runtime files ported one by one, differential against their C twins; release ships Tandem runtime source (prebuilt objects in the interim) | `tests/no-toolchain.sh` and the `debian:trixie-slim` CI job green with no C compiler on `PATH`; no stub invoked; `DT_NEEDED` free of LLVM libraries | not started |
-| S7. arm64 + Mach-O | `compiler/arm64.c`, Mach-O writer; macOS CI runs the suite | the same suite green on `macos-15-intel` (and an arm64 runner once added), own writer linking through `ld64.lld` | not started |
-| S8. Own linker | integrate the winner from `Unanimous-Inc/tandem-ld` (thread `jam_01MAZHJWR6NP76FBDJC5MNNW4X`); default only if fastest on the published link benchmark | the link-time benchmark table has it first; every linked binary in the suite runs; LLD remains the fallback flag | not started |
-| S9. Delete LLVM | remove the LLVM text emitter, clang probes, `llvm-link`/`llc`, clang from `release.yml`, packaging dependencies, and the doc/install text that promises clang | suite green at the head; `tests/no-toolchain.sh` green; release builds and verifies its archive without clang anywhere in the workflow | not started |
+| S5. Runtime in Tandem | runtime files ported one by one, differential against their C twins; release ships Tandem runtime source (prebuilt objects in the interim) | `tests/no-toolchain.sh` and the `debian:trixie-slim` CI job green with no C compiler on `PATH`; no stub invoked; `DT_NEEDED` free of LLVM libraries | in flight — started 29 December 2026 by Shahzain's order |
+| S6. arm64 + Mach-O | `compiler/arm64.c`, Mach-O writer; macOS CI runs the suite | the same suite green on `macos-15-intel` (and an arm64 runner once added), own writer linking through `ld64.lld` | not started |
+| S7. Own linker | integrate the winner from `Unanimous-Inc/tandem-ld` (thread `jam_01MAZHJWR6NP76FBDJC5MNNW4X`); default only if fastest on the published link benchmark | the link-time benchmark table has it first; every linked binary in the suite runs; LLD remains the fallback flag | not started |
+| S8. Delete LLVM | remove the LLVM text emitter, clang probes, `llvm-link`/`llc`, clang from `release.yml`, packaging dependencies, and the doc/install text that promises clang | suite green at the head; `tests/no-toolchain.sh` green; release builds and verifies its archive without clang anywhere in the workflow | not started |
+| S9. Optimization and the 22 rows | local promotion, folding, leaf inline, DCE, bounds-check elision, counter narrowing; measured pass per row | the 22-row table re-timed on `beasted` against clean main, all 22 deltas named, no passing row >2% slower, each owned row's gap named and closed or still listed; compile time measured against clang -O3 | not started |
 
 **Status.** The status column is the stage's state in this tree, nothing else:
 `in flight` while its PRs are open, `not started` before that, and `landed
@@ -507,19 +511,21 @@ A stage that is not landed has no claim made about it.
 
 At `216b3fb1`, S1's IR files (#789), S2's frame-slot backend, SysV ABI and
 encoder (#791, #795, #792) and S3's exceptions, SSE, runtime calls and
-coroutines (#784, #783, #785, #781) are merged on `main`. No stage has its
-whole row's gate yet -- `tandem ir` still prints LLVM IR, plain `tandem asm`
-still prints clang's assembly, the string/collection, GC-stack-map and C-ABI
-lowerings are not in, and there is no ELF writer -- so all four read `in
-flight`.
+coroutines (#784, #783, #785, #781) are merged on `main`. S5 (runtime in
+Tandem) was ordered to start on 29 December 2026 and is in flight; no runtime
+file has its ported twin's gate yet. No stage has its whole row's gate yet --
+`tandem ir` still prints LLVM IR, plain `tandem asm` still prints clang's
+assembly, the string/collection, GC-stack-map and C-ABI lowerings are not in,
+there is no ELF writer, and the runtime's C is still compiled by clang -- so
+S1 to S5 all read `in flight`.
 
 The gates are cumulative: later stages do not waive earlier ones. Two details
 that are part of the green bar rather than a later cleanup:
 
 - **No hidden clang.** From S4 on, a Tandem program compile must not invoke
-  clang. Until S6 the runtime's C is still compiled by clang through the cache;
+  clang. Until S5 the runtime's C is still compiled by clang through the cache;
   that is the only remaining clang invocation, and it is named in the PR body
-  until S6 removes it.
+  until S5 removes it.
 - **No silent performance change.** S4's switch of the default backend is a
   codegen change: it carries the 22-row table against clean main like any
   other. The own backend may land slower than clang at first; the switch to
@@ -548,7 +554,7 @@ cached):
 
 The backend step is effectively the whole compile: 4 ms of front end and IR
 emission on one side, 35.4 s of clang on the other. That is the bar the own
-backend is measured against in S5, in both directions: the table above says
+backend is measured against in S9, in both directions: the table above says
 what clang's `-O3` costs in compile time; the own compiler's build time is
 reported beside it at its first measurement.
 

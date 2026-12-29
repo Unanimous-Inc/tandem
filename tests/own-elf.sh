@@ -6,7 +6,7 @@
 #
 # The proof that clang is not on the path is a stub directory whose clang, cc,
 # gcc, llvm-link and llc write their argv to a log and exit 97. The runtime
-# cache is warmed once with the real compiler (until S6 the runtime's C is the
+# cache is warmed once with the real compiler (until S5 the runtime's C is the
 # one remaining clang invocation), then both a core and a std program are built
 # with the stub first on PATH and must succeed with an empty log.
 
@@ -70,7 +70,7 @@ println("own objects");
 TDM
 
 # Warm the runtime cache through the ordinary own build (clang is allowed for
-# the runtime's C until S6).
+# the runtime's C until S5).
 if "$tandem" build --backend own "$work/std.tdm" -o "$work/std-warm" >"$work/warm.out" 2>&1; then
     ok "own std build warms the runtime cache"
 else
@@ -148,7 +148,7 @@ else
     bad "own build --keep writes the object" "$(tr '\n' ' ' <"$work/kept.out")"
 fi
 
-# The LLVM path still builds and runs (S4 keeps it until S9 removes it).
+# The LLVM path still builds and runs (S4 keeps it until S8 removes it).
 if "$tandem" build --backend llvm --no-std "$work/core.tdm" -o "$work/core-llvm" \
         >"$work/llvm.out" 2>&1; then
     "$work/core-llvm"
