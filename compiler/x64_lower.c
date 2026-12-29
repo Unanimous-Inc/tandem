@@ -66,6 +66,10 @@ typedef struct {
     char **str_names;
     int nstrs, capstrs;
     bool std_tier;
+    bool has_this;
+    IrVal this_val;
+    IrBlock *catch_blocks[64];
+    int ncatch;
     int *gsyms;
     int ngsyms, capgsyms;
     // C-string literals passed by address to runtime member lookups.
@@ -98,6 +102,7 @@ static void var_add(L *l, int sym_id, IrVal ptr, IrType ty, bool is_global,
 }
 
 static IrVal emit_inst(L *l, IrInst *i);
+static void exc_check(L *l);
 
 static void var_add_cell(L *l, int sym_id, IrVal ptr) {
     var_add(l, sym_id, ptr, IR_T_I64, false, NULL);
