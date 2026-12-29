@@ -84,7 +84,7 @@ tui.inputKey(f, tui.key());
 assert(f.cursor === 0);
 tui.feed("\x1b[1;5C");
 tui.inputKey(f, tui.key());
-assert(f.cursor === 4);
+assert(f.cursor === 3, "ctrl-right stops after the word, not after the space");
 
 // Keys the field does not use stay with the screen, and change nothing.
 tui.feed("\t");
