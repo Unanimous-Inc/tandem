@@ -2171,6 +2171,7 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     IrType sav_ret = l->ret;
     bool sav_term = l->terminated;
     int sav_ncatch = l->ncatch;
+    bool sav_is_entry = l->is_entry;
 
     l->f = irf;
     l->vars = NULL;
@@ -2181,6 +2182,7 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     l->has_this = fn->owner != NULL;
     l->this_val = 0;
     l->ncatch = 0;
+    l->is_entry = false;
     ir_builder_init(&l->b, l->mod, irf);
     IrBlock *entry = ir_func_entry(irf);
     ir_builder_at(&l->b, entry);
@@ -2205,8 +2207,6 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
             ir_store(&l->b, slot, 0, 8);
         }
     }
-    int argi = 0;
-    for (int i = 0; i < (int)fn->params.len; i++) {
     bool has_rest = false;
     for (int i = 0; i < (int)fn->params.len; i++)
         if (fn->params.data[i]->rest) has_rest = true;
@@ -2218,17 +2218,19 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
             ir_store(&l->b, slot, (IrVal)(2 + k), 8);
         }
     }
+    int argi = 0;
+    for (int i = 0; i < (int)fn->params.len; i++) {
         Param *p = fn->params.data[i];
         IrVal arg;
         if (p->isReceiver) {
             arg = 0;
-        } else if (argi < 6) {
-            arg = (IrVal)(2 + argi);
         } else if (p->rest && restbuf != IR_NOVAL) {
             IrVal rargs[3] = {restbuf, i32_const(l, argi), (IrVal)1};
             IrType rpt[3] = {IR_T_PTR, IR_T_I32, IR_T_I32};
             arg = rt_call(l, "tandem_array_from_range", IR_T_I64, rpt, rargs, 3);
             argi++;
+        } else if (argi < 6) {
+            arg = (IrVal)(2 + argi);
             argi++;
         } else {
             continue;
@@ -2262,7 +2264,6 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     free(l->vars);
     l->f = sav_f;
     l->b = sav_b;
-    bool sav_is_entry = l->is_entry;
     l->vars = sav_vars;
     l->nvars = sav_nvars;
     l->capvars = sav_capvars;
@@ -2270,10 +2271,10 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     l->has_this = sav_has_this;
     l->this_val = sav_this_val;
     l->ncatch = sav_ncatch;
+    l->is_entry = sav_is_entry;
     l->ret = sav_ret;
     l->terminated = sav_term;
     return irf;
-    l->is_entry = false;
 }
 
 static void lower_fn(L *l, FnNode *fn) {
@@ -2362,7 +2363,6 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
     for (int mi = 0; mi < prog->initOrder.len; mi++) {
         Module *mm = prog->initOrder.data[mi];
         for (int i = 0; i < mm->body.len; i++) {
-    l->is_entry = sav_is_entry;
             Node *st = mm->body.data[i];
             if (st->kind == N_DECL)
                 init_add(&l, st->as.decl.sym ? st->as.decl.sym->id : -1,
@@ -2428,6 +2428,7 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
     ir_builder_at(&l.b, entry);
     l.terminated = false;
     l.ret = IR_T_VOID;
+    l.is_entry = true;
     install_globals(&l);
 
     for (int mi = 0; mi < prog->initOrder.len; mi++) {
@@ -2501,4 +2502,3 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
     free(l.cstr_names);
     return mod;
 }
-    l.is_entry = true;
