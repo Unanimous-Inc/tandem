@@ -7741,6 +7741,52 @@ static Val emit_nested_array_read(IRGen *g, FnEmitter *f, Node *e) {
     return out;
 }
 
+static void emit_nested_array_store(IRGen *g, FnEmitter *f, Node *target,
+                                    Val value, int line, int col) {
+    Node *inner = target->as.index.object;
+    Node *base_node = inner->as.index.object;
+    Val base_val = emit_expr(g, f, base_node);
+    char *base = as_ptr(f, box(f, base_val));
+    char *len = NULL, *len_d = NULL, *data = NULL;
+    bool hoisted = hoisted_header(f, inner, &len, &len_d, &data);
+    bool unchecked = index_is_proven(f, inner) || index_is_guarded(f, inner);
+    if (!hoisted) {
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, base, OFF_ARR_LEN);
+        len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        char *data_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, base,
+             OFF_ARR_DATA);
+        data = tmp(f);
+        emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+    }
+    char *ri = emit_index_i64(g, f, inner->as.index.index, len_d, inner->line,
+                              inner->col, unchecked);
+    char *row_slot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", row_slot, data, ri);
+    char *row_bits = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", row_bits, row_slot);
+    char *row = as_ptr(f, row_bits);
+    char *rlen_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", rlen_slot, row, OFF_ARR_LEN);
+    char *rlen = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", rlen, rlen_slot);
+    char *rlen_d = tmp(f);
+    emit(f, "%s = uitofp i32 %s to double", rlen_d, rlen);
+    char *rdata_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", rdata_slot, row, OFF_ARR_DATA);
+    char *rdata = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", rdata, rdata_slot);
+    char *ci = emit_index_i64(g, f, target->as.index.index, rlen_d, line, col,
+                              false);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, rdata, ci);
+    emit(f, "store i64 %s, ptr %s, align 8", box(f, value), slot);
+}
+
 // Whether `e` is `s[i]` on a string, the shape whose result is a one-character
 // string only for the caller to throw it away in a comparison.
 static bool is_string_index(Node *e) {
@@ -7956,6 +8002,11 @@ static void emit_store(IRGen *g, FnEmitter *f, Node *target, Val value, int line
         return;
     }
     if (target->kind == N_INDEX) {
+        Node *base_n = NULL, *row_n = NULL, *col_n = NULL;
+        if (nested_index_shape(target, &base_n, &row_n, &col_n)) {
+            emit_nested_array_store(g, f, target, value, line, col);
+            return;
+        }
         Val obj_val = emit_expr(g, f, target->as.index.object);
         Val idx_val = emit_expr(g, f, target->as.index.index);
         Ty *obj_ty = target->as.index.object->t ? target->as.index.object->t : T_unknown;
