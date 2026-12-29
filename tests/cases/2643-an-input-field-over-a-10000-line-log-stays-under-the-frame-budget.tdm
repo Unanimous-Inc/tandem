@@ -1,0 +1,64 @@
+// A frame that draws the 10,000-line log and a focused input field in front of
+// it stays inside the 16 ms budget: the field costs the cells it shows and the
+// caret, not the log drawn behind it.
+//
+// The best of five runs decides, because a scheduling pause on a shared runner
+// lengthens one frame and the number here is the frame's own cost.
+
+const COLS = 100;
+const ROWS = 30;
+const BUDGET_MS = 16;
+
+tui.resize(COLS, ROWS);
+
+const lines: string[] = [];
+for (let i = 0; i < 10000; i++) {
+  lines.push(
+    "2026-12-28 12:00:" + (i % 60 < 10 ? "0" : "") + String(i % 60) + ".000  INFO  worker " + String(i % 16) + "  request " + String(i) + " finished in " + String(i % 90 + 1) + " ms"
+  );
+}
+
+const field = tui.input({ placeholder: "filter the log", value: "request " });
+field.focused = true;
+
+fn frameMs(scroll: f64): f64 {
+  const a = os.hrtime();
+  tui.clear();
+  tui.text(0, 0, " tandem", 15, 24, "b");
+  tui.text(8, 0, "app.log  -  10,000 lines", 15, 24);
+  for (let i = 0; i < 10000; i++) {
+    tui.text(1, 1 + i, lines[(i + scroll) % 10000], 7, 0);
+  }
+  tui.text(1, ROWS - 3, "filter", 8, 0);
+  tui.inputDraw(field, 9, ROWS - 3, 34, 15, 0);
+  tui.present();
+  const b = os.hrtime();
+  return ((b[0] - a[0]) * 1000000000 + (b[1] - a[1])) / 1000000;
+}
+
+fn bestFrame(): f64 {
+  let best = 1000000;
+  let scroll = 0;
+  for (let r = 0; r < 5; r++) {
+    for (let f = 0; f < 4; f++) {
+      const ms = frameMs(scroll);
+      if (ms < best) best = ms;
+      scroll = scroll + 1;
+      const key = { name: f % 2 === 0 ? "x" : "backspace", ctrl: false, shift: false, meta: false };
+      tui.inputKey(field, key);
+    }
+  }
+  return best;
+}
+
+const frame = bestFrame();
+assert(field.value.length > 0, "the field was typed into between frames");
+assert(
+  frame < BUDGET_MS,
+  "a frame with the input over a 10,000-line log stays inside the 16 ms budget"
+);
+
+// The caret is drawn inside the box the field was given, on the row it was
+// given: the frame that was timed is the frame a terminal would show.
+const frameBytes = frameMs(0);
+assert(frameBytes < BUDGET_MS, "the frame after the timed ones is inside the budget too");

@@ -752,6 +752,330 @@ static Value tui_next_key(int timeout) {
     }
 }
 
+// ---- the text input -------------------------------------------------------
+
+// A single-line text field is the first widget with state of its own: the text
+// that was typed, the caret inside it, the placeholder that shows while it is
+// empty and the mask that hides what was typed. The state lives in an object
+// that `tui.input()` answers, not in the runtime, because a form has more than
+// one field and a second field is a second object, not a second terminal.
+//
+// The object is a plain record, so a program reads and writes it the way it
+// reads any record: `field.value`, `field.cursor`, `field.focused`.
+//
+//   value        string  what was typed
+//   cursor       number  a byte offset into `value`, always on a character
+//   placeholder  string  drawn while the value is empty
+//   mask         string  when non-empty, the character drawn in place of every
+//                        character of the value
+//   fitted       number  how far the text has scrolled to keep the caret in
+//                        the box, a byte offset into `value`
+//   focused      boolean whether this is the field the keys go to
+
+static Str *input_str(Value f, const char *key) {
+    Value v = tandem_objmap_get(f, key, 0, 0);
+    return is_str(v) ? str_view(v) : NULL;
+}
+
+static double input_num(Value f, const char *key, double fallback) {
+    Value v = tandem_objmap_get(f, key, 0, 0);
+    return is_num(v) ? to_double(v) : fallback;
+}
+
+static bool input_is(Str *s, const char *lit) {
+    size_t n = strlen(lit);
+    return s && s->len == n && memcmp(s->data, lit, n) == 0;
+}
+
+// `tui.input(options?)` -- a field: `{ value?, placeholder?, mask? }`.
+static Value tui_input_new(Value opts) {
+    Str *value = NULL, *placeholder = NULL, *mask = NULL;
+    if (opts != V_UNDEF) {
+        if (!is_objmap(opts)) {
+            tandem_panic("Type error: tui.input takes an options object", 0, 0);
+        }
+        value = input_str(opts, "value");
+        placeholder = input_str(opts, "placeholder");
+        mask = input_str(opts, "mask");
+    }
+    Value f = tandem_objmap_new();
+    tandem_objmap_set(f, "value", tandem_str_new(value ? value->data : "", value ? value->len : 0));
+    tandem_objmap_set(f, "cursor", from_double((double)(value ? value->len : 0)));
+    tandem_objmap_set(f, "placeholder",
+                      tandem_str_new(placeholder ? placeholder->data : "", placeholder ? placeholder->len : 0));
+    tandem_objmap_set(f, "mask", tandem_str_new(mask ? mask->data : "", mask ? mask->len : 0));
+    tandem_objmap_set(f, "fitted", from_double(0));
+    tandem_objmap_set(f, "focused", V_FALSE);
+    return f;
+}
+
+// The byte offset of the character before `at`, and of the one at `at`: a
+// character may be several bytes, and a caret that landed inside one would
+// split it in half.
+static size_t input_before(const unsigned char *s, size_t at) {
+    if (at == 0) return 0;
+    size_t i = at - 1;
+    while (i > 0 && (s[i] & 0xc0) == 0x80) i--;
+    return i;
+}
+
+static size_t input_after(const unsigned char *s, size_t len, size_t at) {
+    if (at >= len) return len;
+    size_t i = at + 1;
+    while (i < len && (s[i] & 0xc0) == 0x80) i++;
+    return i;
+}
+
+// A word is a run of bytes that are not spaces: a run of spaces before the
+// caret belongs to the word in front of it, so ctrl-w after `add ` takes the
+// space too rather than leaving it behind.
+static size_t input_word_before(const unsigned char *s, size_t at) {
+    size_t i = at;
+    while (i > 0 && s[i - 1] == ' ') i--;
+    while (i > 0 && s[i - 1] != ' ') i--;
+    return i;
+}
+
+static size_t input_word_after(const unsigned char *s, size_t len, size_t at) {
+    size_t i = at;
+    while (i < len && s[i] == ' ') i++;
+    while (i < len && s[i] != ' ') i++;
+    return i;
+}
+
+// Drops the bytes `from`..`to` of the value, writes `add` in their place and
+// leaves the caret at `caret`.
+static void input_edit(Value f, const unsigned char *data, size_t len, size_t from, size_t to,
+                       const char *add, size_t add_len, size_t caret) {
+    size_t keep = len - (to - from);
+    char *buf = (char *)malloc(keep + add_len + 1);
+    if (!buf) tandem_panic("Out of memory: tui.input", 0, 0);
+    memcpy(buf, data, from);
+    memcpy(buf + from, add, add_len);
+    memcpy(buf + from + add_len, data + to, len - to);
+    buf[keep + add_len] = '\0';
+    tandem_objmap_set(f, "value", tandem_str_new(buf, keep + add_len));
+    tandem_objmap_set(f, "cursor", from_double((double)caret));
+    free(buf);
+}
+
+// `tui.inputKey(field, key)` -- one key event, as `tui.key()` answers it, fed
+// into the field. It answers true when the field took the key and false when
+// it did not, so a screen keeps Enter, Tab and Escape for what it means them to
+// do; an unfocused field takes nothing.
+static Value tui_input_key(Value fv, Value kv) {
+    if (!is_objmap(fv)) {
+        tandem_panic("Type error: tui.inputKey takes a field from tui.input", 0, 0);
+    }
+    if (!is_objmap(kv)) {
+        tandem_panic("Type error: tui.inputKey takes a key event from tui.key", 0, 0);
+    }
+    if (!tandem_truthy(tandem_objmap_get(fv, "focused", 0, 0))) return V_FALSE;
+
+    Str *val = input_str(fv, "value");
+    const unsigned char *data = (const unsigned char *)(val ? val->data : "");
+    size_t len = val ? val->len : 0;
+    size_t cur = (size_t)input_num(fv, "cursor", (double)len);
+    if (cur > len) cur = len;
+
+    Str *name = input_str(kv, "name");
+    bool ctrl = tandem_truthy(tandem_objmap_get(kv, "ctrl", 0, 0));
+    bool meta = tandem_truthy(tandem_objmap_get(kv, "meta", 0, 0));
+
+    if (meta) return V_FALSE;
+    if (ctrl) {
+        // ctrl-left and ctrl-right step a word, and ctrl-w (or ctrl-backspace,
+        // which is the same key on a terminal that reports it) deletes the word
+        // before the caret.
+        if (input_is(name, "left")) {
+            tandem_objmap_set(fv, "cursor", from_double((double)input_word_before(data, cur)));
+            return V_TRUE;
+        }
+        if (input_is(name, "right")) {
+            tandem_objmap_set(fv, "cursor", from_double((double)input_word_after(data, len, cur)));
+            return V_TRUE;
+        }
+        if (input_is(name, "w") || input_is(name, "backspace")) {
+            size_t from = input_word_before(data, cur);
+            if (from < cur) input_edit(fv, data, len, from, cur, "", 0, from);
+            return V_TRUE;
+        }
+        return V_FALSE;
+    }
+
+    if (input_is(name, "left")) {
+        tandem_objmap_set(fv, "cursor", from_double((double)input_before(data, cur)));
+        return V_TRUE;
+    }
+    if (input_is(name, "right")) {
+        tandem_objmap_set(fv, "cursor", from_double((double)input_after(data, len, cur)));
+        return V_TRUE;
+    }
+    if (input_is(name, "home")) {
+        tandem_objmap_set(fv, "cursor", from_double(0));
+        return V_TRUE;
+    }
+    if (input_is(name, "end")) {
+        tandem_objmap_set(fv, "cursor", from_double((double)len));
+        return V_TRUE;
+    }
+    if (input_is(name, "backspace")) {
+        size_t from = input_before(data, cur);
+        if (from < cur) input_edit(fv, data, len, from, cur, "", 0, from);
+        return V_TRUE;
+    }
+    if (input_is(name, "delete")) {
+        size_t to = input_after(data, len, cur);
+        if (to > cur) input_edit(fv, data, len, cur, to, "", 0, cur);
+        return V_TRUE;
+    }
+    // A printable key inserts itself. `space` is the one printable name that is
+    // a word, because `tui.key()` names the character `" "` as `"space"`.
+    if (input_is(name, "space")) {
+        input_edit(fv, data, len, cur, cur, " ", 1, cur + 1);
+        return V_TRUE;
+    }
+    if (name && name->len > 0) {
+        uint32_t cp = 0;
+        size_t used = tui_utf8((const unsigned char *)name->data, name->len, &cp);
+        if (used == name->len && cp >= 0x20 && cp != 0x7f) {
+            input_edit(fv, data, len, cur, cur, name->data, name->len, cur + name->len);
+            return V_TRUE;
+        }
+    }
+    return V_FALSE;
+}
+
+// The character a masked field draws in place of every character of its value,
+// or 0 for a field that shows what was typed. A masked value is still the real
+// text: the mask changes the cell, not the string.
+static uint32_t input_mask_cp(Str *mask) {
+    if (!mask || mask->len == 0) return 0;
+    uint32_t cp = 0;
+    if (tui_utf8((const unsigned char *)mask->data, mask->len, &cp) == 0) return 0;
+    return cp;
+}
+
+// The display column of the character at byte offset `at`: the width of
+// everything in front of it.
+static int input_col(const unsigned char *s, size_t len, size_t at, uint32_t mask_cp) {
+    int col = 0;
+    size_t i = 0;
+    while (i < at && i < len) {
+        uint32_t cp = 0;
+        size_t used = tui_utf8(s + i, len - i, &cp);
+        if (used == 0) break;
+        col += tandem_cp_width(mask_cp ? mask_cp : cp);
+        i += used;
+    }
+    return col;
+}
+
+// `tui.inputDraw(field, x, y, width, fg?, bg?)` -- the field inside a box of
+// `width` cells: the value in it, the placeholder while it is empty, and the
+// terminal cursor on the caret's cell while the field has focus. The value
+// scrolls instead of hiding the caret: `fitted` says how far it has moved.
+static Value tui_input_draw(Value fv, int x, int y, int width, int fg, int bg) {
+    if (!is_objmap(fv)) {
+        tandem_panic("Type error: tui.inputDraw takes a field from tui.input", 0, 0);
+    }
+    if (width <= 0) return V_UNDEF;
+    if (!tuist.cur) tui_alloc(tuist.cols, tuist.rows);
+
+    Str *val = input_str(fv, "value");
+    const unsigned char *data = (const unsigned char *)(val ? val->data : "");
+    size_t len = val ? val->len : 0;
+    bool focused = tandem_truthy(tandem_objmap_get(fv, "focused", 0, 0));
+    uint32_t mask_cp = input_mask_cp(input_str(fv, "mask"));
+
+    for (int i = 0; i < width; i++) tui_put(x + i, y, ' ', fg, bg, 0);
+
+    if (len == 0) {
+        Str *ph = input_str(fv, "placeholder");
+        const unsigned char *p = (const unsigned char *)(ph ? ph->data : "");
+        size_t n = ph ? ph->len : 0;
+        int col = 0;
+        size_t i = 0;
+        while (i < n) {
+            uint32_t cp = 0;
+            size_t used = tui_utf8(p + i, n - i, &cp);
+            if (used == 0) break;
+            int w = tandem_cp_width(cp);
+            if (col + w > width) break;
+            tui_put(x + col, y, cp, fg, bg, TUI_DIM);
+            if (w > 1) tui_put_continuation(x + col + 1, y, fg, bg, TUI_DIM);
+            col += w;
+            i += used;
+        }
+        tandem_objmap_set(fv, "fitted", from_double(0));
+        if (focused) {
+            if (x >= 0 && x < tuist.cols && y >= 0 && y < tuist.rows) {
+                tuist.cursor_x = x;
+                tuist.cursor_y = y;
+            }
+        }
+        return V_UNDEF;
+    }
+
+    size_t cur = (size_t)input_num(fv, "cursor", (double)len);
+    if (cur > len) cur = len;
+    int caret = input_col(data, len, cur, mask_cp);
+
+    // The window the value is drawn through: long enough to hold the caret.
+    size_t start = 0;
+    int start_col = 0;
+    if (caret > width - 1) {
+        int want = caret - (width - 1);
+        int col = 0;
+        size_t i = 0;
+        while (i < len && col < want) {
+            uint32_t cp = 0;
+            size_t used = tui_utf8(data + i, len - i, &cp);
+            if (used == 0) break;
+            col += tandem_cp_width(mask_cp ? mask_cp : cp);
+            i += used;
+        }
+        start = i;
+        start_col = col;
+    }
+
+    int col = 0;
+    size_t i = start;
+    while (i < len) {
+        uint32_t cp = 0;
+        size_t used = tui_utf8(data + i, len - i, &cp);
+        if (used == 0) break;
+        int w = tandem_cp_width(mask_cp ? mask_cp : cp);
+        if (col + w > width) break;
+        tui_put(x + col, y, mask_cp ? mask_cp : cp, fg, bg, 0);
+        if (w > 1) tui_put_continuation(x + col + 1, y, fg, bg, 0);
+        col += w;
+        i += used;
+    }
+    tandem_objmap_set(fv, "fitted", from_double((double)start));
+    if (focused) {
+        int cx = x + (caret - start_col);
+        if (cx >= 0 && cx < tuist.cols && y >= 0 && y < tuist.rows) {
+            tuist.cursor_x = cx;
+            tuist.cursor_y = y;
+        }
+    }
+    return V_UNDEF;
+}
+
+// `tui.inputSet(field, value)` -- replaces the value, with the caret after the
+// last character, which is where setting a field by code leaves it.
+static Value tui_input_set(Value fv, Value text) {
+    if (!is_objmap(fv)) {
+        tandem_panic("Type error: tui.inputSet takes a field from tui.input", 0, 0);
+    }
+    Str *s = tui_str(text, "tui.inputSet");
+    tandem_objmap_set(fv, "value", tandem_str_new(s->data, s->len));
+    tandem_objmap_set(fv, "cursor", from_double((double)s->len));
+    tandem_objmap_set(fv, "fitted", from_double(0));
+    return V_UNDEF;
+}
+
 // ---- the namespace -------------------------------------------------------
 
 static void tui_start(void) {
@@ -932,6 +1256,24 @@ Value tandem_tui_method(uint32_t id, int argc, Value a0, Value a1, Value a2, Val
         case M_TUI_PRESENT:
             if (!tuist.cur) tui_alloc(tuist.cols, tuist.rows);
             return tui_present();
+        case M_TUI_INPUT:
+            return tui_input_new(argc >= 1 ? a0 : V_UNDEF);
+        case M_TUI_INPUT_KEY:
+            tui_need(argc, 2, "tui.inputKey");
+            return tui_input_key(a0, a1);
+        case M_TUI_INPUT_DRAW: {
+            tui_need(argc, 4, "tui.inputDraw");
+            int x = tui_int(a1, "tui.inputDraw");
+            int y = tui_int(a2, "tui.inputDraw");
+            int width = tui_int(a3, "tui.inputDraw");
+            int fg = tui_colour(a4, "tui.inputDraw");
+            int bg = tui_colour(a5, "tui.inputDraw");
+            return tui_input_draw(a0, x, y, width, fg, bg);
+        }
+        case M_TUI_INPUT_SET: {
+            tui_need(argc, 2, "tui.inputSet");
+            return tui_input_set(a0, a1);
+        }
         case M_TUI_FEED: {
             tui_need(argc, 1, "tui.feed");
             Str *s = tui_str(a0, "tui.feed");

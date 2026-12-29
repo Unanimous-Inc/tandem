@@ -18,6 +18,10 @@ terminal UI is built on, and the layer a TUI library's core is.
 | `tui.present()` | `string` | Writes the cells that changed since the last frame and returns those bytes. |
 | `tui.feed(bytes)` | `undefined` | Pushes input bytes as if the terminal had sent them. |
 | `tui.key(timeoutMs?)` | `object` or `null` | The next key event, or `null` when the wait ran out. No timeout waits until a key arrives. |
+| `tui.input(options?)` | `object` | A single-line text field: `{ value?, placeholder?, mask? }`. The object is the field's state — `value`, `cursor`, `placeholder`, `mask`, `fitted`, `focused` — and a form is one object per field. |
+| `tui.inputKey(field, key)` | `boolean` | Feeds one key event into the field and answers `true` when the field took it. An unfocused field takes nothing. |
+| `tui.inputDraw(field, x, y, width, fg?, bg?)` | `undefined` | Draws the field in a box `width` cells wide: the value or the placeholder, the mask in place of a masked value, and the cursor on the caret's cell while the field has focus. |
+| `tui.inputSet(field, value)` | `undefined` | Replaces the value and leaves the caret after it. |
 
 Colours are 256-colour indexes (`0`..`255`), or `-1` for the terminal's own
 default. Attributes are the letters `b` (bold), `d` (dim), `i` (italic), `u`
@@ -82,6 +86,73 @@ Both frames sit under the 16 ms budget after the clip. Before it, the log
 frame decoded all 10,000 rows of UTF-8 every frame and spent 1.3x the budget at
 the median and 2.1x at p95 to show 29 of them. `tests/cases/2640-tui-offscreen-text-clips-at-the-viewport.tdm`
 pins the output and the cost.
+
+## The input widget
+
+`tui.input` is the field: a value, a caret in it, a placeholder shown while it
+is empty, a mask that hides what was typed, and a window that scrolls so the
+caret is never off the box. It is a plain object, not a handle, so a form is
+one object per field and the screen reads and writes them like any record:
+
+```tandem
+const name = tui.input({ placeholder: "your name" });
+const pw = tui.input({ mask: "*", placeholder: "your password" });
+
+name.focused = true;
+tui.inputDraw(name, 12, 5, 38, 15, 0);   // draws the field and the caret's cell
+tui.present();
+
+for (;;) {
+  const key = tui.key();
+  if (key === null) continue;
+  const field = name.focused ? name : pw;
+  if (!tui.inputKey(field, key)) {
+    if (key.name === "tab") { name.focused = !name.focused; pw.focused = !pw.focused; }
+    if (key.name === "escape") break;
+  }
+  tui.inputDraw(field, 12, 5, 38, 15, 0);
+  tui.present();
+}
+```
+
+`tui.inputKey(field, key)` takes the key records `tui.key()` answers, so there
+is no second spelling of a key to learn:
+
+| Key | What the field does |
+|---|---|
+| a printable character | inserts it at the caret, and the caret steps over it |
+| `space` | inserts one space, the one printable name that is a word |
+| `left`, `right` | one character, which is one step of the caret whatever the byte count |
+| `home`, `end` | the start or the end of the value |
+| `backspace`, `delete` | drops the character before, or after, the caret |
+| `ctrl-left`, `ctrl-right` | steps a word: a run of non-spaces, spaces first |
+| `ctrl-w`, `ctrl-backspace` | deletes the word before the caret |
+| anything else | the field answers `false` and changes nothing, so `return`, `tab` and `escape` are the screen's |
+
+An unfocused field takes no key at all — that is the whole of focus here, and
+it is why `tui.inputDraw` shows the cursor only for the focused field. The
+cursor is the terminal's own (`tui.cursor`), placed on the caret's cell inside
+the grid, so a terminal blinks it; the cell itself stays as drawn.
+
+A masked field still holds the real value — `field.value` is the text that was
+typed — and draws the mask string's first character for every character of it.
+`field.fitted` is where the drawn window starts, a byte offset into the value:
+it moves when the caret walks past the right edge of the box and back when it
+comes inside again. Case
+`tests/cases/2642-a-focused-text-input-draws-its-caret-and-mask.tdm` pins the
+placeholder, the mask, the cursor's cell and the scroll.
+
+`demos/tui-input.tdm` is the demo screen: a 56x16 sign-in frame with a `name`
+field and a masked `password` field, `tab` to move between them, `enter` to
+sign in.
+
+The widget's frame is the same budget as any other: `bench/tui/timing.tdm`'s
+`input-10k` scenario draws the 10,000-line log with a focused field over it and
+feeds the field a key a frame (a character, then backspace, so the field and its
+caret are redrawn every frame). 60 frames, five runs on beasted at load average
+5.4: median **1.487 ms**, p95 **1.713 ms** — the field costs the cells it shows
+and the caret, not the log behind it, and the frame stays inside the 16 ms
+budget.
 
 ## Key events
 

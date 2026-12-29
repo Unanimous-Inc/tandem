@@ -1,0 +1,97 @@
+// A sign-in screen in the runtime, with the input widget: two fields, a
+// focus that Tab moves, a placeholder while a field is empty, and a password
+// that draws its mask instead of what was typed.
+//
+//   ./bin/tandem run demos/tui-input.tdm
+
+if (!tui.start()) {
+  println("this demo wants a terminal: it draws a frame and reads keys");
+  process.exit(1);
+}
+
+const WIDTH = 56;
+const HEIGHT = 16;
+const INSET = 3;
+const RULE = "─";
+const FIELDS = 2;
+
+const name = tui.input({ placeholder: "your name" });
+const password = tui.input({ mask: "*", placeholder: "your password" });
+let focus = 0;
+let status = "";
+let bad = false;
+
+tui.resize(WIDTH, HEIGHT);
+
+fn draw(): void {
+  const inner = WIDTH - INSET * 2;
+  tui.clear();
+  tui.box(0, 0, WIDTH, HEIGHT, 24);
+
+  tui.text(INSET, 1, "tandem", 15, -1, "b");
+  tui.text(WIDTH - INSET - 7, 1, "sign in", 8);
+  tui.text(INSET, 2, RULE.repeat(inner), 8);
+
+  name.focused = focus === 0;
+  password.focused = focus === 1;
+
+  tui.text(INSET, 5, "name", focus === 0 ? 12 : 8, -1, focus === 0 ? "b" : "");
+  tui.inputDraw(name, INSET + 10, 5, inner - 10, 15, 0);
+
+  tui.text(INSET, 8, "password", focus === 1 ? 12 : 8, -1, focus === 1 ? "b" : "");
+  tui.inputDraw(password, INSET + 10, 8, inner - 10, 15, 0);
+
+  tui.text(INSET, 10, RULE.repeat(inner), 8);
+
+  if (status === "") {
+    tui.text(INSET, 11, "enter signs in", 8);
+  } else {
+    tui.text(INSET, 11, status, bad ? 9 : 12);
+  }
+  tui.text(INSET, 13, "tab  next    enter  sign in    esc  quit", 8, -1, "d");
+  tui.present();
+}
+
+draw();
+
+for (;;) {
+  const key = tui.key();
+  if (key === null) continue;
+
+  if (key.name === "escape") break;
+  if (key.name === "tab") {
+    focus = (focus + 1) % FIELDS;
+    status = "";
+    bad = false;
+  } else if (key.name === "up" || key.name === "down") {
+    focus = focus === 0 ? 1 : 0;
+    status = "";
+    bad = false;
+  } else if (key.name === "return") {
+    if (name.value === "") {
+      status = "a name is required";
+      bad = true;
+      focus = 0;
+    } else if (password.value === "") {
+      status = "a password is required";
+      bad = true;
+      focus = 1;
+    } else {
+      status = "signed in as " + name.value;
+      bad = false;
+    }
+  } else {
+    const field = focus === 0 ? name : password;
+    if (tui.inputKey(field, key)) {
+      status = "";
+      bad = false;
+    }
+  }
+
+  draw();
+}
+
+tui.stop();
+println(
+  "signed in as " + name.value + " (" + String(password.value.length) + " masked characters)"
+);
