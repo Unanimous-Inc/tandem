@@ -53,6 +53,7 @@ compiler/%.o: compiler/%.c
 test: bin/tandem
 	./tests/run.sh
 	./tests/tooling.sh
+	./tests/elf.sh
 	./tests/guard-tests.sh
 	./tests/gc-tests.sh
 	./tests/negative.sh
@@ -63,6 +64,7 @@ test: bin/tandem
 test-tools: bin/tandem
 	./tests/tooling.sh
 	./tests/ir-tests.sh
+	./tests/elf.sh
 
 # The own-IR unit tests on their own.
 test-ir:
