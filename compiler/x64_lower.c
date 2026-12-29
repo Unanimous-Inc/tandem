@@ -1742,6 +1742,19 @@ static IrVal emit_expr(L *l, Node *n) {
             IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
             return rt_call(l, "tandem_await", IR_T_I64, pt, args, 3);
         }
+        case N_PAT_ITER: {
+            IrVal src = as_type(l, emit_expr(l, n->as.patIter.source),
+                                ast_type(n->as.patIter.source), IR_T_I64);
+            IrVal args[3] = {src, i32_const(l, n->line), i32_const(l, n->col)};
+            IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+            return rt_call(l, "tandem_iter_begin", IR_T_I64, pt, args, 3);
+        }
+        case N_PAT_SLOT: {
+            IrVal it = as_type(l, emit_expr(l, n->as.patSlot.iter),
+                               ast_type(n->as.patSlot.iter), IR_T_I64);
+            IrType pt[1] = {IR_T_I64};
+            return rt_call(l, "tandem_iter_step", IR_T_I64, pt, &it, 1);
+        }
         case N_CALL:
             return emit_call(l, n);
         case N_AS:
