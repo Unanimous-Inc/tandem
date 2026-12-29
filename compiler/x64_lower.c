@@ -659,6 +659,24 @@ static const char *builtin_fn_name(int bid) {
     return NAMES[bid - 1];
 }
 
+static bool builtin_has_mem(const char *nm) {
+    return nm && (strcmp(nm, "print") == 0 || strcmp(nm, "println") == 0 ||
+                  strcmp(nm, "stringraw") == 0 || strcmp(nm, "fromcharcode") == 0 ||
+                  strcmp(nm, "fromcodepoint") == 0 ||
+                  strcmp(nm, "settimeout") == 0 || strcmp(nm, "setinterval") == 0);
+}
+
+static IrVal emit_builtin_call_mem(L *l, const char *nm, NodeVec *args) {
+    IrVal argc = IR_NOVAL;
+    IrVal argv = emit_argv_ptr(l, args, &argc);
+    IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+    char fnname[80];
+    snprintf(fnname, sizeof fnname, "tandem_b_%s_mem", nm);
+    IrVal vals[3] = {undef, argc, argv};
+    IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_PTR};
+    return rt_call(l, fnname, IR_T_I64, pt, vals, 3);
+}
+
 static IrVal emit_builtin_call(L *l, Node *n, int bid) {
     const char *nm = builtin_fn_name(bid);
     if (!nm) {
