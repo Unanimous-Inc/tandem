@@ -78,6 +78,40 @@ export fn objects_map_keys(m: any): any[] {
   return (m as TMapStore).keys.slice();
 }
 
+export fn objects_set_new(): any {
+  return new TMapStore();
+}
+
+export fn objects_set_add(s: any, value: any): any {
+  const store = s as TMapStore;
+  if (map_find(store, value) < 0) {
+    store.keys.push(value);
+    store.vals.push(value);
+  }
+  return s;
+}
+
+export fn objects_set_has(s: any, value: any): boolean {
+  return map_find(s as TMapStore, value) >= 0;
+}
+
+export fn objects_set_delete(s: any, value: any): boolean {
+  const store = s as TMapStore;
+  const at = map_find(store, value);
+  if (at < 0) return false;
+  store.keys.splice(at, 1);
+  store.vals.splice(at, 1);
+  return true;
+}
+
+export fn objects_set_size(s: any): f64 {
+  return (s as TMapStore).keys.length;
+}
+
+export fn objects_set_values(s: any): any[] {
+  return (s as TMapStore).keys.slice();
+}
+
 export fn objects_error_text(e: any): string {
   const name = String(e.name);
   const msg = String(e.message);
