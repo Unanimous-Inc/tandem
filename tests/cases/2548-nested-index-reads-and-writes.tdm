@@ -1,0 +1,29 @@
+//! stdout: ^nested index ok$
+//
+// A nested subscript `d[i][j]` whose base is an array of arrays goes through
+// the fused two-level path: the row is still a real array with its own length
+// and bounds check, and a ragged matrix, a string matrix, a row alias and an
+// inner loop over the column counter all answer the same as before.
+const d: f64[][] = [[1, 2, 3], [4, 5], [6, 7, 8, 9]];
+assert(d[0][2] === 3, "first row last cell");
+assert(d[1][0] === 4, "second row first cell");
+assert(d[2][3] === 9, "third row last cell");
+d[1][1] = 42;
+d[0][0] = 10;
+assert(d[1][1] === 42, "a nested write keeps its value");
+assert(d[0][2] === 3, "a neighbouring row is untouched");
+const tail = d[2];
+tail[0] = 60;
+assert(d[2][0] === 60, "a row alias sees the nested write");
+let sum = 0;
+for (let i = 0; i < d.length; i++) {
+  for (let j = 0; j < d[i].length; j++) {
+    sum += d[i][j];
+  }
+}
+assert(sum === 145, "every cell is summed through the fused loop path");
+const names: string[][] = [["a", "b"], ["c"]];
+assert(names[1][0] === "c", "a string matrix reads its row");
+names[0][1] = "z";
+assert(names[0][1] === "z", "a string matrix writes its cell");
+print("nested index ok");
