@@ -324,99 +324,6 @@ const initMagnetic = () => {
 };
 
 /* --------------------------------------------------------------------------
-   Floating language cards: scroll + cursor parallax, zero idle work
-   -------------------------------------------------------------------------- */
-const initFloatCards = () => {
-  const layer = document.querySelector<HTMLElement>('[data-float-layer]');
-  if (!layer || reduced() || !fineQuery.matches) return;
-  const cards = [...layer.querySelectorAll<HTMLElement>('[data-float]')];
-  if (!cards.length) return;
-  if (cssScrollTimeline) {
-    // Scroll parallax is a scroll() timeline in v3.css. Only the cursor
-    // parallax is scripted, and it runs on pointermove, never on scroll.
-    const inner = cards.map((slot, i) => ({ el: slot.querySelector<HTMLElement>('.float-card'), depth: Number(slot.dataset.floatDepth || 1), dir: Number(slot.style.getPropertyValue('--float-dir')) || (i % 2 === 0 ? -1 : 1) }));
-    let mx = 0;
-    let my = 0;
-    let queued = false;
-    const paintPointer = () => {
-      queued = false;
-      for (const card of inner) {
-        if (!card.el) continue;
-        const x = mx * 12 * card.depth;
-        const y = my * 16 * card.depth;
-        card.el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) rotate(${(card.dir * mx * 3).toFixed(2)}deg)`;
-      }
-    };
-    window.addEventListener(
-      'pointermove',
-      (event) => {
-        if (event.pointerType !== 'mouse') return;
-        mx = (event.clientX / window.innerWidth - 0.5) * 2;
-        my = (event.clientY / window.innerHeight - 0.5) * 2;
-        if (queued) return;
-        queued = true;
-        requestAnimationFrame(paintPointer);
-      },
-      { passive: true },
-    );
-    return;
-  }
-  let scrollY = window.scrollY;
-  let mx = 0;
-  let my = 0;
-  let queued = false;
-  let span = 1;
-  const measure = () => {
-    span = Math.max(1, document.documentElement.scrollHeight - (window.innerHeight || 800));
-  };
-  const paint = () => {
-    queued = false;
-    const progress = Math.min(1, Math.max(0, scrollY / span));
-    cards.forEach((card, i) => {
-      const depth = Number(card.dataset.floatDepth || 1);
-      const dir = i % 2 === 0 ? -1 : 1;
-      const y = dir * (progress * 190 * depth) + my * 16 * depth + Math.sin(progress * Math.PI * 4 + i) * 6;
-      const x = mx * 12 * depth;
-      const r = dir * (mx * 3 + (progress - 0.5) * 8 * depth);
-      card.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) rotate(${r.toFixed(2)}deg)`;
-    });
-  };
-  const queue = () => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(paint);
-  };
-  window.addEventListener(
-    'scroll',
-    () => {
-      scrollY = window.scrollY;
-      queue();
-    },
-    { passive: true },
-  );
-  window.addEventListener(
-    'pointermove',
-    (event) => {
-      if (event.pointerType !== 'mouse') return;
-      mx = (event.clientX / window.innerWidth - 0.5) * 2;
-      my = (event.clientY / window.innerHeight - 0.5) * 2;
-      queue();
-    },
-    { passive: true },
-  );
-  window.addEventListener('resize', () => {
-    measure();
-    queue();
-  });
-  window.addEventListener('load', () => {
-    measure();
-    queue();
-  });
-  measure();
-  paint();
-};
-
-/* --------------------------------------------------------------------------
    Live pipeline (anime.js)
    -------------------------------------------------------------------------- */
 const initPipeline = () => {
@@ -832,7 +739,6 @@ initScrollProgress();
 initReveals();
 initHero();
 initMagnetic();
-initFloatCards();
 initHeroInstrument();
 initPipeline();
 initDocsDrawer();
