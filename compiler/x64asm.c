@@ -1851,6 +1851,21 @@ static const MnemAlias mnem_aliases[] = {
 static bool mnem_from_name(const char *name, X64Mnem *out, int *suffix_size) {
     *suffix_size = 0;
     size_t n = strlen(name);
+    static const struct {
+        const char *name;
+        X64Mnem op;
+    } jcc_aliases[] = {
+        {"jz", X64_JE},   {"jnz", X64_JNE},  {"jc", X64_JB},    {"jnc", X64_JAE},
+        {"jnae", X64_JB}, {"jnb", X64_JAE},  {"jna", X64_JBE},  {"jnbe", X64_JA},
+        {"jnge", X64_JL}, {"jnl", X64_JGE},  {"jng", X64_JLE},  {"jnle", X64_JG},
+        {"jpe", X64_JP},  {"jpo", X64_JNP},
+    };
+    for (size_t i = 0; i < sizeof jcc_aliases / sizeof jcc_aliases[0]; i++) {
+        if (strcmp(name, jcc_aliases[i].name) == 0) {
+            *out = jcc_aliases[i].op;
+            return true;
+        }
+    }
     for (size_t i = 0; i < sizeof mnem_aliases / sizeof mnem_aliases[0]; i++) {
         if (strcmp(name, mnem_aliases[i].name) == 0) {
             *out = mnem_aliases[i].op;
@@ -2110,6 +2125,121 @@ static char *trim_in_place(char *s) {
     return s;
 }
 
+
+// Parses one instruction line (no label, no leading directive) into `in`.
+// `s` is modified while splitting operand text.
+static bool parse_insn_body(char *s, int lineno, X64Insn *in, char *err, size_t errsz) {
+    // mnemonic
+    char mnem[48];
+    size_t ml = 0;
+    while (*s && !isspace((unsigned char)*s) && ml + 1 < sizeof mnem)
+        mnem[ml++] = *s++;
+    mnem[ml] = 0;
+    s = trim_in_place(s);
+    X64Mnem op;
+    int suffix = 0;
+    if (!mnem_from_name(mnem, &op, &suffix)) {
+        snprintf(err, errsz, "line %d: unknown mnemonic '%s'", lineno, mnem);
+        return false;
+    }
+    // split operands on commas outside parentheses
+    *in = x64_insn0(op);
+    char *parts[4];
+    int nparts = 0;
+    {
+        char *start = s;
+        int depth = 0;
+        for (char *q = s;; q++) {
+            if (*q == '(') depth++;
+            else if (*q == ')') depth--;
+            else if (*q == ',' && depth == 0) {
+                *q = 0;
+                if (nparts < 4) parts[nparts++] = start;
+                start = q + 1;
+                continue;
+            }
+            if (*q == 0) {
+                if (*trim_in_place(start)) {
+                    if (nparts < 4) parts[nparts++] = start;
+                }
+                break;
+            }
+        }
+    }
+    if (nparts > 3) {
+        snprintf(err, errsz, "line %d: at most three operands", lineno);
+        return false;
+    }
+    bool branch = is_branch(op);
+    for (int k = 0; k < nparts; k++) {
+        char why[256];
+        if (!parse_operand(parts[k], branch, &(*in).ops[k], why, sizeof why)) {
+            snprintf(err, errsz, "line %d: %s", lineno, why);
+                return false;
+        }
+        (*in).nops++;
+    }
+    // assign memory data widths from the suffix, the mnemonic, or a
+    // register sibling
+    for (int k = 0; k < (*in).nops; k++) {
+        X64Op *o = &(*in).ops[k];
+        if (o->kind != X64_OP_MEM || o->size) continue;
+        if (suffix) {
+            o->size = suffix;
+            continue;
+        }
+        if (op == X64_MOVZXB || op == X64_MOVSXB) {
+            o->size = 1;
+            continue;
+        }
+        if (op == X64_MOVZXW || op == X64_MOVSXW) {
+            o->size = 2;
+            continue;
+        }
+        if (op == X64_MOVSXD) {
+            o->size = 4;
+            continue;
+        }
+        if (op == X64_LEA) {
+            o->size = 0;
+            continue;
+        }
+        if (op >= X64_SETO && op <= X64_SETG) {
+            o->size = 1;
+            continue;
+        }
+        for (int j = 0; j < (*in).nops; j++) {
+            if ((*in).ops[j].kind == X64_OP_REG &&
+                !(is_shift(op) && (*in).ops[j].reg == X64_RCX &&
+                  (*in).ops[j].size == 1)) {
+                o->size = (*in).ops[j].size;
+                break;
+            }
+        }
+        if (!o->size && !(op == X64_LEA)) {
+            snprintf(err, errsz,
+                     "line %d: memory operand needs a size suffix",
+                     lineno);
+                return false;
+        }
+    }
+    return true;
+}
+
+bool x64_parse_insn_line(const char *line, X64Insn *out, char *err, size_t errsz) {
+    char copy[1024];
+    size_t n = strlen(line);
+    if (n >= sizeof copy) {
+        snprintf(err, errsz, "instruction line is too long");
+        return false;
+    }
+    memcpy(copy, line, n + 1);
+    char *h = strchr(copy, '#');
+    if (h) *h = 0;
+    char *s = trim_in_place(copy);
+    return parse_insn_body(s, 1, out, err, errsz);
+}
+
 bool x64_assemble(const char *text, X64Code *out, char *err, size_t errsz) {
     x64_code_init(out);
     char local_err[256];
@@ -2168,103 +2298,10 @@ bool x64_assemble(const char *text, X64Code *out, char *err, size_t errsz) {
                 s = trim_in_place(colon + 1);
                 continue;
             }
-            // mnemonic
-            char mnem[48];
-            size_t ml = 0;
-            while (*s && !isspace((unsigned char)*s) && ml + 1 < sizeof mnem)
-                mnem[ml++] = *s++;
-            mnem[ml] = 0;
-            s = trim_in_place(s);
-            X64Mnem op;
-            int suffix = 0;
-            if (!mnem_from_name(mnem, &op, &suffix)) {
-                snprintf(err, errsz, "line %d: unknown mnemonic '%s'", lineno, mnem);
+            X64Insn in;
+            if (!parse_insn_body(s, lineno, &in, err, errsz)) {
                 x64_code_free(out);
                 return false;
-            }
-            // split operands on commas outside parentheses
-            X64Insn in = x64_insn0(op);
-            char *parts[4];
-            int nparts = 0;
-            {
-                char *start = s;
-                int depth = 0;
-                for (char *q = s;; q++) {
-                    if (*q == '(') depth++;
-                    else if (*q == ')') depth--;
-                    else if (*q == ',' && depth == 0) {
-                        *q = 0;
-                        if (nparts < 4) parts[nparts++] = start;
-                        start = q + 1;
-                        continue;
-                    }
-                    if (*q == 0) {
-                        if (*trim_in_place(start)) {
-                            if (nparts < 4) parts[nparts++] = start;
-                        }
-                        break;
-                    }
-                }
-            }
-            if (nparts > 3) {
-                snprintf(err, errsz, "line %d: at most three operands", lineno);
-                x64_code_free(out);
-                return false;
-            }
-            bool branch = is_branch(op);
-            for (int k = 0; k < nparts; k++) {
-                char why[256];
-                if (!parse_operand(parts[k], branch, &in.ops[k], why, sizeof why)) {
-                    snprintf(err, errsz, "line %d: %s", lineno, why);
-                    x64_code_free(out);
-                    return false;
-                }
-                in.nops++;
-            }
-            // assign memory data widths from the suffix, the mnemonic, or a
-            // register sibling
-            for (int k = 0; k < in.nops; k++) {
-                X64Op *o = &in.ops[k];
-                if (o->kind != X64_OP_MEM || o->size) continue;
-                if (suffix) {
-                    o->size = suffix;
-                    continue;
-                }
-                if (op == X64_MOVZXB || op == X64_MOVSXB) {
-                    o->size = 1;
-                    continue;
-                }
-                if (op == X64_MOVZXW || op == X64_MOVSXW) {
-                    o->size = 2;
-                    continue;
-                }
-                if (op == X64_MOVSXD) {
-                    o->size = 4;
-                    continue;
-                }
-                if (op == X64_LEA) {
-                    o->size = 0;
-                    continue;
-                }
-                if (op >= X64_SETO && op <= X64_SETG) {
-                    o->size = 1;
-                    continue;
-                }
-                for (int j = 0; j < in.nops; j++) {
-                    if (in.ops[j].kind == X64_OP_REG &&
-                        !(is_shift(op) && in.ops[j].reg == X64_RCX &&
-                          in.ops[j].size == 1)) {
-                        o->size = in.ops[j].size;
-                        break;
-                    }
-                }
-                if (!o->size && !(op == X64_LEA)) {
-                    snprintf(err, errsz,
-                             "line %d: memory operand needs a size suffix",
-                             lineno);
-                    x64_code_free(out);
-                    return false;
-                }
             }
             if (!x64_code_emit(out, &in)) {
                 snprintf(err, errsz, "line %d: %s", lineno, out->err);

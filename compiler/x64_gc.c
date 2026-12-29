@@ -291,10 +291,25 @@ bool x64_gc_safepoint(X64Ctx *ctx, const IrInst *i) {
     if (overflow) return false; // leave the frame conservatively scanned
 
     int lid = x64_new_label(ctx);
-    x64_line(ctx, ".Lgc_site_%d:", lid);
+    // Label numbers restart per function, so the function name is part of the
+    // label: two functions' maps must not collide in the assembly file.
+    char pfx[128];
+    {
+        size_t j = 0;
+        const char *nm = ctx->fn->name ? ctx->fn->name : "f";
+        for (size_t i = 0; nm[i] && j + 1 < sizeof pfx; i++) {
+            char c = nm[i];
+            pfx[j++] = ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                        (c >= '0' && c <= '9') || c == '_')
+                           ? c
+                           : '_';
+        }
+        pfx[j] = 0;
+    }
+    x64_line(ctx, ".Lgc_site_%s_%d:", pfx, lid);
     x64_line(ctx, "\t.section tandem_gc_maps,\"a\",@progbits");
     x64_line(ctx, "\t.balign 8");
-    x64_line(ctx, "\t.quad .Lgc_site_%d", lid);
+    x64_line(ctx, "\t.quad .Lgc_site_%s_%d", pfx, lid);
     for (uint32_t w = 0; w < TANDEM_GCMAP_MAX_WORDS; w++)
         x64_line(ctx, "\t.quad %llu", (unsigned long long)bits[w]);
     x64_line(ctx, "\t.long %u", ctx->frame_bytes);
