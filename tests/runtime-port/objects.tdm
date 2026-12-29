@@ -127,4 +127,31 @@ eq_val("map object key one", port.objects_map_get(po, k1), co.get(k1));
 eq_val("map object key two", port.objects_map_get(po, k2), co.get(k2));
 eq_val("map object missing", port.objects_map_get(po, { a: 1 }), co.get({ a: 1 }));
 
+// ---- Set -----------------------------------------------------------------
+
+const ps = port.objects_set_new();
+const cs = new Set();
+let sn = 0;
+for (const k of [1, "two", true, null, undefined, 0, "é", 1, "two"]) {
+  sn++;
+  port.objects_set_add(ps, k);
+  cs.add(k);
+  eq_val("set size after add", port.objects_set_size(ps), cs.size);
+  for (const q of [1, "two", true, null, undefined, 0, "é", 99]) {
+    eq_val("set.has " + String(q), port.objects_set_has(ps, q), cs.has(q));
+  }
+}
+const pvals: any[] = port.objects_set_values(ps);
+let si = 0;
+for (const v of cs.values()) {
+  eq_val("set value order", pvals[si], v);
+  si++;
+}
+eq_val("set value count", pvals.length, si);
+for (const k of [1, "two", true, null, undefined, 0, "é", 99]) {
+  eq_bool("set.delete " + String(k), port.objects_set_delete(ps, k), cs.delete(k));
+  eq_val("set size after delete", port.objects_set_size(ps), cs.size);
+  eq_val("set has after delete", port.objects_set_has(ps, k), cs.has(k));
+}
+
 println("objects differential: " + String(checks) + " checks, port and C twin agree");
