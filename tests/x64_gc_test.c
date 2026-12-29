@@ -148,9 +148,13 @@ int main(int argc, char **argv) {
         int64_t slots[4] = {-16, -8, -8, -24};
         ctx.slot = slots;
         ctx.nslots = 4;
+        x64_gc_module_begin();
         if (!x64_gc_safepoint(&ctx, &insts[0])) fail("hook returned false");
+        x64_gc_module_end(&ctx);
         const char *text = out.data ? out.data : "";
         if (!strstr(text, ".section tandem_gc_maps")) fail("no map section");
+        if (!strstr(text, "tandem_gc_maps_begin:")) fail("no map begin label");
+        if (!strstr(text, "tandem_gc_maps_end:")) fail("no map end label");
         if (!strstr(text, ".Lgc_site_probe_0:")) fail("no site label");
         // %0 lives at -16, i.e. index 1 -> bits word 2.
         if (!strstr(text, "\t.quad 2\n")) fail("slot bit for %0 absent");
