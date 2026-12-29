@@ -926,8 +926,7 @@ static void lower_function(CL *c, FnNode *src) {
     IrFunc *fn = ir_module_find_func(c->m, fn_symbol(src));
     c->fn = fn;
     ir_builder_init(&c->b, c->m, fn);
-    IrBlock *entry = ir_block_new(fn, NULL);
-    at_block(c, entry);
+    at_block(c, ir_func_entry(fn));
     c->nlocals = 0;
     c->nloops = 0;
     c->retTy = fn->sig->ret;
@@ -957,8 +956,7 @@ static void lower_entry(CL *c, FnNode *mainfn) {
     IrFunc *fn = ir_module_func(c->m, "main", ir_sig0(c->m, IR_T_I32), false);
     c->fn = fn;
     ir_builder_init(&c->b, c->m, fn);
-    IrBlock *entry = ir_block_new(fn, NULL);
-    at_block(c, entry);
+    at_block(c, ir_func_entry(fn));
     c->nlocals = 0;
     c->nloops = 0;
     c->retTy = IR_T_I32;
