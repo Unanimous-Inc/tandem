@@ -94,7 +94,7 @@ assert(tui.inputKey(f, tui.key()) === false, "return is the screen's");
 tui.feed("\x1b");
 assert(tui.inputKey(f, tui.key()) === false, "escape is the screen's");
 assert(f.value === "one ");
-assert(f.cursor === 4);
+assert(f.cursor === 3, "the caret is still where ctrl-right left it");
 
 // A character is one step of the caret even when it is several bytes.
 tui.inputSet(f, "");
