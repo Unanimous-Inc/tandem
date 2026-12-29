@@ -490,6 +490,49 @@ and `snapshot` wrote the same 2,174,976-byte compacted copy in 4.02 ms with
 `integrity=ok`. Those are one machine's numbers for that table, not standing
 figures.
 
+## WAL recovery
+
+`lib/db/recovery.tdm` scans a SQLite write-ahead log before a connection opens
+it, so a crash-damaged log is either replayed with an exact frame count or
+refused by a named error:
+
+```tandem
+import * as recovery from "../lib/db/recovery.tdm";
+
+const report = recovery.scan("app.db");          // read-only frame scan
+const opened = recovery.open("app.db", { durable: true });
+opened.report.recoveredFrames;                   // frames SQLite will apply
+opened.conn.close();
+```
+
+| door | answers |
+| --- | --- |
+| `scan(path)` | reads `path + "-wal"` (or `walPath(path)`) and answers a `WalReport` with `exists`, `bytes`, `pageSize`, `formatVersion`, `checkpointSeq`, `frames`, `commits`, `recoveredFrames`, `uncommittedFrames`, `partialBytes` and `truncated`; a missing log is an empty report |
+| `open(path, options)` | scans first, opens the database through `bsqlite.open` with the same options, and answers `{ conn, report }`; a corrupt header or frame throws `WalError` before SQLite touches the database |
+| `walPath(path)` | answers the sidecar log name `path + "-wal"` |
+| `WalError` | `code` is `WAL_CORRUPT_HEADER`, `WAL_CORRUPT_FRAME` or a caller-facing refusal; frame errors also carry `frame`, `page` and `offset` |
+
+The scanner follows SQLite's WAL format: the 32-byte header magic selects
+little- or big-endian checksum words, the header checksum covers its first 24
+bytes, every frame's 24-byte header is 4-byte page number, database size after
+commit, two salts and a cumulative checksum over the frame header's first
+eight bytes and the page payload. Salt and checksum must match the running
+value; a complete frame that fails either check is refused as
+`WAL_CORRUPT_FRAME`, naming the zero-based frame index, page number and byte
+offset. Frames up to the last commit marker are the recovered frames; valid
+frames after that marker are an uncommitted tail and are discarded by SQLite.
+A partial frame at the end (a torn write) is reported through `truncated` and
+`partialBytes` and is not corruption. The committed state is recovered by
+SQLite when `open` completes, and `integrityCheck()` confirms it.
+
+Measured on beasted with a 50,000-row `events` table left in the WAL (a
+durable connection with `wal_autocheckpoint = 0`, all rows committed in one
+transaction; 6,822,752-byte WAL, 1,656 frames of 4,096-byte pages, five fresh
+copy opens, `tandem build -O1`): `recovery.open` took 469.82 ms median
+(385.06, 393.20, 469.82, 474.81, 495.82 ms) including the full frame checksum
+scan and SQLite's open. Those are one machine's numbers for that table, not
+standing figures.
+
 ## Refusals
 
 Every refusal is a thrown `DbError` (`sql.SqlError` from the value check)

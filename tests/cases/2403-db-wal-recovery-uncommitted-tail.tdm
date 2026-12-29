@@ -1,0 +1,67 @@
+//! stdout: ^db wal recovery uncommitted tail ok$
+// Opening a database over a WAL that ends in uncommitted frames recovers
+// every committed transaction, discards the uncommitted tail, and reports the
+// recovered frame count. The copy of the database and its WAL is taken while
+// the writer is still inside the uncommitted transaction, the same files a
+// killed process would leave behind.
+
+import * as db from "../../lib/db/db.tdm";
+import * as recovery from "../../lib/db/recovery.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-wal-");
+const path = dir + "/app.db";
+const conn = sql.open(path, { durable: true });
+conn.exec("PRAGMA cache_size = 5", []);
+conn.exec('CREATE TABLE "items"("id" INTEGER PRIMARY KEY, "name" TEXT NOT NULL)', []);
+const items = db.table(conn, "items");
+items.create({ name: "one" });
+items.create({ name: "two" });
+items.create({ name: "three" });
+
+// A large transaction spills pages into the WAL before it commits, leaving
+// valid frames with no commit marker at the end of the log.
+conn.begin();
+const ins = conn.prepare('INSERT INTO "items"("name") VALUES (?)');
+const payload = "p".repeat(800);
+for (let i = 0; i < 200; i++) {
+  ins.bind([payload + "-" + String(i)]);
+  ins.step();
+}
+ins.finalize();
+
+const live = recovery.scan(path);
+assert(live.exists, "wal missing");
+assert(live.uncommittedFrames > 0, "no uncommitted frames written before commit");
+assert(live.recoveredFrames > 0, "no committed frames recovered");
+assert(live.commits === 4, "commit markers: " + String(live.commits));
+assert(live.frames === live.recoveredFrames + live.uncommittedFrames);
+assert(!live.truncated && live.partialBytes === 0);
+
+const crash = dir + "/crash.db";
+fs.copyFileSync(path, crash);
+fs.copyFileSync(recovery.walPath(path), recovery.walPath(crash));
+conn.rollback();
+conn.close();
+
+const opened = recovery.open(crash, { durable: true });
+assert(opened.report.exists, "recovery report missed the wal");
+assert(opened.report.frames === live.frames, "frames: " + String(opened.report.frames));
+assert(
+  opened.report.recoveredFrames === live.recoveredFrames,
+  "recovered frames: " + String(opened.report.recoveredFrames)
+);
+assert(
+  opened.report.uncommittedFrames === live.uncommittedFrames,
+  "uncommitted frames: " + String(opened.report.uncommittedFrames)
+);
+assert(opened.report.commits === 4);
+
+const rows = db.table(opened.conn, "items").find({ order: [{ by: "id" }] });
+assert(rows.length === 3, "rows after recovery: " + String(rows.length));
+assert(rows[0]["name"] === "one" && rows[1]["name"] === "two" && rows[2]["name"] === "three");
+assert(opened.conn.integrityCheck() === "ok");
+opened.conn.close();
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("db wal recovery uncommitted tail ok");
