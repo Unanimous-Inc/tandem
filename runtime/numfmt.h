@@ -50,6 +50,7 @@ static inline int tandem_numfmt_digit_count(const char *p) {
 // finite double but leaves the caller a defined way out.
 static inline bool tandem_numfmt_shortest(double d, char *digits, int *k_out, int *n_out) {
     char buf[40];
+    char shorter[40];
     const char *src = buf;
     int best = 0;
     for (int prec = 15; prec <= 17 && !best; prec++) {
@@ -58,7 +59,6 @@ static inline bool tandem_numfmt_shortest(double d, char *digits, int *k_out, in
     }
     if (!best) return false;
     if (best > 1) {
-        char shorter[40];
         snprintf(shorter, sizeof shorter, "%.*e", best - 2, d);
         if (strtod(shorter, NULL) == d) {
             int lo = 1, hi = best - 2, found = best - 1;

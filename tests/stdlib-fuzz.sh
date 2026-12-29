@@ -5,6 +5,7 @@
 #
 #   ./tests/stdlib-fuzz.sh             500 rounds
 #   TANDEM_STDLIB_FUZZ_ROUNDS=5000 ./tests/stdlib-fuzz.sh
+#   TANDEM_CORPUS_FUZZ_ROUNDS=5000 ./tests/stdlib-fuzz.sh
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -50,4 +51,11 @@ if ! python3 "$here/fuzz/stdlib_fuzz.py" --driver "$driver" --rounds "$rounds" \
     echo "FAIL  stdlib-fuzz" >&2
     exit 1
 fi
-echo "ok    stdlib-fuzz ($rounds rounds, seed $seed)"
+corpus_rounds=${TANDEM_CORPUS_FUZZ_ROUNDS:-500}
+if ! python3 "$here/fuzz/corpus_fuzz.py" --compiler "$bin" \
+    --corpus "$root/tests/cases" --rounds "$corpus_rounds" \
+    --seed "$seed" --timeout "$timeout_sec" --fail-dir "$work/corpus-failures"; then
+    echo "FAIL  corpus-fuzz" >&2
+    exit 1
+fi
+echo "ok    stdlib-fuzz ($rounds rounds, seed $seed) + corpus-fuzz ($corpus_rounds rounds)"

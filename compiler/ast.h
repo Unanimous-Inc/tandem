@@ -308,6 +308,7 @@ typedef struct {
 } AnnTable;
 
 void ann_table_init(AnnTable *t);
+void ann_table_free(AnnTable *t);
 int ann_table_intern(AnnTable *t, TypeAnn *ann);
 
 // Runtime annotation kinds (must match runtime/tandem.h).

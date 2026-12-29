@@ -1,0 +1,11 @@
+// Constant folding can produce a non-finite number; classifying it as
+// fractional must not cast NaN or infinity to an integer, which is undefined.
+//! stdout: ^non-finite fold ok$
+const nan = 0.0 / 0.0;
+assert(nan !== nan);
+const inf = 1e308 * 1e308;
+assert(inf > 1e308);
+assert(inf === -(-inf));
+const neg = -inf;
+assert(neg < -1e308);
+println("non-finite fold ok");

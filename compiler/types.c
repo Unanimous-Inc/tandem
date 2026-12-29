@@ -1285,6 +1285,12 @@ void ann_table_init(AnnTable *t) {
     strmap_init(&t->index);
 }
 
+void ann_table_free(AnnTable *t) {
+    free(t->index.keys);
+    free(t->index.vals);
+    strmap_init(&t->index);
+}
+
 static int prim_code(PrimName name) {
     switch (name) {
         case PRIM_I8: return A_I8;

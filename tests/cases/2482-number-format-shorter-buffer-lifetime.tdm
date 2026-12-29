@@ -1,0 +1,11 @@
+// The shortest-form search formats a probe into a stack buffer and reads it
+// after leaving the scope that used to declare it. Folded string constants
+// take the same number formatter at compile time.
+//! stdout: ^shorter number buffer ok$
+const folded = "pad=" + 1e-7;
+assert(folded === "pad=1e-7");
+const tiny = "tiny=" + 1e-21;
+assert(tiny === "tiny=1e-21");
+let runtime = 1e-7;
+assert("pad=" + runtime === "pad=1e-7");
+println("shorter number buffer ok");
