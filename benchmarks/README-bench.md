@@ -295,3 +295,14 @@ them under node with `playground/wasi-shim.js`; each row prints the median of
 GC stack scan, so these numbers are not comparable to the native `-O3`/`-O2`
 rows; the recorded table and the caveats are in `docs/benchmark-results.md`
 ("The wasm target: four rows, wall time and instructions").
+
+## Cross-language comparison (Tandem, Bun, Node, Deno, Go, C)
+
+[`cross-lang/README.md`](cross-lang/README.md) is the other comparison this
+directory keeps: the same four workloads (hello, nbody, string-parts,
+collection) in Tandem, JavaScript, Go and C, run as the binaries each toolchain
+produces, timed startup-to-exit with medians over 11 interleaved rounds,
+load average and binary size beside every row. It names the gap on every row
+where Tandem is not first. Build with
+`./benchmarks/cross-lang/build.sh`, measure with
+`python3 benchmarks/cross-lang/bench.py`.
