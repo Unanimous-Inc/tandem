@@ -1670,3 +1670,29 @@ The win holds on the new main: `8 4000` -20.4%, `32 300` -22.3%, `128 20`
 -10.1%, `512 1` -4.3%, `2048 1` -16.7%. The two passing rows, re-measured
 with 100 rounds at load 0.69-0.92, read `bintree 14 2` 2.806 -> 2.844 ms (+1.4%,
 IQR 2.770..2.882 vs 2.811..2.916) and `bintree 16 4` 22.510 -> 22.656 ms (+0.7%).
+
+## Paired measurement: fused nested array subscript (29 December 2026)
+
+Branch `perf/nested-array-index` against clean main `118c806e`, the same
+benchmark harness and binaries on the same machine draw (beasted, x86-64,
+4 threads, `taskset -c 0`, 100 interleaved rounds per row, load 3.74-5.18 noted
+beside each row). `repeat` multiplies the row's round argument; the figures are
+the measured region divided by that repeat. C is the `benchmarks/<row>.c` twin
+at `clang-23 -O2 -lm`, run in the same rotation. Base and branch were built by
+their own trees' compilers with `TANDEM_CC=/usr/bin/clang-23`.
+
+| row | size | repeat | base med | branch med | C med | base IQR | branch IQR | base/C | branch/C | delta |
+| --- | --- | ---: | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: |
+| levenshtein-matrix | 8 4000 | 22 | 3.903 | 3.900 | 0.886 | 2.759..4.350 | 2.785..4.268 | 4.40 | 4.40 | +0.4% |
+| levenshtein-matrix | 32 300 | 37 | 1.990 | 1.995 | 0.461 | 1.886..2.116 | 1.870..2.092 | 4.31 | 4.32 | -0.3% |
+| levenshtein-matrix | 128 20 | 48 | 1.380 | 1.371 | 0.490 | 1.329..1.507 | 1.324..1.530 | 2.82 | 2.80 | +0.3% |
+| levenshtein-matrix | 512 1 | 46 | 0.894 | 0.896 | 0.379 | 0.886..0.919 | 0.887..0.910 | 2.36 | 2.37 | +0.1% |
+| levenshtein-matrix | 2048 1 | 3 | 15.023 | 15.074 | 8.764 | 13.589..17.608 | 13.769..17.842 | 1.71 | 1.72 | +0.4% |
+
+The fused subscript does not move any of the five matrix rows: every paired
+delta is inside ±0.4%, below the load scatter. The reason is the benchmark's
+hot loop: it already binds its two rows to `prev` and `cur` and reads them
+single-level (`prev[j]`, `cur[j]`), so `d[i][j]` appears only in the boundary
+initialization loops. The path is kept because it is a general lowering that
+removes the intermediate row value for a nested numeric subscript; see
+`docs/nested-array-index.md`.
