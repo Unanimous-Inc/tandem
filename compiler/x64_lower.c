@@ -880,6 +880,9 @@ static IrVal emit_closure_value(L *l, FnNode *fn) {
     for (uint32_t k = 0; k < ncap; k++) {
         Sym *cs = fn->captures.data[k];
         Var *v = cs ? var_find(l, cs->id) : NULL;
+        if (v && v->is_global) continue;
+        if (cs && (cs->kind == SYM_FN || cs->constFn || cs->kind == SYM_CLASS))
+            continue;
         if (!v || !v->is_cell) {
             compile_error(fn->line, fn->col, "cannot capture '%s' in the own backend",
                           cs && cs->name ? cs->name : "?");
