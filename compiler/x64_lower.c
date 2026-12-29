@@ -1132,7 +1132,9 @@ static IrVal emit_expr(L *l, Node *n) {
                     IrVal args[4] = {ov, cstring_ptr(l, n->as.member.prop ? n->as.member.prop : ""),
                                      i32_const(l, n->line), i32_const(l, n->col)};
                     IrType pt[4] = {IR_T_I64, IR_T_PTR, IR_T_I32, IR_T_I32};
-                    return rt_call(l, "tandem_member_get", IR_T_I64, pt, args, 4);
+                    return rt_call(l, n->as.member.optional ? "tandem_member_get_optional"
+                                                            : "tandem_member_get",
+                                   IR_T_I64, pt, args, 4);
                 }
                 compile_error(n->line, n->col, "the own backend only folds .length on a literal string");
                 return IR_NOVAL;
@@ -1330,6 +1332,10 @@ static IrVal emit_expr(L *l, Node *n) {
             }
             return closure;
         }
+        case N_OPT_CHAIN:
+            return emit_expr(l, n->as.optChain.expr);
+        case N_BORROW:
+            return emit_expr(l, n->as.borrow.expr);
         case N_INSTANCEOF: {
             if (!l->std_tier) {
                 compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
