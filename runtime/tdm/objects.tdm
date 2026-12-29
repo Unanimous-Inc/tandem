@@ -1,0 +1,120 @@
+// Tandem source port of runtime/objects.c's value-level parts
+// (runtime-in-Tandem stage, docs/without-llvm.md).
+//
+// This port covers Error text formatting and the Map/Set semantics: an
+// insertion-ordered key/value store with the reference's SameValueZero key
+// comparison. The port stores entries in two Tandem arrays and looks keys up
+// in insertion order instead of the C twin's hash table, which answers the
+// same mapping, size and iteration order. The class, instance and method cache
+// machinery in objects.c needs raw tagged values and object-header offsets and
+// stays in C for now.
+//
+// The differential against the C twin (the built-in Error, Map and Set) is
+// tests/runtime-port/objects.tdm. The C implementation stays the default; this
+// module is selected only when its differential is clean.
+
+class TMapStore {
+  keys: any[] = [];
+  vals: any[] = [];
+}
+
+fn map_key_eq(a: any, b: any): boolean {
+  if (kind a == "number" && kind b == "number") {
+    if (a != a && b != b) return true;
+  }
+  return a === b;
+}
+
+fn map_find(m: TMapStore, key: any): f64 {
+  let i = 0;
+  while (i < m.keys.length) {
+    if (map_key_eq(m.keys[i], key)) return i;
+    i++;
+  }
+  return -1;
+}
+
+export fn objects_map_new(): any {
+  return new TMapStore();
+}
+
+export fn objects_map_get(m: any, key: any): any {
+  const store = m as TMapStore;
+  const at = map_find(store, key);
+  if (at < 0) return undefined;
+  return store.vals[at];
+}
+
+export fn objects_map_set(m: any, key: any, value: any): any {
+  const store = m as TMapStore;
+  const at = map_find(store, key);
+  if (at < 0) {
+    store.keys.push(key);
+    store.vals.push(value);
+  } else {
+    store.vals[at] = value;
+  }
+  return m;
+}
+
+export fn objects_map_has(m: any, key: any): boolean {
+  return map_find(m as TMapStore, key) >= 0;
+}
+
+export fn objects_map_delete(m: any, key: any): boolean {
+  const store = m as TMapStore;
+  const at = map_find(store, key);
+  if (at < 0) return false;
+  store.keys.splice(at, 1);
+  store.vals.splice(at, 1);
+  return true;
+}
+
+export fn objects_map_size(m: any): f64 {
+  return (m as TMapStore).keys.length;
+}
+
+export fn objects_map_keys(m: any): any[] {
+  return (m as TMapStore).keys.slice();
+}
+
+export fn objects_set_new(): any {
+  return new TMapStore();
+}
+
+export fn objects_set_add(s: any, value: any): any {
+  const store = s as TMapStore;
+  if (map_find(store, value) < 0) {
+    store.keys.push(value);
+    store.vals.push(value);
+  }
+  return s;
+}
+
+export fn objects_set_has(s: any, value: any): boolean {
+  return map_find(s as TMapStore, value) >= 0;
+}
+
+export fn objects_set_delete(s: any, value: any): boolean {
+  const store = s as TMapStore;
+  const at = map_find(store, value);
+  if (at < 0) return false;
+  store.keys.splice(at, 1);
+  store.vals.splice(at, 1);
+  return true;
+}
+
+export fn objects_set_size(s: any): f64 {
+  return (s as TMapStore).keys.length;
+}
+
+export fn objects_set_values(s: any): any[] {
+  return (s as TMapStore).keys.slice();
+}
+
+export fn objects_error_text(e: any): string {
+  const name = String(e.name);
+  const msg = String(e.message);
+  if (msg.length > 0) return name + ": " + msg;
+  return name;
+}

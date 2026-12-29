@@ -1,0 +1,141 @@
+// Tandem source port of runtime/core.c's string and array helpers
+// (runtime-in-Tandem stage, docs/without-llvm.md).
+//
+// This port covers the value-level half of core.c: string equality, comparison
+// and character reads, and the array access, rest and fill helpers. The
+// collector, the object headers and the raw tagged word helpers in layout.h
+// cannot be expressed in Tandem today because an integer is exact only to
+// 2^53 here and there is no raw 64-bit memory access; those stay in core.c and
+// are listed in the port's report.
+//
+// The differential against the C twin (the language's own string and array
+// operations) is tests/runtime-port/core.tdm. The C implementation stays the
+// default; this module is selected only when its differential is clean.
+
+export fn core_str_eq(a: any, b: any): boolean {
+  const aStr = kind a == "string";
+  const bStr = kind b == "string";
+  if (!aStr || !bStr) {
+    if (!aStr && !bStr) {
+      if (kind a == "number" && kind b == "number" && a != a && b != b) return true;
+      return a === b;
+    }
+    return false;
+  }
+  const x = a as string;
+  const y = b as string;
+  if (x.length != y.length) return false;
+  let i = 0;
+  while (i < x.length) {
+    if (x[i] !== y[i]) return false;
+    i++;
+  }
+  return true;
+}
+
+export fn core_str_cmp(a: string, b: string): f64 {
+  const n = a.length < b.length ? a.length : b.length;
+  let i = 0;
+  while (i < n) {
+    const ax = a.charCodeAt(i);
+    const bx = b.charCodeAt(i);
+    if (ax != bx) return ax < bx ? -1 : 1;
+    i++;
+  }
+  if (a.length == b.length) return 0;
+  return a.length < b.length ? -1 : 1;
+}
+
+export fn core_str_cp_at(s: string, index: f64): f64 {
+  if (index < 0) return 0 / 0;
+  const at = index != index ? 0 : Math.trunc(index);
+  if (at >= s.length) return 0 / 0;
+  return s.charCodeAt(at);
+}
+
+export fn core_str_char_eq(a: string, i: f64, b: string, j: f64): boolean {
+  const ai = Number.isInteger(i) && i >= 0 && i < a.length;
+  const bj = Number.isInteger(j) && j >= 0 && j < b.length;
+  if (!ai || !bj) return ai == bj;
+  return a[i] === b[j];
+}
+
+export fn core_str_is_ascii(s: string): boolean {
+  let i = 0;
+  while (i < s.length) {
+    if (s.charCodeAt(i) >= 128) return false;
+    i++;
+  }
+  return true;
+}
+
+export fn core_array_length(a: any[]): f64 {
+  return a.length;
+}
+
+export fn core_array_get(a: any[], index: f64): any {
+  if (index < 0 || index >= a.length) return undefined;
+  return a[index];
+}
+
+export fn core_array_set(a: any[], index: f64, v: any): void {
+  if (index < 0) return;
+  const i = Math.trunc(index);
+  while (a.length < i) a.push(undefined);
+  if (a.length == i) {
+    a.push(v);
+  } else {
+    a[i] = v;
+  }
+}
+
+export fn core_array_rest(a: any[], from: f64): any[] {
+  let start = Math.trunc(from);
+  if (start < 0) start = 0;
+  const out: any[] = [];
+  let i = start;
+  while (i < a.length) {
+    out.push(a[i]);
+    i++;
+  }
+  return out;
+}
+
+export fn core_array_fill_zero(
+  a: any[],
+  from: f64,
+  to: f64,
+  inclusive: boolean,
+): boolean {
+  const span = to - from;
+  if (!(span == span)) return true;
+  if (inclusive ? span >= 16777216 : span > 16777216) return false;
+  if (inclusive ? span < -1 : span <= 0) return true;
+  const count = inclusive ? Math.floor(span) + 1 : Math.ceil(span);
+  if (!(count > 0)) return true;
+  if (count > 16777216) return false;
+  let i = 0;
+  while (i < count) {
+    a.push(0);
+    i++;
+  }
+  return true;
+}
+
+export fn core_array_fill_loop(
+  a: any[],
+  v: any,
+  from: f64,
+  to: f64,
+  inclusive: boolean,
+): boolean {
+  const count = inclusive ? Math.floor(to - from) + 1 : Math.ceil(to - from);
+  if (!(count > 0)) return true;
+  if (count > 16777216) return false;
+  let i = 0;
+  while (i < count) {
+    a.push(v);
+    i++;
+  }
+  return true;
+}

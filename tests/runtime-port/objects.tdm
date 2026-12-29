@@ -1,0 +1,157 @@
+// Differential for runtime/tdm/objects.tdm against runtime/objects.c, the C
+// twin behind the language's Error, Map and Set values. The port is driven
+// beside the C twin on the same operations and must answer the same values,
+// sizes, membership and iteration order.
+
+import * as port from "../../runtime/tdm/objects.tdm";
+
+let checks = 0;
+
+fn eq(label: string, got: string, want: string): void {
+  checks++;
+  assert(got === want, label + " differs: port \"" + got + "\" vs C \"" + want + "\"");
+}
+
+fn eq_bool(label: string, got: boolean, want: boolean): void {
+  checks++;
+  assert(got === want, label + " differs: port " + String(got) + " vs C " + String(want));
+}
+
+fn eq_val(label: string, got: any, want: any): void {
+  let same = false;
+  if (kind got == "number" && kind want == "number") {
+    same = got == want || (got != got && want != want);
+  } else {
+    same = got === want;
+  }
+  checks++;
+  assert(same, label + " differs: port " + String(got) + " vs C " + String(want));
+}
+
+// ---- Error text ----------------------------------------------------------
+
+class NotFound extends Error {}
+
+const errors: any[] = [
+  new Error(),
+  new Error("plain"),
+  new Error("with: colon"),
+  new TypeError("bad type"),
+  new RangeError("too far"),
+  new NotFound("missing"),
+];
+for (const e of errors) {
+  eq("error text", port.objects_error_text(e), String(e));
+}
+
+// ---- Map -----------------------------------------------------------------
+
+const cm = new Map();
+const pm = port.objects_map_new();
+const keys: any[] = [1, "two", true, null, undefined, 0, "é", 2.5];
+let n = 0;
+for (const k of keys) {
+  n++;
+  const v = "v" + String(n);
+  cm.set(k, v);
+  port.objects_map_set(pm, k, v);
+  eq_val("map.size after set", port.objects_map_size(pm), cm.size);
+  for (const q of keys) {
+    eq_val("map.has " + String(q), port.objects_map_has(pm, q), cm.has(q));
+    eq_val("map.get " + String(q), port.objects_map_get(pm, q), cm.get(q));
+  }
+}
+
+// Overwriting keeps insertion position and size.
+port.objects_map_set(pm, "two", "changed");
+cm.set("two", "changed");
+eq_val("map overwrite size", port.objects_map_size(pm), cm.size);
+eq_val("map overwrite get", port.objects_map_get(pm, "two"), cm.get("two"));
+eq_val("map overwrite has", port.objects_map_has(pm, "two"), cm.has("two"));
+
+// Iteration order matches the C twin's insertion order.
+const pkeys: any[] = port.objects_map_keys(pm);
+let ci = 0;
+for (const k of cm.keys()) {
+  eq_val("map key order", pkeys[ci], k);
+  ci++;
+}
+eq_val("map key count", pkeys.length, ci);
+
+// Delete reports the same hit and removes the key from both.
+for (const k of keys) {
+  eq_bool("map.delete " + String(k), port.objects_map_delete(pm, k), cm.delete(k));
+  eq_val("map size after delete", port.objects_map_size(pm), cm.size);
+  eq_val("map has after delete", port.objects_map_has(pm, k), cm.has(k));
+}
+
+// A deleted key can be inserted again at the end.
+port.objects_map_set(pm, 1, "again");
+cm.set(1, "again");
+eq_val("map reinsert size", port.objects_map_size(pm), cm.size);
+eq_val("map reinsert get", port.objects_map_get(pm, 1), cm.get(1));
+
+// NaN is one key under SameValueZero; -0 and +0 are one key too.
+const pn = port.objects_map_new();
+const cn = new Map();
+const nan = 0 / 0;
+port.objects_map_set(pn, nan, "nan-value");
+cn.set(nan, "nan-value");
+port.objects_map_set(pn, nan, "nan-value-2");
+cn.set(nan, "nan-value-2");
+eq_val("map nan size", port.objects_map_size(pn), cn.size);
+eq_val("map nan get", port.objects_map_get(pn, nan), cn.get(nan));
+eq_val("map nan has", port.objects_map_has(pn, nan), cn.has(nan));
+eq_val("map nan count", String(port.objects_map_keys(pn).length), String(cn.size));
+
+const pz = port.objects_map_new();
+const cz = new Map();
+port.objects_map_set(pz, -0, "zero");
+cz.set(-0, "zero");
+port.objects_map_set(pz, 0, "zero2");
+cz.set(0, "zero2");
+eq_val("map zero size", port.objects_map_size(pz), cz.size);
+eq_val("map zero get", port.objects_map_get(pz, 0), cz.get(0));
+
+// Distinct object keys keep distinct entries.
+const k1 = { a: 1 };
+const k2 = { a: 1 };
+const po = port.objects_map_new();
+const co = new Map();
+port.objects_map_set(po, k1, "one");
+co.set(k1, "one");
+port.objects_map_set(po, k2, "two");
+co.set(k2, "two");
+eq_val("map object keys size", port.objects_map_size(po), co.size);
+eq_val("map object key one", port.objects_map_get(po, k1), co.get(k1));
+eq_val("map object key two", port.objects_map_get(po, k2), co.get(k2));
+eq_val("map object missing", port.objects_map_get(po, { a: 1 }), co.get({ a: 1 }));
+
+// ---- Set -----------------------------------------------------------------
+
+const ps = port.objects_set_new();
+const cs = new Set();
+let sn = 0;
+for (const k of [1, "two", true, null, undefined, 0, "é", 1, "two"]) {
+  sn++;
+  port.objects_set_add(ps, k);
+  cs.add(k);
+  eq_val("set size after add", port.objects_set_size(ps), cs.size);
+  for (const q of [1, "two", true, null, undefined, 0, "é", 99]) {
+    eq_val("set.has " + String(q), port.objects_set_has(ps, q), cs.has(q));
+  }
+}
+const pvals: any[] = port.objects_set_values(ps);
+let si = 0;
+for (const v of cs.values()) {
+  eq_val("set value order", pvals[si], v);
+  si++;
+}
+eq_val("set value count", pvals.length, si);
+for (const k of [1, "two", true, null, undefined, 0, "é", 99]) {
+  eq_bool("set.delete " + String(k), port.objects_set_delete(ps, k), cs.delete(k));
+  eq_val("set size after delete", port.objects_set_size(ps), cs.size);
+  eq_val("set has after delete", port.objects_set_has(ps, k), cs.has(k));
+}
+
+println("objects differential: " + String(checks) + " checks, port and C twin agree");
