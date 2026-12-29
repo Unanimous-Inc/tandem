@@ -1,0 +1,20 @@
+// A named function value calls itself, and two closures made by separate calls
+// hold separate cells.
+const fact: fn = (n: f64): f64 => n <= 1 ? 1 : n * fact(n - 1);
+assert(fact(6) === 720);
+
+fn counter(): fn {
+  let n = 0;
+  return () => ++n;
+}
+const c1 = counter();
+const c2 = counter();
+assert(c1() === 1 && c1() === 2 && c2() === 1 && c1() === 3);
+
+// A closure that captures a parameter and a local, and mutates the local.
+fn adder(start: f64): fn {
+  let acc = start;
+  return (x: f64) => { acc += x; return acc; };
+}
+const a = adder(10);
+assert(a(1) === 11 && a(2) === 13);

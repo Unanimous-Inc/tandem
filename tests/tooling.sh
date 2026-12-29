@@ -2701,6 +2701,35 @@ if wanted x64-cabi; then
     fi
 fi
 
+# ------------------------------------------------------------- closure ABI
+#
+# compiler/x64_closure.c owns the closure environment layout and the x86-64
+# closure call sequence, and is checked on its own: the emitter produces the
+# assembly of an indirect call through an Fn object, the assembly is assembled,
+# and the call runs against a C closure body that checks the convention
+# (self in rdi, argc in esi, a0..a3 in rdx, rcx, r8, r9, a4 and a5 on the
+# stack). A wrong offset or a misaligned stack fails the run, not a text match.
+if wanted closure; then
+    if [ ! -f "$root/compiler/x64.h" ] || [ ! -f "$root/compiler/ir.h" ]; then
+        skip_group closure "the own backend headers are not in this tree yet"
+    elif ! ${CC:-cc} -std=c11 -O1 -I "$root/compiler" "$root/tests/x64-closure.c" \
+            "$root/compiler/ir.c" "$root/compiler/x64_closure.c" \
+            "$root/compiler/util.c" -o "$work/closure-gen" >"$work/closure-gen.err" 2>&1; then
+        bad closure-build "$(tr '\n' '|' <"$work/closure-gen.err")"
+    elif ! out=$("$work/closure-gen" "$work/closure.s" 2>&1); then
+        bad closure-checks "$(printf '%s' "$out" | tr '\n' '|')"
+    elif ! ${CC:-cc} -std=c11 -O1 -I "$root/runtime" "$root/tests/x64-closure-run.c" \
+            "$work/closure.s" -o "$work/closure-run" >"$work/closure-run.err" 2>&1; then
+        bad closure-assemble "$(tr '\n' '|' <"$work/closure-run.err")"
+    elif ! out=$("$work/closure-run" 2>&1); then
+        bad closure-call "$(printf '%s' "$out" | tr '\n' '|')"
+    else
+        ok closure-call
+        printf '      %s\n' "$out"
+    fi
+fi
+
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'

@@ -60,6 +60,17 @@
 
 // ---- other objects --------------------------------------------------------
 #define OFF_CELL_VALUE 8
+// ---- Fn (a closure, runtime/tandem.h) -------------------------------------
+// The object header's tag says T_FN (4); the fields below are what an indirect
+// call and a closure body read. The code pointer is the body's entry point in
+// the closure calling convention (see compiler/x64_closure.h), the cells are
+// tagged pointers to the captured variables' Cell objects.
+#define OFF_FN_NPARAMS 8
+#define OFF_FN_FLAGS 12
+#define OFF_FN_CODE 16
+#define OFF_FN_NCELLS 24
+#define OFF_FN_MIN_ARGS 28
+#define OFF_FN_MAX_ARGS 32
 // The reference's Function#length: the count of a function's parameters before
 // its first default or rest parameter. The compiler computes it and stores it
 // here, because the runtime cannot recover it from the argument checks.

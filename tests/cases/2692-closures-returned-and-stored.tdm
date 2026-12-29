@@ -1,0 +1,29 @@
+// Closures returned from a call keep the iteration's value when created in a
+// loop, and function values stored in an array keep their cells.
+fn makeAdders(n: f64): fn[] {
+  const fs: fn[] = [];
+  for (let i = 0; i < n; i++) fs.push((x: f64) => x + i);
+  return fs;
+}
+const adders = makeAdders(4);
+assert(adders[0](10) === 10 && adders[1](10) === 11 && adders[3](10) === 13);
+
+const bump = (a: f64) => a + 1;
+const twice = (a: f64) => a * 2;
+const pipeline = [bump, twice];
+let v = 5;
+for (const f of pipeline) v = f(v);
+assert(v === 12);
+
+// The same function value reached through a local alias and through a call.
+const pick = pipeline[0];
+assert(pick(41) === 42);
+
+// A closure that closes over another closure.
+fn compose(f: fn, g: fn): fn {
+  return (x: f64) => f(g(x));
+}
+const plusOne = (x: f64) => x + 1;
+const timesThree = (x: f64) => x * 3;
+assert(compose(plusOne, timesThree)(4) === 13);
+assert(compose(timesThree, plusOne)(4) === 15);
