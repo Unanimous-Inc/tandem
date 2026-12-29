@@ -30,7 +30,8 @@
 #             from the first-line declarations in every lib/ and std/ module
 #   stages    every stage row in docs/without-llvm.md marked landed names only
 #             files this tree holds and commands `tandem --help` prints, and
-#             carries no status outside the three the document defines
+#             carries no status outside the three the document defines (an
+#             `in flight` status may carry a trailing ` — ` note)
 #
 # A ```tandem-refused fence is how a document shows what the compiler refuses:
 # a language reference that can only show what compiles cannot explain a type
