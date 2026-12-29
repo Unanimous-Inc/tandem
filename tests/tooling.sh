@@ -2729,6 +2729,18 @@ if wanted closure; then
     fi
 fi
 
+# --------------------------------------------------- own backend strings
+#
+# compiler/x64_strcol.c lowers string, array, Map and Set operations to the
+# runtime entry points and inline fast paths. The test assembles the emitted
+# x86-64 text and runs every fast path and fallback against runtime stubs.
+if wanted strcol; then
+    if out=$("$here/x64-strcol.sh" 2>&1); then
+        ok "strcol ($(printf '%s' "$out" | tail -1))"
+    else
+        bad strcol "$(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
+    fi
+fi
 
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi

@@ -1676,6 +1676,65 @@ Value tandem_map_iter_source(Value v) {
     return V_UNDEF;
 }
 
+// ---- direct collection entry points --------------------------------------
+//
+// The compiler's own backend lowers a Map or Set operation to one of these
+// calls instead of loading the class and running the method machinery. Each
+// one runs the same native the class method names, so the receiver still
+// holds its TMap in field 0, insertion order is the table's, and an absent
+// key answers undefined.
+Value tandem_map_new(Value iterable) {
+    Value self = tandem_inst_new(tandem_Map_class);
+    map_ctor(self, 1, iterable, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
+    return self;
+}
+
+Value tandem_map_get(Value map, Value key) {
+    TMap *m = map_store(map);
+    int at = tmap_find(m, key);
+    return at < 0 ? V_UNDEF : m->vals[at];
+}
+
+Value tandem_map_set(Value map, Value key, Value value) {
+    tmap_put(map_store(map), key, value);
+    return map;
+}
+
+Value tandem_map_has(Value map, Value key) {
+    return tmap_find(map_store(map), key) >= 0 ? V_TRUE : V_FALSE;
+}
+
+Value tandem_map_delete(Value map, Value key) {
+    return tmap_delete(map_store(map), key) ? V_TRUE : V_FALSE;
+}
+
+Value tandem_map_size(Value map) {
+    return from_double((double)map_store(map)->len);
+}
+
+Value tandem_set_new(Value iterable) {
+    Value self = tandem_inst_new(tandem_Set_class);
+    set_ctor(self, 1, iterable, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF, V_UNDEF);
+    return self;
+}
+
+Value tandem_set_add(Value set, Value value) {
+    tmap_put(map_store(set), value, value);
+    return set;
+}
+
+Value tandem_set_has(Value set, Value value) {
+    return tmap_find(map_store(set), value) >= 0 ? V_TRUE : V_FALSE;
+}
+
+Value tandem_set_delete(Value set, Value value) {
+    return tmap_delete(map_store(set), value) ? V_TRUE : V_FALSE;
+}
+
+Value tandem_set_size(Value set) {
+    return from_double((double)map_store(set)->len);
+}
+
 static Value native_fn(void *code, int min, int max) {
     return tandem_closure_new(code, (uint32_t)max, FN_BUILTIN, 0, (uint32_t)min,
                               (uint32_t)max);

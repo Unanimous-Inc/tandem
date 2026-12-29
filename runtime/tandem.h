@@ -1463,6 +1463,21 @@ Value tandem_error_stack(Value v);
 // or undefined for anything else.
 Value tandem_map_iter_source(Value v);
 
+// Direct Map and Set entry points for the own backend lowering. They answer
+// the same operations the class methods do, without going through the method
+// dispatch machinery, and keep the same insertion order and equality rules.
+Value tandem_map_new(Value iterable);
+Value tandem_map_get(Value map, Value key);
+Value tandem_map_set(Value map, Value key, Value value);
+Value tandem_map_has(Value map, Value key);
+Value tandem_map_delete(Value map, Value key);
+Value tandem_map_size(Value map);
+Value tandem_set_new(Value iterable);
+Value tandem_set_add(Value set, Value value);
+Value tandem_set_has(Value set, Value value);
+Value tandem_set_delete(Value set, Value value);
+Value tandem_set_size(Value set);
+
 // ---- networking -----------------------------------------------------------
 //
 // `net` and `http` are host objects (runtime/net.c). Their sockets are
