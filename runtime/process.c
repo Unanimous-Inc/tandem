@@ -915,6 +915,9 @@ static Value proc_dispatch(uint32_t id, int argc, Value a0, Value a1, Value a2,
 
 Value tandem_process_method(uint32_t id, int argc, Value a0, Value a1, Value a2,
                             Value a3, Value a4, Value a5) {
+    Value tdm_out = V_UNDEF;
+    if (tandem_tdm_try("process", id, argc, a0, a1, a2, a3, a4, a5, &tdm_out))
+        return tdm_out;
     // The host-method boundary is also the exception boundary: an error raised
     // anywhere below it is parked as a Tandem exception and returns here.
     jmp_buf buf;
