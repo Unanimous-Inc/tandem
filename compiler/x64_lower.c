@@ -861,7 +861,7 @@ static IrFunc *ensure_fn_closure_code(L *l, FnNode *fn) {
 
 static IrVal emit_closure_value(L *l, FnNode *fn) {
     if (!fn) return IR_NOVAL;
-    IrFunc *irf = ensure_closure_fn(l, fn);
+    IrFunc *irf = ensure_fn_closure_code(l, fn);
     if (!irf) return IR_NOVAL;
     uint32_t ncap = (uint32_t)fn->captures.len;
     uint32_t flags = 0;
