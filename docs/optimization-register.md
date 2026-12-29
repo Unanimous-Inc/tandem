@@ -64,6 +64,28 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
+- **A fused text-and-number key path for Map and Set** — 28 December 2026.
+  `irgen.c` now emits a direct call for `m.has("k" + n)`, `m.set("k" + n, v)`
+  and numeric `has`/`add` when the static shape is known. The runtime helper
+  builds the key bytes into a stack buffer and hashes them as they are written:
+  a lookup allocates no `Str` it will throw away, an insert hashes the digits
+  once, and a numeric `Set.add` or `Map.has` skips the tag tests in
+  `tmap_hash`. The exact native class is checked inside the helper; every
+  other receiver keeps the ordinary method call, and the fallback still covers
+  a statically string expression that is `undefined` at run time.
+
+  Measured on beasted at N=1,000,000 (`perf stat -e instructions:u`, same
+  clang-23 build for both sides and C at `clang-23 -O2 -lm`): map-set
+  **1,989.00M -> 1,697.95M instructions (-291.1M, -14.6%)**, against C's
+  1,398.02M, **1.42x -> 1.21x**. The wall pass is 15 interleaved rounds on one
+  core (`taskset -c 0`, load 5.09-9.97): **747.290 ms -> 655.040 ms, paired
+  median -12.06%**, C 461.745 ms, **1.62x -> 1.42x**. The full 22-row table
+  against clean main `23d1e33` is in the PR body; the two passing `bintree`
+  rows are byte-identical to the base compiler and so carry no codegen change.
+  Cases 2500-2504 cover the fused path, the user-method and Set cases, the
+  runtime fallback, retained keys after repeated lookups, and numeric
+  SameValueZero.
+
 - **Keep the arena-budget limit out of the `tandem_alloc` fast path** — 28
   December 2026. #706 added the arena budget and, with it, inlined the env
   parse and the collection-and-retry path into `tandem_alloc`; every allocation
