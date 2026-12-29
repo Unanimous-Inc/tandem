@@ -1932,6 +1932,74 @@ static void emit_stmt(L *l, Node *n) {
             l->terminated = false;
             return;
         }
+        case N_TRY: {
+            if (!l->std_tier || !n->as.tryStmt.handler || n->as.tryStmt.finalizer || l->ncatch >= 64) {
+                compile_error(n->line, n->col, "this statement is not lowered by the own backend yet");
+                return;
+            }
+            Node *handler = n->as.tryStmt.handler;
+            Node *fin = n->as.tryStmt.finalizer;
+            IrBlock *catchb = handler ? ir_block_new(l->f, NULL) : NULL;
+            IrBlock *finb = fin ? ir_block_new(l->f, NULL) : NULL;
+            IrBlock *endb = ir_block_new(l->f, NULL);
+            IrBlock *after = finb ? finb : endb;
+            if (catchb) l->catch_blocks[l->ncatch++] = catchb;
+            emit_stmt(l, n->as.tryStmt.body);
+            if (catchb) l->ncatch--;
+            if (!cur_block_terminated(l)) ir_br(&l->b, after);
+            l->terminated = true;
+            if (catchb) {
+                ir_builder_at(&l->b, catchb);
+                l->terminated = false;
+                IrVal ev = extern_global_load(l, "tandem_exception_value");
+                extern_global_store32(l, "tandem_exception_flag", i32_const(l, 0));
+                IrVal undefv = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+                extern_global_store64(l, "tandem_exception_value", undefv);
+                Sym *cs = n->as.tryStmt.sym;
+                Var *cv = cs ? var_find(l, cs->id) : NULL;
+                if (cv) var_write(l, cv, ev);
+                emit_stmt(l, handler);
+                if (!cur_block_terminated(l)) ir_br(&l->b, after);
+                l->terminated = true;
+            }
+            if (finb) {
+                ir_builder_at(&l->b, finb);
+                l->terminated = false;
+                emit_stmt(l, fin);
+                if (!cur_block_terminated(l)) ir_br(&l->b, endb);
+                l->terminated = true;
+            }
+            ir_builder_at(&l->b, endb);
+            l->terminated = false;
+            return;
+        }
+        case N_THROW: {
+            if (!l->std_tier) {
+                compile_error(n->line, n->col, "this statement is not lowered by the own backend yet");
+                return;
+            }
+            IrVal v = IR_NOVAL;
+            if (n->as.throwStmt.arg)
+                v = as_type(l, emit_expr(l, n->as.throwStmt.arg),
+                            ast_type(n->as.throwStmt.arg), IR_T_I64);
+            else
+                v = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+            extern_global_store64(l, "tandem_exception_value", v);
+            extern_global_store32(l, "tandem_exc_line", i32_const(l, n->line));
+            extern_global_store32(l, "tandem_exception_flag", i32_const(l, 1));
+            if (l->ncatch > 0) {
+                ir_br(&l->b, l->catch_blocks[l->ncatch - 1]);
+                l->terminated = true;
+                return;
+            }
+            IrType pt0[1] = {IR_T_I64};
+            IrSig *sig = ir_sig(l->mod, IR_T_VOID, 0, pt0, false);
+            rt_declare(l, "tandem_uncaught", sig);
+            ir_call(&l->b, "tandem_uncaught", sig, NULL, 0, 0);
+            ir_unreachable(&l->b);
+            l->terminated = true;
+            return;
+        }
         case N_BREAK:
         case N_CONTINUE: {
             if (l->nloops == 0) {
@@ -2019,11 +2087,14 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
 
     IrFunc *sav_f = l->f;
     IrBuilder sav_b = l->b;
+    bool sav_has_this = l->has_this;
+    IrVal sav_this_val = l->this_val;
     Var *sav_vars = l->vars;
     int sav_nvars = l->nvars, sav_capvars = l->capvars;
     int sav_nloops = l->nloops;
     IrType sav_ret = l->ret;
     bool sav_term = l->terminated;
+    int sav_ncatch = l->ncatch;
 
     l->f = irf;
     l->vars = NULL;
