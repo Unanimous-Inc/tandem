@@ -1,11 +1,12 @@
 // Stack map format shared by the own x86-64 backend and the collector.
 //
 // compiler/x64_gc.c emits one record per collector safepoint (a call that can
-// allocate or collect) into the ELF section `tandem_gc_maps`; the linker turns
-// that section into the array between `__start_tandem_gc_maps` and
-// `__stop_tandem_gc_maps`, which runtime/core.c reads through weak symbols. A
-// program built by the LLVM path has no such section and the collector falls
-// back to its conservative word scan unchanged.
+// allocate or collect) into the ELF section `tandem_gc_maps`, with the strong
+// labels `tandem_gc_maps_begin` and `tandem_gc_maps_end` bounding the array.
+// runtime/core.c carries weak definitions of both labels aliased to one empty
+// site: a program built by the LLVM path has no map section and its collector
+// falls back to the conservative word scan unchanged, and ld64 on Darwin links
+// the definitions where GNU ld accepts an undefined weak reference.
 //
 // A record names the address of the call instruction itself (`call_pc`), the
 // function's frame size, and the set of eight-byte frame slots whose live
