@@ -225,3 +225,41 @@ slice), relocations `ARM64_RELOC_BRANCH26`, `ARM64_RELOC_PAGE21`,
 Mach-O). This stage comes after the x86-64 ELF path passes the suite, and
 macOS CI (`macos-15-intel`, then an arm64 runner) runs the same cases with the
 own writer.
+
+## 4. Linking
+
+**What the plan recommends, and what is already decided.** LLD is the bundling
+answer: it stays in the release, it is what `build` drives while the compiler
+is being built from scratch, and the final link asks it for
+`--export-dynamic` and the library flags the program declares. The bundled
+`ld.lld` is still an LLVM binary (on Linux it loads `libLLVM.so` and the
+`liblld*.so` modules), so the release keeps that dependency and only that
+dependency from the toolchain.
+
+The own linker is a real stage of v5, not a replacement for the plan being
+built elsewhere. `Unanimous-Inc/tandem-ld` (thread
+`jam_01MAZHJWR6NP76FBDJC5MNNW4X`) builds it in parallel with this backend. The
+target design is narrower than a general-purpose linker because Tandem only
+ever emits one shape:
+
+- one ELF64 object format (Mach-O later), objects produced by *our* writer, so
+  the relocation set is the one in section 3 and nothing else;
+- our runtime is linked from the object files the compiler emits, not from
+  general-format archives, and there is no `-l:` / archive-index machinery to
+  implement beyond the runtime's own members;
+- parallel from the start: the input set is small and fixed, so section
+  layout, relocation and symbol resolution can be divided before any output is
+  written.
+
+**The benchmark that decides.** Both efforts are measured the same way: link
+time of a real Tandem program on `beasted`, the same object set the compiler
+emits, the same libraries, with lld, mold, gold, bfd and the own linker built
+on the box. The published mold/LLD numbers are the bar ("the fastest, not one
+of the fastest"). The baseline numbers measured for this plan, and the command
+that produced them, are in section 8; the own linker replaces the default only
+when it beats the other four on that benchmark and passes every linked binary
+in the suite. Until then LLD is the default and the fallback.
+
+The C runtime and std must also be built when clang is gone; that is the next
+section, and it is the part that decides what "no LLVM" costs in build time and
+release size.
