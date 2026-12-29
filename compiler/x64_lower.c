@@ -1277,6 +1277,20 @@ static IrVal emit_expr(L *l, Node *n) {
             }
             return closure;
         }
+        case N_INSTANCEOF: {
+            if (!l->std_tier) {
+                compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
+                return IR_NOVAL;
+            }
+            Node *vn = n->as.instanceOf.value;
+            Node *cn = n->as.instanceOf.clsExpr;
+            IrVal v = as_type(l, emit_expr(l, vn), ast_type(vn), IR_T_I64);
+            IrVal c = as_type(l, emit_expr(l, cn), ast_type(cn), IR_T_I64);
+            IrVal a[2] = {v, c};
+            IrType p2[2] = {IR_T_I64, IR_T_I64};
+            IrVal r = rt_call(l, "tandem_instanceof", IR_T_I1, p2, a, 2);
+            return box_bool(l, r);
+        }
         case N_REGEX: {
             if (!l->std_tier) {
                 compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
