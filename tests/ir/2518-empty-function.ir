@@ -1,0 +1,6 @@
+//! expect: empty-function
+//! names: no blocks
+module {
+  func @f() -> i64 {
+  }
+}

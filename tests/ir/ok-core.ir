@@ -12,7 +12,7 @@ module {
     %4 = load i64 %3 align 8
     %5 = call @twice(i64 %4) -> i64
     %6 = add i64 %5, %1
-    %7 = icmp slt i64 %1, %0
+    %7 = icmp slt %1, %0
     condbr %7, loop, done
   done:
     %8 = phi i64 [%1, entry], [%6, loop]

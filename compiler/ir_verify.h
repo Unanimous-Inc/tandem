@@ -16,7 +16,7 @@
 //   result-type       an instruction that must produce a value does not, or
 //                     one that must not produce a value does
 //   duplicate-value   two definitions share a value id
-//   value-id          result ids are not the next sequential id
+//   value-id          a parameter value id is not its declaration index
 //   undefined-value   an operand names a value that is never defined
 //   use-before-def    an operand names a value defined later in the same block
 //   dominance         an operand is defined in a block that does not dominate

@@ -186,17 +186,15 @@ static bool collect_vals(VCtx *c) {
                         f->params[i], i);
     }
     uint32_t max = f->nparams;
-    uint32_t next = f->nparams;
     for (uint32_t bi = 0; bi < c->nblocks; bi++) {
         const IrBlock *b = c->blocks[bi];
         const IrInst *in = b->first;
         while (in) {
             if (in->id != IR_NOVAL) {
-                if (in->id != next)
-                    return fail(c, "value-id", b,
-                                "value %%%u is out of order; expected %%%u",
-                                in->id, next);
-                next++;
+                if (in->id < f->nparams)
+                    return fail(c, "duplicate-value", b,
+                                "value %%%u collides with a parameter id",
+                                in->id);
                 if (in->id >= max) max = in->id + 1;
             }
             in = in->next;
@@ -400,9 +398,9 @@ static bool build_cfg(VCtx *c) {
             }
             tmp[bi / 64] |= 1ull << (bi % 64);
             for (uint32_t w = 0; w < c->words; w++) {
-                uint64_t nv = tmp[w] & ~c->dom[(size_t)bi * c->words + w];
-                if (nv) {
-                    c->dom[(size_t)bi * c->words + w] |= nv;
+                uint64_t old = c->dom[(size_t)bi * c->words + w];
+                if (tmp[w] != old) {
+                    c->dom[(size_t)bi * c->words + w] = tmp[w];
                     changed = true;
                 }
             }
@@ -928,22 +926,12 @@ static bool verify_func(VCtx *c) {
     if (!collect_vals(c)) return false;
     if (!build_cfg(c)) return false;
     // Shape, dominance and type pass.
-    uint32_t next = f->nparams;
     for (uint32_t bi = 0; bi < c->nblocks; bi++) {
         const IrBlock *b = c->blocks[bi];
         const IrInst *in = b->first;
         uint32_t pos = 0;
         while (in) {
             if (!check_inst_shape(c, b, bi, in)) return false;
-            if (in->id != IR_NOVAL) {
-                if (in->id != next) {
-                    fail(c, "value-id", b,
-                         "value %%%u is out of order; expected %%%u", in->id,
-                         next);
-                    return false;
-                }
-                next++;
-            }
             if (!check_operand_dom(c, b, bi, in, pos)) return false;
             if (!check_types(c, b, bi, in)) return false;
             pos++;
