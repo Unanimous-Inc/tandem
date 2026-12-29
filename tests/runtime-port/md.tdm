@@ -1,0 +1,99 @@
+// Differential for runtime/tdm/md.tdm against runtime/md.c, which is the
+// built-in `md` host object. Documents cover every block and inline form and
+// every combination of line kinds up to three lines.
+
+import * as port from "../../runtime/tdm/md.tdm";
+
+let checks = 0;
+
+fn eq(label: string, input: string, got: string, want: string): void {
+  checks++;
+  assert(got === want, label + " differs on " + String(input.length) + " bytes: port \"" + got + "\" vs C \"" + want + "\"");
+}
+
+fn check(doc: string): void {
+  eq("md", doc, port.md_to_html(doc), md.toHtml(doc));
+}
+
+const pinned: string[] = [
+  "",
+  "hello",
+  "hello\nworld",
+  "# heading",
+  "## heading ##",
+  "###### six",
+  "####### seven",
+  "#nospace",
+  "## heading  ",
+  "paragraph one\n\nparagraph two",
+  "line one\nline two\n\nnext",
+  "a **bold** word",
+  "a *em* word",
+  "an *em* and **strong** together",
+  "a `code` span",
+  "a `unclosed code",
+  "a ``double`` span",
+  "[text](https://example.com)",
+  "[text](url) after",
+  "[no url here]",
+  "a <tag> & \"quote\"",
+  "back\\*slash",
+  "back\\",
+  "```\ncode <x>\n```",
+  "```js\nline one\nline two\n```",
+  "```\nunclosed fence",
+  "~~~\ntilde code\n~~~",
+  "~~~~\nfour\n~~~\n~~~~",
+  "\n",
+  "\r\n# heading\r\nbody\r\n",
+  "- one\n- two\n- three",
+  "* star\n* list",
+  "+ plus\n+ list",
+  "- alone",
+  "-no space",
+  "---",
+  "***",
+  "___",
+  "- - -",
+  "> quoted",
+  "> one\n> two",
+  ">   indented",
+  "> quote\n\nparagraph",
+  "paragraph\n> quote",
+  "# h\n- item\n> q\n---\n```\ncode\n```",
+  "a\nb\nc\nd",
+  "window \\ path",
+  "unicode \u00e9 < \u00fc >",
+];
+
+for (const doc of pinned) check(doc);
+
+const line_tokens: string[] = [
+  "",
+  "plain",
+  "another line",
+  "# heading",
+  "## sub ##",
+  "- bullet",
+  "* star",
+  "> quote",
+  "---",
+  "```",
+  "code",
+  "~~~~~~~~",
+  "**bold**",
+  "`code`",
+  "[a](b)",
+];
+
+for (const a of line_tokens) {
+  check(a);
+  for (const b of line_tokens) {
+    check(a + "\n" + b);
+    for (const c of line_tokens) {
+      check(a + "\n" + b + "\n" + c);
+    }
+  }
+}
+
+println("md differential: " + checks + " checks, port and C twin agree");

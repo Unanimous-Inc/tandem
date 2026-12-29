@@ -1,0 +1,157 @@
+// Tandem source port of runtime/path.c (runtime-in-Tandem stage, docs/without-llvm.md).
+//
+// Paths are strings and this is POSIX: the separator is '/', and a backslash
+// is an ordinary character in a name. Every function here is pure except
+// resolve(), which reads the working directory when its result is relative.
+//
+// The differential against the C twin (the built-in `path` host object) is
+// tests/runtime-port/path.tdm. The C implementation stays the default; this
+// module is selected only when its differential is clean.
+
+fn path_is_sep(c: string): boolean { return c === "/"; }
+
+// Splits a path into components, resolving '.' and '..' textually the way
+// POSIX normalize does. Returns [absolute, parts].
+fn path_split(input: string): [boolean, string[]] {
+  const absolute = input.length > 0 && path_is_sep(input[0]);
+  let parts: string[] = [];
+  let i = 0;
+  while (i < input.length) {
+    while (i < input.length && path_is_sep(input[i])) i++;
+    if (i >= input.length) break;
+    const start = i;
+    while (i < input.length && !path_is_sep(input[i])) i++;
+    const comp = input.slice(start, i);
+    if (comp === ".") continue;
+    if (comp === "..") {
+      // A '..' that has something to pop pops it; above an absolute root it
+      // does nothing, and above a relative path it accumulates.
+      if (parts.length > 0 && parts[parts.length - 1] !== "..") {
+        parts.pop();
+        continue;
+      }
+      if (absolute) continue;
+    }
+    parts.push(comp);
+  }
+  return [absolute, parts];
+}
+
+// The string for a components vector: '/' + parts joined, or '.' when empty.
+fn path_join_parts(parts: string[], absolute: boolean): string {
+  if (parts.length === 0) return absolute ? "/" : ".";
+  let out = absolute ? "/" : "";
+  let i = 0;
+  while (i < parts.length) {
+    if (i > 0) out = out + "/";
+    out = out + parts[i];
+    i++;
+  }
+  return out;
+}
+
+// Collapses '.' and '..' and repeated separators. A trailing separator is
+// dropped except for the root itself, which is what makes normalize('/a/b/')
+// equal to '/a/b'.
+export fn path_normalize(input: string): string {
+  if (input.length === 0) return ".";
+  const split = path_split(input);
+  return path_join_parts(split[1], split[0]);
+}
+
+export fn path_join(...parts: string[]): string {
+  let buf = "";
+  let i = 0;
+  while (i < parts.length) {
+    const p = parts[i];
+    if (p.length !== 0) {
+      if (buf.length > 0 && buf[buf.length - 1] !== "/" && p[0] !== "/") buf = buf + "/";
+      buf = buf + p;
+    }
+    i++;
+  }
+  if (buf.length === 0) return ".";
+  return path_normalize(buf);
+}
+
+// An absolute path: the parts of `to` against the working directory when `to`
+// is relative, normalized.
+export fn path_resolve(...parts: string[]): string {
+  const joined = path_join(...parts);
+  if (joined.length > 0 && joined[0] === "/") return joined;
+  let cwd = "";
+  try {
+    cwd = os.cwd();
+  } catch (e) {
+    return "/";
+  }
+  return path_join(cwd, joined);
+}
+
+export fn path_basename(input: string): string {
+  if (input.length === 0) return "";
+  let len = input.length;
+  while (len > 1 && path_is_sep(input[len - 1])) len--;
+  if (len === 1 && path_is_sep(input[0])) return "/";
+  let start = len;
+  while (start > 0 && !path_is_sep(input[start - 1])) start--;
+  return input.slice(start, len);
+}
+
+export fn path_dirname(input: string): string {
+  if (input.length === 0) return ".";
+  let len = input.length;
+  while (len > 1 && path_is_sep(input[len - 1])) len--;
+  if (len === 1 && path_is_sep(input[0])) return "/";
+  let cut = len;
+  while (cut > 0 && !path_is_sep(input[cut - 1])) cut--;
+  if (cut === 0) return ".";
+  while (cut > 1 && path_is_sep(input[cut - 1])) cut--;
+  return input.slice(0, cut);
+}
+
+// The extension of the last component: from its final '.' to the end, and
+// empty when there is no dot, when the dot is the first character of the name
+// (a dotfile), or when the dot is trailing.
+export fn path_extname(input: string): string {
+  const base = path_basename(input);
+  let i = base.length - 1;
+  while (i >= 1) {
+    if (base[i] === ".") return base.slice(i, base.length);
+    i--;
+  }
+  return "";
+}
+
+export fn path_is_absolute(input: string): boolean {
+  return input.length > 0 && path_is_sep(input[0]);
+}
+
+// `to` expressed relative to `from`, both resolved against the working
+// directory first so the answer is about the two paths and not about where the
+// program happens to be.
+export fn path_relative(from: string, to: string): string {
+  const a = path_resolve(from);
+  const b = path_resolve(to);
+  const pa = path_split(a);
+  const pb = path_split(b);
+  const apart = pa[1];
+  const bpart = pb[1];
+  let common = 0;
+  while (common < apart.length && common < bpart.length && apart[common] === bpart[common]) {
+    common++;
+  }
+  if (common === 0 && pa[0] !== pb[0]) return b;
+  let out: string[] = [];
+  let i = common;
+  while (i < apart.length) {
+    out.push("..");
+    i++;
+  }
+  i = common;
+  while (i < bpart.length) {
+    out.push(bpart[i]);
+    i++;
+  }
+  return path_join_parts(out, false);
+}

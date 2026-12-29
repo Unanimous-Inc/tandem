@@ -1,0 +1,350 @@
+// Tandem source port of runtime/lz4.c (runtime-in-Tandem stage, docs/without-llvm.md).
+//
+// LZ4: the frame format (magic 0x184D2204) around the block format.
+//
+// A block is a run of sequences: a token whose high nibble is the literal
+// length and whose low nibble is the match length less four, the literals
+// themselves, a two-byte offset back into the decoded bytes, and any length
+// extension the token could not hold. The encoder here is a greedy
+// hash-chain-of-one: a 4-byte hash table suggests the previous position with
+// the same four bytes, and a match that agrees is extended forward.
+//
+// The differential against the C twin (the built-in `lz4` host object) is
+// tests/runtime-port/lz4.tdm. The C implementation stays the default.
+
+const LZ4_MAGIC = 0x184D2204;
+const LZ4_HASH_SIZE = 65536;
+
+const XXH_P1 = 0x9E3779B1;
+const XXH_P2 = 0x85EBCA77;
+const XXH_P3 = 0xC2B2AE3D;
+const XXH_P4 = 0x27D4EB2F;
+const XXH_P5 = 0x165667B1;
+
+// A Tandem string is a byte buffer; these two convert at the boundary so the
+// algorithms work on byte values without UTF-8 code-point arithmetic.
+fn lz4_bytes_of(s: string): f64[] {
+  const n = s.byteLength();
+  let out: f64[] = [];
+  if (n === 0) return out;
+  const buf = memory.alloc(n);
+  memory.writeString(buf, 0, s);
+  let i = 0;
+  while (i < n) {
+    out.push(memory.read(buf, i));
+    i++;
+  }
+  memory.free(buf);
+  return out;
+}
+
+fn lz4_str_of(b: f64[]): string {
+  if (b.length === 0) return "";
+  const buf = memory.alloc(b.length);
+  let i = 0;
+  while (i < b.length) {
+    memory.write(buf, i, b[i]);
+    i++;
+  }
+  const s = memory.readString(buf, 0, b.length);
+  memory.free(buf);
+  return s;
+}
+
+fn lz4_rotl(x: f64, r: f64): f64 {
+  const u = x >>> 0;
+  return ((u << r) | (u >>> (32 - r))) >>> 0;
+}
+
+fn lz4_read32(p: f64[], at: f64): f64 {
+  return (p[at] | (p[at + 1] << 8) | (p[at + 2] << 16) | (p[at + 3] << 24)) >>> 0;
+}
+
+fn lz4_round(acc: f64, input: f64): f64 {
+  let a = (acc + Math.imul(input, XXH_P2)) >>> 0;
+  a = lz4_rotl(a, 13);
+  return Math.imul(a, XXH_P1) >>> 0;
+}
+
+fn lz4_xxh32(p: f64[], start: f64, len: f64, seed: f64): f64 {
+  const end = start + len;
+  let i = start;
+  let h = 0;
+  if (len >= 16) {
+    let v1 = (seed + XXH_P1 + XXH_P2) >>> 0;
+    let v2 = (seed + XXH_P2) >>> 0;
+    let v3 = seed >>> 0;
+    let v4 = (seed - XXH_P1) >>> 0;
+    const limit = end - 16;
+    do {
+      v1 = lz4_round(v1, lz4_read32(p, i));
+      v2 = lz4_round(v2, lz4_read32(p, i + 4));
+      v3 = lz4_round(v3, lz4_read32(p, i + 8));
+      v4 = lz4_round(v4, lz4_read32(p, i + 12));
+      i += 16;
+    } while (i <= limit);
+    h = (lz4_rotl(v1, 1) + lz4_rotl(v2, 7) + lz4_rotl(v3, 12) + lz4_rotl(v4, 18)) >>> 0;
+  } else {
+    h = (seed + XXH_P5) >>> 0;
+  }
+  h = (h + len) >>> 0;
+  while (i + 4 <= end) {
+    h = (h + Math.imul(lz4_read32(p, i), XXH_P3)) >>> 0;
+    h = Math.imul(lz4_rotl(h, 17), XXH_P4) >>> 0;
+    i += 4;
+  }
+  while (i < end) {
+    h = (h + Math.imul(p[i], XXH_P5)) >>> 0;
+    h = Math.imul(lz4_rotl(h, 11), XXH_P1) >>> 0;
+    i++;
+  }
+  h = (h ^ (h >>> 15)) >>> 0;
+  h = Math.imul(h, XXH_P2) >>> 0;
+  h = (h ^ (h >>> 13)) >>> 0;
+  h = Math.imul(h, XXH_P3) >>> 0;
+  h = (h ^ (h >>> 16)) >>> 0;
+  return h;
+}
+
+fn lz4_put_u32(out: f64[], v: f64): void {
+  const u = v >>> 0;
+  out.push(u & 0xFF);
+  out.push((u >>> 8) & 0xFF);
+  out.push((u >>> 16) & 0xFF);
+  out.push((u >>> 24) & 0xFF);
+}
+
+fn lz4_hash(p: f64[], at: f64): f64 {
+  return (Math.imul(lz4_read32(p, at), 2654435761) >>> 16) & 0xFFFF;
+}
+
+// The extension bytes a length of `v` needs once the token's nibble is spent.
+fn lz4_put_ext(out: f64[], v: f64): void {
+  let n = v;
+  while (n >= 255) {
+    out.push(255);
+    n -= 255;
+  }
+  out.push(n);
+}
+
+fn lz4_block(input: f64[], start: f64, n: f64, out: f64[]): void {
+  if (n === 0) return;
+  let table: f64[] = [];
+  let z = 0;
+  while (z < LZ4_HASH_SIZE) {
+    table.push(0);
+    z++;
+  }
+  // Positions are stored +1 so a zero entry means "nothing here yet".
+  let anchor = 0;
+  let i = 0;
+  if (n > 12) {
+    const mflimit = n - 12;
+    const matchlimit = n - 5;
+    while (i < mflimit) {
+      const h = lz4_hash(input, start + i);
+      const tref = table[h];
+      table[h] = i + 1;
+      if (tref === 0) {
+        i++;
+        continue;
+      }
+      let ref = tref - 1;
+      if (i - ref > 65535 ||
+        input[start + ref] !== input[start + i] ||
+        input[start + ref + 1] !== input[start + i + 1] ||
+        input[start + ref + 2] !== input[start + i + 2] ||
+        input[start + ref + 3] !== input[start + i + 3]) {
+        i++;
+        continue;
+      }
+      const seqstart = i;
+      while (i > anchor && ref > 0 && input[start + i - 1] === input[start + ref - 1]) {
+        i--;
+        ref--;
+      }
+      const litlen = i - anchor;
+      let mlen = 4;
+      while (i + mlen < matchlimit && input[start + ref + mlen] === input[start + i + mlen]) {
+        mlen++;
+      }
+      const token_lit = litlen < 15 ? litlen : 15;
+      const token_match = (mlen - 4) < 15 ? (mlen - 4) : 15;
+      out.push((token_lit << 4) | token_match);
+      if (litlen >= 15) lz4_put_ext(out, litlen - 15);
+      let k = 0;
+      while (k < litlen) {
+        out.push(input[start + anchor + k]);
+        k++;
+      }
+      out.push((i - ref) & 0xFF);
+      out.push(((i - ref) >> 8) & 0xFF);
+      if (mlen - 4 >= 15) lz4_put_ext(out, mlen - 4 - 15);
+      i = seqstart + mlen;
+      anchor = i;
+      if (i - 2 < mflimit) table[lz4_hash(input, start + i - 2)] = i - 2 + 1;
+    }
+  }
+  // The last sequence holds the rest as literals and no match.
+  const litlen = n - anchor;
+  out.push((litlen < 15 ? litlen : 15) << 4);
+  if (litlen >= 15) lz4_put_ext(out, litlen - 15);
+  let k = 0;
+  while (k < litlen) {
+    out.push(input[start + anchor + k]);
+    k++;
+  }
+}
+
+export fn lz4_compress(input: string): string {
+  const src = lz4_bytes_of(input);
+  const n = src.length;
+  let out: f64[] = [];
+  out.push(0x04);
+  out.push(0x22);
+  out.push(0x4D);
+  out.push(0x18);
+  // version 01, block independence, content checksum, no content size
+  out.push(0x64);
+  // 4 MiB blocks
+  out.push(0x70);
+  const hdr: f64[] = [0x64, 0x70];
+  out.push((lz4_xxh32(hdr, 0, 2, 0) >>> 8) & 0xFF);
+
+  const block_max = 4 * 1024 * 1024;
+  let at = 0;
+  while (at < n) {
+    const len = n - at < block_max ? n - at : block_max;
+    let comp: f64[] = [];
+    lz4_block(src, at, len, comp);
+    if (comp.length < len) {
+      lz4_put_u32(out, comp.length);
+      let k = 0;
+      while (k < comp.length) {
+        out.push(comp[k]);
+        k++;
+      }
+    } else {
+      lz4_put_u32(out, len | 0x80000000);
+      let k = 0;
+      while (k < len) {
+        out.push(src[at + k]);
+        k++;
+      }
+    }
+    at += block_max;
+  }
+  lz4_put_u32(out, 0);
+  lz4_put_u32(out, lz4_xxh32(src, 0, n, 0));
+  return lz4_str_of(out);
+}
+
+fn lz4_decode_block(input: f64[], start: f64, n: f64, out: f64[]): boolean {
+  let i = 0;
+  while (i < n) {
+    const token = input[start + i];
+    i++;
+    let litlen = token >> 4;
+    if (litlen === 15) {
+      let c = 0;
+      while (true) {
+        if (i >= n) return false;
+        c = input[start + i];
+        i++;
+        litlen += c;
+        if (c !== 255) break;
+      }
+    }
+    if (litlen > n - i) return false;
+    let k = 0;
+    while (k < litlen) {
+      out.push(input[start + i]);
+      i++;
+      k++;
+    }
+    if (i === n) break;
+    if (n - i < 2) return false;
+    const off = input[start + i] + input[start + i + 1] * 256;
+    i += 2;
+    if (off === 0 || off > out.length) return false;
+    let mlen = (token & 15) + 4;
+    if ((token & 15) === 15) {
+      let c = 0;
+      while (true) {
+        if (i >= n) return false;
+        c = input[start + i];
+        i++;
+        mlen += c;
+        if (c !== 255) break;
+      }
+    }
+    // The copy may overlap its own output, which is how a short offset
+    // repeats a run.
+    let m = 0;
+    while (m < mlen) {
+      const c = out[out.length - off];
+      out.push(c);
+      m++;
+    }
+  }
+  return true;
+}
+
+export fn lz4_decompress(input: string): string {
+  const src = lz4_bytes_of(input);
+  const n = src.length;
+  if (n < 7 || lz4_read32(src, 0) !== LZ4_MAGIC) {
+    throw new Error("lz4.decompress: not an LZ4 frame");
+  }
+  const flg = src[4];
+  if ((flg >> 6) !== 1) {
+    throw new Error("lz4.decompress: unsupported frame version");
+  }
+  const block_checksum = (flg & 0x10) !== 0;
+  const content_size = (flg & 0x08) !== 0;
+  const content_checksum = (flg & 0x04) !== 0;
+  let pos = 7 + (content_size ? 8 : 0);
+  if (n < pos + 4) {
+    throw new Error("lz4.decompress: the frame is truncated");
+  }
+  let out: f64[] = [];
+  let ended = false;
+  while (pos + 4 <= n) {
+    let size = lz4_read32(src, pos);
+    pos += 4;
+    if (size === 0) {
+      ended = true;
+      break;
+    }
+    const raw = (size & 0x80000000) !== 0;
+    size = size & 0x7FFFFFFF;
+    if (size > n - pos) {
+      throw new Error("lz4.decompress: the frame is truncated");
+    }
+    if (raw) {
+      let k = 0;
+      while (k < size) {
+        out.push(src[pos + k]);
+        k++;
+      }
+    } else if (!lz4_decode_block(src, pos, size, out)) {
+      throw new Error("lz4.decompress: a block is corrupt");
+    }
+    pos += size;
+    if (block_checksum) pos += 4;
+  }
+  if (!ended) {
+    throw new Error("lz4.decompress: the frame has no end mark");
+  }
+  if (content_checksum) {
+    if (pos + 4 > n) {
+      throw new Error("lz4.decompress: the frame is truncated");
+    }
+    const want = lz4_read32(src, pos);
+    if (lz4_xxh32(out, 0, out.length, 0) !== want) {
+      throw new Error("lz4.decompress: the content checksum does not match");
+    }
+  }
+  return lz4_str_of(out);
+}

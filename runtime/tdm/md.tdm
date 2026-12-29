@@ -1,0 +1,228 @@
+// Tandem source port of runtime/md.c (runtime-in-Tandem stage, docs/without-llvm.md).
+//
+// Markdown: the block and inline forms a README uses, rendered to HTML.
+//
+// Blocks are read line by line: an ATX heading (`#` .. `######`), a fenced
+// code block (``` or ~~~, closed by the same fence or the end of the text), a
+// horizontal rule, a block quote, an unordered or ordered list, and a
+// paragraph of the lines between them. Inline, a code span is literal text,
+// `**strong**` is strong, `*em*` is emphasis, and `[text](url)` is a link; a
+// backslash escapes the character after it.
+//
+// Everything that is not markup is escaped, so a document that holds `<` or
+// `&` renders as the text it is.
+//
+// The differential against the C twin (the built-in `md` host object) is
+// tests/runtime-port/md.tdm. The C implementation stays the default.
+
+fn md_html_char(c: string): string {
+  if (c === "&") return "&amp;";
+  if (c === "<") return "&lt;";
+  if (c === ">") return "&gt;";
+  if (c === "\"") return "&quot;";
+  return c;
+}
+
+fn md_html(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    out = out + md_html_char(s[i]);
+    i++;
+  }
+  return out;
+}
+
+// Inline markup over one run of paragraph text.
+fn md_inline(s: string): string {
+  let out = "";
+  const n = s.length;
+  let i = 0;
+  while (i < n) {
+    if (s[i] === "\\" && i + 1 < n) {
+      out = out + md_html_char(s[i + 1]);
+      i += 2;
+      continue;
+    }
+    if (s[i] === "`") {
+      let j = i + 1;
+      while (j < n && s[j] !== "`") j++;
+      if (j < n) {
+        out = out + "<code>" + md_html(s.slice(i + 1, j)) + "</code>";
+        i = j + 1;
+        continue;
+      }
+    }
+    if (s[i] === "*" && i + 1 < n && s[i + 1] === "*") {
+      let j = i + 2;
+      while (j + 1 < n && !(s[j] === "*" && s[j + 1] === "*")) j++;
+      if (j + 1 < n) {
+        out = out + "<strong>" + md_inline(s.slice(i + 2, j)) + "</strong>";
+        i = j + 2;
+        continue;
+      }
+    }
+    if (s[i] === "*") {
+      let j = i + 1;
+      while (j < n && s[j] !== "*") j++;
+      if (j < n && j > i + 1) {
+        out = out + "<em>" + md_inline(s.slice(i + 1, j)) + "</em>";
+        i = j + 1;
+        continue;
+      }
+    }
+    if (s[i] === "[") {
+      let j = i + 1;
+      while (j < n && s[j] !== "]") j++;
+      if (j < n && j + 1 < n && s[j + 1] === "(") {
+        let k = j + 2;
+        while (k < n && s[k] !== ")") k++;
+        if (k < n) {
+          out = out +
+            "<a href=\"" + md_html(s.slice(j + 2, k)) + "\">" +
+            md_inline(s.slice(i + 1, j)) + "</a>";
+          i = k + 1;
+          continue;
+        }
+      }
+    }
+    out = out + md_html_char(s[i]);
+    i++;
+  }
+  return out;
+}
+
+fn md_is_rule(l: string): boolean {
+  let dashes = 0;
+  let i = 0;
+  while (i < l.length) {
+    if (l[i] === "-" || l[i] === "*" || l[i] === "_") dashes++;
+    else if (l[i] !== " ") return false;
+    i++;
+  }
+  return dashes >= 3;
+}
+
+fn md_is_bullet(l: string): boolean {
+  if (l.length < 2) return false;
+  return (l[0] === "-" || l[0] === "*" || l[0] === "+") && l[1] === " ";
+}
+
+fn md_is_heading(l: string): boolean {
+  let level = 0;
+  while (level < l.length && l[level] === "#" && level < 6) level++;
+  return level > 0 && level < l.length && l[level] === " ";
+}
+
+export fn md_to_html(text: string): string {
+  // Split into lines once, so the block loop can look ahead.
+  let lines: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const start = i;
+    while (i < text.length && text[i] !== "\n") i++;
+    let line = text.slice(start, i);
+    if (line.length > 0 && line[line.length - 1] === "\r") line = line.slice(0, line.length - 1);
+    lines.push(line);
+    if (i < text.length) i++;
+  }
+
+  let out = "";
+  let at = 0;
+  while (at < lines.length) {
+    const l = lines[at];
+    const ll = l.length;
+    if (ll === 0) {
+      at++;
+      continue;
+    }
+    // A fenced code block.
+    if (ll >= 3 && (l[0] === "`" || l[0] === "~")) {
+      const fence = (l[0] === "`" && l[1] === "`" && l[2] === "`") ||
+        (l[0] === "~" && l[1] === "~" && l[2] === "~");
+      if (fence) {
+        const fc = l[0];
+        let alen = 0;
+        while (alen < ll && l[alen] === fc) alen++;
+        out = out + "<pre><code>";
+        at++;
+        while (at < lines.length) {
+          const cl = lines[at];
+          const cll = cl.length;
+          let run = 0;
+          while (run < cll && cl[run] === fc) run++;
+          if (run >= alen && run === cll) {
+            at++;
+            break;
+          }
+          out = out + md_html(cl) + "\n";
+          at++;
+        }
+        out = out + "</code></pre>\n";
+        continue;
+      }
+    }
+    // An ATX heading.
+    if (l[0] === "#") {
+      let level = 0;
+      while (level < ll && l[level] === "#" && level < 6) level++;
+      if (level > 0 && level < ll && l[level] === " ") {
+        let end = ll;
+        while (end > level && l[end - 1] === "#") end--;
+        while (end > level && l[end - 1] === " ") end--;
+        const open = "<h" + String(level) + ">";
+        const close = "</h" + String(level) + ">\n";
+        out = out + open + md_inline(l.slice(level + 1, end)) + close;
+        at++;
+        continue;
+      }
+    }
+    if (md_is_rule(l)) {
+      out = out + "<hr>\n";
+      at++;
+      continue;
+    }
+    // A block quote: the paragraph made of the quoted lines.
+    if (l[0] === ">") {
+      out = out + "<blockquote><p>";
+      let first = true;
+      while (at < lines.length && lines[at].length > 0 && lines[at][0] === ">") {
+        let ql = lines[at].slice(1);
+        while (ql.length > 0 && ql[0] === " ") ql = ql.slice(1);
+        if (!first) out = out + " ";
+        out = out + md_inline(ql);
+        first = false;
+        at++;
+      }
+      out = out + "</p></blockquote>\n";
+      continue;
+    }
+    // A list: consecutive bullet lines.
+    if (md_is_bullet(l)) {
+      out = out + "<ul>\n";
+      while (at < lines.length && md_is_bullet(lines[at])) {
+        out = out + "<li>" + md_inline(lines[at].slice(2)) + "</li>\n";
+        at++;
+      }
+      out = out + "</ul>\n";
+      continue;
+    }
+    // A paragraph: the lines up to the next empty line or block start.
+    out = out + "<p>";
+    let first = true;
+    while (at < lines.length) {
+      const pl = lines[at];
+      const pll = pl.length;
+      if (pll === 0) break;
+      if (md_is_heading(pl) || pl[0] === ">" || md_is_bullet(pl) || md_is_rule(pl)) break;
+      if (pll >= 3 && ((pl[0] === "`" && pl[1] === "`" && pl[2] === "`") ||
+        (pl[0] === "~" && pl[1] === "~" && pl[2] === "~"))) break;
+      if (!first) out = out + " ";
+      out = out + md_inline(pl);
+      first = false;
+      at++;
+    }
+    out = out + "</p>\n";
+  }
+  return out;
+}

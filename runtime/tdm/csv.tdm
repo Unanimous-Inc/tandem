@@ -1,0 +1,195 @@
+// Tandem source port of runtime/csv.c (runtime-in-Tandem stage, docs/without-llvm.md).
+//
+// CSV (RFC 4180), read into rows and written back out.
+//
+// A file is records separated by a newline, each a list of fields separated by
+// a comma. A field that holds a comma, a double quote or a newline is wrapped
+// in double quotes, and a quote inside such a field is written twice. The
+// reader accepts CRLF or LF, drops a final empty line, and answers a record
+// per line; the writer quotes only the fields that need it.
+//
+// The differential against the C twin (the built-in `csv` host object) is
+// tests/runtime-port/csv.tdm. The C implementation stays the default.
+
+fn csv_field_out(text: string): string {
+  let quote = false;
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === "," || c === "\"" || c === "\n") quote = true;
+    i++;
+  }
+  if (!quote) return text;
+  let out = "\"";
+  i = 0;
+  while (i < text.length) {
+    if (text[i] === "\"") out = out + "\"";
+    out = out + text[i];
+    i++;
+  }
+  return out + "\"";
+}
+
+fn csv_value_out(f: any): string {
+  if (kind f === "string") return csv_field_out(f);
+  if (kind f === "number") return csv_field_out(String(f));
+  if (f === true) return "true";
+  if (f === false) return "false";
+  return "";
+}
+
+// csv_stringify(rows, header?) -> text. `rows` is an array of arrays or of
+// objects; for objects the header row is the first object's keys unless the
+// second argument is false.
+export fn csv_stringify(rows: any, a1?: any): string {
+  if (!Array.isArray(rows)) {
+    throw new Error("Type error: csv.stringify expects an array of rows");
+  }
+  let want_header = true;
+  if (kind a1 === "boolean") want_header = a1 === true;
+  let out = "";
+  let keys: string[] = [];
+  let objects = false;
+  if (rows.length > 0) {
+    const first = rows[0];
+    objects = first !== null && kind first === "object" && !Array.isArray(first);
+    if (objects) keys = Object.keys(first);
+  }
+  if (objects && want_header) {
+    let i = 0;
+    while (i < keys.length) {
+      if (i > 0) out = out + ",";
+      out = out + csv_field_out(keys[i]);
+      i++;
+    }
+    out = out + "\n";
+  }
+  let r = 0;
+  while (r < rows.length) {
+    const row = rows[r];
+    if (objects) {
+      if (!(row !== null && kind row === "object" && !Array.isArray(row))) {
+        throw new Error("Type error: csv.stringify: every row is an array or an object");
+      }
+      let i = 0;
+      while (i < keys.length) {
+        if (i > 0) out = out + ",";
+        out = out + csv_value_out(row[keys[i]]);
+        i++;
+      }
+      out = out + "\n";
+    } else if (Array.isArray(row)) {
+      let i = 0;
+      while (i < row.length) {
+        if (i > 0) out = out + ",";
+        out = out + csv_value_out(row[i]);
+        i++;
+      }
+      out = out + "\n";
+    } else {
+      throw new Error("Type error: csv.stringify: every row is an array or an object");
+    }
+    r++;
+  }
+  return out;
+}
+
+// csv_parse(text, header?) -> the records. With header true (or an array of
+// header names) each record is an object.
+export fn csv_parse(text: string, a1?: any): any[] {
+  if (kind text !== "string") {
+    throw new Error("Type error: csv.parse expects a string");
+  }
+  const n = text.length;
+  let i = 0;
+  let field = "";
+  let recs: string[][] = [];
+  while (i <= n) {
+    if (i === n && field.length === 0 && recs.length > 0) break;
+    field = "";
+    if (i < n && text[i] === "\"") {
+      i++;
+      while (i < n) {
+        if (text[i] === "\"") {
+          if (i + 1 < n && text[i + 1] === "\"") {
+            field = field + "\"";
+            i += 2;
+            continue;
+          }
+          i++;
+          break;
+        }
+        field = field + text[i];
+        i++;
+      }
+      // Anything up to the next comma or newline is part of the field.
+      while (i < n && text[i] !== "," && text[i] !== "\n" && text[i] !== "\r") {
+        field = field + text[i];
+        i++;
+      }
+    } else {
+      while (i < n && text[i] !== "," && text[i] !== "\n" && text[i] !== "\r") {
+        field = field + text[i];
+        i++;
+      }
+    }
+    if (recs.length === 0) recs.push([]);
+    recs[recs.length - 1].push(field);
+    if (i < n && text[i] === ",") {
+      i++;
+      continue;
+    }
+    if (i < n && text[i] === "\r") i++;
+    if (i < n && text[i] === "\n") i++;
+    // End of record; skip a final newline at the end of the text.
+    if (i >= n) break;
+    recs.push([]);
+  }
+  // Drop a record that is one empty field at the very end (a trailing newline).
+  if (recs.length > 0) {
+    const last = recs[recs.length - 1];
+    if (last.length === 1 && last[0] === "") recs.pop();
+  }
+
+  const out: any[] = [];
+  let header = a1 === true;
+  let names: any[] | null = null;
+  if (Array.isArray(a1)) {
+    names = a1;
+    header = true;
+  }
+  let start = 0;
+  let header_count = 0;
+  if (header) {
+    if (names !== null) {
+      header_count = names.length;
+    } else if (recs.length > 0) {
+      header_count = recs[0].length;
+    }
+    start = recs.length > 0 ? 1 : 0;
+  }
+  let r = start;
+  while (r < recs.length) {
+    if (!header) {
+      out.push(recs[r].slice(0));
+    } else {
+      const obj: any = {};
+      let c = 0;
+      while (c < header_count) {
+        let key = "";
+        if (names !== null) {
+          const k = names[c];
+          key = kind k === "string" ? k : "";
+        } else {
+          key = recs[0][c];
+        }
+        const val = c < recs[r].length ? recs[r][c] : "";
+        obj[key] = val;
+        c++;
+      }
+      out.push(obj);
+    }
+    r++;
+  }
+  return out;
+}

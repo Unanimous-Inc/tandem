@@ -1,0 +1,105 @@
+// Differential for runtime/tdm/csv.tdm against runtime/csv.c, which is the
+// built-in `csv` host object. Parse outputs are compared as JSON (key order is
+// insertion order on both sides) and stringify outputs byte for byte.
+
+import * as port from "../../runtime/tdm/csv.tdm";
+
+let checks = 0;
+
+fn eq(label: string, input: string, got: string, want: string): void {
+  checks++;
+  assert(got === want, label + " differs on " + String(input.length) + " bytes: port " + got + " vs C " + want);
+}
+
+fn check_parse(text: string): void {
+  eq("parse", text, JSON.stringify(port.csv_parse(text)), JSON.stringify(csv.parse(text)));
+  eq("parse-header", text, JSON.stringify(port.csv_parse(text, true)), JSON.stringify(csv.parse(text, true)));
+  eq(
+    "parse-names",
+    text,
+    JSON.stringify(port.csv_parse(text, ["k1", "k2", "k3"])),
+    JSON.stringify(csv.parse(text, ["k1", "k2", "k3"])),
+  );
+  eq("parse-false", text, JSON.stringify(port.csv_parse(text, false)), JSON.stringify(csv.parse(text, false)));
+}
+
+const pinned: string[] = [
+  "",
+  "\n",
+  "\r\n",
+  ",",
+  ",,",
+  "a",
+  "a,b",
+  "a,b\n",
+  "a,b\nc,d",
+  "a,b\nc,d\n",
+  "a,b\r\nc,d\r\n",
+  "a,b\n\nc,d",
+  "\"a\",\"b\"",
+  "\"a,b\",c",
+  "\"a\"\"b\",c",
+  "\"multi\nline\",x",
+  "\"quoted\"tail,x",
+  "\"unclosed,x",
+  "a,\"b\"\"c\"\"\",d",
+  "a\nb\nc\n",
+  "\"\",\"\"",
+  "header1,header2\nv1,v2\nv3,v4",
+  "a,b\n1,2\n3",
+  "\r\n\r\n",
+  "x\r\ny",
+  "a,,c",
+];
+
+for (const text of pinned) check_parse(text);
+
+const cells: string[] = ["", "a", "b", "x y", "a,b", "\"q\"", "a\"b", "line1\nline2", "1"];
+const seps: string[] = [",", "\n", "\r\n"];
+for (const a of cells) {
+  check_parse(a);
+  for (const s1 of seps) {
+    check_parse(a + s1 + "b");
+    for (const b of cells) {
+      check_parse(a + s1 + b);
+      for (const s2 of seps) {
+        check_parse(a + s1 + b + s2 + "c");
+      }
+    }
+  }
+}
+
+// stringify: arrays of strings and booleans, objects, and both header flags.
+const rows_arrays: any[] = [
+  [],
+  [[]],
+  [["a", "b"]],
+  [["a,b", "c\"d"]],
+  [["line1\nline2", "x"], ["y", "z"]],
+  [[true, false, "true", "false"]],
+  [["", ""], ["", "x"]],
+  [[" one ", "two"]],
+];
+for (const rows of rows_arrays) {
+  eq("stringify", JSON.stringify(rows), port.csv_stringify(rows), csv.stringify(rows));
+  eq("stringify-false", JSON.stringify(rows), port.csv_stringify(rows, false), csv.stringify(rows, false));
+}
+
+const rows_objects: any[] = [
+  [{ a: "1", b: "2" }, { a: "3", b: "4" }],
+  [{ a: "x,y", b: "q\"r" }],
+  [{ a: "1", b: "2" }, { a: "3" }],
+  [{ a: true, b: false }],
+  [{ "weird key": "v", "k,2": "w" }],
+];
+for (const rows of rows_objects) {
+  eq("stringify-obj", JSON.stringify(rows), port.csv_stringify(rows), csv.stringify(rows));
+  eq("stringify-obj-false", JSON.stringify(rows), port.csv_stringify(rows, false), csv.stringify(rows, false));
+}
+
+// Round trips of the port and the C twin agree with each other.
+for (const r of ["a,b\nc,d\n", "\"x,y\",\"z\"\n", "k1,k2\nv1,v2\n"]) {
+  eq("roundtrip", r, port.csv_stringify(port.csv_parse(r)), csv.stringify(csv.parse(r)));
+}
+
+println("csv differential: " + checks + " checks, port and C twin agree");
