@@ -118,10 +118,21 @@ test-fuzz: bin/tandem
 test-front-fuzz: compiler/version.h
 	./tests/front-fuzz.sh
 
+# The standard-library text surfaces under AddressSanitizer and
+# UndefinedBehaviorSanitizer: HTML escaping, URL decoding, router matching and
+# session cookie parsing on adversarial bytes.
+test-stdlib-fuzz: compiler/version.h runtime/version.h
+	./tests/stdlib-fuzz.sh
+
 # Dynamic libraries: a host loading compiled plugins at run time. Builds its own
 # libraries with `--shared`, so it runs clang several times.
 test-plugins: bin/tandem
 	./tests/plugins.sh
+
+# C-ABI modules: a .tdm built with `--c-shared` and called from a C host and a
+# Tandem program through a declared interface. Also builds its own objects.
+test-cabi: bin/tandem
+	./tests/cabi.sh
 
 # The worker-pool unit tests drive the pool directly from a C main thread.
 test-pool:

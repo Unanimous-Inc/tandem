@@ -1,0 +1,17 @@
+//! stdout: ENOPATH
+// A declaration whose functions take and return strings and numeric arrays
+// typechecks, and gets as far as the loader, which reports the missing file.
+extern module mod from "./absent.so" {
+  fn echo(s: string): string;
+  fn scale(xs: i32[], k: i32): i32[];
+  fn above(xs: f64[], limit: f64): i32;
+}
+unsafe {
+  let code = "";
+  try {
+    mod.echo("x");
+  } catch (e) {
+    code = e.code;
+  }
+  println(code);
+}

@@ -1,0 +1,47 @@
+// crush: the file-backed streaming reader.
+//
+// crush.extractFiles(archivePath, dir) reads the archive from disk: the
+// header, the trailer and the index first, then each block record as it is
+// decoded, writing one entry at a time. It answers the number of files
+// written, and what it writes is what crush.extract(blob) writes.
+
+const root = fs.mkdtempSync(os.tmpdir() + "/tandem-crush-reader-");
+const line = "crush streaming reader: the same line over and over, which crush should make short\n";
+const big = line.repeat(6000);
+const tree = root + "/tree";
+fs.mkdirSync(tree);
+fs.writeFileSync(tree + "/big.txt", big);
+fs.mkdirSync(tree + "/sub");
+fs.writeFileSync(tree + "/sub/copy.txt", big);
+fs.writeFileSync(tree + "/empty.txt", "");
+fs.symlinkSync("big.txt", tree + "/link.txt");
+
+{
+  // A directory archive: three files (two sharing blocks), one dir, one link.
+  const arc = root + "/tree.cr";
+  fs.writeFileSync(arc, crush.compressDir(tree));
+  const out = root + "/out";
+  const files = crush.extractFiles(arc, out);
+  assert(files === 3, "files written: " + String(files));
+  // compressDir stores paths under the directory it was given, so the tree
+  // comes out as out/tree/...
+  assert(fs.readFileSync(out + "/tree/big.txt") === big, "big.txt differs");
+  assert(fs.readFileSync(out + "/tree/sub/copy.txt") === big, "sub/copy.txt differs");
+  assert(fs.readFileSync(out + "/tree/empty.txt") === "", "empty.txt differs");
+  assert(fs.readlinkSync(out + "/tree/link.txt") === "big.txt", "link target differs");
+  assert(fs.statSync(out + "/tree/sub").isDirectory, "sub is not a directory");
+}
+
+{
+  // A single-file archive from compressFile, which defaults the name.
+  const src = root + "/input.txt";
+  fs.writeFileSync(src, big);
+  const arc = root + "/input.txt.cr";
+  crush.compressFile(src, arc);
+  const out = root + "/single";
+  assert(crush.extractFiles(arc, out) === 1, "single file count");
+  assert(fs.readFileSync(out + "/input.txt") === big, "the streamed file differs");
+}
+
+fs.rmSync(root, { recursive: true, force: true });
+println("crush streaming extract");

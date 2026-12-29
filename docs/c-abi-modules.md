@@ -1,7 +1,12 @@
 # Tandem modules as shared objects: the C ABI
 
-**Status:** design note. Nothing here is implemented yet. This is the design for
-the third loadable thing in the tree, beside `docs/ffi.md` (`extern`) and
+**Status:** implemented through the second slice: `tandem build --c-shared`,
+the `TDMCAB1` manifest (ABI 2), the fixed init/free/free_str/free_array/
+last_error entries, `extern module` declarations with the loader checks, the
+conversion of scalars, `char`, `string` and scalar slices with the ownership
+rule below, the C header, `tandem exports --json`, and `tests/cabi.sh` +
+`examples/cabi/`. Anything under "Out of scope" is still not implemented. This
+is the third loadable thing in the tree, beside `docs/ffi.md` (`extern`) and
 `docs/dynamic-libraries.md` (`--shared` + `dyn`).
 
 Linux can load a shared library the way Windows loads a DLL: `dlopen` maps the
@@ -61,11 +66,15 @@ tandem build --c-shared src/greet.tdm -o libgreet.so --c-header libgreet.h
   `tdm_greet_*`, so two modules can be linked into one C program without
   colliding. The manifest line records the symbol, so the loader never has to
   derive it.
-- **Three fixed entry points** sit beside the exports:
+- **Five fixed entry points** sit beside the exports:
   `tdm_<module>_init()` runs the module's top-level statements once and is
-  idempotent; every export calls it first if no one has; `tdm_<module>_free(void *)`
-  releases a buffer the module returned; `tdm_<module>_last_error()` reports the
-  last failed call on this thread.
+  idempotent; every export calls it first if no one has;
+  `tdm_<module>_free_str(tdm_str)` releases a returned string's buffer;
+  `tdm_<module>_free_array(tdm_slice)` releases a returned slice's buffer;
+  `tdm_<module>_free(void *)` releases any other buffer the module returned;
+  `tdm_<module>_last_error()` reports the last failed call on this thread.
+  The two typed release entries take the value exactly as it was returned, do
+  nothing for a NULL pointer, and only free — no copy happens inside them.
 - **Unload:** a handle is never closed (`-Wl,-z,nodelete`, no `dlclose`), for the
   same reason `dyn` never unloads a plugin. The cost is one mapped image.
 - **The manifest** is a NUL-terminated text block under `tdm_manifest`, in the
@@ -75,22 +84,36 @@ tandem build --c-shared src/greet.tdm -o libgreet.so --c-header libgreet.h
   ```
   TDMCAB1
   name greet
-  abi 1
+  abi 2
   runtime 4.14.0
   exports 2
   fn hello tdm_greet_hello (string) => string
   fn add tdm_greet_add (i32, i32) => i32
+  init tdm_greet_init
+  free tdm_greet_free
+  free_str tdm_greet_free_str
+  free_array tdm_greet_free_array
+  last_error tdm_greet_last_error
   ```
 
-  `TDMCAB1` and its ABI number (`TDM_CABI`) live in `runtime/hostmethods.h`
-  beside the `--shared` pair. `exports` lines carry the Tandem signature text
-  (`ann_to_string`), the same spelling a caller writes in its declaration, and
-  the C symbol. A bump of the ABI number moves whenever the stub calling
-  convention or the manifest's meaning changes.
+  `TDMCAB1` and its ABI number (`TDM_CABI`, now 2) live in
+  `runtime/hostmethods.h` beside the `--shared` pair. `exports` lines carry the
+  Tandem signature text (`ann_to_string`), the same spelling a caller writes in
+  its declaration, and the C symbol; the five fixed entries are named on their
+  own lines so a host generator needs no second source. A bump of the ABI number
+  moves whenever the stub calling convention, the fixed entries, or the
+  manifest's meaning changes.
 - **`tandem exports libgreet.so`** prints that surface from the file without
-  loading it, and `--c-header` writes the C header: the `tdm_str` and slice
-  typedefs paired with the module's prototypes. The header is generated from the same
-  surface text, so it cannot disagree with the manifest.
+  loading it, and `--c-header` writes the C header: the `tdm_str` and
+  `tdm_<elem>_slice` typedefs paired with the module's prototypes and the five
+  fixed entries. The header is generated from the same surface text, so it
+  cannot disagree with the manifest.
+- **`tandem exports --json libgreet.so`** prints the same surface as one JSON
+  object for tooling (`--json` may sit before or after the path):
+  `magic`, `platform` (`c-abi` or `tandem-abi`), `name`, `abi`, `runtime`,
+  `declared`, `exports` (each with `kind`, `name`, `signature`, and `symbol`
+  for the C ABI) and, for a C-ABI module, the `entries` object naming `init`,
+  `free`, `free_str`, `free_array` and `last_error`.
 
 ## Types that cross
 
@@ -105,8 +128,8 @@ its own spellings; the mapping is fixed by this table.
 | `u8` `u16` `u32` `u64` | `uint8_t` … `uint64_t` | by value, exact width |
 | `f64` | `double` | by value |
 | `char` | `uint32_t` | by value, the Unicode scalar value (a Tandem `char` is one code point; the stub checks the range from C and decodes on the way out) |
-| `string` | `tdm_str { const char *ptr; size_t len; }` | UTF-8 bytes, length-carrying (not NUL-terminated) |
-| `i32[]`, `f64[]`, … | `tdm_i32_slice { const int32_t *ptr; size_t len; }` etc. | contiguous elements of a scalar type |
+| `string` | `tdm_str { const char *ptr; size_t len; }` | UTF-8 bytes, length-carrying (not NUL-terminated); borrowed as an argument, owned and released with `tdm_<module>_free_str` as a return |
+| `i32[]`, `f64[]`, `u8[]`, … | `tdm_i32_slice { const int32_t *ptr; size_t len; }` etc. (`tdm_slice` layout in the header) | pointer + length of contiguous scalar elements, copied at the boundary; owned and released with `tdm_<module>_free_array` as a return |
 | `cstring` | `char *` | a raw address, passed through; the FFI rule applies |
 | `ptr` | `void *` | an opaque address, passed through |
 
@@ -205,12 +228,13 @@ outlives a call points into the other side's heap.**
 ### Host to module (arguments)
 
 - Scalars are passed by value.
-- A `string` or slice argument is **borrowed for the duration of the call**. The
-  module's stub copies the bytes/elements into a Tandem string/array on its own
-  heap *before* the Tandem function body runs, so the Tandem code never sees
-  the caller's memory. The caller may reuse or free its buffer the moment the
-  call returns, and a Tandem function that stores the parameter in a field or
-  returns it keeps its own copy.
+- A `string` or slice argument is **borrowed for the duration of the call**,
+  passed as a pointer and a length. The module's stub copies the bytes/elements
+  into a Tandem string/array on its own heap *before* the Tandem function body
+  runs, so the Tandem code never sees the caller's memory. The caller may reuse
+  or free its buffer the moment the call returns, and a Tandem function that
+  stores the parameter in a field or returns it keeps its own copy. The module
+  cannot write through the pointer it was given.
 - A `ptr` or `cstring` is an address passed through unchanged. The FFI rule
   governs it: whoever allocated those bytes owns them, Tandem never frees them,
   and nothing checks that they stay alive.
@@ -219,14 +243,18 @@ outlives a call points into the other side's heap.**
 
 - Scalars are returned by value.
 - A returned `string` or slice is a freshly allocated buffer owned by the
-  **caller**. The caller releases it with the module's own free entry,
-  `tdm_<module>_free(ptr)` — the module's allocator, not the host's `free`.
-  Freeing twice, or freeing a pointer the module did not return, is undefined.
-  A `tdm_str`/slice of length 0 may carry a NULL pointer; freeing NULL is a
-  no-op.
+  **caller**, and each return is its own buffer: two calls never share one.
+  The caller releases it with the module's own matching entry — a `tdm_str` with
+  `tdm_<module>_free_str(s)`, a slice with `tdm_<module>_free_array(s)` — the
+  module's allocator, not the host's `free`. The entry takes the value exactly
+  as it was returned and only frees it; there is no hidden copy or second
+  allocation to release. Freeing twice, or freeing a value the module did not
+  return, is undefined. A `tdm_str`/slice of length 0 may carry a NULL pointer;
+  releasing NULL is a no-op.
 - A **Tandem caller never holds that buffer**: the call glue copies it into an
-  ordinary Tandem string/array and calls `tdm_<module>_free` immediately. On
-  that side the value is a GC value that can be kept as long as anything else.
+  ordinary Tandem string/array and calls `tdm_<module>_free_str` /
+  `tdm_<module>_free_array` immediately. On that side the value is a GC value
+  that can be kept as long as anything else.
 - A returned `ptr`/`cstring` is an address passed through unchanged; the module
   does not free it.
 - An empty or null result of a call that failed is not a value: see errors.
@@ -276,6 +304,17 @@ export boundary:
   this cut does not define. Re-entering a module from a callback is out of
   scope (there are no callbacks in this cut).
 
+## Ownership, in one table
+
+| what crosses | who allocates | who frees | how |
+| --- | --- | --- | --- |
+| scalar / `char` / `boolean` | nobody | nobody | by value |
+| `string` argument | caller | caller | borrowed pointer+length, copied in by the stub |
+| `string` return | module | caller | `tdm_<module>_free_str(tdm_str)` |
+| `T[]` argument (`T` numeric) | caller | caller | borrowed pointer+length, copied in by the stub |
+| `T[]` return | module | caller | `tdm_<module>_free_array(tdm_T_slice)` |
+| `cstring` / `ptr` | whoever owns the address | that owner | passed through unchanged, never freed by the other side |
+
 ## Out of scope for the first cut
 
 - Generics and type parameters across the boundary; erased generics have no C
@@ -300,8 +339,9 @@ export boundary:
 - `compiler/build.c` `build_library` is the `--shared` driver; a `--c-shared`
   sibling compiles the runtime IR as PIC, hidden, into the object and writes the
   header.
-- `compiler/dynlib.c` owns the surface and its manifest text; the C-ABI surface
-  is a sibling of `DynSurface`, sharing the manifest reader shape.
+- `compiler/dynlib.c` owns the surface, its manifest text, the generated
+  header and `tandem exports` (plain or `--json`); the C-ABI surface is a
+  sibling of `DynSurface`, sharing the manifest reader shape.
 - `compiler/irgen.c` `emit_export_wrapper` is the Tandem-ABI wrapper; the C-ABI
   stub is its sibling: convert C arguments into Tandem values, call the same
   target, convert the result out, inspect `tandem_exception_flag`, set or clear
@@ -311,15 +351,12 @@ export boundary:
   `ann_to_string` supplies the signature text both sides compare.
 - `runtime/hostmethods.h` gains `TDM_CABI_MAGIC "TDMCAB1"` and `TDM_CABI 1`.
 - `runtime/cabi.c` holds the conversions, the per-thread last-error slot, the
-  init flag and the free entry; the loader (manifest read, search order,
+  init flag and the release entries; the loader (manifest read, search order,
   `dlopen`, check) mirrors `runtime/dyn.c`.
 
-## The first PR
+## The first slice
 
-The first cut is not small once written down: it spans the parser and
-typechecker, both code generators, a new build mode, a new runtime loader, a C
-host test and docs. So the first PR is one vertical slice with nothing from the
-out-of-scope list:
+The first cut is one vertical slice with nothing from the out-of-scope list:
 
 1. `tandem build --c-shared` for exports of `i8`..`u64`, `f64`, `bool`, `char`,
    `string` and scalar slices (`i32[]`, `f64[]`, …); the `TDMCAB1` manifest,
@@ -333,5 +370,5 @@ out-of-scope list:
    to show the caller's copy is unaffected. Negative cases: a missing `.so`, an
    ABI number mismatch, and a declared signature that disagrees with the
    manifest.
-4. Docs: `docs/dynamic-libraries.md` points at this note, and the contract page
-   is written once the slice lands.
+4. Docs: `docs/dynamic-libraries.md` points at this note, and this page is the
+   contract.

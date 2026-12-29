@@ -1,0 +1,153 @@
+//! exit: 0
+// The App layer's routing, middleware and error pages: route handlers get the
+// app's Context (params, route, method, path), middleware wraps every answer in
+// registration order, HEAD falls back to GET, OPTIONS answers 204 with Allow,
+// and 404/405/500 leave as clean error pages that can be HTML or JSON.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+fn request(method: string, path: string): web.Request {
+  const req = new web.Request();
+  req.method = method;
+  req.path = path;
+  return req;
+}
+
+fn bodyOf(res: web.Response): string {
+  return bytes.text(res.body);
+}
+
+const app = new appkit.App({ name: "cases" });
+const seen: string[] = [];
+app.use((ctx, next) => {
+  seen.push("enter:" + ctx.path);
+  const answer = next();
+  seen.push("leave:" + ctx.path);
+  return answer;
+});
+app.get("/", (req, ctx) => "home");
+app.get("/users/:id", (req, ctx) => {
+  assert(ctx.route !== null);
+  assert(ctx.method === "GET" || ctx.method === "HEAD");
+  assert(ctx.path === "/users/7");
+  return "user " + ctx.params.get("id");
+});
+app.get("/late", async (req, ctx) => {
+  await delay(1);
+  return "late";
+});
+app.get("/boom", (req, ctx) => {
+  throw new Error("the internal password is hunter2");
+});
+app.get("/teapot", (req, ctx) => {
+  throw new web.HttpError(418, "short and stout");
+});
+
+// A plain route and its parameter; middleware wrapped it on both sides.
+const home = await app.handle(request("GET", "/")) as web.Response;
+assert(home.status === 200 && bodyOf(home) === "home");
+assert(seen[0] === "enter:/" && seen[1] === "leave:/");
+const user = await app.handle(request("GET", "/users/7")) as web.Response;
+assert(bodyOf(user) === "user 7");
+assert(seen[2] === "enter:/users/7" && seen[3] === "leave:/users/7");
+const late = await app.handle(request("GET", "/late")) as web.Response;
+assert(bodyOf(late) === "late");
+
+// HEAD falls back to the GET route and OPTIONS names the methods.
+const head = await app.handle(request("HEAD", "/users/7")) as web.Response;
+assert(bodyOf(head) === "user 7");
+const options = await app.handle(request("OPTIONS", "/users/7")) as web.Response;
+assert(options.status === 204);
+assert(options.get("allow") === "GET, HEAD");
+assert(options.body.length === 0);
+
+// A path that exists under another method is a 405 with a clean HTML body
+// and the Allow header kept.
+const wrong = await app.handle(request("DELETE", "/users/7")) as web.Response;
+assert(wrong.status === 405);
+assert(wrong.get("allow") === "GET, HEAD");
+assert(wrong.get("content-type") === "text/html; charset=utf-8");
+const wrongBody = bodyOf(wrong);
+assert(wrongBody.indexOf("405 Method Not Allowed") >= 0);
+assert(wrongBody.indexOf("method not allowed") >= 0);
+assert(wrongBody.indexOf("Allowed: GET, HEAD") >= 0);
+
+// A missing path is a 404 page reached through the middleware too.
+const missing = await app.handle(request("GET", "/nope")) as web.Response;
+assert(missing.status === 404);
+assert(missing.get("content-type") === "text/html; charset=utf-8");
+assert(bodyOf(missing).indexOf("404 Not Found") >= 0);
+assert(seen[seen.length - 2] === "enter:/nope" && seen[seen.length - 1] === "leave:/nope");
+
+// A client that asks for JSON gets the error as JSON, with Allow on a 405.
+const jreq = request("GET", "/nope");
+jreq.headers.set("accept", "application/json");
+const jmissing = await app.handle(jreq) as web.Response;
+assert(jmissing.status === 404);
+assert(jmissing.get("content-type") === "application/json; charset=utf-8");
+const jdoc = JSON.parse(bodyOf(jmissing));
+assert(jdoc.status === 404 && jdoc.error === "not found");
+const jwreq = request("DELETE", "/users/7");
+jwreq.headers.set("accept", "application/json");
+const jwrong = await app.handle(jwreq) as web.Response;
+assert(jwrong.status === 405 && jwrong.get("allow") === "GET, HEAD");
+const jwdoc = JSON.parse(bodyOf(jwrong));
+assert(jwdoc.status === 405 && jwdoc.allow === "GET, HEAD");
+
+// A thrown error is a 500 that does not leak its message unless debug is on.
+const boom = await app.handle(request("GET", "/boom")) as web.Response;
+assert(boom.status === 500);
+const boomBody = bodyOf(boom);
+assert(boomBody.indexOf("500 Internal Server Error") >= 0);
+assert(boomBody.indexOf("internal server error") >= 0);
+assert(boomBody.indexOf("hunter2") < 0);
+// An HttpError keeps its status and message.
+const teapot = await app.handle(request("GET", "/teapot")) as web.Response;
+assert(teapot.status === 418);
+assert(bodyOf(teapot).indexOf("short and stout") >= 0);
+
+// debug: true shows the thrown message in the 500 page.
+const debugApp = new appkit.App({ debug: true });
+debugApp.get("/boom", (req, ctx) => {
+  throw new Error("the detail a developer needs");
+});
+const shown = await debugApp.handle(request("GET", "/boom")) as web.Response;
+assert(shown.status === 500);
+assert(bodyOf(shown).indexOf("the detail a developer needs") >= 0);
+
+// A custom not-found handler replaces the default 404; a custom error handler
+// replaces every built-in page, and one that throws falls back safely.
+const custom = new appkit.App({ name: "custom" });
+custom.notFound((req, ctx) => ctx.jsonResponse({ missing: req.path }, 404));
+custom.get("/teapot", (req, ctx) => {
+  throw new web.HttpError(418, "short");
+});
+const c404 = await custom.handle(request("GET", "/gone")) as web.Response;
+assert(c404.status === 404);
+assert(c404.get("content-type") === "application/json; charset=utf-8");
+assert(JSON.parse(bodyOf(c404)).missing === "/gone");
+custom.onError((ctx, status, message, allow) => {
+  const res = ctx.text("error " + String(status) + ": " + message, status);
+  if (allow.length > 0) res.set("allow", allow);
+  return res;
+});
+const c405 = await custom.handle(request("DELETE", "/teapot")) as web.Response;
+assert(c405.status === 405);
+assert(bodyOf(c405) === "error 405: method not allowed");
+assert(c405.get("allow") === "GET, HEAD");
+custom.onError((ctx, status, message, allow) => {
+  throw new Error("the error page itself broke");
+});
+const fallback = await custom.handle(request("GET", "/teapot")) as web.Response;
+assert(fallback.status === 418);
+assert(bodyOf(fallback).indexOf("short") >= 0);
+
+// The handler function drives the real server.
+const server = custom.createServer({ port: 0 });
+const base = "http://127.0.0.1:" + String(server.port);
+const running = server.start();
+const live = http.get(base + "/nope");
+assert(live.status === 404);
+assert(live.body.indexOf("418") < 0);
+server.stop();

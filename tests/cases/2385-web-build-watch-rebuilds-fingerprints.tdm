@@ -1,0 +1,58 @@
+//! exit: 0
+//! env: ROOT=$ROOT
+//! timeout: 300
+// `tandem web build --watch` keeps watching the static root and rebuilds the
+// out-dir when a file changes, replacing the old content-hashed asset.
+const fixture = os.getenv("ROOT") + "/tests/fixtures/web-build-app";
+const base = "/tmp/tandem-case-2385";
+fs.rm(base, { recursive: true, force: true });
+const root = base + "/root";
+const out = base + "/dist";
+fs.mkdir(root, { recursive: true });
+fs.writeFile(root + "/index.html", fs.readFileSync(fixture + "/public/index.html"));
+fs.writeFile(root + "/style.css", "body { color: #111111; }\n");
+fs.writeFile(root + "/app.js", "console.log(\"one\");\n");
+
+const tandem = os.getenv("ROOT") + "/bin/tandem";
+const pid = process.spawn(tandem, ["web", "build", fixture + "/app.tdm", "--root", root,
+  "--out", out, "--watch", "--interval", "60"]);
+
+let output = "";
+let first = false;
+const start = Date.now();
+while (Date.now() - start < 120000) {
+  const p = process.poll(pid);
+  if (p.stdout !== undefined) output += p.stdout;
+  if (p.stderr !== undefined) output += p.stderr;
+  if (output.indexOf("tandem web build: wrote " + out) >= 0) { first = true; break; }
+  await delay(50);
+}
+assert(first, "initial watch build did not finish: " + output);
+
+const before = fs.readdirSync(out + "/public");
+const oldCss = before.filter((f: string) => f.startsWith("style.") && f.endsWith(".css"));
+assert(oldCss.length === 1, "no initial hashed css: " + before.join(","));
+
+fs.writeFile(root + "/style.css", "body { color: #222222; }\n");
+let rebuilt = false;
+const editStart = Date.now();
+while (Date.now() - editStart < 120000) {
+  const p = process.poll(pid);
+  if (p.stdout !== undefined) output += p.stdout;
+  if (p.stderr !== undefined) output += p.stderr;
+  if (output.indexOf("tandem web build: rebuilt") >= 0) { rebuilt = true; break; }
+  await delay(50);
+}
+assert(rebuilt, "watch did not rebuild: " + output);
+
+const after = fs.readdirSync(out + "/public");
+const newCss = after.filter((f: string) => f.startsWith("style.") && f.endsWith(".css"));
+assert(newCss.length === 1, "no rebuilt hashed css: " + after.join(","));
+assert(newCss[0] !== oldCss[0], "hash did not change after the edit");
+assert(fs.readFileSync(out + "/public/" + newCss[0]).indexOf("#222222") >= 0);
+assert(fs.existsSync(out + "/public/" + oldCss[0]) === false);
+assert(fs.readFileSync(out + "/public/index.html").indexOf(newCss[0]) >= 0);
+
+process.kill(pid, "SIGTERM");
+process.wait(pid);
+println("web build watch ok");

@@ -1,0 +1,46 @@
+{
+  "name": "Ada",
+  "escaped": "line\nbreak\ttab\"quote\\slash/",
+  "unicode": "h\u00e9llo \u4e16\u754c \ud83d\ude00",
+  "controls": "\u0001\u001f",
+  "numbers": [
+    0,
+    -1,
+    42,
+    3.5,
+    -0.25,
+    1000.0,
+    -0.025
+  ],
+  "flags": [
+    true,
+    false,
+    null
+  ],
+  "nested": {
+    "a": {
+      "b": [
+        1,
+        {
+          "c": "deep"
+        },
+        []
+      ]
+    },
+    "empty": {}
+  },
+  "items": [
+    {
+      "id": 1,
+      "name": "first"
+    },
+    {
+      "id": 2,
+      "name": "second",
+      "tags": [
+        "x",
+        "y"
+      ]
+    }
+  ]
+}

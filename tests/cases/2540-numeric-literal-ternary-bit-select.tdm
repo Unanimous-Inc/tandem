@@ -1,0 +1,42 @@
+//! stdout: ^ternary bit-select ok$
+//
+// `cond ? 0 : 1` over two numeric literals is a bit-select of the two doubles,
+// not a data-dependent branch. The values must be right for a character
+// comparison on every pair of characters (the edit-distance cell), for the
+// arms in either order, and for fractional literals.
+fn mismatches(a: string, b: string): f64 {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) {
+    for (let j = 0; j < b.length; j++) {
+      sum += a[i] === b[j] ? 0 : 1;
+    }
+  }
+  return sum;
+}
+
+assert(mismatches("ACGT", "ACGT") === 12, "only the four diagonal pairs match");
+assert(mismatches("AAAA", "AAAA") === 0, "identical strings mismatch nowhere");
+assert(mismatches("ACGT", "AAAA") === 12, "three quarters mismatch");
+assert(mismatches("", "ACGT") === 0, "an empty side has no pairs");
+
+let flips = 0;
+for (let i = 0; i < 9; i++) {
+  for (let j = 0; j < 9; j++) {
+    flips += i === j ? 1 : 0;
+  }
+}
+assert(flips === 9, "the arms in the other order");
+
+let frac = 0;
+for (let i = 0; i < 4; i++) {
+  frac += i % 2 === 0 ? 1.5 : 2.5;
+}
+assert(frac === 8, "fractional literals in both arms");
+
+let none = 0;
+for (let i = 0; i < 5; i++) {
+  none += i > 4 ? 1 : 0;
+}
+assert(none === 0, "a condition that is never true");
+
+println("ternary bit-select ok");

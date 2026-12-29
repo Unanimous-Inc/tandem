@@ -12,9 +12,9 @@
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
-    "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "crush.c", "csv.c", "toml.c", "cbor.c", "msgpack.c", "yaml.c", "proto.c", "md.c", "toon.c",
+    "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "crush.c", "csv.c", "toml.c", "cbor.c", "msgpack.c", "yaml.c", "proto.c", "md.c", "toon.c", "jsonstream.c",
     "image.c", "png.c", "jpeg.c", "gif.c", "resize.c", "canvas.c", "font.c",
-    "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", "builder.c", NULL,
+    "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", "builder.c", "cabi.c", NULL,
 };
 // One slot per runtime file: the source list, object paths, IR paths, and
 // the linker argv built from them all live in arrays of this length.
@@ -583,11 +583,12 @@ static char *alloc_runtime_objects(bool debug) {
 // The runtime in LLVM IR, one file per source, cached next to the objects.
 // Returns NULL when the runtime cannot be compiled to IR, in which case the
 // build falls back to linking the objects.
-static const char *runtime_ir(bool debug) {
-    static char *joined = NULL;
-    static bool tried = false;
-    if (tried) return joined;
-    tried = true;
+static const char *runtime_ir_variant(bool debug, bool hidden) {
+    static char *joined[2] = {NULL, NULL};
+    static bool tried[2] = {false, false};
+    int slot = hidden ? 1 : 0;
+    if (tried[slot]) return joined[slot];
+    tried[slot] = true;
 
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
@@ -605,7 +606,9 @@ static const char *runtime_ir(bool debug) {
     }
     // A -g build needs IR that still has the runtime's source locations, so
     // the flag is part of the cache key and each variant is built once.
-    hash_bytes(&h, debug ? "runtime-v4-g" : "runtime-v4", debug ? 13 : 10);
+    const char *tag = hidden ? (debug ? "runtime-v5-g-hidden" : "runtime-v5-hidden")
+                             : (debug ? "runtime-v4-g" : "runtime-v4");
+    hash_bytes(&h, tag, strlen(tag) + 1);
     const char *sqlite_key = have_sqlite() ? "sqlite=1" : "sqlite=0";
     hash_bytes(&h, sqlite_key, strlen(sqlite_key));
 
@@ -629,13 +632,19 @@ static const char *runtime_ir(bool debug) {
         // here and not only at the object compile: the runtime's source
         // locations have to survive into the IR that is merged into the
         // program, and a merged module cannot regain what was dropped.
-        char *argv[16];
+        char *argv[24];
         int n = 0;
         argv[n++] = (char *)cc_name();
         argv[n++] = (char *)"-O1";
         argv[n++] = (char *)"-S";
         argv[n++] = (char *)"-emit-llvm";
         if (debug) argv[n++] = (char *)"-g";
+        if (hidden) {
+            argv[n++] = (char *)"-fvisibility=hidden";
+            // The hidden runtime is linked into a C-ABI shared object, so its
+            // thread-local state has to use a model a -shared link accepts.
+            argv[n++] = (char *)"-fPIC";
+        }
         argv[n++] = (char *)"-fno-strict-aliasing";
         if (!have_sqlite()) argv[n++] = (char *)"-DTANDEM_NO_SQLITE";
         if (!have_zstd()) argv[n++] = (char *)"-DTANDEM_NO_ZSTD";
@@ -658,10 +667,12 @@ static const char *runtime_ir(bool debug) {
             return NULL;
         }
     }
-    joined = arena_strdup(paths.data ? paths.data : "");
+    joined[slot] = arena_strdup(paths.data ? paths.data : "");
     free(paths.data);
-    return joined;
+    return joined[slot];
 }
+
+static const char *runtime_ir(bool debug) { return runtime_ir_variant(debug, false); }
 
 static void split_paths(char *joined, char **out, int max) {
     int n = 0;
@@ -832,6 +843,108 @@ int build_library(const char *path, const char *out_path, const char *opt, bool 
     argv[n] = NULL;
     int status = run(argv);
     if (!keep) unlink(ir_path);
+    return status;
+}
+
+// Build `path` into a C-ABI module: the entry module's exports as plain C
+// functions, a TDMCAB1 manifest, the fixed init/free/last_error entries, and
+// the runtime itself linked in, hidden, so any process can load the object.
+// Returns the clang status.
+int build_c_library(const char *path, const char *out_path, const char *opt, bool keep,
+                    const char *header_path) {
+    build_set_level(opt);
+    Program prog;
+    memset(&prog, 0, sizeof prog);
+    g_err_file = path;
+    Module *main_module = module_load(&prog, path, NULL, 0, 0);
+    prog.mainModule = main_module;
+    if (g_parse_errors > 0) exit(1);
+    validate_module_tiers(&prog, effective_tier(main_module));
+    Analyzed analyzed;
+    memset(&analyzed, 0, sizeof analyzed);
+    analyze(&prog, &analyzed);
+
+    CAbiSurface *surface = cabi_surface(&analyzed);
+    if (header_path && cabi_write_header(surface, header_path) != 0)
+        fatal_error("cannot write %s: %s", header_path, strerror(errno));
+    Buf ir;
+    buf_init(&ir);
+    generate_cabi_library_ir(&analyzed, surface, &ir);
+    char *ir_path = str_fmt("%s.cabi.ll", out_path);
+    write_file(ir_path, ir.data ? ir.data : "", ir.len);
+    free(ir.data);
+
+    // Merge the runtime's hidden IR into the module, so the object is
+    // self-contained and none of its runtime symbols can be interposed on by
+    // a host that has its own Tandem runtime.
+    int status = 0;
+    char *merged = str_fmt("%s.cabi.bc", out_path);
+    char *obj_path = str_fmt("%s.cabi.o", out_path);
+    const char *rt = runtime_ir_variant(false, true);
+    const char *linker = linker_name();
+    if (!rt || !linker) {
+        fprintf(stderr,
+                "tandem: a C ABI module needs llvm-link and the runtime IR; neither was "
+                "found\n");
+        status = 1;
+    } else {
+        char *irs[RUNTIME_MAX_FILES];
+        split_paths(arena_strdup(rt), irs, RUNTIME_MAX_FILES - 1);
+        char *argv[RUNTIME_MAX_FILES + 8];
+        int n = 0;
+        argv[n++] = (char *)linker;
+        argv[n++] = ir_path;
+        for (int i = 0; irs[i]; i++) argv[n++] = irs[i];
+        argv[n++] = (char *)"-o";
+        argv[n++] = merged;
+        argv[n] = NULL;
+        if (run(argv) != 0) {
+            fprintf(stderr, "tandem: llvm-link failed merging the runtime into the module\n");
+            status = 1;
+        }
+    }
+    if (status == 0) {
+        char *argv[24];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)opt;
+        argv[n++] = (char *)"-fPIC";
+        argv[n++] = (char *)"-c";
+        argv[n++] = merged;
+        argv[n++] = (char *)"-o";
+        argv[n++] = obj_path;
+        argv[n] = NULL;
+        if (run(argv) != 0) status = 1;
+    }
+    if (status == 0) {
+        char *argv[32];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        const char *ld = ld_flag();
+        if (ld) argv[n++] = (char *)ld;
+        argv[n++] = obj_path;
+        argv[n++] = (char *)"-shared";
+        argv[n++] = (char *)"-o";
+        argv[n++] = (char *)out_path;
+#ifndef __APPLE__
+        argv[n++] = (char *)"-Wl,-z,nodelete";
+#endif
+        argv[n++] = (char *)"-pthread";
+        argv[n++] = (char *)"-lm";
+#ifndef __APPLE__
+        argv[n++] = (char *)"-ldl";
+#endif
+        if (have_sqlite()) argv[n++] = (char *)"-lsqlite3";
+        if (have_zstd()) argv[n++] = (char *)"-lzstd";
+        if (have_lzma()) argv[n++] = (char *)"-llzma";
+        argv[n] = NULL;
+        status = run(argv);
+    }
+    if (!keep) {
+        unlink(ir_path);
+        unlink(merged);
+        unlink(obj_path);
+    }
     return status;
 }
 
@@ -1103,7 +1216,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
 
 static const char *const WASM_RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "objects.c", "regex.c", "unicode.c",
-    "path.c", "guard.c", "toon.c", "coro.c", "wasm.c", NULL
+    "path.c", "guard.c", "toon.c", "jsonstream.c", "coro.c", "wasm.c", NULL
 };
 
 // The alloc tier's wasm runtime leaves out the std host surfaces. wasm.c

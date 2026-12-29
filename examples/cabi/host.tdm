@@ -1,0 +1,53 @@
+// The same module, loaded by a Tandem program through a declared interface.
+// The declaration is statically typed; the manifest check runs before the
+// module's code does; strings and arrays are copied at the boundary.
+extern module greet from "./libgreet.so" {
+  fn add(a: i32, b: i32): i32;
+  fn half(x: f64): f64;
+  fn negate(b: boolean): boolean;
+  fn samechar(c: char): char;
+  fn hello(name: string): string;
+  fn check(ok: boolean): string;
+  fn total(xs: i32[]): i32;
+  fn doubled(xs: i32[]): i32[];
+  fn echo(name: string): string;
+  fn join(a: string, b: string, sep: string): string;
+  fn blank(): string;
+  fn scale(xs: i32[], k: i32): i32[];
+  fn above(xs: f64[], limit: f64): i32;
+}
+
+unsafe {
+  println("add=" + greet.add(2, 3));
+  println("half=" + greet.half(5.0));
+  println("negate=" + greet.negate(false));
+  println("char=" + greet.samechar("é"));
+  println("hello=" + greet.hello("world"));
+
+  // The argument is ours and the answer is a copy: changing our buffer after
+  // the call does not reach the string the module returned.
+  let buf = "alice";
+  const out = greet.hello(buf);
+  buf = "changed";
+  println("kept=" + out);
+
+  let who = "alice";
+  const echoed = greet.echo(who);
+  who = "changed";
+  println("echo=" + echoed);
+  println("join=" + greet.join("a", "b", "-"));
+  println("blank_len=" + greet.blank().length);
+
+  println("total=" + greet.total([1, 2, 3, 4]));
+  println("doubled=" + String(greet.doubled([1, 2, 3, 4])));
+  println("scaled=" + String(greet.scale([1, 2, 3, 4], 3)));
+  println("above=" + greet.above([1.5, 2.5, 0.5], 1.0));
+
+  let caught = "";
+  try {
+    greet.check(false);
+  } catch (e) {
+    caught = e.message;
+  }
+  println("caught=" + caught);
+}

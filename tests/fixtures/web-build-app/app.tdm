@@ -1,0 +1,11 @@
+// A tiny static web server for the `tandem web build` cases: it serves the
+// fingerprinted `public/` directory the build emits from the working directory.
+import * as http from "../../../std/net/http.tdm";
+import * as assets from "../../../std/web/assets.tdm";
+
+const port = argv.length > 0 ? Number(argv[0]) : 0;
+const statics = new assets.Assets({ root: "public" });
+const server = http.create((req) => statics.handle(req), { port: port });
+const running = server.start();
+println("listening " + String(server.port));
+await delay(300000);

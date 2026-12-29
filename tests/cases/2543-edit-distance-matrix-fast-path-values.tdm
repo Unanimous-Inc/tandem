@@ -1,0 +1,59 @@
+//! stdout: ^edit distance ok$
+//
+// The full edit-distance matrix, the shape the levenshtein-matrix benchmark
+// runs: a zero-filled row per row, the branchless mismatch cell, and the
+// boundary columns. Every distance must match the known answer, including
+// the empty strings and a non-ASCII pair where the fast ASCII character read
+// does not apply.
+fn distance(a: string, b: string): f64 {
+  const m = a.length;
+  const n = b.length;
+  const d: f64[][] = [];
+  for (let i = 0; i <= m; i++) {
+    const row: f64[] = [];
+    for (let j = 0; j <= n; j++) {
+      row.push(0);
+    }
+    d.push(row);
+  }
+  for (let i = 0; i <= m; i++) {
+    d[i][0] = i;
+  }
+  for (let j = 0; j <= n; j++) {
+    d[0][j] = j;
+  }
+  for (let i = 1; i <= m; i++) {
+    const prev = d[i - 1];
+    const cur = d[i];
+    let best: f64;
+    for (let j = 1; j <= n; j++) {
+      best = prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1);
+      if (prev[j] + 1 < best) {
+        best = prev[j] + 1;
+      }
+      if (cur[j - 1] + 1 < best) {
+        best = cur[j - 1] + 1;
+      }
+      cur[j] = best;
+    }
+  }
+  return d[m][n];
+}
+
+assert(distance("kitten", "sitting") === 3, "kitten to sitting is three edits");
+assert(distance("book", "back") === 2, "book to back is two edits");
+assert(distance("", "") === 0, "two empty strings");
+assert(distance("", "abc") === 3, "empty to three characters");
+assert(distance("abc", "") === 3, "three characters to empty");
+assert(distance("abc", "abc") === 0, "identical strings");
+assert(distance("abcdef", "azced") === 3, "a longer pair");
+assert(distance("éé", "é") === 1, "non-ASCII code points compare whole");
+assert(distance("é", "e") === 1, "an accented letter is not its plain letter");
+
+let total = 0;
+for (let r = 0; r < 40; r++) {
+  total += distance("ACGTACGTAC", "ACGTTGCAAC");
+}
+assert(total === 40 * 4, "the same distance on every round");
+
+println("edit distance ok");

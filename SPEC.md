@@ -526,6 +526,12 @@ How that holds:
   mutated valid programs (`tests/front-fuzz.sh`, `make test-front-fuzz`). Every
   input must end in a normal diagnostic or a controlled error, never a crash,
   leak or out-of-bounds read.
+- **Standard-library text surfaces.** HTML escaping in all four contexts, URL
+  component decoding, router pattern matching and signed session cookie
+  parsing are fuzzed under the same sanitizers with adversarial bytes and
+  malformed cookies (`tests/stdlib-fuzz.sh`, `make test-stdlib-fuzz`). A
+  malformed input is refused or kept as data; it never aborts the process or
+  reads past a buffer.
 
 The guarantee stops at exactly one place: **the `unsafe { }` block.** Inside
 it, calling a C function or converting through `cstr`/`cstrText`/`cstrFree`
@@ -569,7 +575,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | Object | Surface |
 | --- | --- |
 | `Math` | `floor ceil round trunc abs sqrt pow max min random sign log log2 log10 log1p exp expm1 sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh cbrt hypot fround imul clz32 f16round`; `PI E LN2 SQRT2` |
-| `JSON` | `stringify(value, replacer?, space?)`, `parse(text)` |
+| `JSON` | `stringify(value, replacer?, space?)`, `parse(text)`, and the streaming reader `reader(options?) push(handle, chunk) next(handle) end(handle) done(handle) close(handle) position(handle)` (see [docs/json-stream.md](docs/json-stream.md)) |
 | `Object` | `keys values entries hasOwn assign fromEntries groupBy getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames is isFrozen isSealed isExtensible` |
 | `Array` | `isArray from fromAsync of` |
 | `Promise` | `all allSettled race any try withResolvers resolve reject`; instance `then catch finally` |
@@ -584,7 +590,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `gzip`, `zlib` | `gzip.compress/decompress`; `zlib.deflate inflate deflateRaw inflateRaw deflateSync inflateSync deflateRawSync inflateRawSync gzipSync gunzipSync crc32 crc32c` |
 | `stream` | `reader writer read write flush close` |
 | `tar`, `zip` | `read write count entry data find close` |
-| `lz4`, `snappy`, `zstd`, `xz`, `crush` | `compress decompress`; `crush` also has `compressDir list extract extractTo compressFile` for multi-file archives, streaming extraction and streaming writing |
+| `lz4`, `snappy`, `zstd`, `xz`, `crush` | `compress decompress`; `crush` also has `compressDir list extract extractTo compressFile extractFiles` for multi-file archives, streaming extraction, streaming writing and streaming reading |
 | `csv`, `toml`, `cbor`, `msgpack`, `yaml`, `proto`, `md`, `toon` | `csv.parse/stringify`, `toml.parse`, `cbor.encode/decode`, `msgpack.encode/decode`, `yaml.parse`, `proto.encode/decode`, `md.toHtml`, `toon.parse/stringify` (TOON is the preferred default document format; see [docs/formats.md](docs/formats.md)) |
 | `fs` | sync calls with `*Sync` aliases and promise forms (`fs.promises.*` / `*Async`): `readFile readFileBytes writeFile appendFile exists stat lstat access mkdir mkdtemp mkstemp readdir rmdir rm unlink rename copyFile cp realpath readlink symlink link chmod chown lchown utimes lutimes truncate`; descriptors: `open close read readBytes write fstat fsync fdatasync ftruncate fchmod fchown futimes lseek`; plus `fchmodSync futimesSync lutimesSync statfs readv writev glob constants watch watchRead watchClose`; constants `fs.O_RDONLY O_WRONLY O_RDWR O_CREAT O_TRUNC O_NOFOLLOW S_IRWXU R_OK COPYFILE_EXCL` etc. Node-style errors (`ENOENT: …`) |
 | `path` | `join resolve basename dirname extname normalize relative isAbsolute sep delimiter` |
@@ -607,7 +613,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | `dyn` | `open sym value libs` |
 | `env`, `argv` | built-in host values: `env` is an object of environment strings; `argv` is the program's arguments |
 
-One call form per host object: `cbor.encode(v)`, `crush.compress(s, name?)`, `crush.compressDir(path)`, `crush.list(b)`, `crush.extract(b)`, `crush.extractTo(b, dir)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `crush.compress(s, name?)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
+One call form per host object: `cbor.encode(v)`, `crush.compress(s, name?)`, `crush.compressDir(path)`, `crush.list(b)`, `crush.extract(b)`, `crush.extractTo(b, dir)`, `crush.extractFiles(archivePath, dir)`, `csv.parse(s)`, `gzip.compress(s)`, `log.info(m)`, `md.toHtml(s)`, `msgpack.encode(v)`, `proto.encode(v, schema)`, `crush.compress(s, name?)`, `snappy.compress(s)`, `stream.reader(fd)`, `tar.read(b)`, `toml.parse(s)`, `unicode.normalize(s, "NFC")`, `ws.connect(url)`, `xz.compress(s)`, `yaml.parse(s)`, `zip.read(b)`, `zlib.deflate(s)`, `zstd.compress(s)`.
 
 ## 13. CLI
 
@@ -622,7 +628,7 @@ tandem lint [paths]
 tandem repl                       one line at a time; :quit leaves
 tandem pkg <dir>                  resolve a local package and its load order
 tandem test [--watch]             run the case files
-tandem exports lib.so             print a built library's surface
+tandem exports [--json] lib.so    print a built library's surface
 tandem update [--check]           fetch and install the latest release
 tandem version                    print the version
 ```
@@ -641,6 +647,8 @@ tandem version                    print the version
 | `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
 | `--lib-path <d>` | add a library search directory, recorded in the rpath |
 | `--shared` | `build` writes a loadable library instead of an executable |
+| `--c-shared` | `build` writes a C ABI module: plain C exports, a `TDMCAB1` manifest and a self-contained runtime (`docs/c-abi-modules.md`) |
+| `--c-header <p>` | with `--c-shared`, write the C header to `p` |
 | `--no-std` | build without the standard library (the core tier) |
 | `--tier <t>` | runtime tier: core, alloc or std (default: std) |
 | `-h`, `--help` | this message |

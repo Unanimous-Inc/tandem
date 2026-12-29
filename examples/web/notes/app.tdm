@@ -1,0 +1,122 @@
+// A notes app on the framework layer: a db-layer table over an in-memory
+// SQLite connection, a session with CSRF on every form post, a list page, a
+// detail page, a create route, a delete route and JSON answers.
+//
+// The store lives in this process only; restarting the server starts empty.
+// `createApp` returns the App so main.tdm can boot it and the case suite can
+// start it on an ephemeral port.
+
+import * as web from "../../../std/net/http.tdm";
+import * as session from "../../../std/web/session.tdm";
+import * as appkit from "../../../std/web/app.tdm";
+import * as db from "../../../lib/db/db.tdm";
+import * as bsqlite from "../../../lib/sql/bsqlite.tdm";
+
+fn noteId(raw: string): f64 {
+  if (raw.length === 0) return 0;
+  let value = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i);
+    if (code < 48 || code > 57) return 0;
+    value = value * 10 + (code - 48);
+    if (value > 9007199254740991) return 0;
+  }
+  return value;
+}
+
+export fn createApp(root: string = "examples/web/notes"): appkit.App {
+  const conn = bsqlite.open(":memory:");
+  conn.exec(
+    'CREATE TABLE "notes"("id" INTEGER PRIMARY KEY, "title" TEXT NOT NULL, "body" TEXT, "created" INTEGER)',
+    []
+  );
+  const notes = db.table(conn, "notes");
+  let requests = 0;
+
+  const app = new appkit.App(
+    {
+      name: "notes",
+      views: root + "/views",
+      layout: "layout",
+      staticPrefix: "/static",
+      staticRoot: root + "/public",
+      sessions: new session.Sessions(
+        { mode: "server", cookie: { secure: false } },
+        crypto.randomHex(32),
+        new session.MemoryStore()
+      ) }
+  );
+
+  app.use(
+    (ctx, next) => {
+      requests++;
+      return next();
+    }
+  );
+
+  app.get(
+    "/",
+    (req, ctx) => {
+      const rows = notes.find({ order: [{ by: "id", desc: true }] });
+      const data = new Map();
+      data.set("title", "Notes");
+      data.set("notes", rows);
+      data.set("count", rows.length);
+      return ctx.render("home", data);
+    }
+  );
+
+  app.post(
+    "/notes",
+    (req, ctx) => {
+      const form = ctx.form();
+      const title = (form.get("title") ?? "").trim();
+      const body = (form.get("body") ?? "").trim();
+      if (title.length === 0) throw new web.HttpError(422, "a note needs a title");
+      if (title.length > 120) throw new web.HttpError(422, "a note title is at most 120 characters");
+      if (body.length > 1000) throw new web.HttpError(422, "a note body is at most 1000 characters");
+      notes.create({ title: title, body: body, created: Date.now() });
+      return ctx.redirect("/", 303);
+    }
+  );
+
+  app.get(
+    "/notes/:id",
+    (req, ctx) => {
+      const id = noteId(ctx.params.get("id") ?? "");
+      const note = id > 0 ? notes.findOne({ where: { id: id } }) : null;
+      if (note === null) throw new web.HttpError(404, "note not found");
+      const data = new Map();
+      data.set("title", String(note["title"]));
+      data.set("note", note);
+      return ctx.render("note", data);
+    }
+  );
+
+  app.post(
+    "/notes/:id/delete",
+    (req, ctx) => {
+      const id = noteId(ctx.params.get("id") ?? "");
+      const removed = id > 0 ? notes.remove({ where: { id: id } }) : 0;
+      if (removed === 0) throw new web.HttpError(404, "note not found");
+      return ctx.redirect("/", 303);
+    }
+  );
+
+  app.get(
+    "/api/notes",
+    (req, ctx) => {
+      return ctx.jsonResponse(notes.find({ order: [{ by: "id", asc: true }] }));
+    }
+  );
+
+  app.get(
+    "/health",
+    (req, ctx) => {
+      const rows = notes.find({ columns: ["id"] });
+      return ctx.jsonResponse({ ok: true, app: "notes", notes: rows.length, requests: requests });
+    }
+  );
+
+  return app;
+}

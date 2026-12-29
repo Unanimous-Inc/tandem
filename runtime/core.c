@@ -1,4 +1,10 @@
 // Tandem runtime core: values, memory, strings, arrays, closures, calls,
+// The cost of two character codes differing, indexed by their exclusive-or:
+// zero for an equal pair, one for any other. Generated code reads this table
+// for an edit-distance cell so the weight stays a load instead of a branch
+// (see emit_str_char_eq in compiler/irgen.c).
+double tandem_char_cost[256] = {[1 ... 255] = 1.0};
+
 // run-time type checks, errors and formatting.
 
 #define _GNU_SOURCE
@@ -2447,6 +2453,50 @@ static void array_payload_write(Arr *a, Value v) {
     if (b->kind == BLOCK_KIND_STRINGS) b->kind = BLOCK_KIND_BYTES;
 }
 
+// A packed array's block cut straight from the arena. A matrix row is one of
+// these per row per round, so the common case is answered here without a call
+// into the allocator: nothing waits in its exact-size free bin, no collection
+// is due, and the bump chunk has room. Every other case returns false and the
+// caller takes the general path.
+//
+// Keep this small: the exported constructors below are wrappers around it, and
+// the compiler inlines a wrapper into its caller only while it stays cheap to
+// inline. The slow path is a call that stays cold.
+static inline bool array_packed_bump(size_t cap, bool numbers, Value *out) {
+    if (cap > ARR_PACK_MAX) return false;
+    if (cap < 4) cap = 4;
+    size_t size = (sizeof(Arr) + cap * sizeof(Value) + 7u) & ~(size_t)7u;
+    size_t bin = size / 8u;
+    if (!gc_enabled || gc_allocated >= gc_threshold || bin >= GC_EXACT_BINS ||
+        free_exact[bin] ||
+        (size_t)(arena_end - arena_ptr) < size + sizeof(Block))
+        return false;
+    Block *b = (Block *)arena_ptr;
+    note_block_start(chunks, (char *)b);
+    b->size = (uint32_t)size;
+    b->mark = 0;
+    b->magic = BLOCK_MAGIC ^ b->size;
+    arena_ptr += size + sizeof(Block);
+    gc_allocated += size;
+    stat_alloc_calls++;
+    stat_alloc_bytes += size;
+    Arr *a = (Arr *)(b + 1);
+    a->h.tag = T_ARR;
+    a->h.size = sizeof(Arr);
+    a->len = 0;
+    a->cap = (uint32_t)cap;
+    a->flags = ARR_PACKED;
+    a->data = (Value *)((char *)a + sizeof(Arr));
+    if (numbers) {
+        b->kind = BLOCK_KIND_NUMBERS;
+    } else {
+        memset(a->data, 0, cap * sizeof(Value));
+        b->kind = BLOCK_KIND_STRINGS;
+    }
+    *out = ptr_value(a);
+    return true;
+}
+
 static Value array_new_typed(size_t cap, bool numbers) {
     tandem_census_add(SITE_ARRAY_NEW, cap * sizeof(Value));
     if (cap < 4) cap = 4;
@@ -2483,13 +2533,23 @@ static Value array_new_typed(size_t cap, bool numbers) {
     return ptr_value(a);
 }
 
+// Both constructors are small enough to inline into their callers and are
+// marked so: a matrix row builds one per row per round, and the call around
+// the bump path was the difference between the fast path and a plain
+// allocation.
+__attribute__((always_inline))
 Value tandem_array_new(size_t cap) {
+    Value out;
+    if (array_packed_bump(cap, false, &out)) return out;
     return array_new_typed(cap, false);
 }
 
 // The same array for an array the compiler proved holds numbers: its payload is
 // flagged so the collector can skip it.
+__attribute__((always_inline))
 Value tandem_array_new_numbers(size_t cap) {
+    Value out;
+    if (array_packed_bump(cap, true, &out)) return out;
     return array_new_typed(cap, true);
 }
 
@@ -2516,8 +2576,7 @@ static bool check_strings_on(void) {
     return check_strings_mode == 1;
 }
 
-static void array_check_strings(Arr *a, const char *site) {
-    if (check_strings_mode == 0) return;
+static void array_check_strings_slow(Arr *a, const char *site) {
     if (!check_strings_on()) return;
     if (array_block(a)->kind != BLOCK_KIND_STRINGS) return;
     for (uint32_t i = 0; i < a->len; i++) {
@@ -2528,6 +2587,15 @@ static void array_check_strings(Arr *a, const char *site) {
             abort();
         }
     }
+}
+
+// The checked build is off (mode 0) in every ordinary run, so the whole check
+// is one predictable test at the call site and the recount stays out of line:
+// a push, a fill and a set each carry this, and the call that kept it out of
+// line was a measurable share of a matrix row's construction.
+static inline void array_check_strings(Arr *a, const char *site) {
+    if (check_strings_mode == 0) return;
+    array_check_strings_slow(a, site);
 }
 
 // Whether every element written into an array so far is a string, and the way
@@ -2637,6 +2705,45 @@ void tandem_array_push(Value arr, Value v) {
     array_check_strings(a, "push");
 }
 
+// The zero fill a row of zeroes is: `tandem_array_fill_loop` without the
+// value argument, with the reservation tested inline instead of through a
+// call, and the trip count computed without calling the C library for the
+// spans a fill loop uses. A matrix row takes this path once per row.
+__attribute__((always_inline))
+int tandem_array_fill_zero(Value arr, double from, double to, int inclusive) {
+    double span = to - from;
+    if (!(span == span)) return 1; // NaN: no iterations
+    if (inclusive ? span >= 16777216.0 : span > 16777216.0) return 0;
+    if (inclusive ? span < -1.0 : span <= 0.0) return 1;
+    long long count;
+    if (true) {
+        // Whole and fractional spans alike, without a call to the C library:
+        // truncate, then correct toward minus infinity (inclusive) or plus
+        // infinity (exclusive) with one comparison.
+        long long k = (long long)span;
+        if (inclusive)
+            count = k + ((double)k > span ? 0 : 1);
+        else
+            count = k + ((double)k < span ? 1 : 0);
+    } else if (inclusive) {
+        count = (long long)(floor(span) + 1.0);
+    } else {
+        count = (long long)ceil(span);
+    }
+    if (count <= 0) return 1; // no iterations, and NaN is no iterations
+    if (count > 16777216) return 0;
+    Arr *a = as_arr(arr);
+    size_t n = (size_t)count;
+    size_t start = a->len;
+    if (a->cap < start + n) array_reserve(a, start + n);
+    Block *b = array_block(a);
+    if (b->kind == BLOCK_KIND_STRINGS) b->kind = BLOCK_KIND_BYTES;
+    memset(a->data + start, 0, n * sizeof(Value));
+    a->len = (uint32_t)(start + n);
+    array_check_strings(a, "fill");
+    return 1;
+}
+
 // `for (let i = from; i < to; i++) arr.push(v)` -- a body that does nothing but
 // append one iteration-invariant value -- appends it `to - from` times. This
 // does that with one reservation and a fill rather than a call per element, and
@@ -2649,6 +2756,9 @@ void tandem_array_push(Value arr, Value v) {
 // the count is exact for fractional bounds too: `i <= 2.5` appends three times.
 int tandem_array_fill_loop(Value arr, Value v, Value from_v, Value to_v,
                            int inclusive) {
+    if (v == 0)
+        return tandem_array_fill_zero(arr, to_double(from_v), to_double(to_v),
+                                      inclusive);
     double from = to_double(from_v), to = to_double(to_v);
     double count = inclusive ? floor(to - from) + 1.0 : ceil(to - from);
     if (!(count > 0)) return 1; // no iterations, and NaN is no iterations
@@ -3573,7 +3683,11 @@ static const MethodName math_methods[] = {
 };
 
 static const MethodName json_methods[] = {
-    {"stringify", M_JSON_STRINGIFY}, {"parse", M_JSON_PARSE}, {NULL, 0},
+    {"stringify", M_JSON_STRINGIFY}, {"parse", M_JSON_PARSE},
+    {"reader", M_JSTREAM_READER}, {"push", M_JSTREAM_PUSH},
+    {"next", M_JSTREAM_NEXT}, {"end", M_JSTREAM_END},
+    {"done", M_JSTREAM_DONE}, {"close", M_JSTREAM_CLOSE},
+    {"position", M_JSTREAM_POSITION}, {NULL, 0},
 };
 
 static const MethodName object_methods[] = {

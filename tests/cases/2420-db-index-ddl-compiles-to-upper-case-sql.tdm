@@ -1,0 +1,29 @@
+//! stdout: ^db index compile ok$
+// Index DDL compilation: a single column, a composite column list and a
+// unique index all quote every identifier and upper-case every keyword in both
+// dialects.
+
+import * as db from "../../lib/db/db.tdm";
+import * as sql from "../../lib/sql/sql.tdm";
+
+fn check(c: db.Compiled, text: string): void {
+  assert(c.sql === text, "sql: " + c.sql);
+  assert(c.params.length === 0, "index DDL binds no params");
+  assert(sql.keywordCaseError(c.sql) === "", "keyword case: " + sql.keywordCaseError(c.sql));
+}
+
+check(db.compileCreateIndex("bsqlite", "users", "idx_users_code", ["code"]),
+  'CREATE INDEX "idx_users_code" ON "users" ("code")');
+
+check(db.compileCreateIndex("pg", "orders", "idx_orders_user_status",
+  ["user_id", "status"], { unique: true }),
+  'CREATE UNIQUE INDEX "idx_orders_user_status" ON "orders" ("user_id", "status")');
+
+check(db.compileCreateIndex("bsqlite", "sales", "idx_sales_dept",
+  ["dept"], { unique: false }),
+  'CREATE INDEX "idx_sales_dept" ON "sales" ("dept")');
+
+check(db.compileDropIndex("bsqlite", "idx_users_code"), 'DROP INDEX "idx_users_code"');
+check(db.compileDropIndex("pg", "idx_orders_user_status"), 'DROP INDEX "idx_orders_user_status"');
+
+println("db index compile ok");

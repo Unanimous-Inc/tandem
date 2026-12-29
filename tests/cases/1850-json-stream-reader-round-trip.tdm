@@ -1,0 +1,144 @@
+// json-stream: a document streamed through JSON.reader comes back as the value
+// JSON.parse builds, at every chunk size.
+//
+// The fixtures were written by Python's json module (tests/cases/lib/jsonstream/
+// gen.py): sample.json holds escapes, a surrogate pair, controls, numbers,
+// nested containers and empty containers; expected.json is the reference
+// value in compact form.
+
+fn streamEvents(text: string, chunk: f64): any[] {
+  const r = JSON.reader();
+  const out: any[] = [];
+  let i = 0;
+  while (i < text.length) {
+    let end = i + chunk;
+    if (end > text.length) end = text.length;
+    JSON.push(r, text.slice(i, end));
+    i = end;
+    let ev = JSON.next(r);
+    while (ev !== null) {
+      out.push(ev);
+      ev = JSON.next(r);
+    }
+  }
+  JSON.end(r);
+  let ev = JSON.next(r);
+  while (ev !== null) {
+    out.push(ev);
+    ev = JSON.next(r);
+  }
+  assert(JSON.done(r) === true, "reader should be done after end() and draining");
+  JSON.close(r);
+  return out;
+}
+
+fn eventsToValue(events: any[]): any {
+  const stack: any[] = [];
+  const roots: any[] = [];
+  for (let i = 0; i < events.length; i++) {
+    const ev = events[i];
+    const t = ev.type;
+    if (t === "begin-object") {
+      stack.push({ kind: "object", obj: {}, pending: null });
+    } else if (t === "begin-array") {
+      stack.push({ kind: "array", arr: [] });
+    } else if (t === "key") {
+      stack[stack.length - 1].pending = ev.value;
+    } else if (t === "end-object" || t === "end-array") {
+      const frame = stack.pop();
+      const val = frame.kind === "object" ? frame.obj : frame.arr;
+      if (stack.length === 0) {
+        roots.push(val);
+      } else {
+        const parent = stack[stack.length - 1];
+        if (parent.kind === "object") parent.obj[parent.pending] = val;
+        else parent.arr.push(val);
+      }
+    } else if (t === "document-end") {
+      // the finished root is already attached
+    } else {
+      const val = ev.value;
+      if (stack.length === 0) {
+        roots.push(val);
+      } else {
+        const parent = stack[stack.length - 1];
+        if (parent.kind === "object") parent.obj[parent.pending] = val;
+        else parent.arr.push(val);
+      }
+    }
+  }
+  return roots[0];
+}
+
+const sample = fs.readFileSync("tests/cases/lib/jsonstream/sample.json");
+const expected = fs.readFileSync("tests/cases/lib/jsonstream/expected.json");
+
+// ---- one byte at a time ----
+const refEvents = streamEvents(sample, 1);
+const rebuilt = eventsToValue(refEvents);
+const whole = JSON.parse(sample);
+const reference = JSON.parse(expected);
+
+assert(JSON.stringify(rebuilt) === JSON.stringify(whole), "rebuilt differs from JSON.parse");
+assert(JSON.stringify(rebuilt) === JSON.stringify(reference), "rebuilt differs from the Python fixture");
+
+// ---- the reference values, field by field ----
+assert(rebuilt.name === "Ada", "name: " + rebuilt.name);
+assert(rebuilt.escaped === 'line\nbreak\ttab"quote\\slash/', "escapes: " + rebuilt.escaped);
+assert(rebuilt.unicode === "héllo 世界 😀", "unicode: " + rebuilt.unicode);
+assert(rebuilt.controls.charCodeAt(0) === 1 && rebuilt.controls.charCodeAt(1) === 31,
+  "control escapes differ");
+assert(rebuilt.numbers.length === 7, "numbers length: " + rebuilt.numbers.length);
+assert(rebuilt.numbers[0] === 0 && rebuilt.numbers[1] === -1 && rebuilt.numbers[2] === 42,
+  "integers differ");
+assert(rebuilt.numbers[3] === 3.5 && rebuilt.numbers[4] === -0.25, "fractions differ");
+assert(rebuilt.numbers[5] === 1000 && rebuilt.numbers[6] === -0.025, "exponents differ");
+assert(rebuilt.flags[0] === true && rebuilt.flags[1] === false && rebuilt.flags[2] === null,
+  "flags differ");
+assert(rebuilt.nested.a.b[1].c === "deep", "nested differs");
+assert(Array.isArray(rebuilt.nested.a.b[2]) && rebuilt.nested.a.b[2].length === 0,
+  "empty nested array");
+assert(Object.keys(rebuilt.nested.empty).length === 0, "empty nested object");
+assert(rebuilt.items.length === 2 && rebuilt.items[1].tags[1] === "y", "items differ");
+
+// ---- every chunk size produces the same events and value ----
+const sizes: f64[] = [2, 3, 5, 7, 13, 64, 4096];
+let refTypes = "";
+for (let k = 0; k < refEvents.length; k++) {
+  if (k > 0) refTypes += ",";
+  refTypes += refEvents[k].type;
+}
+for (let s = 0; s < sizes.length; s++) {
+  const evs = streamEvents(sample, sizes[s]);
+  assert(evs.length === refEvents.length, "event count at chunk " + sizes[s]);
+  let types = "";
+  for (let k = 0; k < evs.length; k++) {
+    if (k > 0) types += ",";
+    types += evs[k].type;
+  }
+  assert(types === refTypes, "event types differ at chunk " + sizes[s]);
+  const val = eventsToValue(evs);
+  assert(JSON.stringify(val) === JSON.stringify(whole),
+    "value differs at chunk " + sizes[s]);
+}
+
+// ---- the event protocol at the edges ----
+{
+  const r = JSON.reader();
+  JSON.push(r, '{"a":');
+  assert(JSON.next(r).type === "begin-object", "begin-object");
+  assert(JSON.next(r).type === "key", "key");
+  assert(JSON.next(r) === null, "a key without its colon waits for more input");
+  JSON.push(r, ' 1}');
+  const num = JSON.next(r);
+  assert(num.type === "number" && num.value === 1, "number after the chunk");
+  assert(JSON.next(r).type === "end-object", "end-object");
+  assert(JSON.next(r).type === "document-end", "document-end");
+  JSON.end(r);
+  assert(JSON.next(r) === null, "nothing after the document");
+  assert(JSON.done(r) === true, "done");
+  const pos = JSON.position(r);
+  assert(pos.offset === 8 && pos.line === 1 && pos.column === 9,
+    "position: " + pos.offset + "/" + pos.line + "/" + pos.column);
+  JSON.close(r);
+}

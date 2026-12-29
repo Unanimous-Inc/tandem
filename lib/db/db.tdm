@@ -69,6 +69,10 @@ export interface UpdateOptions {
   where?: any;
 }
 
+export interface IndexOptions {
+  unique?: boolean;
+}
+
 export interface RemoveOptions {
   where?: any;
 }
@@ -781,6 +785,54 @@ export fn compileFind(driver: string, table: string, options: FindOptions = {},
   return { sql: text, params: b.params };
 }
 
+fn createIndexColumns(columns: any): string {
+  if (!Array.isArray(columns)) throw refused("db: index columns must be a list of column names");
+  const items = columns as any[];
+  if (items.length === 0) throw refused("db: index columns is empty; name at least one column");
+  const seen: string[] = [];
+  let out = "";
+  for (let i = 0; i < items.length; i++) {
+    const quoted = quotedIdentifier("column", items[i]);
+    const name = String(items[i]);
+    if (listHas(seen, name)) {
+      throw refused("db: index column '" + name + "' is named twice");
+    }
+    seen.push(name);
+    if (i > 0) out += ", ";
+    out += quoted;
+  }
+  return out;
+}
+
+fn indexIsUnique(options: any): boolean {
+  if (options === undefined || options === null) return false;
+  if (kind options !== "object" || Array.isArray(options)) {
+    throw refused("db: index options must be an object { unique }");
+  }
+  if (options.unique !== undefined && kind options.unique !== "boolean") {
+    throw refused("db: index unique must be true or false");
+  }
+  return options.unique === true;
+}
+
+export fn compileCreateIndex(driver: string, table: string, name: string, columns: any,
+                             options: IndexOptions = {}): Compiled {
+  dialectOf(driver);
+  const tableSql = quotedIdentifier("table", table);
+  const indexSql = quotedIdentifier("index", name);
+  const list = createIndexColumns(columns);
+  const uniqueSql = indexIsUnique(options) ? "UNIQUE " : "";
+  return {
+    sql: "CREATE " + uniqueSql + "INDEX " + indexSql + " ON " + tableSql + " (" + list + ")",
+    params: [],
+  };
+}
+
+export fn compileDropIndex(driver: string, name: string): Compiled {
+  dialectOf(driver);
+  return { sql: "DROP INDEX " + quotedIdentifier("index", name), params: [] };
+}
+
 export fn compileUpdate(driver: string, table: string, patch: Record<string, any>,
                         options: UpdateOptions): Compiled {
   const b = new Builder(driver);
@@ -865,6 +917,76 @@ export class Table {
   createMany(self: Table, rows: Record<string, any>[]): f64 {
     const c = compileCreateMany(self.driver, self.name, rows);
     return self.conn.exec(c.sql, c.params);
+  }
+
+  // Create one single-column or composite index. The engine maintains it on
+  // every insert, update and delete; a unique index also refuses duplicates.
+  createIndex(self: Table, name: string, columns: any, options: IndexOptions = {}): f64 {
+    const c = compileCreateIndex(self.driver, self.name, name, columns, options);
+    return self.conn.exec(c.sql, c.params);
+  }
+
+  dropIndex(self: Table, name: string): f64 {
+    const c = compileDropIndex(self.driver, name);
+    return self.conn.exec(c.sql, c.params);
+  }
+
+  // Index names on this table, sorted. SQLite reads PRAGMA index_list; the
+  // PostgreSQL path reads pg_indexes for the current table name.
+  indexes(self: Table): string[] {
+    const out: string[] = [];
+    if (self.driver === "bsqlite") {
+      const stmt = self.conn.prepare("PRAGMA index_list(" + quotedIdentifier("table", self.name) + ")");
+      try {
+        while (stmt.step()) {
+          const row = stmt.rowObject();
+          const n = row["name"];
+          if (kind n === "string") out.push(n);
+        }
+      } finally {
+        stmt.finalize();
+      }
+    } else {
+      const stmt = self.conn.prepare(
+        'SELECT "indexname" AS "name" FROM "pg_indexes" WHERE "tablename" = $1 ORDER BY "indexname"');
+      try {
+        stmt.bind([self.name]);
+        while (stmt.step()) {
+          const row = stmt.rowObject();
+          const n = row["name"];
+          if (kind n === "string") out.push(n);
+        }
+      } finally {
+        stmt.finalize();
+      }
+    }
+    for (let i = 1; i < out.length; i++) {
+      const key = out[i];
+      let j = i - 1;
+      while (j >= 0 && out[j] > key) {
+        out[j + 1] = out[j];
+        j--;
+      }
+      out[j + 1] = key;
+    }
+    return out;
+  }
+
+  // The engine's plan for the same compiled find and bound parameters.
+  // SQLite answers EXPLAIN QUERY PLAN rows with a `detail` column; PostgreSQL
+  // answers its EXPLAIN shape.
+  explain(self: Table, options: FindOptions = {}): DynRow[] {
+    const c = compileFind(self.driver, self.name, options, self.knownFor(options));
+    const prefix = self.driver === "bsqlite" ? "EXPLAIN QUERY PLAN " : "EXPLAIN ";
+    const stmt = self.conn.prepare(prefix + c.sql);
+    try {
+      stmt.bind(c.params);
+      const out: DynRow[] = [];
+      while (stmt.step()) out.push(stmt.rowObject());
+      return out;
+    } finally {
+      stmt.finalize();
+    }
   }
 
   // Every matching row, keyed by the selected column names.

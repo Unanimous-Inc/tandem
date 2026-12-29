@@ -82,11 +82,10 @@ static void trim_newline(char *s) {
 }
 
 // Run the compiler as a child and capture its stderr for the browser page.
-static int dev_build(Dev *d) {
+static int run_tandem_build(const char *app, const char *out, char *error, size_t error_cap) {
     int pipefd[2];
     if (pipe(pipefd) != 0) {
-        d->failed = 1;
-        snprintf(d->error, sizeof d->error, "could not create the build pipe: %s", strerror(errno));
+        snprintf(error, error_cap, "could not create the build pipe: %s", strerror(errno));
         return 0;
     }
     char self[PATH_MAX];
@@ -95,16 +94,15 @@ static int dev_build(Dev *d) {
     if (pid < 0) {
         close(pipefd[0]);
         close(pipefd[1]);
-        d->failed = 1;
-        snprintf(d->error, sizeof d->error, "could not start the build: %s", strerror(errno));
+        snprintf(error, error_cap, "could not start the build: %s", strerror(errno));
         return 0;
     }
     if (pid == 0) {
         close(pipefd[0]);
         dup2(pipefd[1], STDERR_FILENO);
         close(pipefd[1]);
-        execl(self, self, "build", d->app, "-o", d->out, (char *)NULL);
-        fprintf(stderr, "tandem web dev: could not run %s: %s\n", self, strerror(errno));
+        execl(self, self, "build", app, "-o", out, (char *)NULL);
+        fprintf(stderr, "tandem: could not run %s: %s\n", self, strerror(errno));
         _exit(127);
     }
     close(pipefd[1]);
@@ -125,18 +123,25 @@ static int dev_build(Dev *d) {
     int status = 0;
     while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
     if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+        error[0] = 0;
+        return 1;
+    }
+    if (used == 0) {
+        snprintf(error, error_cap, "the Tandem build failed");
+    } else {
+        trim_newline(buf);
+        snprintf(error, error_cap, "%s", buf);
+        fprintf(stderr, "%s\n", buf);
+    }
+    return 0;
+}
+
+static int dev_build(Dev *d) {
+    if (run_tandem_build(d->app, d->out, d->error, sizeof d->error)) {
         d->failed = 0;
-        d->error[0] = 0;
         return 1;
     }
     d->failed = 1;
-    if (used == 0) {
-        snprintf(d->error, sizeof d->error, "the Tandem build failed");
-    } else {
-        trim_newline(buf);
-        snprintf(d->error, sizeof d->error, "%s", buf);
-        fprintf(stderr, "%s\n", buf);
-    }
     return 0;
 }
 
@@ -151,8 +156,9 @@ static unsigned long long hash_path(unsigned long long h, const char *path, cons
     return h;
 }
 
-static void hash_tree(unsigned long long *h, const char *path, int depth) {
+static void hash_tree(unsigned long long *h, const char *path, const char *skip, int depth) {
     if (depth > 16) return;
+    if (skip && strcmp(path, skip) == 0) return;
     struct stat st;
     if (lstat(path, &st) != 0) return;
     *h = hash_path(*h, path, &st);
@@ -164,17 +170,21 @@ static void hash_tree(unsigned long long *h, const char *path, int depth) {
         if (e->d_name[0] == '.') continue;
         char child[PATH_MAX];
         if (snprintf(child, sizeof child, "%s/%s", path, e->d_name) < (int)sizeof child)
-            hash_tree(h, child, depth + 1);
+            hash_tree(h, child, skip, depth + 1);
     }
     closedir(dir);
 }
 
-static unsigned long long tree_signature(Dev *d) {
+static unsigned long long tree_signature_for(const char *root, const char *app, const char *skip) {
     unsigned long long h = 1469598103934665603ULL;
-    hash_tree(&h, d->root, 0);
+    hash_tree(&h, root, skip, 0);
     struct stat st;
-    if (stat(d->app, &st) == 0) h = hash_path(h, d->app, &st);
+    if (stat(app, &st) == 0) h = hash_path(h, app, &st);
     return h;
+}
+
+static unsigned long long tree_signature(Dev *d) {
+    return tree_signature_for(d->root, d->app, NULL);
 }
 
 static const char *content_type_for(const char *path) {
@@ -245,6 +255,287 @@ static char *inject_reload(const char *html, size_t len, size_t *out_len) {
     free(copy);
     free(lower);
     return out;
+}
+
+static int is_html_name(const char *path) {
+    const char *dot = strrchr(path, '.');
+    return dot && (strcmp(dot, ".html") == 0 || strcmp(dot, ".htm") == 0);
+}
+
+static int mkdir_p(const char *path) {
+    char tmp[PATH_MAX];
+    if (strlen(path) == 0 || strlen(path) >= sizeof tmp) return -1;
+    snprintf(tmp, sizeof tmp, "%s", path);
+    size_t n = strlen(tmp);
+    while (n > 1 && tmp[n - 1] == '/') tmp[--n] = 0;
+    for (char *p = tmp + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = 0;
+        if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+        *p = '/';
+    }
+    if (mkdir(tmp, 0755) != 0 && errno != EEXIST) return -1;
+    return 0;
+}
+
+static void remove_tree(const char *path) {
+    struct stat st;
+    if (lstat(path, &st) != 0) return;
+    if (!S_ISDIR(st.st_mode)) {
+        unlink(path);
+        return;
+    }
+    DIR *dir = opendir(path);
+    if (!dir) return;
+    struct dirent *e;
+    while ((e = readdir(dir)) != NULL) {
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        char child[PATH_MAX];
+        if (snprintf(child, sizeof child, "%s/%s", path, e->d_name) < (int)sizeof child)
+            remove_tree(child);
+    }
+    closedir(dir);
+    rmdir(path);
+}
+
+static int write_file_data(const char *path, const void *data, size_t len) {
+    char parent[PATH_MAX];
+    if (strlen(path) >= sizeof parent) return -1;
+    snprintf(parent, sizeof parent, "%s", path);
+    char *slash = strrchr(parent, '/');
+    if (slash && slash != parent) {
+        *slash = 0;
+        if (mkdir_p(parent) != 0) return -1;
+    }
+    FILE *f = fopen(path, "wb");
+    if (!f) return -1;
+    size_t wrote = len == 0 ? 0 : fwrite(data, 1, len, f);
+    int bad = wrote != len || fclose(f) != 0;
+    return bad ? -1 : 0;
+}
+
+typedef struct {
+    char *rel;
+    char *hashed;
+    int html;
+} AssetEntry;
+
+typedef struct {
+    AssetEntry *items;
+    size_t count;
+    size_t cap;
+} AssetMap;
+
+static void asset_map_free(AssetMap *m) {
+    for (size_t i = 0; i < m->count; i++) {
+        free(m->items[i].rel);
+        free(m->items[i].hashed);
+    }
+    free(m->items);
+    memset(m, 0, sizeof *m);
+}
+
+static int asset_map_add(AssetMap *m, const char *rel, const char *hashed, int html) {
+    if (m->count == m->cap) {
+        size_t cap = m->cap ? m->cap * 2 : 32;
+        AssetEntry *next = (AssetEntry *)realloc(m->items, cap * sizeof *next);
+        if (!next) return -1;
+        m->items = next;
+        m->cap = cap;
+    }
+    AssetEntry *e = &m->items[m->count];
+    e->rel = strdup(rel);
+    e->hashed = hashed ? strdup(hashed) : NULL;
+    e->html = html;
+    if (!e->rel || (hashed && !e->hashed)) {
+        free(e->rel);
+        free(e->hashed);
+        return -1;
+    }
+    m->count++;
+    return 0;
+}
+
+static void content_hash_hex(const unsigned char *data, size_t len, char out[9]) {
+    unsigned long long h = 1469598103934665603ULL;
+    for (size_t i = 0; i < len; i++) {
+        h ^= data[i];
+        h *= 1099511628211ULL;
+    }
+    snprintf(out, 9, "%08llx", (unsigned long long)(h & 0xffffffffULL));
+}
+
+static int fingerprint_name(const char *rel, const char *hash, char *out, size_t cap) {
+    const char *slash = strrchr(rel, '/');
+    const char *base = slash ? slash + 1 : rel;
+    const char *dot = strrchr(base, '.');
+    int n;
+    if (dot && dot != base) {
+        int prefix = (int)(dot - rel);
+        n = snprintf(out, cap, "%.*s.%s%s", prefix, rel, hash, dot);
+    } else {
+        n = snprintf(out, cap, "%s.%s", rel, hash);
+    }
+    return n >= 0 && (size_t)n < cap;
+}
+
+static int collect_assets(AssetMap *map, const char *root, const char *out_public,
+                          const char *rel, const char *skip, int depth) {
+    if (depth > 16) return 0;
+    char src[PATH_MAX];
+    int n = rel[0] ? snprintf(src, sizeof src, "%s/%s", root, rel)
+                   : snprintf(src, sizeof src, "%s", root);
+    if (n < 0 || (size_t)n >= sizeof src) return -1;
+    if (skip && strcmp(src, skip) == 0) return 0;
+    struct stat st;
+    if (lstat(src, &st) != 0) return -1;
+    if (S_ISDIR(st.st_mode)) {
+        DIR *dir = opendir(src);
+        if (!dir) return -1;
+        struct dirent *e;
+        int rc = 0;
+        while (rc == 0 && (e = readdir(dir)) != NULL) {
+            if (e->d_name[0] == '.') continue;
+            char child_rel[PATH_MAX];
+            int m = rel[0] ? snprintf(child_rel, sizeof child_rel, "%s/%s", rel, e->d_name)
+                           : snprintf(child_rel, sizeof child_rel, "%s", e->d_name);
+            if (m < 0 || (size_t)m >= sizeof child_rel) { rc = -1; break; }
+            rc = collect_assets(map, root, out_public, child_rel, skip, depth + 1);
+        }
+        closedir(dir);
+        return rc;
+    }
+    if (!S_ISREG(st.st_mode)) return 0;
+    if (is_html_name(rel)) return asset_map_add(map, rel, NULL, 1);
+    size_t len = 0;
+    char *data = read_file(src, &len);
+    if (!data) return -1;
+    char hash[9];
+    content_hash_hex((const unsigned char *)data, len, hash);
+    char hashed[PATH_MAX];
+    if (!fingerprint_name(rel, hash, hashed, sizeof hashed)) {
+        free(data);
+        return -1;
+    }
+    char dst[PATH_MAX];
+    n = snprintf(dst, sizeof dst, "%s/%s", out_public, hashed);
+    if (n < 0 || (size_t)n >= sizeof dst || write_file_data(dst, data, len) != 0) {
+        free(data);
+        return -1;
+    }
+    free(data);
+    return asset_map_add(map, rel, hashed, 0);
+}
+
+static int ref_before(char c) {
+    return c == '"' || c == '\'' || c == '(' || c == '=' || c == ',' || c == ' ' || c == '\t' || c == '\n';
+}
+
+static int ref_after(char c) {
+    return c == '"' || c == '\'' || c == ')' || c == '?' || c == '#' || c == ',' || c == ' ' || c == '\t' || c == '\n' || c == '>' || c == 0;
+}
+
+static int replace_refs_in_buffer(char **buf, size_t *len, const char *pat, const char *replacement) {
+    size_t old_len = strlen(pat);
+    size_t new_len = strlen(replacement);
+    if (old_len == 0 || strcmp(pat, replacement) == 0) return 0;
+    char *src = *buf;
+    size_t cap = *len + new_len + 1;
+    char *out = (char *)malloc(cap);
+    if (!out) return -1;
+    size_t used = 0;
+    for (size_t i = 0; i <= *len;) {
+        int match = i + old_len <= *len && memcmp(src + i, pat, old_len) == 0 &&
+                    (i == 0 || ref_before(src[i - 1])) &&
+                    (i + old_len == *len || ref_after(src[i + old_len]));
+        size_t want = match ? new_len : 1;
+        if (used + want + 1 > cap) {
+            cap = (used + want + 1) * 2;
+            char *grown = (char *)realloc(out, cap);
+            if (!grown) { free(out); return -1; }
+            out = grown;
+        }
+        if (match) {
+            memcpy(out + used, replacement, new_len);
+            used += new_len;
+            i += old_len;
+        } else if (i < *len) {
+            out[used++] = src[i++];
+        } else {
+            break;
+        }
+    }
+    out[used] = 0;
+    free(src);
+    *buf = out;
+    *len = used;
+    return 0;
+}
+
+static char *rewrite_html_refs(const char *html, size_t len, const AssetMap *map, size_t *out_len) {
+    char *buf = (char *)malloc(len + 1);
+    if (!buf) return NULL;
+    memcpy(buf, html, len);
+    buf[len] = 0;
+    size_t cur = len;
+    for (size_t i = 0; i < map->count; i++) {
+        if (map->items[i].html || !map->items[i].hashed) continue;
+        const char *rel = map->items[i].rel;
+        const char *hashed = map->items[i].hashed;
+        char pat[PATH_MAX], rep[PATH_MAX];
+        if (snprintf(pat, sizeof pat, "/%s", rel) < (int)sizeof pat &&
+            snprintf(rep, sizeof rep, "/%s", hashed) < (int)sizeof rep) {
+            if (replace_refs_in_buffer(&buf, &cur, pat, rep) != 0) { free(buf); return NULL; }
+        }
+        if (snprintf(pat, sizeof pat, "./%s", rel) < (int)sizeof pat &&
+            snprintf(rep, sizeof rep, "./%s", hashed) < (int)sizeof rep) {
+            if (replace_refs_in_buffer(&buf, &cur, pat, rep) != 0) { free(buf); return NULL; }
+        }
+        if (replace_refs_in_buffer(&buf, &cur, rel, hashed) != 0) { free(buf); return NULL; }
+    }
+    *out_len = cur;
+    return buf;
+}
+
+static int write_html_assets(const AssetMap *map, const char *root, const char *out_public) {
+    for (size_t i = 0; i < map->count; i++) {
+        if (!map->items[i].html) continue;
+        char src[PATH_MAX], dst[PATH_MAX];
+        int n = snprintf(src, sizeof src, "%s/%s", root, map->items[i].rel);
+        int m = snprintf(dst, sizeof dst, "%s/%s", out_public, map->items[i].rel);
+        if (n < 0 || (size_t)n >= sizeof src || m < 0 || (size_t)m >= sizeof dst) return -1;
+        size_t len = 0;
+        char *html = read_file(src, &len);
+        if (!html) return -1;
+        size_t out_len = 0;
+        char *rewritten = rewrite_html_refs(html, len, map, &out_len);
+        free(html);
+        if (!rewritten) return -1;
+        int rc = write_file_data(dst, rewritten, out_len);
+        free(rewritten);
+        if (rc != 0) return -1;
+    }
+    return 0;
+}
+
+static int fingerprint_assets(const char *root, const char *out_public, const char *skip,
+                              size_t *count_out, char *error, size_t error_cap) {
+    remove_tree(out_public);
+    if (mkdir_p(out_public) != 0) {
+        snprintf(error, error_cap, "could not create the output public directory: %s", strerror(errno));
+        return 0;
+    }
+    AssetMap map;
+    memset(&map, 0, sizeof map);
+    if (collect_assets(&map, root, out_public, "", skip, 0) != 0 ||
+        write_html_assets(&map, root, out_public) != 0) {
+        snprintf(error, error_cap, "could not fingerprint the static root %s", root);
+        asset_map_free(&map);
+        return 0;
+    }
+    if (count_out) *count_out = map.count;
+    asset_map_free(&map);
+    return 1;
 }
 
 static void html_escape(const char *src, char *out, size_t cap) {
@@ -431,7 +722,138 @@ static int open_listener(Dev *d) {
     return fd;
 }
 
+typedef struct {
+    char *app;
+    char *root;
+    char *out;
+    int watch;
+    int interval_ms;
+} WebBuild;
+
+static void web_build_usage(FILE *out) {
+    fprintf(out,
+            "Usage: tandem web build <app.tdm> [options]\n"
+            "\n"
+            "Options\n"
+            "  --root <dir>       static files to fingerprint (default: the app's folder)\n"
+            "  --out <dir>        deployable output directory (default: <root>/dist)\n"
+            "  --watch            rebuild when the app or a static file changes\n"
+            "  --interval <ms>    watch polling interval (default: 150)\n"
+            "  -h, --help         show this message\n"
+            "\n"
+            "The output directory holds `server` (the built app) and `public/`\n"
+            "(fingerprinted static files with HTML references rewritten).\n");
+}
+
+static int web_build_once(WebBuild *b) {
+    char error[4096];
+    char server[PATH_MAX];
+    char public_dir[PATH_MAX];
+    if (snprintf(server, sizeof server, "%s/server", b->out) >= (int)sizeof server ||
+        snprintf(public_dir, sizeof public_dir, "%s/public", b->out) >= (int)sizeof public_dir) {
+        fprintf(stderr, "tandem web build: output path is too long\n");
+        return 0;
+    }
+    if (mkdir_p(b->out) != 0) {
+        fprintf(stderr, "tandem web build: could not create %s: %s\n", b->out, strerror(errno));
+        return 0;
+    }
+    if (!run_tandem_build(b->app, server, error, sizeof error)) {
+        fprintf(stderr, "tandem web build: build failed\n");
+        return 0;
+    }
+    size_t static_count = 0;
+    if (!fingerprint_assets(b->root, public_dir, b->out, &static_count, error, sizeof error)) {
+        fprintf(stderr, "tandem web build: %s\n", error);
+        return 0;
+    }
+    printf("tandem web build: wrote %s (server, %zu static files)\n", b->out, static_count);
+    fflush(stdout);
+    return 1;
+}
+
+static void strip_trailing_slashes(char *path) {
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/') path[--n] = 0;
+}
+
+static int web_build_command(int argc, char **argv) {
+    WebBuild b;
+    memset(&b, 0, sizeof b);
+    b.interval_ms = 150;
+    int i = 1;
+    if (i < argc && (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0)) {
+        web_build_usage(stdout);
+        return 0;
+    }
+    if (i >= argc) {
+        web_build_usage(stderr);
+        return 2;
+    }
+    b.app = strdup(argv[i++]);
+    while (i < argc) {
+        if (strcmp(argv[i], "--root") == 0 && i + 1 < argc) b.root = strdup(argv[++i]);
+        else if (strcmp(argv[i], "--out") == 0 && i + 1 < argc) b.out = strdup(argv[++i]);
+        else if (strcmp(argv[i], "--watch") == 0) b.watch = 1;
+        else if (strcmp(argv[i], "--interval") == 0 && i + 1 < argc) b.interval_ms = atoi(argv[++i]);
+        else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            web_build_usage(stdout);
+            return 0;
+        } else {
+            fprintf(stderr, "tandem web build: unknown option '%s'\n\n", argv[i]);
+            web_build_usage(stderr);
+            return 2;
+        }
+        i++;
+    }
+    if (!b.app) {
+        web_build_usage(stderr);
+        return 2;
+    }
+    if (!b.root) {
+        const char *slash = strrchr(b.app, '/');
+        if (slash) b.root = strndup(b.app, (size_t)(slash - b.app));
+        else b.root = strdup(".");
+    }
+    if (!b.out) {
+        if (asprintf(&b.out, "%s/dist", b.root) < 0) {
+            fprintf(stderr, "tandem web build: out of memory\n");
+            return 1;
+        }
+    }
+    strip_trailing_slashes(b.root);
+    strip_trailing_slashes(b.out);
+    if (b.interval_ms < 20) b.interval_ms = 20;
+    if (strcmp(b.out, "/") == 0 || strcmp(b.out, b.root) == 0) {
+        fprintf(stderr, "tandem web build: --out must differ from --root and /\n");
+        return 2;
+    }
+    if (!web_build_once(&b)) {
+        if (!b.watch) return 1;
+        fprintf(stderr, "tandem web build: waiting for changes\n");
+        fflush(stderr);
+    }
+    if (!b.watch) return 0;
+    unsigned long long last = tree_signature_for(b.root, b.app, b.out);
+    for (;;) {
+        struct timespec ts;
+        ts.tv_sec = b.interval_ms / 1000;
+        ts.tv_nsec = (long)(b.interval_ms % 1000) * 1000000L;
+        nanosleep(&ts, NULL);
+        unsigned long long now = tree_signature_for(b.root, b.app, b.out);
+        if (now == last) continue;
+        last = now;
+        if (web_build_once(&b)) {
+            fprintf(stderr, "tandem web build: rebuilt\n");
+        } else {
+            fprintf(stderr, "tandem web build: build failed; waiting for changes\n");
+        }
+        fflush(stderr);
+    }
+}
+
 int web_command(int argc, char **argv) {
+    if (argc >= 2 && strcmp(argv[1], "build") == 0) return web_build_command(argc - 1, argv + 1);
     if (argc < 2 || strcmp(argv[1], "dev") != 0) {
         dev_usage(stderr);
         return 2;

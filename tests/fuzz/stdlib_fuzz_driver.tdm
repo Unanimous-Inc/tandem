@@ -1,0 +1,87 @@
+import * as bytes from "../../std/net/bytes.tdm";
+import * as web from "../../std/net/http.tdm";
+import * as tpl from "../../std/web/template.tdm";
+import * as routing from "../../std/web/router.tdm";
+import * as session from "../../std/web/session.tdm";
+
+const inputPath = process.argv[1];
+const raw = fs.readFileBytes(inputPath);
+let input = "";
+try {
+  input = bytes.text(raw);
+} catch (e) {
+  for (const b of raw) input += String.fromCharCode(b);
+}
+
+tpl.escapeHtml(input);
+tpl.escapeAttr(input);
+tpl.escapeUrl(input);
+tpl.escapeJs(input);
+try { tpl.escapeIn(input, input); } catch (e) {}
+
+try {
+  tpl.compile(input, "fuzz.tdm");
+} catch (e) {}
+
+web.urlDecodeComponent(input);
+http.urlDecode(input);
+try { decodeURIComponent(input); } catch (e) {}
+try { decodeURI(input); } catch (e) {}
+
+const lines = input.split("\n");
+let pattern = lines.length > 0 ? lines[0] : "";
+let routePath = lines.length > 1 ? lines[1] : pattern;
+if (pattern.length === 0 || pattern[0] !== "/") pattern = "/" + pattern;
+if (routePath.length === 0 || routePath[0] !== "/") routePath = "/" + routePath;
+
+const router = new routing.Router();
+try {
+  router.get(pattern, () => "hit");
+} catch (e) {}
+const wild = new routing.Router();
+try {
+  wild.get("/*rest", () => "wild");
+} catch (e) {}
+const param = new routing.Router();
+try {
+  param.get("/:id", () => "param");
+} catch (e) {}
+const req = new web.Request();
+req.method = "GET";
+req.path = routePath;
+req.headers.set("cookie", input);
+req.headers.set("x-fuzz", input);
+req.query = input;
+try { router.handle(req); } catch (e) {}
+try { wild.handle(req); } catch (e) {}
+try { param.handle(req); } catch (e) {}
+try { req.cookie("sid"); } catch (e) {}
+try { req.cookie(input); } catch (e) {}
+try { req.header(input); } catch (e) {}
+
+http.parseCookie(input);
+http.parseSetCookie(input);
+http.header(req.headers, "cookie");
+
+const wrapped = new web.Request();
+wrapped.method = "GET";
+wrapped.path = routePath;
+wrapped.headers.set("cookie", "sid=" + input);
+try { wrapped.cookie("sid"); } catch (e) {}
+try { wrapped.cookie(input); } catch (e) {}
+
+const key = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+const store = new session.MemoryStore();
+const serverSessions = new session.Sessions({ mode: "server", cookie: { secure: false } }, key, store);
+const cookieSessions = new session.Sessions({ mode: "cookie", cookie: { secure: false } }, key, null);
+const signedPayload = "v1|" + input;
+const signedTag = crypto.hmac("sha256", key, signedPayload).slice(0, 43);
+const signedBody = base64.encode(signedPayload).replace(/\+/g, "-").replace(/\//g, "_").replace(/[=]+$/, "");
+const signedReq = new web.Request();
+signedReq.method = "GET";
+signedReq.path = routePath;
+signedReq.headers.set("cookie", "sid=" + signedBody + "." + signedTag);
+try { session.open(serverSessions, signedReq); } catch (e) {}
+try { session.open(cookieSessions, signedReq); } catch (e) {}
+try { session.open(serverSessions, wrapped); } catch (e) {}
+try { session.open(cookieSessions, wrapped); } catch (e) {}

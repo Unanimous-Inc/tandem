@@ -1,0 +1,190 @@
+//! exit: 0
+// Session and CSRF wiring in the App: a session cookie is issued and read
+// back, unsafe methods verify the token from the form field or the header,
+// a missing or wrong token is a 403, and the context's cookie helpers and
+// logout produce the expected Set-Cookie fields and redirects.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+import * as session from "../../std/web/session.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+fn request(method: string, path: string): web.Request {
+  const req = new web.Request();
+  req.method = method;
+  req.path = path;
+  return req;
+}
+
+fn textOf(res: web.Response): string {
+  return bytes.text(res.body);
+}
+
+fn cookieFields(res: web.Response): string[] {
+  const out: string[] = [];
+  for (const field of res.fields) {
+    if (field.name === "set-cookie") out.push(field.value);
+  }
+  return out;
+}
+
+fn firstPair(cookieField: string): string {
+  const semi = cookieField.indexOf(";");
+  return semi < 0 ? cookieField : cookieField.slice(0, semi);
+}
+
+fn cookieNamed(fields: string[], name: string): string {
+  for (const field of fields) {
+    if (field.indexOf(name + "=") === 0) return field;
+  }
+  return "";
+}
+
+const key = crypto.randomHex(32);
+const sessions = new session.Sessions({ mode: "cookie", cookie: { secure: false } }, key);
+const app = new appkit.App({ sessions: sessions });
+app.get("/login", (req, ctx) => {
+  const s = ctx.session as session.Session;
+  s.set("user", "ada");
+  return ctx.text("logged in");
+});
+app.get("/who", (req, ctx) => {
+  const s = ctx.session as session.Session;
+  const user = s.get("user");
+  return ctx.text(user === null ? "nobody" : user);
+});
+app.get("/token", (req, ctx) => ctx.text(ctx.csrfToken()));
+app.post("/submit", (req, ctx) => ctx.text("saved"));
+app.get("/theme", (req, ctx) => {
+  ctx.cookie("theme", "dark", { secure: false, httpOnly: false, sameSite: "Strict", path: "/" });
+  return ctx.text("theme set");
+});
+app.get("/forget", (req, ctx) => {
+  ctx.clearCookie("theme", { secure: false, httpOnly: false, sameSite: "Strict", path: "/" });
+  return ctx.text("theme cleared");
+});
+app.get("/out", (req, ctx) => {
+  ctx.logout();
+  return ctx.redirect("/", 303);
+});
+
+// The login sets the session cookie; the next request reads the data back.
+const login = await app.handle(request("GET", "/login")) as web.Response;
+assert(login.status === 200 && textOf(login) === "logged in");
+const issued = cookieFields(login);
+assert(issued.length === 1);
+assert(issued[0].indexOf("sid=") === 0);
+assert(issued[0].indexOf("HttpOnly") >= 0);
+assert(issued[0].indexOf("SameSite=Lax") >= 0);
+assert(issued[0].indexOf("Secure") < 0);
+const cookie = firstPair(issued[0]);
+
+const whoReq = request("GET", "/who");
+whoReq.headers.set("cookie", cookie);
+const who = await app.handle(whoReq) as web.Response;
+assert(textOf(who) === "ada");
+
+// The session's CSRF token is stable across requests with the same cookie.
+const tokenReq = request("GET", "/token");
+tokenReq.headers.set("cookie", cookie);
+const token = textOf(await app.handle(tokenReq) as web.Response);
+assert(token.length >= 43);
+const tokenReq2 = request("GET", "/token");
+tokenReq2.headers.set("cookie", cookie);
+assert(textOf(await app.handle(tokenReq2) as web.Response) === token);
+
+// A POST with neither token nor cookie is refused with a clean 403.
+const barePost = request("POST", "/submit");
+const noCookie = await app.handle(barePost) as web.Response;
+assert(noCookie.status === 403);
+// A POST with the cookie but no token is refused too.
+const headerPost = request("POST", "/submit");
+headerPost.headers.set("cookie", cookie);
+const noToken = await app.handle(headerPost) as web.Response;
+assert(noToken.status === 403);
+assert(textOf(noToken).indexOf("403 Forbidden") >= 0);
+
+// The header token passes.
+const goodHeader = request("POST", "/submit");
+goodHeader.headers.set("cookie", cookie);
+goodHeader.headers.set("x-csrf-token", token);
+const byHeader = await app.handle(goodHeader) as web.Response;
+assert(byHeader.status === 200 && textOf(byHeader) === "saved");
+
+// The form field token passes for a urlencoded body.
+const goodForm = request("POST", "/submit");
+goodForm.headers.set("cookie", cookie);
+goodForm.headers.set("content-type", "application/x-www-form-urlencoded");
+goodForm.body = bytes.fromText("_csrf=" + encodeURIComponent(token) + "&x=1");
+const byForm = await app.handle(goodForm) as web.Response;
+assert(byForm.status === 200 && textOf(byForm) === "saved");
+
+// A wrong token is refused, and OPTIONS on the same path is not checked.
+const badToken = request("POST", "/submit");
+badToken.headers.set("cookie", cookie);
+badToken.headers.set("x-csrf-token", token + "x");
+const refused = await app.handle(badToken) as web.Response;
+assert(refused.status === 403);
+const optionsReq = request("OPTIONS", "/submit");
+optionsReq.headers.set("cookie", cookie);
+const preflight = await app.handle(optionsReq) as web.Response;
+assert(preflight.status === 204 && preflight.get("allow") === "POST");
+
+// The context cookie helper queues a Set-Cookie and clearCookie expires it.
+const theme = await app.handle(request("GET", "/theme")) as web.Response;
+const setTheme = cookieFields(theme);
+// The fresh session's own cookie is there too; the queued theme cookie is
+// exact.
+const themeCookie = cookieNamed(setTheme, "theme");
+assert(themeCookie === "theme=dark; Path=/; SameSite=Strict");
+const forget = await app.handle(request("GET", "/forget")) as web.Response;
+const cleared = cookieFields(forget);
+const clearedTheme = cookieNamed(cleared, "theme");
+assert(clearedTheme.length > 0);
+assert(clearedTheme.indexOf("Max-Age=0") >= 0);
+
+// A redirect helper answers 302 by default and 303 when asked.
+const outReq = request("GET", "/out");
+outReq.headers.set("cookie", cookie);
+const out = await app.handle(outReq) as web.Response;
+assert(out.status === 303);
+assert(out.get("location") === "/");
+const clearedSession = cookieFields(out);
+assert(clearedSession.length === 1);
+assert(clearedSession[0].indexOf("sid=") === 0);
+assert(clearedSession[0].indexOf("Max-Age=0") >= 0);
+assert(appkit.redirect("/next").status === 302);
+assert(appkit.redirect("/next", 301).get("location") === "/next");
+
+// Server mode: the session row lives in the store and logout destroys it.
+const store = new session.MemoryStore();
+const serverSessions = new session.Sessions({ mode: "server", cookie: { secure: false } },
+  crypto.randomHex(32), store);
+const serverApp = new appkit.App({ sessions: serverSessions });
+let count = 0;
+serverApp.get("/in", (req, ctx) => {
+  const s = ctx.session as session.Session;
+  s.set("n", "1");
+  return ctx.text("in");
+});
+serverApp.get("/state", (req, ctx) => {
+  const s = ctx.session as session.Session;
+  return ctx.text(s.has("n") ? "yes" : "no");
+});
+serverApp.get("/out", (req, ctx) => {
+  ctx.logout();
+  return ctx.text("out");
+});
+const sLogin = await serverApp.handle(request("GET", "/in")) as web.Response;
+const sCookie = firstPair(cookieFields(sLogin)[0]);
+assert(store.records.size === 1);
+const stateReq = request("GET", "/state");
+stateReq.headers.set("cookie", sCookie);
+assert(textOf(await serverApp.handle(stateReq) as web.Response) === "yes");
+const sOutReq = request("GET", "/out");
+sOutReq.headers.set("cookie", sCookie);
+const sOut = await serverApp.handle(sOutReq) as web.Response;
+assert(textOf(sOut) === "out");
+assert(store.records.size === 0);
+const afterReq = request("GET", "/state");
+afterReq.headers.set("cookie", sCookie);
+assert(textOf(await serverApp.handle(afterReq) as web.Response) === "no");

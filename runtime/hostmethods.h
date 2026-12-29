@@ -16,6 +16,11 @@
 #define TDM_DYN_MAGIC "TDMDBI1"
 #define TDM_DYN_ABI 1
 
+// The C-ABI module contract (docs/c-abi-modules.md), the same shape with its
+// own magic so the two loaders cannot mistake one file for the other.
+#define TDM_CABI_MAGIC "TDMCAB1"
+#define TDM_CABI 2
+
 // One list, expanded three ways: into the enum below, into the name-to-id table
 // tests/hostids.c walks, and into the per-family assertions at the foot of this
 // file. Every name carries its value explicitly, so a number reused by two
@@ -644,7 +649,18 @@
     X(M_CRUSH_EXTRACT, 3324) \
     X(M_CRUSH_EXTRACT_TO, 3325) \
     X(M_CRUSH_COMPRESS_FILE, 3326) \
+    X(M_CRUSH_EXTRACT_FILES, 3327) \
     X(M_CRUSH_MAX, 3339) \
+    /* jstream: the streaming JSON reader's handle methods. */ \
+    /* 3340-3359 follows crush's range. */ \
+    X(M_JSTREAM_READER, 3340) \
+    X(M_JSTREAM_PUSH, 3341) \
+    X(M_JSTREAM_NEXT, 3342) \
+    X(M_JSTREAM_END, 3343) \
+    X(M_JSTREAM_DONE, 3344) \
+    X(M_JSTREAM_CLOSE, 3345) \
+    X(M_JSTREAM_POSITION, 3346) \
+    X(M_JSTREAM_MAX, 3359) \
     /* host: os 300..399. Process, system and command APIs: the C/POSIX */ \
     /* process surface and the Node `process`, `os` and `child_process` shapes. */ \
     X(M_OS_MIN, 300) \
@@ -1056,6 +1072,8 @@ static const TandemHostId TANDEM_HOST_IDS[] = {
 #define M_TOON_MAX 3319
 #define M_CRUSH_MIN 3320
 #define M_CRUSH_MAX 3339
+#define M_JSTREAM_MIN 3340
+#define M_JSTREAM_MAX 3359
 #define M_ZLIB_MIN 1150
 #define M_ZLIB_MAX 1159
 #define M_STREAM_MIN 1160

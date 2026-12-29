@@ -1,0 +1,98 @@
+//! exit: 0
+// Templates with layouts and static mounts in the App: ctx.render escapes by
+// default, adds csrf/path/method to the context, wraps the page in the default
+// layout (or an explicit one, or none); a views directory loads by stem; a
+// static prefix is answered by assets.Assets before middleware; and an error
+// view replaces the built-in pages.
+import * as web from "../../std/net/http.tdm";
+import * as bytes from "../../std/net/bytes.tdm";
+import * as appkit from "../../std/web/app.tdm";
+
+fn request(method: string, path: string): web.Request {
+  const req = new web.Request();
+  req.method = method;
+  req.path = path;
+  return req;
+}
+
+fn textOf(res: web.Response): string {
+  return bytes.text(res.body);
+}
+
+// Inline views: a default layout receives the page as raw `content`, and the
+// page escapes interpolated values while still seeing csrf, path and method.
+const app = new appkit.App({ layout: "layout" });
+app.view("layout", "<html><body>{{{ content }}}<footer>{{ name }}</footer></body></html>");
+app.view("bare", "<main>{{{ content }}}</main>");
+app.view("page", "<h1>{{ title }}</h1><p>{{ body }}</p><p>csrf={{ csrf }}|path={{ path }}|method={{ method }}</p>");
+app.get("/", (req, ctx) => {
+  const data = new Map();
+  data.set("title", "T<&>\"'");
+  data.set("body", "<script>alert(1)</script>");
+  data.set("name", "site");
+  return ctx.render("page", data);
+});
+app.get("/plain", (req, ctx) => {
+  const data: any = { title: "Plain", body: "b", name: "ignored" };
+  return ctx.render("page", data, "");
+});
+app.get("/alternate", (req, ctx) => {
+  const data: any = { title: "Alt", body: "b" };
+  return ctx.render("page", data, "bare");
+});
+
+const home = await app.handle(request("GET", "/")) as web.Response;
+assert(home.status === 200);
+assert(home.get("content-type") === "text/html; charset=utf-8");
+const homeBody = textOf(home);
+assert(homeBody.indexOf("<h1>T&lt;&amp;&gt;&quot;&#39;</h1>") >= 0);
+assert(homeBody.indexOf("&lt;script&gt;alert(1)&lt;/script&gt;") >= 0);
+assert(homeBody.indexOf("<script>") < 0);
+assert(homeBody.indexOf("csrf=|path=/|method=GET") >= 0);
+assert(homeBody.indexOf("<footer>site</footer>") >= 0);
+assert(homeBody.indexOf("<html>") === 0 && homeBody.indexOf("<h1>") > 0);
+
+const plain = await app.handle(request("GET", "/plain")) as web.Response;
+const plainBody = textOf(plain);
+assert(plainBody.indexOf("<footer>") < 0);
+assert(plainBody.indexOf("<h1>Plain</h1>") === 0);
+
+const alternate = await app.handle(request("GET", "/alternate")) as web.Response;
+assert(textOf(alternate).indexOf("<main><h1>Alt</h1>") === 0);
+assert(textOf(alternate).indexOf("<html>") < 0);
+
+// A views directory loads .html files by stem; other files are ignored.
+const viewsDir = "/tmp/tandem-case-2375-views";
+fs.rm(viewsDir, { recursive: true, force: true });
+fs.mkdir(viewsDir, { recursive: true });
+fs.writeFile(viewsDir + "/layout.html", "[{{{ content }}}]");
+fs.writeFile(viewsDir + "/hello.html", "hello {{ who }}");
+fs.writeFile(viewsDir + "/notes.txt", "not a view");
+const fromDir = new appkit.App({ views: viewsDir, layout: "layout" });
+fromDir.get("/", (req, ctx) => {
+  const data: any = { who: "ada <3" };
+  return ctx.render("hello", data);
+});
+const dirHome = await fromDir.handle(request("GET", "/")) as web.Response;
+assert(textOf(dirHome) === "[hello ada &lt;3]");
+assert(fromDir.templates.has("hello"));
+assert(!fromDir.templates.has("notes"));
+
+// An error view replaces the built-in error pages and sees status, message,
+// allow and path.
+const customError = new appkit.App({ errorView: "error" });
+customError.view("error", "status={{ status }}|message={{ message }}|allow={{ allow }}|path={{ path }}|title={{ title }}");
+customError.get("/only-get", (req, ctx) => "ok");
+customError.get("/fail", (req, ctx) => {
+  throw new web.HttpError(409, "already there");
+});
+const e404 = await customError.handle(request("GET", "/missing")) as web.Response;
+assert(e404.status === 404);
+assert(textOf(e404).indexOf("status=404|message=not found|allow=|path=/missing|title=Not Found") === 0);
+const e405 = await customError.handle(request("POST", "/only-get")) as web.Response;
+assert(e405.status === 405);
+assert(e405.get("allow") === "GET, HEAD");
+assert(textOf(e405).indexOf("status=405|message=method not allowed|allow=GET, HEAD") === 0);
+const e409 = await customError.handle(request("GET", "/fail")) as web.Response;
+assert(e409.status === 409);
+assert(textOf(e409).indexOf("status=409|message=already there") === 0);

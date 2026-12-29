@@ -1,0 +1,13 @@
+<h1>Guestbook</h1>
+<p>{{ note }}</p>
+<form method="post" action="/entries">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <label>Name <input name="who" value="anonymous" maxlength="60"></label>
+  <label>Message <input name="message" maxlength="200" required></label>
+  <button type="submit">Sign</button>
+</form>
+<ul>
+{% for entry in entries %}
+  <li><strong>{{ entry.who }}</strong>: {{ entry.message }}</li>
+{% endfor %}
+</ul>

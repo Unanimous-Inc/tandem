@@ -580,6 +580,40 @@ static void declare_module(Resolver *R, Module *m) {
                     add_export(m, fn->name, fn->name, NULL, st->line, st->col);
                 break;
             }
+            case N_EXTERN_MODULE: {
+                ExternModule *em = st->as.externModule.mod;
+                Module *synth = (Module *)calloc(1, sizeof(Module));
+                if (!synth) fatal_error("out of memory");
+                synth->path = em->path;
+                synth->prog = R->prog;
+                synth->isCAbiModule = true;
+                synth->id = -1;
+                synth->scope = scope_new(R->prog->root, NULL, SCOPE_MODULE);
+                synth->scope->module = synth;
+                em->nsModule = synth;
+                em->id = R->nextId++;
+                for (int k = 0; k < em->nfns; k++) {
+                    FnNode *fn = em->fns[k];
+                    Sym *fs = sym_new(R, fn->name, SYM_FN, NULL, -1, synth->scope);
+                    fs->fn = fn;
+                    fs->isConst = true;
+                    fn->sym = fs;
+                    ExportSpec *spec = (ExportSpec *)calloc(1, sizeof(ExportSpec));
+                    if (!spec) fatal_error("out of memory");
+                    spec->name = fn->name;
+                    spec->local = fn->name;
+                    spec->sym = fs;
+                    spec->line = fn->line;
+                    spec->col = fn->col;
+                    vec_push(synth->exports, spec);
+                }
+                Sym *ns = sym_add(R, em->name, SYM_MODULE, NULL, idx, scope, st->line,
+                                  st->col);
+                ns->module = synth;
+                ns->isConst = true;
+                ns->ty = T_object;
+                break;
+            }
             case N_IFACE_DECL: {
                 IfaceDecl *iface = st->as.ifaceDecl.iface;
                 Sym *s =
@@ -1120,6 +1154,50 @@ static void resolve_stmt_inner(Resolver *R, Node *st, Scope *scope, bool block_i
                 compile_error(st->line, st->col,
                               "Extern declarations must be at the top level of a file; move the extern declaration to the top level");
             return;
+        case N_EXTERN_MODULE: {
+            if (!block_item)
+                compile_error(st->line, st->col,
+                              "Extern declarations must be at the top level of a file");
+            ExternModule *em = st->as.externModule.mod;
+            for (int k = 0; k < em->nfns; k++) {
+                FnNode *fn = em->fns[k];
+                if (fn->params.len > 6)
+                    compile_error(fn->line, fn->col,
+                                  "Declared function '%s' has more than six parameters; the C "
+                                  "ABI passes at most six",
+                                  fn->name);
+                for (int i = 0; i < fn->params.len; i++) {
+                    Param *param = fn->params.data[i];
+                    resolve_ann(R, param->ann, scope);
+                    if (param->rest)
+                        compile_error(param->line, param->col,
+                                      "A rest parameter cannot cross a C ABI boundary: the C "
+                                      "signature has a fixed arity");
+                    CAbiKind elem;
+                    int kk = param->ann ? cabi_kind_ann(param->ann, &elem) : -1;
+                    if (kk < 0 || kk == CABIK_VOID)
+                        compile_error(param->line, param->col,
+                                      "Parameter '%s' of declared function '%s' has type %s, "
+                                      "which has no C ABI spelling here; the C ABI passes "
+                                      "i8..u64, f64, boolean, char, string, cstring, ptr and "
+                                      "scalar arrays",
+                                      param->name, fn->name,
+                                      param->ann ? ann_to_string(param->ann)
+                                                 : "no annotation");
+                }
+                resolve_ann(R, fn->ret, scope);
+                CAbiKind relem;
+                int rk = fn->ret ? cabi_kind_ann(fn->ret, &relem) : -1;
+                if (rk < 0)
+                    compile_error(fn->line, fn->col,
+                                  "Declared function '%s' returns %s, which has no C ABI "
+                                  "spelling here; the C ABI returns i8..u64, f64, boolean, "
+                                  "char, string, cstring, ptr, scalar arrays or void",
+                                  fn->name,
+                                  fn->ret ? ann_to_string(fn->ret) : "no type");
+            }
+            return;
+        }
         case N_IFACE_DECL: {
             if (!block_item)
                 compile_error(st->line, st->col,
@@ -2604,6 +2682,7 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
         case N_IFACE_DECL:
         case N_TYPE_ALIAS:
         case N_EXTERN_DECL:
+        case N_EXTERN_MODULE:
             return stmt_result(st, true);
 
         case N_IF: {
@@ -4718,6 +4797,7 @@ static Node *analyze_call(Analyzer *A, Node *e) {
                           "'%s' is a C function: a call into C is only allowed inside "
                           "an `unsafe { }` block",
                           sym->name);
+        if (direct_fn && direct_fn->cabi) A->hasThrow = true;
         if (direct_fn && !has_spread && !e->as.call.optional && !sym->mutable_) {
             FnNode *fn = direct_fn;
             analyze_fn(A, fn);
@@ -5204,6 +5284,11 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
         case N_NAME: {
             Sym *sym = e->as.name.sym;
             if (sym->kind == SYM_MODULE) {
+                if (sym->module && sym->module->isCAbiModule)
+                    compile_error(e->line, e->col,
+                                  "The external module '%s' is not a value: call one of its "
+                                  "declared functions",
+                                  sym->name);
                 // A namespace used as a value becomes a plain object holding
                 // the module's exports.
                 e->t = T_object;

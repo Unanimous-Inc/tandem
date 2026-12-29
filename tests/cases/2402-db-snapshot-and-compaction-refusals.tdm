@@ -1,0 +1,55 @@
+//! stdout: ^db snapshot refusals ok$
+// Snapshot and compaction refusals: an existing destination is never
+// overwritten, paths must be non-empty strings, a missing snapshot is refused,
+// a corrupt file is not reported ok, and :memory: cannot be compacted.
+
+import * as snap from "../../lib/db/snapshot.tdm";
+import * as sql from "../../lib/sql/bsqlite.tdm";
+
+const dir = fs.mkdtempSync("/tmp/tandem-db-snapref-");
+const path = dir + "/app.db";
+const conn = sql.open(path, { durable: true });
+conn.exec('CREATE TABLE "t"("id" INTEGER PRIMARY KEY)', []);
+conn.exec('INSERT INTO "t"("id") VALUES (1)', []);
+
+fn refusal(body: () => void): string {
+  try {
+    body();
+  } catch (err) {
+    if (err is Error) return err.message;
+    return "not an Error";
+  }
+  return "accepted";
+}
+
+const first = dir + "/first.db";
+snap.snapshot(conn, first);
+const bytesBefore = fs.statSync(first).size;
+const again = refusal(() => snap.snapshot(conn, first));
+assert(again.includes("already exists; a snapshot never overwrites"), again);
+assert(fs.statSync(first).size === bytesBefore, "existing snapshot was rewritten");
+
+assert(refusal(() => snap.snapshot(conn, "")).includes("non-empty string"), "empty path");
+assert(refusal(() => snap.verifySnapshot("")).includes("non-empty string"), "verify empty");
+const missing = dir + "/missing.db";
+assert(refusal(() => snap.verifySnapshot(missing))
+  .includes("snapshot file '" + missing + "' does not exist"), "verify missing");
+
+const corrupt = dir + "/corrupt.db";
+fs.writeFileSync(corrupt, "not a sqlite database");
+let corruptVerdict = "";
+try {
+  const check = snap.verifySnapshot(corrupt);
+  corruptVerdict = check.integrity;
+} catch (err) {
+  corruptVerdict = err is Error ? err.message : "threw";
+}
+assert(corruptVerdict !== "ok" && corruptVerdict.length > 0, "corrupt snapshot reported ok");
+
+const memory = sql.open(":memory:");
+assert(refusal(() => snap.compact(memory)).includes("compact needs a file database"), "memory compact");
+memory.close();
+
+conn.close();
+fs.rmSync(dir, { recursive: true, force: true });
+println("db snapshot refusals ok");

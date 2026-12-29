@@ -54,6 +54,16 @@ a `405` with `Allow` naming every method the path has (plus `HEAD` when it has
 `GET`). `OPTIONS` on such a path is a `204` with no body and the same `Allow`.
 A path no route matches answers through `notFound(handler)` or a plain 404.
 
+## Resolving without answering
+
+`router.resolve(method, path)` answers a `Match` with the selected `route` and
+its `params`, or with `allowed` naming the methods the path does have when no
+route answers that method. It runs no middleware and no handler: an outer
+layer such as `std/web/app` uses it to add its own request context, sessions,
+CSRF and error pages while sharing this module's matching rules. `method` is
+compared upper-case and the `HEAD` fallback to `GET` applies as it does in
+`handle`.
+
 ## Handlers and middleware
 
 A route handler is `(req, ctx) => answer`. `ctx` carries:

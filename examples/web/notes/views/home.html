@@ -1,0 +1,24 @@
+<h1>Notes</h1>
+<p class="muted">{{ count }} note(s) in memory.</p>
+<form method="post" action="/notes">
+  <input type="hidden" name="_csrf" value="{{ csrf }}">
+  <label>Title <input name="title" maxlength="120" required></label>
+  <label>Body <textarea name="body" rows="3" maxlength="1000"></textarea></label>
+  <button type="submit">Add note</button>
+</form>
+{% if notes.length %}
+<ul class="notes">
+{% for note in notes %}
+  <li>
+    <a href="/notes/{{ note.id }}">{{ note.title }}</a>
+    {% if note.body %}<p>{{ note.body }}</p>{% endif %}
+    <form method="post" action="/notes/{{ note.id }}/delete">
+      <input type="hidden" name="_csrf" value="{{ csrf }}">
+      <button type="submit" class="link">Delete</button>
+    </form>
+  </li>
+{% endfor %}
+</ul>
+{% else %}
+<p>No notes yet. Add the first one above.</p>
+{% endif %}
