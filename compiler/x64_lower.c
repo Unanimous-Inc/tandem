@@ -938,9 +938,9 @@ static void lower_fn(L *l, FnNode *fn) {
     install_globals(l);
 
     // Parameters become frame slots, filled from the incoming argument values.
-    for (int i = 0; i < fn->params.len; i++) {
+    for (int i = 0; i < (int)fn->params.len; i++) {
         Param *p = fn->params.data[i];
-        IrType pt = i < irf->sig->nparams ? irf->sig->params[i] : IR_T_I64;
+        IrType pt = (uint32_t)i < irf->sig->nparams ? irf->sig->params[i] : IR_T_I64;
         IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
         var_add(l, p->sym ? p->sym->id : -1, slot, pt, false, NULL);
         ir_store(&l->b, slot, i, 8);
