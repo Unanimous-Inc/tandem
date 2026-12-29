@@ -1,0 +1,468 @@
+// ELF64 object reader: `tandem objdump`.
+//
+// Prints one object's header, sections, symbols and relocations in a stable
+// text form. The writer is proved against this reader and against `readelf`
+// in tests/elf.sh; this file reads bytes off the disk and trusts nothing it
+// has not bounds-checked.
+
+#include "elf.h"
+
+typedef struct {
+    const unsigned char *bytes;
+    size_t len;
+} FileBytes;
+
+static bool rd_u16(const FileBytes *f, uint64_t at, uint16_t *out) {
+    if (at > f->len || f->len - at < 2) return false;
+    *out = (uint16_t)(f->bytes[at] | ((uint16_t)f->bytes[at + 1] << 8));
+    return true;
+}
+
+static bool rd_u32(const FileBytes *f, uint64_t at, uint32_t *out) {
+    if (at > f->len || f->len - at < 4) return false;
+    *out = (uint32_t)f->bytes[at] | ((uint32_t)f->bytes[at + 1] << 8) |
+           ((uint32_t)f->bytes[at + 2] << 16) | ((uint32_t)f->bytes[at + 3] << 24);
+    return true;
+}
+
+static bool rd_u64(const FileBytes *f, uint64_t at, uint64_t *out) {
+    uint32_t lo, hi;
+    if (!rd_u32(f, at, &lo) || !rd_u32(f, at + 4, &hi)) return false;
+    *out = (uint64_t)lo | ((uint64_t)hi << 32);
+    return true;
+}
+
+static const char *section_type_name(uint32_t t) {
+    switch (t) {
+    case TELF_SHT_NULL: return "NULL";
+    case TELF_SHT_PROGBITS: return "PROGBITS";
+    case TELF_SHT_SYMTAB: return "SYMTAB";
+    case TELF_SHT_STRTAB: return "STRTAB";
+    case TELF_SHT_RELA: return "RELA";
+    case TELF_SHT_NOTE: return "NOTE";
+    case TELF_SHT_NOBITS: return "NOBITS";
+    case 5: return "HASH";
+    case 6: return "DYNAMIC";
+    case 9: return "REL";
+    case 10: return "SHLIB";
+    case 11: return "DYNSYM";
+    case 14: return "INIT_ARRAY";
+    case 15: return "FINI_ARRAY";
+    case 16: return "PREINIT_ARRAY";
+    case 17: return "GROUP";
+    case 18: return "SYMTAB_SHNDX";
+    default: return NULL;
+    }
+}
+
+static void section_flags_str(uint64_t flags, char out[16]) {
+    int n = 0;
+    if (flags & TELF_SHF_WRITE) out[n++] = 'W';
+    if (flags & TELF_SHF_ALLOC) out[n++] = 'A';
+    if (flags & TELF_SHF_EXECINSTR) out[n++] = 'X';
+    if (flags & TELF_SHF_MERGE) out[n++] = 'M';
+    if (flags & TELF_SHF_STRINGS) out[n++] = 'S';
+    if (flags & TELF_SHF_INFO_LINK) out[n++] = 'I';
+    if (flags & TELF_SHF_LINK_ORDER) out[n++] = 'L';
+    if (flags & TELF_SHF_OS_NONCONFORMING) out[n++] = 'O';
+    if (flags & TELF_SHF_GROUP) out[n++] = 'G';
+    if (flags & TELF_SHF_TLS) out[n++] = 'T';
+    if (n == 0) out[n++] = '-';
+    out[n] = 0;
+}
+
+static const char *sym_type_name(uint8_t t) {
+    switch (t) {
+    case TELF_STT_NOTYPE: return "NOTYPE";
+    case TELF_STT_OBJECT: return "OBJECT";
+    case TELF_STT_FUNC: return "FUNC";
+    case TELF_STT_SECTION: return "SECTION";
+    case TELF_STT_FILE: return "FILE";
+    default: return NULL;
+    }
+}
+
+static const char *sym_bind_name(uint8_t b) {
+    switch (b) {
+    case TELF_STB_LOCAL: return "LOCAL";
+    case TELF_STB_GLOBAL: return "GLOBAL";
+    case TELF_STB_WEAK: return "WEAK";
+    default: return NULL;
+    }
+}
+
+static const char *sym_vis_name(uint8_t v) {
+    switch (v) {
+    case TELF_STV_DEFAULT: return "DEFAULT";
+    case TELF_STV_INTERNAL: return "INTERNAL";
+    case TELF_STV_HIDDEN: return "HIDDEN";
+    case TELF_STV_PROTECTED: return "PROTECTED";
+    default: return NULL;
+    }
+}
+
+static const char *reloc_type_name(uint32_t t) {
+    switch (t) {
+    case TELF_R_X86_64_NONE: return "R_X86_64_NONE";
+    case TELF_R_X86_64_64: return "R_X86_64_64";
+    case TELF_R_X86_64_PC32: return "R_X86_64_PC32";
+    case TELF_R_X86_64_GOT32: return "R_X86_64_GOT32";
+    case TELF_R_X86_64_PLT32: return "R_X86_64_PLT32";
+    case TELF_R_X86_64_GOTPCREL: return "R_X86_64_GOTPCREL";
+    case TELF_R_X86_64_32: return "R_X86_64_32";
+    case TELF_R_X86_64_32S: return "R_X86_64_32S";
+    case TELF_R_X86_64_16: return "R_X86_64_16";
+    case TELF_R_X86_64_PC16: return "R_X86_64_PC16";
+    case TELF_R_X86_64_8: return "R_X86_64_8";
+    case TELF_R_X86_64_PC8: return "R_X86_64_PC8";
+    case TELF_R_X86_64_PC64: return "R_X86_64_PC64";
+    case TELF_R_X86_64_SIZE32: return "R_X86_64_SIZE32";
+    case TELF_R_X86_64_SIZE64: return "R_X86_64_SIZE64";
+    case TELF_R_X86_64_GOTPCRELX: return "R_X86_64_GOTPCRELX";
+    case TELF_R_X86_64_REX_GOTPCRELX: return "R_X86_64_REX_GOTPCRELX";
+    default: return NULL;
+    }
+}
+
+typedef struct {
+    uint32_t name_off;
+    uint8_t info, other;
+    uint16_t shndx;
+    uint64_t value, size;
+    const char *name;
+} ViewSym;
+
+static bool read_file(const char *path, unsigned char **out, size_t *out_len) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        return false;
+    }
+    long n = ftell(f);
+    if (n < 0) {
+        fclose(f);
+        return false;
+    }
+    rewind(f);
+    unsigned char *buf = (unsigned char *)malloc((size_t)n + 1);
+    if (!buf) {
+        fclose(f);
+        return false;
+    }
+    size_t got = fread(buf, 1, (size_t)n, f);
+    fclose(f);
+    if (got != (size_t)n) {
+        free(buf);
+        return false;
+    }
+    *out = buf;
+    *out_len = got;
+    return true;
+}
+
+static const char *str_at(const unsigned char *tab, uint64_t tab_len, uint32_t off) {
+    if (!tab || off >= tab_len) return NULL;
+    uint64_t i = off;
+    while (i < tab_len && tab[i]) i++;
+    if (i >= tab_len) return NULL; // unterminated
+    return (const char *)(tab + off);
+}
+
+// Reads one section header table entry into an array of the fields objdump
+// prints. Returns false when the file is truncated.
+typedef struct {
+    uint32_t name_off;
+    uint32_t type;
+    uint64_t flags;
+    uint64_t addr, offset, size;
+    uint32_t link, info;
+    uint64_t align, entsize;
+} ViewSec;
+
+static bool parse_sections(const FileBytes *f, ViewSec *secs, uint64_t shoff, uint32_t shnum,
+                           uint32_t shentsize) {
+    if (shentsize < 64) return false;
+    for (uint32_t i = 0; i < shnum; i++) {
+        uint64_t at = shoff + (uint64_t)i * shentsize;
+        ViewSec *s = &secs[i];
+        if (at > f->len || f->len - at < 64) return false;
+        rd_u32(f, at + 0, &s->name_off);
+        rd_u32(f, at + 4, &s->type);
+        rd_u64(f, at + 8, &s->flags);
+        rd_u64(f, at + 16, &s->addr);
+        rd_u64(f, at + 24, &s->offset);
+        rd_u64(f, at + 32, &s->size);
+        rd_u32(f, at + 40, &s->link);
+        rd_u32(f, at + 44, &s->info);
+        rd_u64(f, at + 48, &s->align);
+        rd_u64(f, at + 56, &s->entsize);
+        if (s->type != TELF_SHT_NOBITS && s->type != TELF_SHT_NULL) {
+            if (s->offset > f->len || f->len - s->offset < s->size) return false;
+        }
+    }
+    return true;
+}
+
+static int dump_object(const char *path, const unsigned char *buf, size_t len) {
+    FileBytes f = {buf, len};
+    if (len < 64 || memcmp(buf, "\x7f" "ELF", 4) != 0) {
+        fprintf(stderr, "tandem objdump: %s: not an ELF file\n", path);
+        return 1;
+    }
+    if (buf[4] != 2) {
+        fprintf(stderr, "tandem objdump: %s: not a 64-bit ELF file (class %u)\n", path, buf[4]);
+        return 1;
+    }
+    if (buf[5] != 1) {
+        fprintf(stderr, "tandem objdump: %s: not a little-endian ELF file (data %u)\n", path,
+                buf[5]);
+        return 1;
+    }
+    uint16_t e_type, e_machine, e_ehsize, e_phentsize, e_phnum, e_shentsize, e_shnum,
+        e_shstrndx;
+    uint64_t e_shoff;
+    if (!rd_u16(&f, 16, &e_type) || !rd_u16(&f, 18, &e_machine) || !rd_u64(&f, 40, &e_shoff) ||
+        !rd_u16(&f, 52, &e_ehsize) || !rd_u16(&f, 54, &e_phentsize) ||
+        !rd_u16(&f, 56, &e_phnum) || !rd_u16(&f, 58, &e_shentsize) ||
+        !rd_u16(&f, 60, &e_shnum) || !rd_u16(&f, 62, &e_shstrndx)) {
+        fprintf(stderr, "tandem objdump: %s: truncated ELF header\n", path);
+        return 1;
+    }
+    if (e_shoff == 0 || e_shnum == 0 || e_shentsize < 64) {
+        fprintf(stderr, "tandem objdump: %s: no section header table\n", path);
+        return 1;
+    }
+    ViewSec *secs = calloc(e_shnum, sizeof(ViewSec));
+    if (!secs) {
+        fprintf(stderr, "tandem objdump: out of memory\n");
+        return 1;
+    }
+    if (!parse_sections(&f, secs, e_shoff, e_shnum, e_shentsize)) {
+        fprintf(stderr, "tandem objdump: %s: section header table is truncated or a section "
+                        "runs past the file\n", path);
+        free(secs);
+        return 1;
+    }
+    if (e_shstrndx >= e_shnum) {
+        fprintf(stderr, "tandem objdump: %s: section name table index %u is out of range\n",
+                path, e_shstrndx);
+        free(secs);
+        return 1;
+    }
+    const unsigned char *shstr = buf + secs[e_shstrndx].offset;
+    uint64_t shstr_len = secs[e_shstrndx].size;
+    const char *shstr_name = str_at(shstr, shstr_len, secs[e_shstrndx].name_off);
+    if (!shstr_name) {
+        fprintf(stderr, "tandem objdump: %s: invalid section name table\n", path);
+        free(secs);
+        return 1;
+    }
+
+    printf("file: %s\n", path);
+    printf("format: ELF64\n");
+    printf("machine: %s\n",
+           e_machine == TELF_EM_X86_64 ? "x86-64"
+           : e_machine == TELF_EM_AARCH64 ? "aarch64"
+                                          : "unknown");
+    printf("type: %s\n", e_type == TELF_ET_REL ? "REL" : "other");
+
+    printf("sections: %u\n", e_shnum);
+    for (uint32_t i = 0; i < e_shnum; i++) {
+        const ViewSec *s = &secs[i];
+        const char *name = str_at(shstr, shstr_len, s->name_off);
+        if (!name) name = "<bad-name>";
+        char flags[16];
+        section_flags_str(s->flags, flags);
+        const char *tname = section_type_name(s->type);
+        printf("  [%u] %s type=%s flags=%s size=0x%" PRIx64 " align=%" PRIu64
+               " offset=0x%" PRIx64 " link=%u info=%u entsize=%" PRIu64 "\n",
+               i, i == 0 ? "(null)" : name, tname ? tname : "?",
+               flags, s->size, s->align, s->offset, s->link, s->info, s->entsize);
+    }
+
+    // The symbol table, if there is one. Every SECTION-typed symtab is read
+    // in order; Tandem objects carry one.
+    int symtab_no = -1;
+    for (uint32_t i = 1; i < e_shnum; i++)
+        if (secs[i].type == TELF_SHT_SYMTAB) {
+            symtab_no = (int)i;
+            break;
+        }
+    ViewSym *syms = NULL;
+    uint32_t nsyms = 0;
+    const unsigned char *strtab = NULL;
+    uint64_t strtab_len = 0;
+    if (symtab_no >= 0) {
+        const ViewSec *st = &secs[symtab_no];
+        uint64_t entsize = st->entsize ? st->entsize : 24;
+        if (entsize != 24) {
+            fprintf(stderr, "tandem objdump: %s: unsupported symbol entry size %" PRIu64 "\n",
+                    path, entsize);
+            free(secs);
+            return 1;
+        }
+        nsyms = (uint32_t)(st->size / 24);
+        syms = calloc(nsyms ? nsyms : 1, sizeof(ViewSym));
+        if (!syms) {
+            fprintf(stderr, "tandem objdump: out of memory\n");
+            free(secs);
+            return 1;
+        }
+        if (st->link >= e_shnum) {
+            fprintf(stderr, "tandem objdump: %s: symbol string table index %u is out of range\n",
+                    path, st->link);
+            free(syms);
+            free(secs);
+            return 1;
+        }
+        strtab = buf + secs[st->link].offset;
+        strtab_len = secs[st->link].size;
+        for (uint32_t i = 0; i < nsyms; i++) {
+            uint64_t at = st->offset + (uint64_t)i * 24;
+            ViewSym *y = &syms[i];
+            rd_u32(&f, at + 0, &y->name_off);
+            y->info = buf[at + 4];
+            y->other = buf[at + 5];
+            rd_u16(&f, at + 6, &y->shndx);
+            rd_u64(&f, at + 8, &y->value);
+            rd_u64(&f, at + 16, &y->size);
+            y->name = y->name_off ? str_at(strtab, strtab_len, y->name_off) : NULL;
+        }
+        printf("symbols: %u\n", nsyms);
+        for (uint32_t i = 0; i < nsyms; i++) {
+            const ViewSym *y = &syms[i];
+            char label[256];
+            uint8_t type = y->info & 0xf;
+            uint8_t bind = y->info >> 4;
+            if (i == 0 && !y->name) {
+                snprintf(label, sizeof(label), "(null)");
+            } else if (y->name) {
+                snprintf(label, sizeof(label), "%s", y->name);
+            } else if (type == TELF_STT_SECTION && y->shndx > 0 && y->shndx < e_shnum) {
+                const char *sn = str_at(shstr, shstr_len, secs[y->shndx].name_off);
+                snprintf(label, sizeof(label), "(section %s)", sn ? sn : "<bad-name>");
+            } else {
+                snprintf(label, sizeof(label), "(null)");
+            }
+            const char *tn = sym_type_name(type);
+            const char *bn = sym_bind_name(bind);
+            const char *vn = sym_vis_name(y->other & 3);
+            char where[256];
+            if (y->shndx == 0) snprintf(where, sizeof(where), "UNDEF");
+            else if (y->shndx == 0xfff1) snprintf(where, sizeof(where), "ABS");
+            else if (y->shndx == 0xfff2) snprintf(where, sizeof(where), "COMMON");
+            else if (y->shndx < e_shnum) {
+                const char *sn = str_at(shstr, shstr_len, secs[y->shndx].name_off);
+                snprintf(where, sizeof(where), "section=%s", sn ? sn : "<bad-name>");
+            } else snprintf(where, sizeof(where), "shndx=%u", y->shndx);
+            printf("  [%u] %s type=%s bind=%s vis=%s %s value=0x%" PRIx64 " size=0x%" PRIx64 "\n",
+                   i, label, tn ? tn : "?", bn ? bn : "?", vn ? vn : "?", where, y->value,
+                   y->size);
+        }
+    } else {
+        printf("symbols: 0\n");
+    }
+
+    // Relocation sections, in section order.
+    uint32_t nrel = 0;
+    for (uint32_t i = 1; i < e_shnum; i++)
+        if (secs[i].type == TELF_SHT_RELA) nrel += (uint32_t)(secs[i].size / 24);
+    printf("relocations: %u\n", nrel);
+    for (uint32_t i = 1; i < e_shnum; i++) {
+        const ViewSec *rs = &secs[i];
+        if (rs->type != TELF_SHT_RELA) continue;
+        const char *rname = str_at(shstr, shstr_len, rs->name_off);
+        const char *target =
+            rs->info < e_shnum ? str_at(shstr, shstr_len, secs[rs->info].name_off) : NULL;
+        printf("  %s target=%s:\n", rname ? rname : "<bad-name>", target ? target : "?");
+        uint32_t count = (uint32_t)(rs->size / 24);
+        for (uint32_t j = 0; j < count; j++) {
+            uint64_t at = rs->offset + (uint64_t)j * 24;
+            uint64_t r_off, r_info, r_add;
+            rd_u64(&f, at, &r_off);
+            rd_u64(&f, at + 8, &r_info);
+            rd_u64(&f, at + 16, &r_add);
+            uint32_t symi = (uint32_t)(r_info >> 32);
+            uint32_t rtype = (uint32_t)(r_info & 0xffffffffu);
+            const char *sym_name = "?";
+            if (syms && symi < nsyms) {
+                const ViewSym *y = &syms[symi];
+                if (y->name && y->name[0]) sym_name = y->name;
+                else if ((y->info & 0xf) == TELF_STT_SECTION && y->shndx > 0 &&
+                         y->shndx < e_shnum) {
+                    const char *sn = str_at(shstr, shstr_len, secs[y->shndx].name_off);
+                    if (sn) sym_name = sn;
+                }
+            }
+            const char *rt = reloc_type_name(rtype);
+            char rtbuf[32];
+            if (!rt) snprintf(rtbuf, sizeof(rtbuf), "R_X86_64_%u", rtype);
+            printf("    offset=0x%" PRIx64 " type=%s symbol=%s addend=%" PRId64 "\n", r_off,
+                   rt ? rt : rtbuf, sym_name, (int64_t)r_add);
+        }
+    }
+    free(syms);
+    free(secs);
+    return 0;
+}
+
+static const char *OBJDUMP_USAGE =
+    "Usage: tandem objdump [options] <file.o>...\n"
+    "\n"
+    "Prints an ELF64 object's header, sections, symbols and relocations.\n"
+    "\n"
+    "Options\n"
+    "  --write-fixture <path>  write the built-in ELF64 fixture object\n"
+    "  -h, --help              show this message\n";
+
+int objdump_command(int argc, char **argv) {
+    const char *fixture = NULL;
+    const char *files[64];
+    int nfiles = 0;
+    for (int i = 0; i < argc; i++) {
+        const char *a = argv[i];
+        if (strcmp(a, "-h") == 0 || strcmp(a, "--help") == 0) {
+            fputs(OBJDUMP_USAGE, stdout);
+            return 0;
+        }
+        if (strcmp(a, "--write-fixture") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "tandem objdump: --write-fixture needs a path\n");
+                return 2;
+            }
+            fixture = argv[++i];
+        } else if (a[0] == '-') {
+            fprintf(stderr, "tandem objdump: unknown option %s\n\n%s", a, OBJDUMP_USAGE);
+            return 2;
+        } else if (nfiles < 64) {
+            files[nfiles++] = a;
+        }
+    }
+    int status = 0;
+    if (fixture) {
+        ElfObject obj;
+        elf_fixture(&obj);
+        char err[256];
+        if (!elf_write(fixture, &obj, err, sizeof(err))) {
+            fprintf(stderr, "tandem objdump: %s\n", err);
+            status = 1;
+        }
+    }
+    for (int i = 0; i < nfiles; i++) {
+        unsigned char *buf = NULL;
+        size_t len = 0;
+        if (!read_file(files[i], &buf, &len)) {
+            fprintf(stderr, "tandem objdump: %s: %s\n", files[i], strerror(errno));
+            status = 1;
+            continue;
+        }
+        if (dump_object(files[i], buf, len) != 0) status = 1;
+        free(buf);
+    }
+    if (!fixture && nfiles == 0) {
+        fputs(OBJDUMP_USAGE, stderr);
+        return 2;
+    }
+    return status;
+}

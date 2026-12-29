@@ -634,6 +634,7 @@ tandem repl                       one line at a time; :quit leaves
 tandem pkg <dir>                  resolve a local package and its load order
 tandem test [--watch]             run the case files
 tandem exports [--json] lib.so    print a built library's surface
+tandem objdump file.o             print an object's header, sections, symbols and relocations
 tandem update [--check]           fetch and install the latest release
 tandem version                    print the version
 ```
