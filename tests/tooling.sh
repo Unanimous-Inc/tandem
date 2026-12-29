@@ -2484,6 +2484,20 @@ if wanted tree; then
     fi
 fi
 
+# ------------------------------------------------------- own backend SSE
+#
+# compiler/x64_sse.c lowers f64 (SSE2) instructions. The test compiles the
+# unit with the frame-slot helpers and executes every emitted operation, so a
+# wrong ucomisd predicate, conversion or NaN-boxing step fails here before the
+# whole own backend has to build.
+if wanted sse; then
+    if out=$("$here/x64-sse.sh" 2>&1); then
+        ok "sse ($(printf '%s' "$out" | tail -1))"
+    else
+        bad sse "$(printf '%s' "$out" | tail -3 | tr '\n' ' ')"
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
