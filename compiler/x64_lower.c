@@ -713,6 +713,22 @@ static IrVal emit_call(L *l, Node *n) {
         compile_error(n->line, n->col, "the own backend cannot resolve this call yet");
         return IR_NOVAL;
     }
+    if (l->std_tier && callee && callee->kind == N_MEMBER &&
+        callee->as.member.object->kind == N_THIS &&
+        callee->as.member.object->as.thisExpr.isSuper) {
+        IrFunc *mf = ensure_closure_fn(l, target);
+        IrVal recv = l->has_this ? l->this_val : 0;
+        uint32_t ac = (uint32_t)n->as.call.args.len;
+        IrVal vals[8];
+        vals[0] = recv;
+        vals[1] = i32_const(l, (int)ac);
+        for (uint32_t k = 0; k < 6; k++)
+            vals[2 + k] = k < ac
+                ? as_type(l, emit_expr(l, n->as.call.args.data[k]),
+                          ast_type(n->as.call.args.data[k]), IR_T_I64)
+                : emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+        return emit_inst(l, ir_call(&l->b, mf->name, mf->sig, vals, 8, 0));
+    }
     if (l->std_tier && target && !target->isDecl) {
         IrVal fnv = as_type(l, emit_expr(l, callee), ast_type(callee), IR_T_I64);
         IrVal argc = IR_NOVAL;
@@ -723,7 +739,13 @@ static IrVal emit_call(L *l, Node *n) {
         return rt_call(l, "tandem_call", IR_T_I64, pt, args, 5);
     }
     FnMap *fm = fn_find(l, target);
+    if (!fm && target && target->recvParam)
+        fm = NULL;
     if (!fm) {
+        if (target && target->recvParam) {
+            compile_error(n->line, n->col, "the own backend cannot resolve '%s'", target->name);
+            return IR_NOVAL;
+        }
         compile_error(n->line, n->col, "the own backend cannot resolve '%s'", target->name);
         return IR_NOVAL;
     }
