@@ -344,16 +344,30 @@ static bool const_num(Node *n, double *out) {
 
 // ---- strings and globals --------------------------------------------------
 
+static uint32_t utf8_cp_len(const char *s, size_t len) {
+    uint32_t n = 0;
+    for (size_t i = 0; i < len;) {
+        unsigned char c = (unsigned char)s[i];
+        size_t k = 1;
+        if (c >= 0xC2 && c <= 0xDF) k = 2;
+        else if (c >= 0xE0 && c <= 0xEF) k = 3;
+        else if (c >= 0xF0 && c <= 0xF4) k = 4;
+        if (i + k > len) k = 1;
+        for (size_t j = 1; j < k; j++)
+            if (((unsigned char)s[i + j] & 0xC0) != 0x80) k = 1;
+        i += k;
+        n++;
+    }
+    return n;
+}
+
 static const char *intern_string(L *l, const char *s, size_t len) {
     for (int i = 0; i < l->nstrs; i++)
         if (l->str_lens[i] == len && memcmp(l->str_vals[i], s, len) == 0)
             return l->str_names[i];
     char name[64];
     snprintf(name, sizeof name, ".Lstr%d", l->strseq++);
-    uint32_t cplen = 0;
-    // Count UTF-8 code points for the cached length.
-    for (size_t i = 0; i < len; i++)
-        if (((unsigned char)s[i] & 0xC0) != 0x80) cplen++;
+    uint32_t cplen = utf8_cp_len(s, len);
     uint32_t size = (uint32_t)((32 + len + 1 + 7) & ~(size_t)7);
     uint8_t *init = (uint8_t *)calloc(size, 1);
     uint32_t tag = 1; // T_STR
@@ -361,8 +375,7 @@ static const char *intern_string(L *l, const char *s, size_t len) {
     memcpy(init + 4, &size, 4);
     uint32_t ulen = (uint32_t)len;
     memcpy(init + 8, &ulen, 4);
-    uint32_t cap = 0x40000000u | ulen; // STR_ASCII
-    if (cplen != ulen) cap = ulen;
+    uint32_t cap = cplen == ulen ? (0x40000000u) : 0u; // STR_ASCII only
     memcpy(init + 12, &cap, 4);
     memcpy(init + 24, &cplen, 4);
     memcpy(init + 32, s, len);
@@ -513,8 +526,12 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn);
 static IrVal emit_closure_value(L *l, FnNode *fn);
 static void emit_class_decl(L *l, ClassDecl *cls);
 
+static IrVal emit_builtin_call_mem(L *l, const char *nm, NodeVec *args);
+
 static IrVal emit_builtin_print(L *l, Node *n, bool newline) {
     NodeVec *args = &n->as.call.args;
+    if (args->len > 6)
+        return emit_builtin_call_mem(l, newline ? "println" : "print", args);
     IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
     IrVal vals[8];
     uint32_t argc = (uint32_t)args->len;
@@ -642,15 +659,35 @@ static const char *builtin_fn_name(int bid) {
     return NAMES[bid - 1];
 }
 
+static bool builtin_has_mem(const char *nm) {
+    return nm && (strcmp(nm, "print") == 0 || strcmp(nm, "println") == 0 ||
+                  strcmp(nm, "stringraw") == 0 || strcmp(nm, "fromcharcode") == 0 ||
+                  strcmp(nm, "fromcodepoint") == 0 ||
+                  strcmp(nm, "settimeout") == 0 || strcmp(nm, "setinterval") == 0);
+}
+
+static IrVal emit_builtin_call_mem(L *l, const char *nm, NodeVec *args) {
+    IrVal argc = IR_NOVAL;
+    IrVal argv = emit_argv_ptr(l, args, &argc);
+    IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+    char fnname[80];
+    snprintf(fnname, sizeof fnname, "tandem_b_%s_mem", nm);
+    IrVal vals[3] = {undef, argc, argv};
+    IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_PTR};
+    return rt_call(l, fnname, IR_T_I64, pt, vals, 3);
+}
+
 static IrVal emit_builtin_call(L *l, Node *n, int bid) {
     const char *nm = builtin_fn_name(bid);
     if (!nm) {
         compile_error(n->line, n->col, "the own backend does not know builtin %d", bid);
         return IR_NOVAL;
     }
+    NodeVec *args = &n->as.call.args;
+    if (args->len > 6 && builtin_has_mem(nm))
+        return emit_builtin_call_mem(l, nm, args);
     char fnname[64];
     snprintf(fnname, sizeof fnname, "tandem_b_%s", nm);
-    NodeVec *args = &n->as.call.args;
     IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
     IrVal vals[8];
     vals[0] = undef;
@@ -865,10 +902,7 @@ static IrVal emit_closure_value(L *l, FnNode *fn) {
     if (!irf) return IR_NOVAL;
     uint32_t ncap = (uint32_t)fn->captures.len;
     uint32_t flags = 0;
-    int nfixed = 0;
-    for (int i = 0; i < (int)fn->params.len; i++)
-        if (!fn->params.data[i]->isReceiver) nfixed++;
-    if (fn->info && fn->info->isMem && nfixed > 6) flags |= X64_FN_MEM;
+    if (fn->info && fn->info->isMem) flags |= X64_FN_MEM;
     if (fn->isGenerator) flags |= X64_FN_GEN;
     if (fn->isAsync) flags |= X64_FN_ASYNC;
     uint32_t min_args = fn->info ? (uint32_t)fn->info->minArgs : 0;
@@ -1430,7 +1464,7 @@ static IrVal emit_expr(L *l, Node *n) {
                 const char *cs;
                 size_t cl;
                 if (const_str(l, obj, &cs, &cl)) {
-                    double d = (double)cl;
+                    double d = (double)utf8_cp_len(cs, cl);
                     if (l->std_tier) {
                         uint64_t bits = 0;
                         memcpy(&bits, &d, 8);
@@ -1704,6 +1738,19 @@ static IrVal emit_expr(L *l, Node *n) {
             IrVal args[3] = {v, i32_const(l, n->line), i32_const(l, n->col)};
             IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
             return rt_call(l, "tandem_await", IR_T_I64, pt, args, 3);
+        }
+        case N_PAT_ITER: {
+            IrVal src = as_type(l, emit_expr(l, n->as.patIter.source),
+                                ast_type(n->as.patIter.source), IR_T_I64);
+            IrVal args[3] = {src, i32_const(l, n->line), i32_const(l, n->col)};
+            IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+            return rt_call(l, "tandem_iter_begin", IR_T_I64, pt, args, 3);
+        }
+        case N_PAT_SLOT: {
+            IrVal it = as_type(l, emit_expr(l, n->as.patSlot.iter),
+                               ast_type(n->as.patSlot.iter), IR_T_I64);
+            IrType pt[1] = {IR_T_I64};
+            return rt_call(l, "tandem_iter_step", IR_T_I64, pt, &it, 1);
         }
         case N_CALL:
             return emit_call(l, n);
@@ -2257,10 +2304,7 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
             ir_store(&l->b, slot, 0, 8);
         }
     }
-    int nfixed = 0;
-    for (int i = 0; i < (int)fn->params.len; i++)
-        if (!fn->params.data[i]->isReceiver) nfixed++;
-    bool memcall = fn->info && fn->info->isMem && nfixed > 6;
+    bool memcall = fn->info && fn->info->isMem;
     bool has_rest = false;
     for (int i = 0; i < (int)fn->params.len; i++)
         if (fn->params.data[i]->rest) has_rest = true;
