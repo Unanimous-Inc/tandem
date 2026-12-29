@@ -64,6 +64,12 @@ test: bin/tandem
 	./tests/negative.sh
 	./tests/ir-verify.sh
 	./tests/differential.sh
+	./tests/no-toolchain.sh
+
+# The S5 landing gate on its own: a build with no C compiler or LLVM tool
+# on PATH and binaries whose DT_NEEDED names no LLVM library.
+test-no-toolchain: bin/tandem
+	./tests/no-toolchain.sh
 
 # The tooling checks on their own: fmt, lint, check, repl, pkg, and the v5
 # own-IR unit tests (builder, canonical printer, parser).
@@ -222,4 +228,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-x64-abi test-pool test-pool-tsan test-guard test-gc test-eh examples bench bench-legacy bench-suite clean
+.PHONY: all test test-tools test-no-toolchain test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-x64-abi test-pool test-pool-tsan test-guard test-gc test-eh examples bench bench-legacy bench-suite clean
