@@ -278,12 +278,17 @@ bool tandem_exe_path(char *buf, size_t cap) {
 
 // ---- precise stack maps --------------------------------------------------
 
-// The own backend emits a TandemGcSite array into this section (gcmap.h). The
-// linker defines the bounds; both symbols are weak so a program built by the
-// LLVM path (or any program with no maps) links unchanged and the collector
-// falls back to the conservative stack scan.
-extern const TandemGcSite __start_tandem_gc_maps[] __attribute__((weak));
-extern const TandemGcSite __stop_tandem_gc_maps[] __attribute__((weak));
+// The own backend emits a TandemGcSite array into the `tandem_gc_maps`
+// section and delimits it with tandem_gc_maps_begin/end (gcmap.h). The weak
+// definitions here alias one empty site so a program built by the LLVM path
+// (or any program with no maps) links unchanged, and the own backend's strong
+// labels replace them. Definitions, not undefined weak references: ld64 on
+// Darwin refuses the latter at link time.
+static const TandemGcSite tandem_gc_maps_none[1] = {{0}};
+extern const TandemGcSite tandem_gc_maps_begin[1]
+    __attribute__((weak, alias("tandem_gc_maps_none")));
+extern const TandemGcSite tandem_gc_maps_end[1]
+    __attribute__((weak, alias("tandem_gc_maps_none")));
 static const TandemGcSite *stack_sites = NULL;
 static size_t nstack_sites = 0;
 
@@ -666,11 +671,12 @@ static void gc_collect(void) {
     mark_len = 0;
 
     // Prefer a linked section over a table installed by a test.
-    if (!stack_sites && &__start_tandem_gc_maps != NULL && &__stop_tandem_gc_maps != NULL) {
-        size_t bytes = (size_t)((const char *)__stop_tandem_gc_maps -
-                                (const char *)__start_tandem_gc_maps);
+    const char *map_lo = (const char *)tandem_gc_maps_begin;
+    const char *map_hi = (const char *)tandem_gc_maps_end;
+    if (!stack_sites && map_hi > map_lo) {
+        size_t bytes = (size_t)(map_hi - map_lo);
         if (bytes >= sizeof(TandemGcSite))
-            tandem_gc_set_stack_maps(__start_tandem_gc_maps, bytes);
+            tandem_gc_set_stack_maps(map_lo, bytes);
     }
     // Maps cover the main C stack only; a coroutine stack stays conservative.
     bool precise_stack = false;
