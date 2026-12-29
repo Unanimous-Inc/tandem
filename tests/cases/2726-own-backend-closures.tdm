@@ -1,0 +1,13 @@
+// Closures, captured cells, callbacks and named recursive function values
+// through the own backend.
+const add = (a, b) => a + b;
+assert(add(2, 3) === 5);
+let acc = 0;
+const bump = () => { acc += 1; };
+bump(); bump();
+assert(acc === 2);
+const fact = fn self(n) { return n < 2 ? 1 : n * self(n - 1); };
+assert(fact(5) === 120);
+const doubled = [1, 2, 3].map(x => x * 2);
+assert(doubled.join(",") === "2,4,6");
+println("closures ok");

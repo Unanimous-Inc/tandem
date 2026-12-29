@@ -819,7 +819,7 @@ static bool check_types(VCtx *c, const IrBlock *b, uint32_t bi,
     }
     if (op == IR_CALL || op == IR_CALLI) {
         const IrSig *sig = in->u.call.sig;
-        if (in->u.call.flags & ~(IR_CALL_PURE | IR_CALL_SAFEPOINT | IR_CALL_TAIL))
+        if (in->u.call.flags & ~(IR_CALL_PURE | IR_CALL_SAFEPOINT | IR_CALL_TAIL | IR_CALL_NO_FAST))
             return fail(c, "flags", b, "call carries unknown flag bits %u",
                         in->u.call.flags);
         if (!sig) return fail(c, "call-signature", b, "call has no signature");

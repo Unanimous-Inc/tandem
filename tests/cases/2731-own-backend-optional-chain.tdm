@@ -1,0 +1,8 @@
+// Optional chaining lowers to the runtime's optional member read.
+const o: any = null;
+assert(o?.x === undefined);
+const p = { x: 1 };
+assert(p?.x === 1);
+const s = "abc";
+assert(s?.length === 3);
+println("opt ok");

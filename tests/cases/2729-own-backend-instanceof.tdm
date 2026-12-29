@@ -1,0 +1,7 @@
+// The `is` operator reads the runtime class identity in the own backend.
+const e = new Error("x");
+assert(e is Error);
+assert(!(e is Date));
+const d = new Date(0);
+assert(d is Date);
+println("is ok");

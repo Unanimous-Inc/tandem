@@ -1,0 +1,10 @@
+// Builtin calls and template interpolation through the own backend's std
+// lowering: the builtin dispatcher, string conversion and concatenation.
+assert(String.fromCharCode(65) === "A");
+assert(parseInt("ff", 16) === 255);
+const name = "tandem";
+const n = 41;
+assert(`hello ${name}` === "hello tandem");
+assert(`${n + 1}` === "42");
+assert(("x" + 1) === "x1");
+println("builtins ok");

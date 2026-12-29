@@ -565,6 +565,9 @@ static bool sc_direct_call(X64Ctx *ctx, const IrInst *i, const char *fn,
 
 bool x64_strcol_emit(X64Ctx *ctx, const IrInst *i) {
     if (i->op != IR_CALL || !i->u.call.callee) return false;
+    // A lowering that asks for the runtime call itself (IR_CALL_NO_FAST) keeps
+    // the plain System V call: the inline fast paths are an optimisation.
+    if (i->u.call.flags & IR_CALL_NO_FAST) return false;
     const char *name = i->u.call.callee;
     if (strcmp(name, X64_STRCOL_STR_LENGTH) == 0)
         return sc_str_length(ctx, i);

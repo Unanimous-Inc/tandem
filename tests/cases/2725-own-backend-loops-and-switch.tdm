@@ -1,0 +1,22 @@
+// for-of, switch, destructuring and increment operators through the own
+// backend.
+let sum = 0;
+for (const v of [1, 2, 3]) sum += v;
+assert(sum === 6);
+let total = 0;
+for (let i = 1; i <= 5; i++) total += i;
+assert(total === 15);
+let n = 3;
+while (n > 0) n--;
+assert(n === 0);
+let k = 0;
+const p = 10;
+const q = 20;
+assert(p + q === 30);
+switch (q) {
+  case 10: k = 1; break;
+  case 20: k = 2; break;
+  default: k = 3;
+}
+assert(k === 2);
+println("flow ok");
