@@ -33,7 +33,7 @@ runtime ABI are kept.
 
 ## Where the compiler is today
 
-At `4b3432a98b85818311dd1723c2000a7b2302aa518e9c064bc48d6ccd6952c627`
+At `216b3fb1f926878d8181ccb34080a083ff2a3d0a25d22943d5dcec4aa109b999`
 (29 December 2026):
 
 ```
@@ -41,15 +41,15 @@ source -> lexer.c -> parser.c -> analyze.c/types.c -> irgen.c (LLVM IR text)
        -> clang -c (one object per partition) -> clang + ld.lld (final link)
 ```
 
-- `compiler/` is 35,698 lines across `*.c` and `*.h` (23 files). The pieces
-  this plan replaces are `compiler/irgen.c` (10,463 lines, which emits textual
-  LLVM IR) and the toolchain half of `compiler/build.c` (1,640 lines: `TANDEM_CC`,
+- `compiler/` is 45,735 lines across `*.c` and `*.h` (39 files). The pieces
+  this plan replaces are `compiler/irgen.c` (10,739 lines, which emits textual
+  LLVM IR) and the toolchain half of `compiler/build.c` (1,735 lines: `TANDEM_CC`,
   `TANDEM_TOOLCHAIN`, `TANDEM_LD`, `probe_environment`, `runtime_ir`,
   `linker_name`, the `clang`/`llvm-link`/`llc` argv builders).
 - `irgen.c` partitions a program into one IR module per core (up to 16,
   `backend_jobs` in `build.c`), emits LLVM IR text, and `build.c` compiles each
   partition with `clang -O3 -c`. The runtime -- 48 `.c` files and 11 `.h`
-  files, 60,411 and 18,877 lines -- is compiled by clang to LLVM IR at `-O1`
+  files, 60,452 and 18,877 lines -- is compiled by clang to LLVM IR at `-O1`
   (`-S -emit-llvm`), cached by content hash under `~/.cache/tandem/runtime-*`,
   merged into partition 0 with `llvm-link`, then the objects are linked by
   `clang` driving `ld.lld`.
@@ -60,6 +60,13 @@ source -> lexer.c -> parser.c -> analyze.c/types.c -> irgen.c (LLVM IR text)
   `build_library` (`--shared`), `build_c_library` (`--c-shared`),
   `build_core`/`build_alloc` (the no-std tiers), `emit_assembly` (`tandem asm`),
   and `tandem repl`, which compiles one binary per line.
+- The own backend's pieces are arriving in the tree ahead of the switch:
+  `compiler/ir.h`/`compiler/ir.c` (the S1 typed SSA IR, with `tests/ir-tests.sh`),
+  `compiler/x64.c`, `compiler/x64_lower.c`, `compiler/x64_abi.c`,
+  `compiler/x64_sse.c`, `compiler/x64_rt.c`, `compiler/x64_eh.c`,
+  `compiler/x64_coro.c` and `compiler/x64asm.c`. `build` accepts
+  `--backend=own` and still defaults to `llvm`; `tandem ir` still prints LLVM
+  IR and plain `tandem asm` still prints clang's assembly at this head.
 - The release ships the compiler side of LLVM: `.github/workflows/release.yml`
   installs `clang-18 lld-18 llvm-18` and copies `clang`, `ld.lld`,
   `llvm-link`, `llc`, `libLLVM.so.18.1`, `libclang-cpp.so.18.1`, the clang
@@ -271,7 +278,7 @@ release size.
 ## 5. The runtime and std without clang: what the tree forces
 
 The runtime is not a C library that happens to be nearby; it is Tandem's
-semantics. At `4b3432a` it is 48 C files (60,411 lines) and 11 headers
+semantics. At `216b3fb1` it is 48 C files (60,452 lines) and 11 headers
 (18,877 lines). It is compiled from source on the machine, by clang, on first
 use. If clang goes and nothing replaces it, every Tandem compile fails at the
 runtime, not at the user's code.
@@ -290,7 +297,7 @@ the runtime:
 - optional system libraries linked when present: sqlite3 (`runtime/sqlite.c`),
   zstd (`runtime/zstd.c`), lzma (`runtime/xz.c`), zlib for gzip
   (`runtime/gzip.c`);
-- the compiler's own C sources (`compiler/`, 35,698 lines) are built by a C
+- the compiler's own C sources (`compiler/`, 45,735 lines) are built by a C
   compiler at build time; that build step is not part of the user's compile.
 
 **The three candidates, and the recommendation.**
@@ -497,6 +504,14 @@ PR that lands it. The `stages` group in `tests/docs.sh` backs the table up: a
 stage marked `landed` whose row names a file this tree does not hold, or a
 `tandem` command the compiler's `--help` does not print, fails `make test-docs`.
 A stage that is not landed has no claim made about it.
+
+At `216b3fb1`, S1's IR files (#789), S2's frame-slot backend, SysV ABI and
+encoder (#791, #795, #792) and S3's exceptions, SSE, runtime calls and
+coroutines (#784, #783, #785, #781) are merged on `main`. No stage has its
+whole row's gate yet -- `tandem ir` still prints LLVM IR, plain `tandem asm`
+still prints clang's assembly, the string/collection, GC-stack-map and C-ABI
+lowerings are not in, and there is no ELF writer -- so all four read `in
+flight`.
 
 The gates are cumulative: later stages do not waive earlier ones. Two details
 that are part of the green bar rather than a later cleanup:
