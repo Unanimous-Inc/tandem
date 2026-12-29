@@ -2207,12 +2207,28 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     }
     int argi = 0;
     for (int i = 0; i < (int)fn->params.len; i++) {
+    bool has_rest = false;
+    for (int i = 0; i < (int)fn->params.len; i++)
+        if (fn->params.data[i]->rest) has_rest = true;
+    IrVal restbuf = IR_NOVAL;
+    if (has_rest) {
+        restbuf = entry_alloca(l, 48, 8);
+        for (int k = 0; k < 6; k++) {
+            IrVal slot = emit_inst(l, ir_gep_const(&l->b, restbuf, (int64_t)(k * 8)));
+            ir_store(&l->b, slot, (IrVal)(2 + k), 8);
+        }
+    }
         Param *p = fn->params.data[i];
         IrVal arg;
         if (p->isReceiver) {
             arg = 0;
         } else if (argi < 6) {
             arg = (IrVal)(2 + argi);
+        } else if (p->rest && restbuf != IR_NOVAL) {
+            IrVal rargs[3] = {restbuf, i32_const(l, argi), (IrVal)1};
+            IrType rpt[3] = {IR_T_PTR, IR_T_I32, IR_T_I32};
+            arg = rt_call(l, "tandem_array_from_range", IR_T_I64, rpt, rargs, 3);
+            argi++;
             argi++;
         } else {
             continue;
