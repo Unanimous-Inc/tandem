@@ -1,0 +1,12 @@
+//! expect: alloca-block
+//! names: entry
+module {
+  func @f() -> i64 {
+  entry:
+    br next
+  next:
+    %1 = alloca 8 align 8
+    %2 = load i64 %1 align 8
+    ret i64 %2
+  }
+}

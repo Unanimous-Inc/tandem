@@ -1,0 +1,14 @@
+//! expect: operand-type
+//! names: condbr
+module {
+  func @f() -> i64 {
+  entry:
+    %1 = const i64 1
+    condbr %1, yes, no
+  yes:
+    ret i64 %1
+  no:
+    %2 = const i64 2
+    ret i64 %2
+  }
+}

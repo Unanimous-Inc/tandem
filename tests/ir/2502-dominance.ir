@@ -1,0 +1,17 @@
+//! expect: dominance
+//! names: left
+module {
+  func @f() -> i64 {
+  entry:
+    %1 = const i1 1
+    condbr %1, left, right
+  left:
+    %2 = const i64 7
+    br join
+  right:
+    br join
+  join:
+    %3 = add i64 %2, %2
+    ret i64 %3
+  }
+}

@@ -1,0 +1,9 @@
+//! expect: call-signature
+//! names: @missing
+module {
+  func @f() -> i64 {
+  entry:
+    %1 = call @missing() -> i64
+    ret i64 %1
+  }
+}

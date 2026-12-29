@@ -1,0 +1,9 @@
+//! expect: operand-type
+//! names: ret
+module {
+  func @f() -> i64 {
+  entry:
+    %1 = const i32 1
+    ret i32 %1
+  }
+}

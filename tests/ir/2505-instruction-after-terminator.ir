@@ -1,0 +1,10 @@
+//! expect: terminator
+//! names: after
+module {
+  func @f() -> i64 {
+  entry:
+    %1 = const i64 1
+    ret i64 %1
+    %2 = const i64 2
+  }
+}

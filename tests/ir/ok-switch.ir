@@ -1,0 +1,14 @@
+module {
+  func @classify(i64) -> i64 {
+  entry:
+    %1 = const i64 0
+    %2 = const i64 1
+    switch %0, other [ 0 -> zero, 1 -> one ]
+  zero:
+    ret i64 %1
+  one:
+    ret i64 %2
+  other:
+    ret i64 %0
+  }
+}
