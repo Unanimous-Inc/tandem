@@ -2278,6 +2278,17 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
         IrVal arg;
         if (p->isReceiver) {
             arg = 0;
+        } else if (memcall) {
+            IrVal argvp = emit_inst(l, ir_inttoptr(&l->b, (IrVal)2));
+            if (p->rest) {
+                IrVal rargs[3] = {argvp, i32_const(l, argi), (IrVal)1};
+                IrType rpt[3] = {IR_T_PTR, IR_T_I32, IR_T_I32};
+                arg = rt_call(l, "tandem_array_from_range", IR_T_I64, rpt, rargs, 3);
+            } else {
+                IrVal slot = emit_inst(l, ir_gep_const(&l->b, argvp, (int64_t)(argi * 8)));
+                arg = emit_inst(l, ir_load(&l->b, slot, IR_T_I64, 8));
+            }
+            argi++;
         } else if (p->rest && restbuf != IR_NOVAL) {
             IrVal rargs[3] = {restbuf, i32_const(l, argi), (IrVal)1};
             IrType rpt[3] = {IR_T_PTR, IR_T_I32, IR_T_I32};
