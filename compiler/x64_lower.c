@@ -1531,33 +1531,35 @@ static IrVal emit_expr(L *l, Node *n) {
                 compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
                 return IR_NOVAL;
             }
-            FnNode *fn = n->as.fnExpr.fn;
-            if (!fn) return IR_NOVAL;
-            IrFunc *irf = ensure_closure_fn(l, fn);
-            if (!irf) return IR_NOVAL;
-            uint32_t ncap = (uint32_t)fn->captures.len;
-            uint32_t flags = 0;
-            if (fn->info && fn->info->isMem) flags |= X64_FN_MEM;
-            if (fn->isGenerator) flags |= X64_FN_GEN;
-            if (fn->isAsync) flags |= X64_FN_ASYNC;
-            uint32_t min_args = fn->info ? (uint32_t)fn->info->minArgs : 0;
-            uint32_t max_args = fn->info && fn->info->maxArgs != INT_MAX
-                                    ? (uint32_t)fn->info->maxArgs
-                                    : 0xffffffffu;
-            IrVal closure = x64_closure_new(&l->b, irf->name, (uint32_t)fn->params.len,
-                                            flags, ncap, min_args, max_args);
-            for (uint32_t k = 0; k < ncap; k++) {
-                Sym *cs = fn->captures.data[k];
-                Var *v = cs ? var_find(l, cs->id) : NULL;
-                if (!v || !v->is_cell) {
-                    compile_error(n->line, n->col, "cannot capture '%s' in the own backend",
-                                  cs && cs->name ? cs->name : "?");
-                    return IR_NOVAL;
-                }
-                IrVal cell = emit_inst(l, ir_load(&l->b, v->ptr, IR_T_I64, 8));
-                x64_closure_set_cell(&l->b, closure, k, cell);
+            return emit_closure_value(l, n->as.fnExpr.fn);
+        }
+        case N_SUPER_CALL: {
+            if (!l->std_tier) {
+                compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
+                return IR_NOVAL;
             }
-            return closure;
+            ClassDecl *cls = n->as.superCall.cls;
+            if (!cls || !cls->parent) return IR_NOVAL;
+            IrVal self = l->has_this ? l->this_val : 0;
+            Var *pv = cls->parent->sym ? var_find(l, cls->parent->sym->id) : NULL;
+            Var *cv = cls->sym ? var_find(l, cls->sym->id) : NULL;
+            IrVal parentv = pv ? var_read(l, pv)
+                               : emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+            IrVal clsv = cv ? var_read(l, cv)
+                            : emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+            IrVal argc = IR_NOVAL;
+            IrVal argv = emit_argv_ptr(l, &n->as.superCall.args, &argc);
+            IrVal a[7] = {self, parentv, clsv, argc, argv,
+                          i32_const(l, n->line), i32_const(l, n->col)};
+            IrType pt[7] = {IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I32,
+                            IR_T_PTR, IR_T_I32, IR_T_I32};
+            rt_call_void(l, "tandem_super_call", pt, a, 7);
+            return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+        }
+        case N_THIS: {
+            if (l->std_tier && l->has_this) return l->this_val;
+            compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
+            return IR_NOVAL;
         }
         case N_OPT_CHAIN:
             return emit_expr(l, n->as.optChain.expr);
@@ -1603,6 +1605,8 @@ static IrVal emit_expr(L *l, Node *n) {
             return emit_call(l, n);
         case N_AS:
             return emit_expr(l, n->as.asExpr.expr);
+        case N_CHECK:
+            return emit_expr(l, n->as.check.expr);
         default:
             compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
             return IR_NOVAL;
@@ -1650,6 +1654,9 @@ static void emit_stmt(L *l, Node *n) {
         case N_FN_DECL:
         case N_IFACE_DECL:
         case N_TYPE_ALIAS:
+            return;
+        case N_CLASS_DECL:
+            emit_class_decl(l, n->as.classDecl.cls);
             return;
         case N_BLOCK: {
             NodeVec *items = &n->as.block.items;
