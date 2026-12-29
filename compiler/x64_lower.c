@@ -504,18 +504,71 @@ static IrVal emit_runtime_method(L *l, Node *n) {
     return emit_inst(l, ir_call(&l->b, "tandem_str_method", sig, vals, 9, 0));
 }
 
-static IrVal emit_argv_ptr(L *l, NodeVec *args, uint32_t *argc_out) {
+static IrVal emit_argv_ptr(L *l, NodeVec *args, IrVal *argc_out) {
     uint32_t n = (uint32_t)args->len;
-    *argc_out = n;
-    if (n == 0) return emit_inst(l, ir_const_null(&l->b));
-    IrVal buf = entry_alloca(l, n * 8, 8);
+    bool spread = false;
+    for (uint32_t k = 0; k < n; k++)
+        if (args->data[k]->kind == N_SPREAD) spread = true;
+    if (!spread) {
+        *argc_out = i32_const(l, (int)n);
+        if (n == 0) return emit_inst(l, ir_const_null(&l->b));
+        IrVal buf = entry_alloca(l, n * 8, 8);
+        for (uint32_t k = 0; k < n; k++) {
+            Node *a = args->data[k];
+            IrVal v = as_type(l, emit_expr(l, a), ast_type(a), IR_T_I64);
+            IrVal slot = emit_inst(l, ir_gep_const(&l->b, buf, (int64_t)(k * 8)));
+            ir_store(&l->b, slot, v, 8);
+        }
+        return buf;
+    }
+    // Dynamic argument list: build a temporary array and pass its storage.
+    int cap = (int)n * 2 > 8 ? (int)n * 2 : 8;
+    IrVal capv = emit_inst(l, ir_const_int(&l->b, IR_T_I64, cap));
+    IrType p1[1] = {IR_T_I64};
+    IrVal arr = rt_call(l, "tandem_array_new", IR_T_I64, p1, &capv, 1);
+    IrType pp[2] = {IR_T_I64, IR_T_I64};
     for (uint32_t k = 0; k < n; k++) {
         Node *a = args->data[k];
+        if (a->kind == N_SPREAD) {
+            Node *src = a->as.spread.arg;
+            IrVal sv = as_type(l, emit_expr(l, src), ast_type(src), IR_T_I64);
+            IrVal a3[3] = {sv, i32_const(l, a->line), i32_const(l, a->col)};
+            IrType p3[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+            IrVal itstate = rt_call(l, "tandem_iter_begin", IR_T_I64, p3, a3, 3);
+            IrBlock *sl = ir_block_new(l->f, NULL);
+            IrBlock *sb = ir_block_new(l->f, NULL);
+            IrBlock *sd = ir_block_new(l->f, NULL);
+            ir_br(&l->b, sl);
+            l->terminated = true;
+            ir_builder_at(&l->b, sl);
+            l->terminated = false;
+            IrVal itv = rt_call(l, "tandem_iter_step", IR_T_I64, p1, &itstate, 1);
+            IrVal dn = rt_call(l, "tandem_iter_done", IR_T_I1, p1, &itstate, 1);
+            ir_condbr(&l->b, dn, sd, sb);
+            l->terminated = true;
+            ir_builder_at(&l->b, sb);
+            l->terminated = false;
+            IrVal pa[2] = {arr, itv};
+            rt_call_void(l, "tandem_array_push", pp, pa, 2);
+            ir_br(&l->b, sl);
+            l->terminated = true;
+            ir_builder_at(&l->b, sd);
+            l->terminated = false;
+            continue;
+        }
         IrVal v = as_type(l, emit_expr(l, a), ast_type(a), IR_T_I64);
-        IrVal slot = emit_inst(l, ir_gep_const(&l->b, buf, (int64_t)(k * 8)));
-        ir_store(&l->b, slot, v, 8);
+        IrVal pa[2] = {arr, v};
+        rt_call_void(l, "tandem_array_push", pp, pa, 2);
     }
-    return buf;
+    IrVal mask = emit_inst(l, ir_const_int(&l->b, IR_T_I64, 0x0000FFFFFFFFFFFFLL));
+    IrVal raw = emit_inst(l, ir_bin(&l->b, IR_AND, arr, mask));
+    IrVal obj = emit_inst(l, ir_inttoptr(&l->b, raw));
+    IrVal lenslot = emit_inst(l, ir_gep_const(&l->b, obj, 8));
+    IrVal len32 = emit_inst(l, ir_load(&l->b, lenslot, IR_T_I32, 4));
+    *argc_out = len32;
+    IrVal datacell = emit_inst(l, ir_gep_const(&l->b, obj, 16));
+    IrVal data = emit_inst(l, ir_load(&l->b, datacell, IR_T_PTR, 8));
+    return data;
 }
 
 static const char *builtin_fn_name(int bid) {
@@ -566,18 +619,18 @@ static IrVal emit_call(L *l, Node *n) {
     if (l->std_tier && callee && callee->kind == N_MEMBER && !target) {
         Node *obj = callee->as.member.object;
         IrVal recv = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
-        uint32_t argc = 0;
+        IrVal argc = IR_NOVAL;
         IrVal argv = emit_argv_ptr(l, &n->as.call.args, &argc);
         if (callee->as.member.methodId) {
             IrVal args[6] = {i32_const(l, callee->as.member.methodId), recv,
-                             i32_const(l, (int)argc), argv,
+                             argc, argv,
                              i32_const(l, n->line), i32_const(l, n->col)};
             IrType pt[6] = {IR_T_I32, IR_T_I64, IR_T_I32, IR_T_PTR,
                             IR_T_I32, IR_T_I32};
             return rt_call(l, "tandem_method_call", IR_T_I64, pt, args, 6);
         }
         const char *prop = callee->as.member.prop ? callee->as.member.prop : "";
-        IrVal args[6] = {recv, cstring_ptr(l, prop), i32_const(l, (int)argc), argv,
+        IrVal args[6] = {recv, cstring_ptr(l, prop), argc, argv,
                          i32_const(l, n->line), i32_const(l, n->col)};
         IrType pt[6] = {IR_T_I64, IR_T_PTR, IR_T_I32, IR_T_PTR,
                         IR_T_I32, IR_T_I32};
@@ -591,9 +644,9 @@ static IrVal emit_call(L *l, Node *n) {
     if (!target) {
         if (l->std_tier && callee) {
             IrVal fnv = as_type(l, emit_expr(l, callee), ast_type(callee), IR_T_I64);
-            uint32_t argc = 0;
+            IrVal argc = IR_NOVAL;
             IrVal argv = emit_argv_ptr(l, &n->as.call.args, &argc);
-            IrVal args[5] = {fnv, i32_const(l, (int)argc), argv,
+            IrVal args[5] = {fnv, argc, argv,
                              i32_const(l, n->line), i32_const(l, n->col)};
             IrType pt[5] = {IR_T_I64, IR_T_I32, IR_T_PTR, IR_T_I32, IR_T_I32};
             return rt_call(l, "tandem_call", IR_T_I64, pt, args, 5);
@@ -603,9 +656,9 @@ static IrVal emit_call(L *l, Node *n) {
     }
     if (l->std_tier && target && !target->isDecl) {
         IrVal fnv = as_type(l, emit_expr(l, callee), ast_type(callee), IR_T_I64);
-        uint32_t argc = 0;
+        IrVal argc = IR_NOVAL;
         IrVal argv = emit_argv_ptr(l, &n->as.call.args, &argc);
-        IrVal args[5] = {fnv, i32_const(l, (int)argc), argv,
+        IrVal args[5] = {fnv, argc, argv,
                          i32_const(l, n->line), i32_const(l, n->col)};
         IrType pt[5] = {IR_T_I64, IR_T_I32, IR_T_PTR, IR_T_I32, IR_T_I32};
         return rt_call(l, "tandem_call", IR_T_I64, pt, args, 5);
@@ -1237,9 +1290,9 @@ static IrVal emit_expr(L *l, Node *n) {
             }
             Node *callee = n->as.newExpr.callee;
             IrVal cv = as_type(l, emit_expr(l, callee), ast_type(callee), IR_T_I64);
-            uint32_t argc = 0;
+            IrVal argc = IR_NOVAL;
             IrVal argv = emit_argv_ptr(l, &n->as.newExpr.args, &argc);
-            IrVal args[5] = {cv, i32_const(l, (int)argc), argv,
+            IrVal args[5] = {cv, argc, argv,
                              i32_const(l, n->line), i32_const(l, n->col)};
             IrType pt[5] = {IR_T_I64, IR_T_I32, IR_T_PTR, IR_T_I32, IR_T_I32};
             return rt_call(l, "tandem_new", IR_T_I64, pt, args, 5);

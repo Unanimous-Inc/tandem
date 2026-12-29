@@ -1,0 +1,9 @@
+// Spread arguments build a dynamic argument list for runtime method calls in
+// the own backend.
+const xs = [1, 2];
+xs.push(...[3, 4]);
+assert(xs.join(",") === "1,2,3,4");
+const more = [5, ...xs];
+assert(more.length === 5 && more[0] === 5 && more[4] === 4);
+assert(Math.max(...xs) === 4);
+println("spread args ok");
