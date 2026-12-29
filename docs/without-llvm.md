@@ -150,7 +150,7 @@ memory model (fields, arrays, strings through the runtime), then the runtime
 ABI in full: calls, varargs, closures and indirect calls, heap allocation with
 collector stack maps, exceptions (`setjmp`/`longjmp` already in the runtime),
 coroutines (context switch over a saved `rsp`), and the C-ABI entry points
-`tests/cabi.sh` and `tests/ffi.sh` need.
+`tests/cabi.sh` needs.
 
 **ABI.** x86-64 System V as the platform defines it: arguments in
 `rdi, rsi, rdx, rcx, r8, r9` and `xmm0`-`xmm7`, integer return in `rax`,
