@@ -263,3 +263,63 @@ in the suite. Until then LLD is the default and the fallback.
 The C runtime and std must also be built when clang is gone; that is the next
 section, and it is the part that decides what "no LLVM" costs in build time and
 release size.
+
+## 5. The runtime and std without clang: what the tree forces
+
+The runtime is not a C library that happens to be nearby; it is Tandem's
+semantics. At `98ea33d` it is 47 C files (59,925 lines) and 11 headers
+(18,871 lines). It is compiled from source on the machine, by clang, on first
+use. If clang goes and nothing replaces it, every Tandem compile fails at the
+runtime, not at the user's code.
+
+What the tree actually requires of its C-to-Tandem replacement, from reading
+the runtime:
+
+- C11 + POSIX headers across 47 files: `<stdlib.h>`/`<string.h>` in all of
+  them, `<stdio.h>` in 26, `<unistd.h>` in 16, `<math.h>` and `<errno.h>` in
+  13; sockets, pthreads, `dlopen`/`dlsym` (4 files), `setjmp`/`longjmp` (4),
+  `va_list` varargs (4), `poll`, `ioctl`, `dirent`, `mmap`;
+- machine-dependent code in `runtime/coro.c`: the coroutine stack switch is
+  inline x86-64 assembly (three `__asm__` blocks, with a wasm path for
+  wasm32);
+- optional system libraries linked when present: sqlite3 (`runtime/sqlite.c`),
+  zstd (`runtime/zstd.c`), lzma (`runtime/xz.c`), zlib for gzip;
+- the compiler's own C sources (`compiler/`, 35,562 lines) are built by a C
+  compiler at build time; that build step is not part of the user's compile.
+
+**The three candidates, and the recommendation.**
+
+1. **Port the runtime to Tandem.** The end state the decision implies: one
+   language, our compiler, no C compiler in the release. The language already
+   has raw buffers (`memory.alloc`/`read`/`write`), C ABI calls (`extern`, the
+   C-ABI module surface), structs and arrays, and the runtime's collector and
+   string representations are already Tandem values. The parts that need care
+   are the inline-assembly context switch in `coro.c` (one small assembly stub
+   stays, emitted by our own assembler path), `va_list` at the C ABI boundary,
+   and the host surfaces that call libc through FFI. This is the largest piece
+   of v5 and it is why the stage list gives it its own stage with a file-by-file
+   differential: each ported file is compiled into the same program beside its
+   C twin and the same cases must give identical output.
+2. **A C-subset compiler of our own.** A second language front end (preprocessor,
+   C11 types, structs, pointers, varargs, attributes, inline asm, header
+   parsing for POSIX and the three optional libraries) for 60k lines of
+   already-written C. It would be bigger than the Tandem compiler's own backend
+   and would make the tree carry two compilers forever. Rejected.
+3. **Keep a non-LLVM C compiler (gcc/tcc).** It breaks the point of the
+   decision: either the user's machine must have a C compiler and dev headers,
+   or the release bundles one, which is the same toolchain directory with a
+   different name. Rejected as the end state.
+
+**Interim.** While the runtime port is in progress the release builds the
+runtime objects once, in release CI, and ships them per platform instead of
+compiling C on the user's machine. That is a release packaging change, is
+reversible, and it lets the clang-free user machine be tested before the whole
+runtime is in Tandem. The compiler's own build stays a C build until stage 6;
+the no-clang promise is about *using* the compiler, and the CI job in section 6
+proves it with no C compiler on PATH.
+
+**What is deliberately not covered.** `tandem wasm` compiles with clang against
+a wasi-libc sysroot, and `tandem asm` prints clang's assembly. When clang goes,
+`tandem wasm` stops being built from source until there is an own wasm backend
+(a separate later decision); the playground keeps its finished modules.
+`tandem asm` is replaced by our emitter's own assembly listing in stage 2.
