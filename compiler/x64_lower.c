@@ -367,10 +367,7 @@ static const char *intern_string(L *l, const char *s, size_t len) {
             return l->str_names[i];
     char name[64];
     snprintf(name, sizeof name, ".Lstr%d", l->strseq++);
-    uint32_t cplen = 0;
-    // Count UTF-8 code points for the cached length.
-    for (size_t i = 0; i < len; i++)
-        if (((unsigned char)s[i] & 0xC0) != 0x80) cplen++;
+    uint32_t cplen = utf8_cp_len(s, len);
     uint32_t size = (uint32_t)((32 + len + 1 + 7) & ~(size_t)7);
     uint8_t *init = (uint8_t *)calloc(size, 1);
     uint32_t tag = 1; // T_STR
@@ -378,8 +375,7 @@ static const char *intern_string(L *l, const char *s, size_t len) {
     memcpy(init + 4, &size, 4);
     uint32_t ulen = (uint32_t)len;
     memcpy(init + 8, &ulen, 4);
-    uint32_t cap = 0x40000000u | ulen; // STR_ASCII
-    if (cplen != ulen) cap = ulen;
+    uint32_t cap = cplen == ulen ? (0x40000000u) : 0u; // STR_ASCII only
     memcpy(init + 12, &cap, 4);
     memcpy(init + 24, &cplen, 4);
     memcpy(init + 32, s, len);
