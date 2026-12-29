@@ -602,7 +602,8 @@ group_stages() {
     while IFS=$(printf '\t') read -r stage status text; do
         total=$((total + 1))
         case "$status" in
-            "not started"|"in flight") continue ;;
+            "not started") continue ;;
+            "in flight"|"in flight — "*) continue ;;
             landed*) ;;
             *)
                 bad "$name: $stage has status \"$status\"" \
