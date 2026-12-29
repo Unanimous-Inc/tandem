@@ -100,10 +100,6 @@ static IrBlock *new_block(CL *c) {
 
 static int block_index(IrBlock *b) { return b->id; }
 
-static bool terminated(CL *c) {
-    return c->cur && c->cur->last && ir_op_is_terminator(c->cur->last->op);
-}
-
 static IrVal make_slot(CL *c, IrType ty) {
     IrInst *i = ir_alloca(&c->b, (uint32_t)ir_type_bytes(ty), (uint32_t)ir_type_align(ty));
     return iv(i);
