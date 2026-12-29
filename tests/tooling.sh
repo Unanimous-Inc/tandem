@@ -3077,6 +3077,32 @@ if wanted own-parity; then
         ok "own-parity (control: a ledger naming an unknown commit is refused)"
     fi
 
+    # A shallow clone's history stops before the recorded commit: the guard
+    # must accept the sha's shape and print the skip instead of failing CI.
+    sx="$pw/shallow-src"
+    sc="$pw/shallow-clone"
+    mkdir -p "$sx/tests" "$sx/docs"
+    cp "$here/own-parity-check.sh" "$here/own-suite.sh" "$sx/tests/"
+    cp "$ledger" "$sx/docs/own-parity.md"
+    if git -C "$sx" init -q && git -C "$sx" add -A && git -C "$sx" commit -q -m one; then
+        oldsha=$(git -C "$sx" rev-parse HEAD)
+        sed "s/^Counts recorded at commit \`[0-9a-f]*\`/Counts recorded at commit \`$oldsha\`/" \
+            "$ledger" > "$sx/docs/own-parity.md"
+        if git -C "$sx" add -A && git -C "$sx" commit -q -m two &&
+           git clone -q --depth 1 "file://$sx" "$sc"; then
+            if bash "$sc/tests/own-parity-check.sh" >"$pw/shallow.out" 2>&1 &&
+               grep -q 'shallow clone' "$pw/shallow.out"; then
+                ok "own-parity (control: a commit outside a shallow clone's history is skipped with a note)"
+            else
+                bad own-parity-control "shallow clone check: $(tr '\n' ' ' <"$pw/shallow.out")"
+            fi
+        else
+            bad own-parity-control "could not build the shallow clone fixture"
+        fi
+    else
+        bad own-parity-control "could not create the shallow fixture repository"
+    fi
+
     sed 's/| regex | PASS | FAIL | 27\/30 | open |/| regex | PASS | PASS | 27\/30 | open |/' \
         "$ledger" > "$pw/badcap.md"
     if bash "$here/own-parity-check.sh" --ledger "$pw/badcap.md" \

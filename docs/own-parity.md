@@ -36,7 +36,9 @@ constructs, not `tandem ir`.
 `tests/own-suite.sh` knows, when it names a suite the runner does not know,
 when a row is malformed or ticked against its own result, when the recorded
 commit is missing or unknown to this tree, and — when a run tally is passed to
-it — when any count differs from that tally.
+it — when any count differs from that tally. In a shallow clone whose history
+does not contain the recorded commit, the guard checks the sha's shape only and
+says so.
 
 ## Suites through `tests/own-suite.sh`
 
