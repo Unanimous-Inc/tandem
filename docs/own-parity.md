@@ -91,3 +91,27 @@ construct (`regex`, `class`, `closure`/`capture`, `coroutine`/`async`/`await`,
 the `extern`/`extern module` files for C-ABI import; the no-std, cabi,
 differential and plugin rows are their suites. Where a capability has no case
 count the refusal or probe is named below.
+
+## Where the gaps are at `2fb8006c`
+
+The buckets the lowering lanes close, from the same run's grouped failures:
+
+- `run.sh` 795/1138: expression not lowered (80), `exit status 139` under the
+  own backend (27), 60 s watchdog timeouts (28), `cannot capture 'recv'` (23),
+  `Assertion failed` (18), statement not lowered (8), and 7 cases that expect
+  an error where the own build succeeded.
+- `differential.sh` 91/96: five disagreements — `charCodeAt` statics, timer
+  arguments, variadic print arguments, and two cases that exited 139.
+- `no-std.sh` 11/17: the alloc tier is refused, the core binary still carries
+  `tandem_gc_maps_begin`, and the alloc-tier cases are refused with "the own
+  backend supports the core and std tiers".
+- `cabi.sh` 0/1: `--c-shared` is not supported yet.
+- `tandem ir` prints own IR for a core-tier program; a std-tier program still
+  prints LLVM IR.
+- Refused outright at this commit: `--shared`, `--c-shared`, `--tier alloc`,
+  `tandem wasm`, and the `tandem asm` listing. `extern "m" fn cos` is not
+  resolvable through the own backend, and `-g` produced no debug info in case
+  239.
+
+Run the guard with `bash tests/tooling.sh own-parity`; compare a fresh tally
+with `bash tests/own-parity-check.sh --tally <file>`.
