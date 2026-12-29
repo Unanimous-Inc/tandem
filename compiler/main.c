@@ -6,6 +6,9 @@
 //                                    compile to a loadable library
 //   tandem ir    <file.tdm>          print the LLVM IR
 //   tandem asm   <file.tdm>          print the generated assembly
+//   tandem asm   --assemble <file.s> encode x86-64 assembly and print the listing
+//   tandem asm   --disassemble <file.bin>
+//                                    print AT&T assembly for a raw byte file
 //   tandem fmt   <file-or-dir>...    rewrite sources into the canonical layout
 //   tandem check <file.tdm>          typecheck only; writes nothing
 //   tandem lint  <file-or-dir>...    warn about suspicious code
@@ -31,6 +34,8 @@ int build_c_library(const char *path, const char *out_path, const char *opt, boo
                     const char *header_path);
 int build_wasm(const char *path, const char *out_path, const char *opt, bool keep);
 int emit_assembly(const char *path, const char *opt, Buf *out);
+int x64_cli_assemble(const char *path, const char *out_path);
+int x64_cli_disassemble(const char *path);
 int run_source(const char *path, const char *opt, bool keep, bool debug, int prog_argc,
                char **prog_argv);
 int fmt_command(int argc, char **argv);
@@ -60,7 +65,9 @@ static const char *USAGE =
     "           prints it as one JSON object for tooling\n"
     "  ir       print the LLVM IR\n"
     "  wasm     compile to a wasm32-wasip1 module (see playground/)\n"
-    "  asm      print the assembly clang would produce\n"
+    "  asm      print the assembly clang would produce, or --assemble a\n"
+    "           file.s into a listing (with -o for the raw bytes) or\n"
+    "           --disassemble a raw byte file back to AT&T assembly\n"
     "  fmt      rewrite sources into the canonical layout (see `tandem fmt -h`)\n"
     "  check    typecheck only: report diagnostics, write nothing, link nothing\n"
     "  lint     warnings for unused or unreachable code (see `tandem lint -h`)\n"
@@ -100,6 +107,8 @@ static char *strip_extension(const char *file) {
 // Kept at file scope: the error handler unwinds with longjmp, which may
 // clobber automatic variables.
 static struct {
+    bool asm_assemble;
+    bool asm_disassemble;
     bool shared;
     bool c_shared;
     const char *c_header;
@@ -114,7 +123,7 @@ static struct {
     // The program's own arguments, after the file (or after `--`), for `run`.
     char **prog_argv;
     int prog_argc;
-} opts = {false, false, NULL, NULL, NULL, NULL, "-O3", false, false, -1, 0, NULL, 0};
+} opts = {false, false, false, false, NULL, NULL, NULL, NULL, "-O3", false, false, -1, 0, NULL, 0};
 
 // Returns an exit status, or -1 to continue.
 static int parse_args(int argc, char **argv) {
@@ -153,6 +162,10 @@ static int parse_args(int argc, char **argv) {
             opts.opt = arg;
         } else if (strcmp(arg, "-g") == 0) {
             opts.debug = true;
+        } else if (strcmp(arg, "--assemble") == 0) {
+            opts.asm_assemble = true;
+        } else if (strcmp(arg, "--disassemble") == 0) {
+            opts.asm_disassemble = true;
         } else if (strcmp(arg, "--shared") == 0) {
             opts.shared = true;
         } else if (strcmp(arg, "--c-shared") == 0) {
@@ -358,11 +371,17 @@ int main(int argc, char **argv) {
         compile_to_ir(file, &ir);
         fwrite(ir.data ? ir.data : "", 1, ir.len, stdout);
     } else if (strcmp(command, "asm") == 0) {
-        Buf asm_text;
-        buf_init(&asm_text);
-        status = emit_assembly(file, opt, &asm_text);
-        fwrite(asm_text.data ? asm_text.data : "", 1, asm_text.len, stdout);
-        if (status != 0) fprintf(stderr, "tandem: llc failed\n");
+        if (opts.asm_assemble) {
+            status = x64_cli_assemble(file, out);
+        } else if (opts.asm_disassemble) {
+            status = x64_cli_disassemble(file);
+        } else {
+            Buf asm_text;
+            buf_init(&asm_text);
+            status = emit_assembly(file, opt, &asm_text);
+            fwrite(asm_text.data ? asm_text.data : "", 1, asm_text.len, stdout);
+            if (status != 0) fprintf(stderr, "tandem: llc failed\n");
+        }
     } else if (strcmp(command, "wasm") == 0) {
         char *target = out ? arena_strdup(out) : str_fmt("%s.wasm", strip_extension(file));
         status = build_wasm(file, target, opt, keep);

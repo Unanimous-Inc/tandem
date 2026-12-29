@@ -624,6 +624,9 @@ tandem run file.tdm [-- args]     compile to a native binary and run it
 tandem build file.tdm [-o out]    write a native binary
 tandem ir file.tdm                print the LLVM IR
 tandem asm file.tdm               print the assembly
+tandem asm --assemble file.s [-o out]
+                                  encode x86-64 assembly and print the listing
+tandem asm --disassemble file.bin print AT&T assembly for a raw byte file
 tandem check file.tdm             typecheck only; write and link nothing
 tandem fmt [--check] [--strict] [paths]
 tandem lint [paths]

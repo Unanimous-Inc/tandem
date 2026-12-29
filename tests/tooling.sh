@@ -2448,6 +2448,79 @@ TDM
     fi
 fi
 
+# ---------------------------------------------------------------- x64 asm
+#
+# The x86-64 instruction encoder (compiler/x64asm.c). Its listing of the bytes
+# it encoded must be exactly what GNU objdump prints for those same bytes, and
+# decoding them back to AT&T assembly and assembling that again must reproduce
+# the bytes. The refusals are checked by name so a wrong operand fails long
+# before the bytes it could have produced are written.
+if wanted x64; then
+    x64_dir="$work/x64"
+    mkdir -p "$x64_dir"
+    x64_fixture="$here/tooling/fixtures/x64-listing.s"
+
+    if "$tandem" asm --assemble "$x64_fixture" -o "$x64_dir/bytes.bin" \
+            >"$x64_dir/ours.lst" 2>"$x64_dir/assemble.err"; then
+        ok "x64 (assemble the fixture to bytes and a listing)"
+    else
+        bad "x64 (assemble the fixture to bytes and a listing)" \
+            "$(tr '\n' '|' <"$x64_dir/assemble.err")"
+    fi
+
+    if [ -s "$x64_dir/bytes.bin" ]; then
+        ok "x64 (the assembler wrote bytes)"
+    else
+        bad "x64 (the assembler wrote bytes)" "bytes.bin is missing or empty"
+    fi
+
+    if command -v objdump >/dev/null 2>&1; then
+        objdump -D -b binary -m i386:x86-64 "$x64_dir/bytes.bin" 2>"$x64_dir/objdump.err" |
+            sed -n '/^ *[0-9a-f][0-9a-f]*:	/p' >"$x64_dir/objdump.lst"
+        if cmp -s "$x64_dir/ours.lst" "$x64_dir/objdump.lst"; then
+            ok "x64 (the listing matches objdump on the same bytes)"
+        else
+            bad "x64 (the listing matches objdump on the same bytes)" \
+                "$(diff -u "$x64_dir/objdump.lst" "$x64_dir/ours.lst" | head -20 | tr '\n' '|')"
+        fi
+    else
+        skip_group x64-objdump "needs objdump"
+    fi
+
+    if "$tandem" asm --disassemble "$x64_dir/bytes.bin" >"$x64_dir/round.s" 2>"$x64_dir/round.err" &&
+       "$tandem" asm --assemble "$x64_dir/round.s" -o "$x64_dir/round.bin" \
+            >"$x64_dir/round.lst" 2>>"$x64_dir/round.err" &&
+       cmp -s "$x64_dir/bytes.bin" "$x64_dir/round.bin" &&
+       cmp -s "$x64_dir/ours.lst" "$x64_dir/round.lst"; then
+        ok "x64 (decode and reassemble round-trips the bytes and the listing)"
+    else
+        bad "x64 (decode and reassemble round-trips the bytes and the listing)" \
+            "$(tr '\n' '|' <"$x64_dir/round.err")"
+    fi
+
+    # Each refusal must fail and name the offending operand, not a bare parse
+    # error. `check_x64_refusal NAME INPUT EXPECTED`.
+    check_x64_refusal() {
+        local name=$1 source=$2 expected=$3
+        printf '%s\n' "$source" >"$x64_dir/bad.s"
+        if out=$("$tandem" asm --assemble "$x64_dir/bad.s" 2>&1); then
+            bad "x64 refuses $name" "accepted: $source"
+        elif printf '%s' "$out" | grep -qF -- "$expected"; then
+            ok "x64 refuses $name"
+        else
+            bad "x64 refuses $name" "expected '$expected', got: $(printf '%s' "$out" | tr '\n' '|')"
+        fi
+    }
+
+    check_x64_refusal "a width mismatch" "movq %eax, %rax" "no encoding"
+    check_x64_refusal "an immediate that cannot fit" "movb \$511, %al" "no encoding"
+    check_x64_refusal "rsp as an index" "movq 8(%rax,%rsp,4), %rbx" "rsp cannot be an index register"
+    check_x64_refusal "a missing label" "jmp nowhere" "undefined label 'nowhere'"
+    check_x64_refusal "an unsized memory operand" "dec (%rax)" "needs a size suffix"
+    check_x64_refusal "an unknown mnemonic" "frobnicate %rax" "unknown mnemonic"
+    check_x64_refusal "an unknown register" "mov %r99, %rax" "unknown register"
+fi
+
 # ------------------------------------------------------- conflict markers
 #
 # A conflict marker that reaches a commit is a night of the crew's time: a
