@@ -19,6 +19,8 @@ extern bool x64_rt_lower_call(X64Ctx *ctx, const IrInst *i, char *err, size_t er
 extern bool x64_closure_emit_call(X64Ctx *ctx, const IrInst *i) __attribute__((weak));
 extern bool x64_eh_after_call(X64Ctx *ctx, const IrInst *i) __attribute__((weak));
 extern bool x64_gc_safepoint(X64Ctx *ctx, const IrInst *i) __attribute__((weak));
+extern void x64_gc_module_begin(void) __attribute__((weak));
+extern void x64_gc_module_end(X64Ctx *ctx) __attribute__((weak));
 extern bool x64_coro_emit(X64Ctx *ctx, const IrInst *i) __attribute__((weak));
 extern bool x64_strcol_emit(X64Ctx *ctx, const IrInst *i) __attribute__((weak));
 extern bool x64_cabi_enter(X64Ctx *ctx, const IrFunc *fn) __attribute__((weak));
@@ -627,11 +629,13 @@ bool x64_emit_module(const IrModule *m, Buf *out) {
     ctx.out = out;
     ctx.mod = m;
     x64_line(&ctx, "\t.file \"<tandem-own>\"");
+    if (x64_gc_module_begin) x64_gc_module_begin();
     emit_globals(&ctx, m);
     for (const IrFunc *f = m->funcs; f; f = f->next) {
         if (f->is_decl) continue;
         if (!x64_emit_func(&ctx, f)) return false;
     }
+    if (x64_gc_module_end) x64_gc_module_end(&ctx);
     x64_line(&ctx, "\t.section .note.GNU-stack,\"\",@progbits");
     return true;
 }
