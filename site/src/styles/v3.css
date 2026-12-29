@@ -1316,7 +1316,7 @@ html.tour-pending .tour,
   .cy-breadcrumb a { min-width: 40px; }
   .cy-btn--sm { min-height: 40px; }
   .cy-btn--icon.cy-btn--sm { width: 40px; min-height: 40px; }
-  .cy-copy { min-height: 40px; min-width: 40px; }
+  .cy-copy { min-height: 44px; min-width: 44px; }
   .tour__btn { min-height: 40px; padding-inline: 10px; }
 }
 
