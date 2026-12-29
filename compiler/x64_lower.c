@@ -526,6 +526,8 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn);
 static IrVal emit_closure_value(L *l, FnNode *fn);
 static void emit_class_decl(L *l, ClassDecl *cls);
 
+static IrVal emit_builtin_call_mem(L *l, const char *nm, NodeVec *args);
+
 static IrVal emit_builtin_print(L *l, Node *n, bool newline) {
     NodeVec *args = &n->as.call.args;
     IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
