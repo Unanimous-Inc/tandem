@@ -7,6 +7,7 @@
 // for an aggregate larger than two eightbytes. See x64_cabi.h.
 
 #include "x64_cabi.h"
+#include "x64.h"
 
 #include <string.h>
 
@@ -118,4 +119,15 @@ bool x64_cabi_plan_call(const X64CabiType *ret, const X64CabiType *args, uint32_
     plan->call.args = plan->args;
     plan->ret = x64_abi_layout_ret(rtype);
     return true;
+}
+
+// The hook x64.c calls after a function's prologue for a C-ABI entry point.
+// The own-IR lowering of a C-ABI export stub has not landed, so this leaves
+// the incoming parameter placement to x64.c and answers false. It is a real
+// definition, not an undefined weak reference: GNU ld links an undefined weak
+// symbol as 0 and hides the break, while ld64 on Darwin refuses it.
+bool x64_cabi_enter(X64Ctx *ctx, const IrFunc *fn) {
+    (void)ctx;
+    (void)fn;
+    return false;
 }

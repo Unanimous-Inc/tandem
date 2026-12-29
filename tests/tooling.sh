@@ -2798,6 +2798,48 @@ if wanted strcol; then
     fi
 fi
 
+# --------------------------------------------------------------- weak-hooks
+#
+# An optional lowering hook declared weak with no definition links on GNU ld
+# (an undefined weak reads as 0) but fails ld64 on Darwin with an undefined
+# symbol, which is how macOS builds of tandem broke over x64_cabi_enter. The
+# built compiler must carry no undefined weak symbol at all.
+
+if wanted weak-hooks; then
+    if command -v nm >/dev/null 2>&1; then
+        weak_undefs() {
+            nm -P "$@" 2>/dev/null | awk '$2 == "w" || $2 == "v" { print $1 }' | sort -u
+        }
+        weak_defs() {
+            nm -P "$@" 2>/dev/null | awk '$2 ~ /^[TtDdBbRr]$/ { print $1 }' | sort -u
+        }
+        # Control: an object with an undefined weak reference and no definition
+        # must be reported by the same filter, or a clean answer proves nothing.
+        printf 'extern int tdm_missing_hook(void) __attribute__((weak));\nint use(void) { return tdm_missing_hook ? tdm_missing_hook() : 0; }\n' >"$work/weak.c"
+        if cc -c "$work/weak.c" -o "$work/weak.o" 2>"$work/weak.log"; then
+            in=$(weak_undefs "$work/weak.o" | comm -23 - <(weak_defs "$work/weak.o"))
+            if [ "$in" = "tdm_missing_hook" ]; then
+                ok "weak-hooks (the check reports an undefined weak symbol in a control object)"
+            else
+                bad weak-hooks "the control object's undefined weak symbol was not reported: $in"
+            fi
+        else
+            bad weak-hooks "the control object did not compile: $(cat "$work/weak.log" | tr '\n' ' ')"
+        fi
+        # Every weak reference in the compiler's own objects must be answered by
+        # a definition in those objects. GNU ld links an undefined weak as 0;
+        # ld64 on Darwin refuses it at link time.
+        missing=$(weak_undefs "$root"/compiler/*.o | comm -23 - <(weak_defs "$root"/compiler/*.o))
+        if [ -z "$missing" ]; then
+            ok "weak-hooks (every weak hook x64.c references is defined in the compiler objects)"
+        else
+            bad weak-hooks "undefined weak symbol(s) in compiler objects: $(printf '%s' "$missing" | tr '\n' ' ')"
+        fi
+    else
+        skip_group weak-hooks "no nm here"
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
