@@ -323,3 +323,36 @@ a wasi-libc sysroot, and `tandem asm` prints clang's assembly. When clang goes,
 `tandem wasm` stops being built from source until there is an own wasm backend
 (a separate later decision); the playground keeps its finished modules.
 `tandem asm` is replaced by our emitter's own assembly listing in stage 2.
+
+## 6. Tests that prove no clang and no LLVM on the machine
+
+Three checks, one script and two CI jobs, all run at the PR head:
+
+- **`tests/no-toolchain.sh`.** Creates a directory whose `clang`, `clang-23`,
+  `cc`, `gcc`, `llvm-link`, `llc`, `ld.lld` and `ld.gold` are executable stubs
+  that append their path to a marker file and exit 97. It prepends that
+  directory to `PATH` (and unsets `TANDEM_CC`, `TANDEM_LD`, `TANDEM_TOOLCHAIN`,
+  `TANDEM_RUNTIME`), then runs `tandem build` on a std program and a
+  `--no-std` core program, runs both, and checks their output. The test fails
+  if the marker file exists, printing the first stub path and argv that was
+  called: *"clang was invoked during a build: /tmp/.../clang (argv: ...)"*.
+  It also reads the produced binary's `DT_NEEDED` with `objdump -p` (or `otool
+  -L` on Darwin) and fails if any `libLLVM*`, `libclang*` or `liblld*` is
+  needed. It is in `tests/tooling.sh` and in the `test` target.
+- **CI job `no-toolchain`.** A `debian:trixie-slim` container with only `make`
+  and `gcc` for building the compiler itself: no clang, no llvm, no lld
+  package. It runs `make` then `tests/no-toolchain.sh` and the core/alloc cases.
+  It goes red if any CI image change reintroduces clang into the path. The
+  existing `ubuntu-latest` jobs still run on their images; the new job is the
+  one that proves the claim.
+- **A named refusal when the toolchain is found anyway.** The compiler exposes
+  its toolchain decisions: `tandem doctor` (or `tandem --toolchain-info`)
+  prints the backend, linker and runtime-compiler it would use, and
+  `TANDEM_CC` / `TANDEM_TOOLCHAIN` say whether a clang override is in effect.
+  A case asserts that with the stub PATH the answer names the own backend, and
+  that if a build finds a clang when pointed at a stub the error sentence
+  names the path and the variable that selected it, not a bare "clang failed".
+
+The tests live with the suite: the codegen cases take numbers from the
+2500-2519 block, and the script itself is part of `tests/tooling.sh` so it
+runs on every PR once the own backend exists.
