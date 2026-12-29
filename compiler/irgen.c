@@ -7609,6 +7609,138 @@ static void emit_array_store(IRGen *g, FnEmitter *f, Node *target, const char *b
     label_line(f, done);
 }
 
+// A nested subscript `base[row][col]` whose base is an array of arrays and
+// whose two indices are numbers. The emitter fuses the two subscripts into one
+// chain: check the row, load the row's data pointer, check the column and load
+// the cell, instead of materialising the row through a full indexed read and
+// then indexing the value again. The row is still an ordinary array value, so
+// its header and bounds check are unchanged; only the temporary value and its
+// extra block/phi are gone.
+static bool nested_index_shape(Node *e, Node **base, Node **row, Node **col) {
+    if (!e || e->kind != N_INDEX || e->as.index.optional) return false;
+    Node *inner = e->as.index.object;
+    if (!inner || inner->kind != N_INDEX || inner->as.index.optional) return false;
+    Node *b = inner->as.index.object;
+    if (!b || !b->t || b->t->k != TY_ARRAY || !b->t->elem ||
+        b->t->elem->k != TY_ARRAY)
+        return false;
+    if (!inner->t || inner->t->k != TY_ARRAY) return false;
+    Node *ri = inner->as.index.index;
+    Node *ci = e->as.index.index;
+    if (!ri || !ri->t || ri->t->k != TY_NUMBER) return false;
+    if (!ci || !ci->t || ci->t->k != TY_NUMBER) return false;
+    *base = b;
+    *row = ri;
+    *col = ci;
+    return true;
+}
+
+// One array subscript as an integer, with the domain guard the single-level
+// read and store paths use. `unchecked` skips the guard where an enclosing loop
+// already proved the access in range; a whole loop counter skips the exactness
+// test because its value cannot be fractional. The panic is on the doubles so
+// that converting an out-of-range value is never reached: fptosi of a double
+// outside the integer range is poison.
+static char *emit_index_i64(IRGen *g, FnEmitter *f, Node *index, char *len_d,
+                            int line, int col, bool unchecked) {
+    if (unchecked) {
+        char *i = NULL;
+        if (shadow_index(f, index, &i)) return i;
+        Val iv = emit_expr(g, f, index);
+        char *d = unbox(g, f, iv, index->t, line, col);
+        i = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", i, d);
+        return i;
+    }
+    Val iv = emit_expr(g, f, index);
+    char *d = unbox(g, f, iv, index->t, line, col);
+    char *non_negative = tmp(f);
+    emit(f, "%s = fcmp oge double %s, %s", non_negative, d, double_lit(0));
+    char *below = tmp(f);
+    emit(f, "%s = fcmp olt double %s, %s", below, d, len_d);
+    char *in_domain = tmp(f);
+    emit(f, "%s = and i1 %s, %s", in_domain, non_negative, below);
+
+    char *inside = label(f, "nestedin");
+    char *outside = label(f, "nestedout");
+    char *done = label(f, "nesteddone");
+    cond_br(f, in_domain, inside, outside);
+    label_line(f, inside);
+    char *i = NULL;
+    if (index_is_whole(f, index)) {
+        if (!shadow_index(f, index, &i)) {
+            i = tmp(f);
+            emit(f, "%s = fptosi double %s to i64", i, d);
+        }
+        br(f, done);
+    } else {
+        i = tmp(f);
+        emit(f, "%s = fptosi double %s to i64", i, d);
+        char *as_double = tmp(f);
+        emit(f, "%s = sitofp i64 %s to double", as_double, i);
+        char *exact = tmp(f);
+        emit(f, "%s = fcmp oeq double %s, %s", exact, d, as_double);
+        cond_br(f, exact, done, outside);
+    }
+    label_line(f, outside);
+    declare(g, "tandem_array_index_panic", "void (double, double, i32, i32)");
+    emit(f, "call void @tandem_array_index_panic(double %s, double %s, i32 %d, i32 %d)",
+         d, len_d, line, col);
+    emit(f, "unreachable");
+    label_line(f, done);
+    char *out = tmp(f);
+    emit(f, "%s = phi i64 [ %s, %%%s ]", out, i, inside);
+    return out;
+}
+
+static Val emit_nested_array_read(IRGen *g, FnEmitter *f, Node *e) {
+    Node *inner = e->as.index.object;
+    Node *base_node = inner->as.index.object;
+    Val base_val = emit_expr(g, f, base_node);
+    char *base = as_ptr(f, box(f, base_val));
+    char *len = NULL, *len_d = NULL, *data = NULL;
+    bool hoisted = hoisted_header(f, inner, &len, &len_d, &data);
+    bool unchecked = index_is_proven(f, inner) || index_is_guarded(f, inner);
+    if (!hoisted) {
+        char *len_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", len_slot, base, OFF_ARR_LEN);
+        len = tmp(f);
+        emit(f, "%s = load i32, ptr %s, align 4", len, len_slot);
+        len_d = tmp(f);
+        emit(f, "%s = uitofp i32 %s to double", len_d, len);
+        char *data_slot = tmp(f);
+        emit(f, "%s = getelementptr i8, ptr %s, i64 %d", data_slot, base,
+             OFF_ARR_DATA);
+        data = tmp(f);
+        emit(f, "%s = load ptr, ptr %s, align 8", data, data_slot);
+    }
+    char *ri = emit_index_i64(g, f, inner->as.index.index, len_d, inner->line,
+                              inner->col, unchecked);
+    char *row_slot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", row_slot, data, ri);
+    char *row_bits = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", row_bits, row_slot);
+    char *row = as_ptr(f, row_bits);
+    char *rlen_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", rlen_slot, row, OFF_ARR_LEN);
+    char *rlen = tmp(f);
+    emit(f, "%s = load i32, ptr %s, align 4", rlen, rlen_slot);
+    char *rlen_d = tmp(f);
+    emit(f, "%s = uitofp i32 %s to double", rlen_d, rlen);
+    char *rdata_slot = tmp(f);
+    emit(f, "%s = getelementptr i8, ptr %s, i64 %d", rdata_slot, row, OFF_ARR_DATA);
+    char *rdata = tmp(f);
+    emit(f, "%s = load ptr, ptr %s, align 8", rdata, rdata_slot);
+    char *ci = emit_index_i64(g, f, e->as.index.index, rlen_d, e->line, e->col,
+                              false);
+    char *slot = tmp(f);
+    emit(f, "%s = getelementptr i64, ptr %s, i64 %s", slot, rdata, ci);
+    char *value = tmp(f);
+    emit(f, "%s = load i64, ptr %s, align 8", value, slot);
+    Val out = {value, REP_I64};
+    return out;
+}
+
 // Whether `e` is `s[i]` on a string, the shape whose result is a one-character
 // string only for the caller to throw it away in a comparison.
 static bool is_string_index(Node *e) {
@@ -9365,6 +9497,11 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         case N_MEMBER:
             return emit_member(g, f, e);
         case N_INDEX: {
+            if (!e->as.index.optional) {
+                Node *base = NULL, *row = NULL, *col = NULL;
+                if (nested_index_shape(e, &base, &row, &col))
+                    return emit_nested_array_read(g, f, e);
+            }
             Val obj_val = emit_expr(g, f, e->as.index.object);
             if (e->as.index.optional) emit_chain_check(f, box(f, obj_val));
             Ty *obj_ty = e->as.index.object->t ? e->as.index.object->t : T_unknown;
