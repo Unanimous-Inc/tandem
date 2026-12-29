@@ -1439,12 +1439,18 @@ static bool tiny_uses_call(const IrModule *m, const char *name) {
     return false;
 }
 
-static int build_own_tiny(const char *out_path, bool keep, Analyzed *analyzed, int tier) {
-    if (tier != TIER_CORE) {
-        fprintf(stderr,
-                "tandem: --tiny supports the core tier only; add #![no_std] or build with --no-std\n");
-        return 1;
-    }
+static bool tiny_platform_supported(void) {
+#if defined(__linux__) && defined(__x86_64__)
+    return true;
+#else
+    return false;
+#endif
+}
+
+static int build_own_tiny(const char *out_path, bool keep, Analyzed *analyzed, int tier,
+                          bool quiet) {
+    (void)quiet;
+    if (tier != TIER_CORE) return 1;
     IrModule *mod = ir_lower_core(analyzed, tier);
     if (!mod) return 1;
     {
@@ -1549,7 +1555,14 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
     int tier = effective_tier(main_module);
-    if (g_tiny) return build_own_tiny(out_path, keep, &analyzed, tier);
+    // The own backend's default for the core tier is the freestanding single
+    // segment ELF; --tiny asks for it even when another backend was selected.
+    // Richer tiers fall through to the full build path.
+    if (tier == TIER_CORE && tiny_platform_supported() &&
+        (g_tiny || build_backend() == 1)) {
+        if (build_own_tiny(out_path, keep, &analyzed, tier, true) == 0) return 0;
+        fprintf(stderr, "tandem: tiny layout unavailable; building the full binary\n");
+    }
     if (build_backend() == 1) {
         if (tier == TIER_ALLOC) {
             compile_error(0, 0, "the own backend supports the core and std tiers");
