@@ -468,6 +468,106 @@ static void test_nested_defers(void) {
     free(t);
 }
 
+static void test_return_in_finally_overrides_throw(void) {
+    IrModule *m = ir_module_new();
+    eh_module_declare(m);
+    IrFunc *fn = NULL;
+    EhHost h;
+    TestHost *t = start_fn(m, "finwins", IR_T_I64, &fn, &h);
+
+    // try { throw 1; } finally { return 2; }
+    Node *body = block_node(throw_node(num_node(1)));
+    Node *ret = node(N_RETURN, 6);
+    ret->as.ret.arg = num_node(2);
+    Node *finalizer = block_node(ret);
+    Node *tr = try_node(body, NULL, finalizer, NULL);
+    CHECK(eh_stmt(t->eh, tr));
+    // The finalizer returned, so the finally block is terminated: no dispatch
+    // is emitted after it and the function continues after the try.
+    CHECK(!t->terminated);
+    IrInst *c = ir_const_int(&t->b, IR_T_I64, 0x7FF9000000000003LL);
+    ir_ret(&t->b, c->id);
+    t->terminated = true;
+
+    const char *text = ir_module_text(m);
+    CHECK(has(text, "finally_"));
+    CHECK(!has(text, "finchk_"));
+    CHECK(blocks_well_formed(fn));
+    round_trips(m);
+
+    eh_state_free(t->eh);
+    free((void *)text);
+    ir_module_free(m);
+    free(t);
+}
+
+static void test_throw_in_finally_overrides_return(void) {
+    IrModule *m = ir_module_new();
+    eh_module_declare(m);
+    IrFunc *fn = NULL;
+    EhHost h;
+    TestHost *t = start_fn(m, "throwwins", IR_T_I64, &fn, &h);
+
+    // try { return 1; } finally { throw 2; }
+    Node *ret = node(N_RETURN, 6);
+    ret->as.ret.arg = num_node(1);
+    Node *body = block_node(ret);
+    Node *finalizer = block_node(throw_node(num_node(2)));
+    Node *tr = try_node(body, NULL, finalizer, NULL);
+    CHECK(eh_stmt(t->eh, tr));
+    CHECK(!t->terminated);
+    IrInst *c = ir_const_int(&t->b, IR_T_I64, 0x7FF9000000000003LL);
+    ir_ret(&t->b, c->id);
+    t->terminated = true;
+
+    const char *text = ir_module_text(m);
+    // The throw in the finalizer left through the unwind block: no dispatch.
+    CHECK(has(text, "unwind_"));
+    CHECK(!has(text, "finchk_"));
+    CHECK(blocks_well_formed(fn));
+    round_trips(m);
+
+    eh_state_free(t->eh);
+    free((void *)text);
+    ir_module_free(m);
+    free(t);
+}
+
+static void test_rethrow_from_catch(void) {
+    IrModule *m = ir_module_new();
+    eh_module_declare(m);
+    IrFunc *fn = NULL;
+    EhHost h;
+    TestHost *t = start_fn(m, "rethrow", IR_T_I64, &fn, &h);
+
+    // try { try { throw 1; } catch (e) { throw e; } } catch (e2) { 2 }
+    Sym e1, e2;
+    memset(&e1, 0, sizeof e1);
+    memset(&e2, 0, sizeof e2);
+    Node *inner = try_node(block_node(throw_node(num_node(1))),
+                           block_node(throw_node(num_node(3))), NULL, &e1);
+    Node *outer = try_node(block_node(inner),
+                           block_node(expr_stmt(num_node(2))), NULL, &e2);
+    CHECK(eh_stmt(t->eh, outer));
+    CHECK(!t->terminated);
+    IrInst *c = ir_const_int(&t->b, IR_T_I64, 0x7FF9000000000003LL);
+    ir_ret(&t->b, c->id);
+    t->terminated = true;
+
+    CHECK(t->bound == 2);
+    const char *text = ir_module_text(m);
+    const char *c1 = strstr(text, "catch_");
+    CHECK(c1 != NULL);
+    CHECK(c1 && strstr(c1 + 1, "catch_") != NULL);
+    CHECK(blocks_well_formed(fn));
+    round_trips(m);
+
+    eh_state_free(t->eh);
+    free((void *)text);
+    ir_module_free(m);
+    free(t);
+}
+
 static void test_defer_wraps_rest_of_block(void) {
     IrModule *m = ir_module_new();
     eh_module_declare(m);
@@ -508,6 +608,9 @@ int main(void) {
     test_return_through_finally();
     test_break_through_finally();
     test_nested_defers();
+    test_return_in_finally_overrides_throw();
+    test_throw_in_finally_overrides_return();
+    test_rethrow_from_catch();
     test_defer_wraps_rest_of_block();
     if (fails) {
         fprintf(stderr, "%d check(s) failed\n", fails);
