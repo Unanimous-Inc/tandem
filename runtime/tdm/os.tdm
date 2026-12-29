@@ -1,0 +1,177 @@
+// Operating-system host methods in Tandem (docs/without-llvm.md runtime port).
+// The C twin is runtime/os.c; every handler answers `[true, value]` when it
+// owns the call and `[false, undefined]` to leave it to the C twin.
+
+extern "c" fn getpid(): i32;
+extern "c" fn getppid(): i32;
+extern "c" fn getuid(): u32;
+extern "c" fn geteuid(): u32;
+extern "c" fn getgid(): u32;
+extern "c" fn getegid(): u32;
+extern "c" fn getlogin(): cstring;
+extern "c" fn gethostname(buf: ptr, len: u64): i32;
+extern "c" fn getcwd(buf: ptr, size: u64): cstring;
+extern "c" fn chdir(path: cstring): i32;
+extern "c" fn umask(mask: i32): i32;
+extern "c" fn kill(pid: i32, sig: i32): i32;
+extern "c" fn raise(sig: i32): i32;
+extern "c" fn getenv(name: cstring): cstring;
+extern "c" fn setenv(name: cstring, value: cstring, overwrite: i32): i32;
+extern "c" fn unsetenv(name: cstring): i32;
+extern "c" fn calloc(n: u64, size: u64): ptr;
+extern "c" fn free(p: ptr): void;
+extern "c" fn strerror(err: i32): cstring;
+extern "c" fn tandem_tdm_errno(): i32;
+extern "c" fn tandem_tdm_cstr_null(p: cstring): i32;
+
+fn errname(e: i32): string {
+  const names: any = {1: "EPERM", 2: "ENOENT", 5: "EIO", 9: "EBADF", 12: "ENOMEM", 13: "EACCES", 17: "EEXIST", 18: "EXDEV", 20: "ENOTDIR", 21: "EISDIR", 22: "EINVAL", 23: "ENFILE", 24: "EMFILE", 28: "ENOSPC", 30: "EROFS", 36: "ENAMETOOLONG", 39: "ENOTEMPTY", 40: "ELOOP"};
+  const n = names[e];
+  return n === undefined ? "EIO" : n;
+}
+
+fn osFail(op: string): void {
+  unsafe {
+    const e = tandem_tdm_errno();
+    throw "Error: " + errname(e) + ": " + cstrText(strerror(e)) + ", " + op;
+  }
+}
+
+fn cwdPath(): string {
+  unsafe {
+    const buf = calloc(4097, 1);
+    const r = getcwd(buf, 4096);
+    if (tandem_tdm_cstr_null(r) !== 0) { free(buf); osFail("getcwd"); return ""; }
+    const text = cstrText(buf);
+    free(buf);
+    return text;
+  }
+}
+
+const SIGNAL_NUMBERS: any = {
+  "SIGHUP": 1, "SIGINT": 2, "SIGQUIT": 3, "SIGILL": 4, "SIGTRAP": 5,
+  "SIGABRT": 6, "SIGBUS": 7, "SIGFPE": 8, "SIGKILL": 9, "SIGUSR1": 10,
+  "SIGSEGV": 11, "SIGUSR2": 12, "SIGPIPE": 13, "SIGALRM": 14, "SIGTERM": 15,
+  "SIGCHLD": 17, "SIGCONT": 18, "SIGSTOP": 19, "SIGTSTP": 20, "SIGWINCH": 28
+};
+
+fn signalValue(v: any, what: string): i32 {
+  if (kind v === "number") { return v; }
+  if (kind v !== "string") { throw "Type error: " + what + " expects a signal name or number"; }
+  let name = v.toUpperCase();
+  if (!name.startsWith("SIG")) { name = "SIG" + name; }
+  const n = SIGNAL_NUMBERS[name];
+  if (n === undefined) { throw "Error: " + what + ": unknown signal '" + v + "'"; }
+  return n;
+}
+
+export fn dispatch(args: any[]): any[] {
+  const id = args[0];
+  const argc = args[1];
+  const a0 = args[2];
+  const a1 = args[3];
+  const a2 = args[4];
+
+  if (id === 300) { let v = 0; unsafe { v = getpid(); } return [true, v]; }
+  if (id === 301) { let v = 0; unsafe { v = getppid(); } return [true, v]; }
+  if (id === 307) { let v = 0; unsafe { v = getuid(); } return [true, v]; }
+  if (id === 308) { let v = 0; unsafe { v = geteuid(); } return [true, v]; }
+  if (id === 309) { let v = 0; unsafe { v = getgid(); } return [true, v]; }
+  if (id === 310) { let v = 0; unsafe { v = getegid(); } return [true, v]; }
+  if (id === 317) {
+    let login = "";
+    let ok = false;
+    unsafe {
+      const p = getlogin();
+      if (tandem_tdm_cstr_null(p) === 0) { login = cstrText(p); ok = true; }
+    }
+    return [true, ok ? login : undefined];
+  }
+  if (id === 319) {
+    unsafe {
+      const buf = calloc(257, 1);
+      if (gethostname(buf, 256) !== 0) { free(buf); osFail("gethostname"); return [true, undefined]; }
+      const text = cstrText(buf);
+      free(buf);
+      return [true, text];
+    }
+  }
+  if (id === 320) { return [true, cwdPath()]; }
+  if (id === 321 && argc >= 1 && kind a0 === "string") {
+    unsafe {
+      if (chdir(cstr(a0)) !== 0) { osFail("chdir"); return [true, undefined]; }
+    }
+    return [true, undefined];
+  }
+  if (id === 322) {
+    if (argc < 1 || a0 === undefined || a0 === null) {
+      let prev = 0;
+      unsafe { prev = umask(0); umask(prev); }
+      return [true, prev];
+    }
+    if (kind a0 !== "number") { return [false, undefined]; }
+    let prev = 0;
+    unsafe { prev = umask(a0); }
+    return [true, prev];
+  }
+  if (id === 350 && argc >= 2) {
+    let pid = 0;
+    if (kind a0 !== "number") { return [false, undefined]; }
+    pid = a0;
+    let sig = 0;
+    let explicit = false;
+    if (argc >= 2 && a1 !== undefined && a1 !== null) { explicit = true; }
+    if (explicit) {
+      sig = signalValue(a1, "os.kill signal");
+    } else {
+      sig = 15;
+    }
+    unsafe {
+      if (kill(pid, sig) !== 0) { osFail("kill"); return [true, undefined]; }
+    }
+    return [true, undefined];
+  }
+  if (id === 351 && argc >= 1) {
+    const sig = signalValue(a0, "os.raise signal");
+    unsafe {
+      if (raise(sig) !== 0) { osFail("raise"); return [true, undefined]; }
+    }
+    return [true, undefined];
+  }
+  if (id === 360 && argc >= 1 && kind a0 === "string") {
+    unsafe {
+      const p = getenv(cstr(a0));
+      if (tandem_tdm_cstr_null(p) !== 0) { return [true, undefined]; }
+      return [true, cstrText(p)];
+    }
+  }
+  if (id === 361 && argc >= 2 && kind a0 === "string" && kind a1 === "string") {
+    let overwrite = true;
+    if (argc > 2 && a2 !== undefined && a2 !== null) { overwrite = a2 === true || (kind a2 === "number" && a2 !== 0); }
+    unsafe {
+      const n = cstr(a0);
+      const v = cstr(a1);
+      const rc = setenv(n, v, overwrite ? 1 : 0);
+      cstrFree(n);
+      cstrFree(v);
+      if (rc !== 0) { osFail("setenv"); return [true, undefined]; }
+    }
+    return [true, true];
+  }
+  if (id === 362 && argc >= 1 && kind a0 === "string") {
+    unsafe {
+      if (unsetenv(cstr(a0)) !== 0) { osFail("unsetenv"); return [true, undefined]; }
+    }
+    return [true, undefined];
+  }
+  // tmpdir: TMPDIR when it is set and non-empty, else /tmp (runtime/os.c).
+  if (id === 405) {
+    let tmp = "";
+    unsafe {
+      const p = getenv(cstr("TMPDIR"));
+      if (tandem_tdm_cstr_null(p) === 0) { tmp = cstrText(p); }
+    }
+    return [true, tmp !== "" ? tmp : "/tmp"];
+  }
+  return [false, undefined];
+}
