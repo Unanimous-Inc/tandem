@@ -51,6 +51,7 @@ int test_command(int argc, char **argv);
 int web_command(int argc, char **argv);
 int new_command(int argc, char **argv);
 int objdump_command(int argc, char **argv);
+int runtime_prebuilt_command(int argc, char **argv);
 char *pkg_driver(const char *dir);
 
 static const char *USAGE =
@@ -82,6 +83,7 @@ static const char *USAGE =
     "  web build  emit a deployable out dir with fingerprinted assets\n"
     "  new      create a project from a template: tandem new webapp <dir>\n"
     "  objdump  print an object file's header, sections, symbols and relocations\n"
+    "  runtime-prebuilt <dir>  write the runtime's prebuilt objects under <dir>\n"
     "  update   install a release over this install (see `tandem update -h`)\n"
     "  version  print the version a release is tagged with\n"
     "\n"
@@ -339,6 +341,9 @@ int main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "objdump") == 0) {
         return objdump_command(argc - 2, argv + 2);
+    }
+    if (argc >= 2 && strcmp(argv[1], "runtime-prebuilt") == 0) {
+        return runtime_prebuilt_command(argc - 2, argv + 2);
     }
 
     // At most argc - 2 arguments can belong to the program, and one slot past

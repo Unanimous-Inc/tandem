@@ -262,6 +262,17 @@ jobs:
       - name: Build the compiler
         run: make -j"$(nproc)"
 
+      # The runtime travels in the archive with its objects already built for
+      # this platform, under runtime/prebuilt/<key>/. A machine without a C
+      # compiler then links those objects instead of compiling the runtime on
+      # first use. The key covers the runtime sources and headers, so the
+      # archive and the binary inside it cannot disagree.
+      - name: Prebuild the runtime objects
+        run: |
+          set -euo pipefail
+          bin/tandem runtime-prebuilt runtime/prebuilt
+          find runtime/prebuilt -name '*.o' | wc -l
+
       # The release carries its own toolchain: clang, ld.lld and the libraries
       # they load, so a machine needs no clang installed to compile a program.
       # Ubuntu 24.04's clang-18 18.1.3, unmodified, under Apache-2.0 with the
@@ -300,11 +311,11 @@ jobs:
           du -sh "$tc"
 
       # bin/tandem holds the build-time runtime path only as a hint and otherwise
-      # looks for ../runtime next to itself, then compiles those sources on first
-      # use, so the tarball carries the binary and the runtime sources together.
-      # A tarball nobody can run is not a release: the archive carries a program
-      # to try, so `bin/tandem run hello.tdm` works in the extracted directory
-      # with nothing else downloaded.
+      # looks for ../runtime next to itself, where the runtime's sources and
+      # prebuilt objects travel together. A tarball nobody can run is not a
+      # release: the archive carries a program to try, so `bin/tandem run
+      # hello.tdm` works in the extracted directory with nothing else
+      # downloaded.
       - name: Package
         run: |
           set -euo pipefail
@@ -323,6 +334,23 @@ jobs:
           "$work/bin/tandem" --version
           ( cd "$work" && ./bin/tandem run hello.tdm )
           "$work/bin/tandem" run "$PWD/tests/smoke.tdm"
+          # The runtime's objects are already in the archive: a build on a fresh
+          # cache, with the C compiler stubbed, must succeed from them and leave
+          # the stub untouched. The binary must not carry LLVM libraries.
+          test -d "$work/runtime/prebuilt"
+          mkdir -p "$work/stub" "$work/cache"
+          printf '#!/bin/sh\necho "cc was called" >> "%s/cc.log"\nexit 97\n' "$work" > "$work/stub/clang"
+          chmod +x "$work/stub/clang"
+          env -i HOME="$work/home" XDG_CACHE_HOME="$work/cache" TMPDIR=/tmp \
+            PATH="$work/stub:$work/toolchain/bin:/usr/bin:/bin" TANDEM_CC="$work/stub/clang" \
+            TANDEM_BACKEND=own TANDEM_RUNTIME="$work/runtime" \
+            "$work/bin/tandem" build "$work/hello.tdm" -o "$work/hello-prebuilt"
+          test ! -e "$work/cc.log"
+          "$work/hello-prebuilt"
+          if objdump -p "$work/hello-prebuilt" | grep NEEDED | grep -Eq 'libLLVM|libclang|liblld'; then
+            echo "::error::the prebuilt-runtime binary needs an LLVM library"
+            exit 1
+          fi
           # The bundled clang and lld must be the ones the compiler uses: build
           # with a PATH that carries neither, so only the archive's own
           # toolchain can make this succeed.
@@ -373,6 +401,12 @@ jobs:
       - name: Build the compiler
         run: make -j2
 
+      - name: Prebuild the runtime objects
+        run: |
+          set -euo pipefail
+          bin/tandem runtime-prebuilt runtime/prebuilt
+          find runtime/prebuilt -name '*.o' | wc -l
+
       # `tandem` at the top of the tarball, not `bin/tandem`: a person who
       # downloads it runs `./tandem`, and the compiler finds the runtime sources
       # beside itself (`./runtime`).
@@ -417,6 +451,10 @@ jobs:
           make -C "$ARM64_TREE" -j2 CC=clang \
             CFLAGS="-O2 -std=c11 -Wall -Wextra -Wno-unused-parameter -arch arm64"
           TREE="$ARM64_TREE"
+          # The arm64 archive needs the runtime objects for arm64, built here
+          # from the x86_64 compiler because the arm64 one cannot run on this
+          # runner.
+          TANDEM_PREBUILT_ARCH=arm64 bin/tandem runtime-prebuilt runtime/prebuilt -arch arm64
           bin="$TREE/bin/tandem"
           # Three structural checks and no execution: an Intel host cannot run
           # arm64, and the failure that matters is an artifact named arm64 that

@@ -466,6 +466,103 @@ static bool have_lzma(void) {
     return have_lzma_flag == 1;
 }
 
+// ---- prebuilt runtime objects --------------------------------------------
+//
+// The release archive ships the runtime's prebuilt objects beside its sources
+// in runtime/prebuilt/<key>/, so a machine without a C compiler builds
+// programs from those objects instead of compiling the runtime on first use.
+// The key covers the runtime's source and header contents and the target
+// architecture; it does not cover the program's optimisation level, because
+// the archive builds its objects once at -O2. Three sources depend on an
+// optional system library, so each of those has two objects beside the rest
+// and the compiler picks the one matching what this machine can link.
+static const char *const PREBUILT_OPTIONAL_SOURCES[] = {"sqlite.c", "zstd.c", "xz.c", NULL};
+static const char *const PREBUILT_OPTIONAL_MACROS[] = {"TANDEM_NO_SQLITE", "TANDEM_NO_ZSTD",
+                                                       "TANDEM_NO_LZMA"};
+static const char *const PREBUILT_OPTIONAL_HEADERS[] = {"sqlite3.h", "zstd.h", "lzma.h"};
+static const char *const PREBUILT_OPTIONAL_LIBS[] = {"sqlite3", "zstd", "lzma"};
+
+static int prebuilt_optional_index(const char *name) {
+    for (int i = 0; PREBUILT_OPTIONAL_SOURCES[i]; i++)
+        if (strcmp(name, PREBUILT_OPTIONAL_SOURCES[i]) == 0) return i;
+    return -1;
+}
+
+static bool prebuilt_optional_present(int i) {
+    return header_present(PREBUILT_OPTIONAL_HEADERS[i]) &&
+           library_present(PREBUILT_OPTIONAL_LIBS[i]);
+}
+
+static const char *prebuilt_arch(void) {
+    const char *env = getenv("TANDEM_PREBUILT_ARCH");
+    if (env && *env) return env;
+#if defined(__aarch64__) || defined(__arm64__)
+    return "arm64";
+#elif defined(__x86_64__)
+    return "x86_64";
+#else
+    return "host";
+#endif
+}
+
+// The name of one object inside the prebuilt directory, or NULL when the
+// object does not exist.
+static char *prebuilt_object_path(const char *key_dir, const char *name) {
+    int oi = prebuilt_optional_index(name);
+    int stem = (int)(strlen(name) - 2);
+    if (oi >= 0)
+        return str_fmt("%s/%.*s.%s.o", key_dir, stem, name,
+                       prebuilt_optional_present(oi) ? "with" : "without");
+    return str_fmt("%s/%.*s.o", key_dir, stem, name);
+}
+
+static uint64_t prebuilt_key(bool alloc, bool debug) {
+    const char *dir = runtime_dir();
+    const char *const *sources = alloc ? ALLOC_RUNTIME_SOURCES : RUNTIME_SOURCES;
+    uint64_t h = 1469598103934665603ULL;
+    const char *files[RUNTIME_MAX_FILES];
+    int nfiles = 0;
+    for (int i = 0; sources[i]; i++) files[nfiles++] = sources[i];
+    for (int i = 0; RUNTIME_HEADERS[i]; i++) files[nfiles++] = RUNTIME_HEADERS[i];
+    for (int i = 0; i < nfiles; i++) {
+        size_t len = 0;
+        char *text = read_whole(str_fmt("%s/%s", dir, files[i]), &len);
+        if (!text) fatal_error("cannot read runtime/%s", files[i]);
+        hash_bytes(&h, files[i], strlen(files[i]));
+        hash_bytes(&h, text, len);
+        free(text);
+    }
+    const char *tag = alloc ? "alloc-runtime-prebuilt-v1" : "runtime-prebuilt-v1";
+    hash_bytes(&h, tag, strlen(tag));
+    const char *arch = prebuilt_arch();
+    hash_bytes(&h, arch, strlen(arch));
+    if (debug) hash_bytes(&h, "-g", 2);
+    return h;
+}
+
+// The object path list when the runtime's prebuilt set is complete for this
+// configuration, else NULL.
+static char *prebuilt_runtime_objects(bool alloc, bool debug) {
+    const char *dir = runtime_dir();
+    uint64_t key = prebuilt_key(alloc, debug);
+    char *key_dir = str_fmt("%s/prebuilt/%016" PRIx64, dir, key);
+    const char *const *sources = alloc ? ALLOC_RUNTIME_SOURCES : RUNTIME_SOURCES;
+    Buf paths;
+    buf_init(&paths);
+    for (int i = 0; sources[i]; i++) {
+        char *obj = prebuilt_object_path(key_dir, sources[i]);
+        if (access(obj, R_OK) != 0) {
+            free(paths.data);
+            return NULL;
+        }
+        if (i) buf_char(&paths, ' ');
+        buf_str(&paths, obj);
+    }
+    char *joined = arena_strdup(paths.data ? paths.data : "");
+    free(paths.data);
+    return joined;
+}
+
 // Compile the runtime once per source hash; returns the object paths joined
 // by spaces, ready to be spliced into a clang command line.
 //
@@ -494,6 +591,8 @@ static char *runtime_objects(bool debug) {
 #endif
     int slot = want_debug ? 1 : 0;
     if (joined[slot]) return joined[slot];
+    char *pre = prebuilt_runtime_objects(false, want_debug);
+    if (pre) { joined[slot] = pre; return joined[slot]; }
 
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
@@ -573,6 +672,8 @@ static char *alloc_runtime_objects(bool debug) {
 #endif
     int slot = want_debug ? 1 : 0;
     if (joined[slot]) return joined[slot];
+    char *pre = prebuilt_runtime_objects(true, want_debug);
+    if (pre) { joined[slot] = pre; return joined[slot]; }
 
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
@@ -648,6 +749,14 @@ static const char *runtime_ir_variant(bool debug, bool hidden) {
     int slot = hidden ? 1 : 0;
     if (tried[slot]) return joined[slot];
     tried[slot] = true;
+    // With prebuilt objects in the archive there is nothing to compile: the
+    // build links those objects directly instead of rebuilding the runtime's
+    // IR with clang.
+    bool want_debug = false;
+#ifdef __APPLE__
+    want_debug = debug;
+#endif
+    if (prebuilt_runtime_objects(false, want_debug)) return NULL;
 
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
@@ -732,6 +841,84 @@ static const char *runtime_ir_variant(bool debug, bool hidden) {
 }
 
 static const char *runtime_ir(bool debug) { return runtime_ir_variant(debug, false); }
+
+// One object of the prebuilt set. `variant` is "with" or "without" for the
+// three optional-library sources, NULL otherwise.
+static int prebuilt_compile(const char *key_dir, const char *name, const char *variant,
+                            const char *macro, bool alloc, char *const extra[], int nextra) {
+    const char *dir = runtime_dir();
+    int stem = (int)(strlen(name) - 2);
+    char *obj = variant ? str_fmt("%s/%.*s.%s.o", key_dir, stem, name, variant)
+                        : str_fmt("%s/%.*s.o", key_dir, stem, name);
+    char *argv[64];
+    int n = 0;
+    argv[n++] = (char *)cc_name();
+    argv[n++] = (char *)"-O2";
+    argv[n++] = (char *)"-c";
+    argv[n++] = (char *)"-fno-strict-aliasing";
+    argv[n++] = (char *)"-fno-omit-frame-pointer";
+    if (alloc) {
+        argv[n++] = (char *)"-ffunction-sections";
+        argv[n++] = (char *)"-fdata-sections";
+        argv[n++] = (char *)"-DTANDEM_ALLOC_TIER";
+    }
+    if (macro) argv[n++] = str_fmt("-D%s", macro);
+    argv[n++] = (char *)"-pthread";
+    argv[n++] = (char *)"-I";
+    argv[n++] = (char *)dir;
+    argv[n++] = str_fmt("%s/%s", dir, name);
+    argv[n++] = (char *)"-o";
+    argv[n++] = obj;
+    for (int i = 0; i < nextra && n < 62; i++) argv[n++] = extra[i];
+    argv[n] = NULL;
+    return run(argv);
+}
+
+// `tandem runtime-prebuilt <dir> [cc flags...]`: write the runtime's prebuilt
+// object set under `<dir>`, for this platform. The release workflow runs it
+// before packaging so the archive carries the objects and a machine without a
+// C compiler never compiles the runtime. Extra arguments go to every cc call
+// (on macOS, `-arch arm64` for the cross-compiled slice).
+int runtime_prebuilt_command(int argc, char **argv) {
+    if (argc < 1 || !argv[0] || !*argv[0]) {
+        fprintf(stderr, "usage: tandem runtime-prebuilt <dir> [cc flags...]\n");
+        return 2;
+    }
+    const char *out = argv[0];
+    char **extra = argv + 1;
+    int nextra = argc - 1;
+    uint64_t std_key = prebuilt_key(false, false);
+    char *std_dir = str_fmt("%s/%016" PRIx64, out, std_key);
+    mkdir_p(std_dir);
+    for (int i = 0; RUNTIME_SOURCES[i]; i++) {
+        const char *name = RUNTIME_SOURCES[i];
+        int oi = prebuilt_optional_index(name);
+        int rc;
+        if (oi >= 0)
+            rc = prebuilt_compile(std_dir, name, "with", NULL, false, extra, nextra) != 0 ||
+                 prebuilt_compile(std_dir, name, "without", PREBUILT_OPTIONAL_MACROS[oi], false,
+                                  extra, nextra) != 0;
+        else
+            rc = prebuilt_compile(std_dir, name, NULL, NULL, false, extra, nextra) != 0;
+        if (rc) {
+            fprintf(stderr, "tandem: runtime-prebuilt: failed to compile runtime/%s\n", name);
+            return 1;
+        }
+    }
+    uint64_t alloc_key = prebuilt_key(true, false);
+    char *alloc_dir = str_fmt("%s/%016" PRIx64, out, alloc_key);
+    mkdir_p(alloc_dir);
+    for (int i = 0; ALLOC_RUNTIME_SOURCES[i]; i++) {
+        if (prebuilt_compile(alloc_dir, ALLOC_RUNTIME_SOURCES[i], NULL, NULL, true, extra,
+                             nextra) != 0) {
+            fprintf(stderr, "tandem: runtime-prebuilt: failed to compile runtime/%s\n",
+                    ALLOC_RUNTIME_SOURCES[i]);
+            return 1;
+        }
+    }
+    printf("%s\n", out);
+    return 0;
+}
 
 static void split_paths(char *joined, char **out, int max) {
     int n = 0;
