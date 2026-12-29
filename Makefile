@@ -55,6 +55,7 @@ test: bin/tandem
 	./tests/tooling.sh
 	./tests/guard-tests.sh
 	./tests/gc-tests.sh
+	./tests/gc-stackmap.sh
 	./tests/negative.sh
 	./tests/differential.sh
 

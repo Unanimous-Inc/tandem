@@ -850,6 +850,7 @@ void tandem_gc_block_is_atom(void *payload);
 void tandem_gc_start(void *stack_top);
 void tandem_gc_clear_caches(void);
 void tandem_gc_collect(void);
+void tandem_gc_set_stack_maps(const void *table, size_t bytes);
 double tandem_gc_live_bytes(void);
 Value tandem_mem_stats(void);
 void tandem_heap_report(void);

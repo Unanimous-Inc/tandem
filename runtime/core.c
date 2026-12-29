@@ -9,6 +9,7 @@ double tandem_char_cost[256] = {[1 ... 255] = 1.0};
 
 #define _GNU_SOURCE
 #include "tandem.h"
+#include "gcmap.h"
 #include "unicode_tables.h"
 #include "numfmt.h"
 
@@ -249,6 +250,29 @@ static RootFn *root_fns = NULL;
 static int nroot_fns = 0, cap_root_fns = 0;
 static char *stack_high = NULL; // approximate top of the main C stack
 
+// ---- precise stack maps --------------------------------------------------
+
+// The own backend emits a TandemGcSite array into this section (gcmap.h). The
+// linker defines the bounds; both symbols are weak so a program built by the
+// LLVM path (or any program with no maps) links unchanged and the collector
+// falls back to the conservative stack scan.
+extern const TandemGcSite __start_tandem_gc_maps[] __attribute__((weak));
+extern const TandemGcSite __stop_tandem_gc_maps[] __attribute__((weak));
+static const TandemGcSite *stack_sites = NULL;
+static size_t nstack_sites = 0;
+
+// Installs a table for this process. Used by the C tests; the linker's
+// `tandem_gc_maps` section is picked up lazily when no table was set.
+void tandem_gc_set_stack_maps(const void *table, size_t bytes) {
+    if (!table || bytes < sizeof(TandemGcSite)) {
+        stack_sites = NULL;
+        nstack_sites = 0;
+        return;
+    }
+    stack_sites = (const TandemGcSite *)table;
+    nstack_sites = bytes / sizeof(TandemGcSite);
+}
+
 void tandem_gc_add_root_range(void *base, size_t words) {
     if (nroot_ranges == cap_root_ranges) {
         cap_root_ranges = cap_root_ranges ? cap_root_ranges * 2 : 8;
@@ -426,6 +450,79 @@ static void scan_stack_range(char *low, char *high) {
 #endif
 }
 
+// ---- precise frame scanning ----------------------------------------------
+
+// The site whose call contains `ret_pc`, if any. Records are sorted by
+// call_pc; an x86-64 call instruction is at most TANDEM_GCMAP_CALL_MAX bytes.
+static const TandemGcSite *gcmap_find_site(uintptr_t ret_pc) {
+    if (!stack_sites || !nstack_sites) return NULL;
+    size_t lo = 0, hi = nstack_sites;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2u;
+        if (stack_sites[mid].call_pc <= ret_pc) lo = mid + 1u;
+        else hi = mid;
+    }
+    if (lo == 0) return NULL;
+    const TandemGcSite *s = &stack_sites[lo - 1u];
+    if (ret_pc - s->call_pc >= TANDEM_GCMAP_CALL_MAX) return NULL;
+    if (s->version != TANDEM_GCMAP_VERSION) return NULL;
+    if (s->slot_words == 0 || s->slot_words > TANDEM_GCMAP_MAX_WORDS) return NULL;
+    return s;
+}
+
+// Marks the slots a site names in the frame whose rbp is `rbp`. Slot i is
+// rbp - 8*(i+1); a bit past the frame or in the reserved tail is ignored.
+static void gcmap_mark_frame(const TandemGcSite *s, const char *rbp) {
+    uint32_t max_slots = s->frame_size / 8u;
+    uint32_t words = s->slot_words;
+    if (words > TANDEM_GCMAP_MAX_WORDS) words = TANDEM_GCMAP_MAX_WORDS;
+    for (uint32_t w = 0; w < words; w++) {
+        uint64_t word = s->slot_bits[w];
+        while (word) {
+            unsigned b = (unsigned)__builtin_ctzll(word);
+            word &= word - 1u;
+            uint32_t slot = w * 64u + b;
+            if (slot >= max_slots) continue;
+            uintptr_t v;
+            memcpy(&v, rbp - 8 * (size_t)(slot + 1u), sizeof v);
+            mark_word(v);
+        }
+    }
+    uint32_t regs = s->reg_mask & ((1u << TANDEM_GCMAP_NREGS) - 1u);
+    while (regs) {
+        unsigned k = (unsigned)__builtin_ctz(regs);
+        regs &= regs - 1u;
+        uintptr_t v;
+        memcpy(&v, rbp - 8 * (size_t)(k + 1u), sizeof v);
+        mark_word(v);
+    }
+}
+
+// Walks the rbp chain from the collector's own frame toward `top`. Each region
+// [rbp, parent) is the local area of the frame whose return address is
+// [rbp+8]; a safepoint record for that return address marks only its listed
+// slots, and every other region falls back to the conservative word scan.
+#if !defined(__wasm__)
+static void scan_stack_with_maps(char *low, char *top) {
+    char *rbp = (char *)__builtin_frame_address(0);
+    if (rbp > low) scan_stack_range(low, rbp);
+    while (rbp && rbp >= low && rbp < top) {
+        char *parent;
+        uintptr_t ret;
+        memcpy(&parent, rbp, sizeof parent);
+        memcpy(&ret, rbp + 8, sizeof ret);
+        if (!parent || parent <= rbp || parent > top) {
+            scan_stack_range(rbp, top);
+            break;
+        }
+        const TandemGcSite *s = gcmap_find_site(ret);
+        if (s) gcmap_mark_frame(s, parent);
+        else scan_stack_range(rbp, parent);
+        rbp = parent;
+    }
+}
+#endif
+
 // Drains the mark stack: scans every marked block's words, and the saved
 // stack of every marked coroutine.
 static void drain_marks(void) {
@@ -541,10 +638,22 @@ static void gc_collect(void) {
     gc_running = true;
     mark_len = 0;
 
+    // Prefer a linked section over a table installed by a test.
+    if (!stack_sites && &__start_tandem_gc_maps != NULL && &__stop_tandem_gc_maps != NULL) {
+        size_t bytes = (size_t)((const char *)__stop_tandem_gc_maps -
+                                (const char *)__start_tandem_gc_maps);
+        if (bytes >= sizeof(TandemGcSite))
+            tandem_gc_set_stack_maps(__start_tandem_gc_maps, bytes);
+    }
+    // Maps cover the main C stack only; a coroutine stack stays conservative.
+    bool precise_stack = false;
 #if !defined(__wasm__)
+    precise_stack = stack_sites && !(tandem_current_coro && tandem_current_coro->stack);
     // The register file: setjmp spills the callee-saved registers, which are
-    // exactly the ones that can hold a live pointer across a call.
-    {
+    // exactly the ones that can hold a live pointer across a call. With precise
+    // maps every live reference is in a named frame slot, so a stale register
+    // copy must not retain a dead object.
+    if (!precise_stack) {
         jmp_buf regs;
         setjmp(regs);
         const char *raw = (const char *)&regs;
@@ -585,7 +694,11 @@ static void gc_collect(void) {
             scan_stack_range(&here, stack_high);
         }
 #else
-        if (cur && cur->stack) {
+        if (precise_stack && !(cur && cur->stack)) {
+            scan_stack_with_maps(&here, stack_high);
+            if (tandem_scheduler_sp)
+                scan_stack_range((char *)tandem_scheduler_sp, stack_high);
+        } else if (cur && cur->stack) {
             scan_stack_range(&here, (char *)cur->stack + cur->stack_size);
             if (tandem_scheduler_sp)
                 scan_stack_range((char *)tandem_scheduler_sp, stack_high);

@@ -34,7 +34,7 @@ static const char *const ALLOC_RUNTIME_SOURCES[] = {
 // `version.h` is generated from VERSION by the Makefile and carries the version
 // string os.c reports, so it belongs in the content hash: a version bump has to
 // recompile the runtime rather than reuse objects that answer the old one.
-static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmethods.h", "crypto.h",
+static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "gcmap.h", "hostmethods.h", "crypto.h",
                                               "version.h",
                                                "numfmt.h",
                                                "unicode_tables.h",
@@ -460,7 +460,7 @@ static char *runtime_objects(bool debug) {
         hash_bytes(&h, text, len);
         free(text);
     }
-    hash_bytes(&h, "runtime-v3", 10);
+    hash_bytes(&h, "runtime-v4", 10);
     if (want_debug) hash_bytes(&h, "-g", 2);
     hash_bytes(&h, runtime_level, strlen(runtime_level));
     const char *sqlite_key = have_sqlite() ? "sqlite=1" : "sqlite=0";
@@ -488,6 +488,9 @@ static char *runtime_objects(bool debug) {
         if (want_debug) argv[n++] = (char *)"-g";
         argv[n++] = (char *)"-c";
         argv[n++] = (char *)"-fno-strict-aliasing";
+        // The collector walks the rbp chain to read the stack maps, so every
+        // runtime frame must keep a frame pointer.
+        argv[n++] = (char *)"-fno-omit-frame-pointer";
         argv[n++] = (char *)"-pthread";
         if (!have_sqlite()) argv[n++] = (char *)"-DTANDEM_NO_SQLITE";
         if (!have_zstd()) argv[n++] = (char *)"-DTANDEM_NO_ZSTD";
@@ -536,7 +539,7 @@ static char *alloc_runtime_objects(bool debug) {
         hash_bytes(&h, text, len);
         free(text);
     }
-    hash_bytes(&h, "alloc-runtime-v1", 16);
+    hash_bytes(&h, "alloc-runtime-v2", 16);
     if (want_debug) hash_bytes(&h, "-g", 2);
     hash_bytes(&h, runtime_level, strlen(runtime_level));
 
@@ -562,6 +565,7 @@ static char *alloc_runtime_objects(bool debug) {
         if (want_debug) argv[n++] = (char *)"-g";
         argv[n++] = (char *)"-c";
         argv[n++] = (char *)"-fno-strict-aliasing";
+        argv[n++] = (char *)"-fno-omit-frame-pointer";
         argv[n++] = (char *)"-ffunction-sections";
         argv[n++] = (char *)"-fdata-sections";
         argv[n++] = (char *)"-DTANDEM_ALLOC_TIER";
