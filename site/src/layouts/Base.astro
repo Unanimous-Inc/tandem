@@ -5,7 +5,6 @@ import '../styles/site.css';
 import '../styles/v3.css';
 import Navbar from '../components/Navbar.astro';
 import Footer from '../components/Footer.astro';
-import LanguageCards from '../components/LanguageCards.astro';
 import { latestRelease } from '../data/releases';
 import {
   OG_HEIGHT,
@@ -111,7 +110,6 @@ const serializeJsonLd = (block: JsonLd) => JSON.stringify(block).replace(/</g, '
       <slot />
     </main>
     <Footer />
-    <LanguageCards />
     <script>
       const toggle = document.querySelector<HTMLButtonElement>('[data-nav-toggle]');
       const panel = document.querySelector<HTMLElement>('[data-mobile-nav]');

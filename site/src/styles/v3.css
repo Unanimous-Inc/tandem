@@ -1,7 +1,7 @@
 /* ==========================================================================
    TANDEM SITE V3 — Cyanotype, drafted hard.
    Everything here consumes --cy-* tokens: drafting sheet frame, kinetic
-   hero, compiler instrument, the merge, floating language cards, the first
+   hero, compiler instrument, the merge, anchored language cards, the first
    run tour, the 404 linker joke. No new palette, no soft shadows.
    ========================================================================== */
 
@@ -553,9 +553,9 @@ html.site-nav-open { overflow: hidden; }
   border: 1px solid var(--cy-line);
   transition: border-color var(--cy-duration-snap) var(--cy-ease-snap), background-color var(--cy-duration-snap) var(--cy-ease-snap);
 }
-.merge-row .float-card__mark { grid-row: 1 / span 2; width: 26px; height: 26px; }
-.merge-row .float-card__name { font-family: var(--cy-font-mono); font-size: 12px; font-weight: 600; color: var(--cy-chalk); letter-spacing: 0.02em; }
-.merge-row .float-card__sub { font-family: var(--cy-font-mono); font-size: 10px; color: var(--cy-steel); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.merge-row .lang-card__mark { grid-row: 1 / span 2; width: 26px; height: 26px; }
+.merge-row .lang-card__name { font-family: var(--cy-font-mono); font-size: 12px; font-weight: 600; color: var(--cy-chalk); letter-spacing: 0.02em; }
+.merge-row .lang-card__sub { font-family: var(--cy-font-mono); font-size: 10px; color: var(--cy-steel); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .merge-row__line {
   flex: 1;
   display: flex;
@@ -803,34 +803,22 @@ html.site-nav-open { overflow: hidden; }
 .site-cta [data-reveal] { --reveal-delay: 0ms; }
 
 /* ==========================================================================
-   FLOATING LANGUAGE CARDS — persistent, parallax, in the gutters only
+   LANGUAGE CARDS — anchored in the section margins, in the page flow
    ========================================================================== */
-.site-float { display: none; }
+.section-cards { display: none; }
 @media (min-width: 1440px) {
-  .site-float { display: block; position: fixed; inset: 0; z-index: 30; pointer-events: none; }
+  .section-cards { display: block; position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 }
-.docs-page .site-float,
-html.tour-open .site-float,
-html.tour-pending .site-float,
-.site-404-page .site-float { display: none; }
-.site-float__slot {
+.section-cards__slot {
   position: absolute;
   width: 70px;
-  will-change: transform;
   opacity: 0.92;
 }
-@keyframes site-float-scroll {
-  from { transform: translate3d(0, 0, 0) rotate(0deg); }
-  to {
-    transform: translate3d(0, calc(var(--float-dir, 1) * 190px * var(--float-depth, 1)), 0)
-      rotate(calc(var(--float-dir, 1) * 8deg * var(--float-depth, 1)));
-  }
-}
-.site-float__slot--1 { left: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); top: 22%; }
-.site-float__slot--2 { left: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); bottom: 14%; }
-.site-float__slot--3 { right: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); top: 30%; }
-.site-float__slot--4 { right: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); bottom: 18%; }
-.float-card {
+.section-cards__slot--1 { left: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); top: 22%; }
+.section-cards__slot--2 { left: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); bottom: 14%; }
+.section-cards__slot--3 { right: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); top: 30%; }
+.section-cards__slot--4 { right: clamp(5px, calc((100vw - 80rem) / 2 - 76px), 200px); bottom: 18%; }
+.lang-card {
   display: grid;
   gap: 5px;
   padding: 8px 7px 7px;
@@ -838,11 +826,14 @@ html.tour-pending .site-float,
   background: var(--cy-surface-1);
   border: 1px solid var(--cy-line);
 }
-.site-float .float-card { transition: border-color 200ms var(--cy-ease-snap); }
-.site-float .float-card:hover { border-color: var(--cy-line-strong); }
-.float-card__mark { width: 24px; height: 24px; color: var(--cy-cobalt-text); display: block; }
-.float-card__mark svg { width: 100%; height: 100%; display: block; }
-.float-card__name {
+.section-cards .lang-card {
+  pointer-events: auto;
+  transition: transform 200ms var(--cy-ease-snap), border-color 200ms var(--cy-ease-snap);
+}
+.section-cards .lang-card:hover { transform: translateY(-3px); border-color: var(--cy-line-strong); }
+.lang-card__mark { width: 24px; height: 24px; color: var(--cy-cobalt-text); display: block; }
+.lang-card__mark svg { width: 100%; height: 100%; display: block; }
+.lang-card__name {
   font-family: var(--cy-font-mono);
   font-size: 9px;
   font-weight: 600;
@@ -850,14 +841,15 @@ html.tour-pending .site-float,
   color: var(--cy-chalk);
   line-height: 1.2;
 }
-.float-card__sub {
+.lang-card__sub {
   font-family: var(--cy-font-mono);
   font-size: 7.5px;
   line-height: 1.3;
   color: var(--cy-steel);
 }
 @media (prefers-reduced-motion: reduce) {
-  .site-float__slot { transform: none !important; }
+  .section-cards .lang-card { transition: none; }
+  .section-cards .lang-card:hover { transform: none; }
 }
 
 /* ==========================================================================
@@ -1284,7 +1276,6 @@ html.tour-pending .tour,
 }
 @media (max-width: 520px) {
   .site-cta__mark { display: none; }
-  .site-float { display: none; }
   .site-sec { padding: 3.2rem 0; }
   .site-hero__actions .cy-btn--lg { min-height: 44px; padding-inline: 0.9rem; font-size: 0.82rem; }
   .tour__btn { padding: 5px 7px; font-size: 9px; }
@@ -1325,21 +1316,16 @@ html.tour-pending .tour,
   .cy-breadcrumb a { min-width: 40px; }
   .cy-btn--sm { min-height: 40px; }
   .cy-btn--icon.cy-btn--sm { width: 40px; min-height: 40px; }
-  .cy-copy { min-height: 40px; min-width: 40px; }
+  .cy-copy { min-height: 44px; min-width: 44px; }
   .tour__btn { min-height: 40px; padding-inline: 10px; }
 }
 
-/* Scroll-driven header progress and floating-card parallax: compositor
-   animations on the root scroll timeline where supported, JS fallback in
-   motion.ts otherwise. */
+/* Scroll-driven header progress: compositor animation on the root scroll
+   timeline where supported, JS fallback in motion.ts otherwise. */
 @supports (animation-timeline: scroll()) {
   :root { --site-scroll: scroll(root block); }
   .site-header__progress {
     animation: site-progress linear both;
-    animation-timeline: var(--site-scroll);
-  }
-  .site-float__slot {
-    animation: site-float-scroll linear both;
     animation-timeline: var(--site-scroll);
   }
 }
@@ -1349,13 +1335,11 @@ html.tour-pending .tour,
    ========================================================================== */
 @media (prefers-reduced-motion: reduce) {
   .site-header__progress,
-  .site-float__slot,
   .site-hero__regmark,
   .site-404__reg { animation: none !important; }
   .site-hero__title .hero-line__inner { transform: none !important; transition: none !important; }
   .site-hero__title .hero-line--last .hero-line__inner::after { transform: scaleX(1) !important; }
   .site-sec-head__rule { transform: scaleX(1); transition: none; }
-  .site-float__slot { transform: none !important; }
   .site-feature:hover,
   .site-step:hover,
   .site-link-card:hover .site-link-card__arrow,
