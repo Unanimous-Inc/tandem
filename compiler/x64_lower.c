@@ -1508,6 +1508,15 @@ static void emit_stmt(L *l, Node *n) {
             l->terminated = true;
             ir_builder_at(&l->b, lbody);
             l->terminated = false;
+            l->brk[l->nloops] = lend;
+            l->cont[l->nloops] = lupd;
+            l->nloops++;
+            emit_stmt(l, n->as.forLoop.body);
+            l->nloops--;
+            if (!l->terminated) ir_br(&l->b, lupd);
+            l->terminated = true;
+            ir_builder_at(&l->b, lupd);
+            l->terminated = false;
             if (n->as.forLoop.init && n->as.forLoop.init->kind == N_DECL) {
                 Sym *ls = n->as.forLoop.init->as.decl.sym;
                 Var *lv = ls ? var_find(l, ls->id) : NULL;
@@ -1518,15 +1527,6 @@ static void emit_stmt(L *l, Node *n) {
                     ir_store(&l->b, lv->ptr, ncell, 8);
                 }
             }
-            l->brk[l->nloops] = lend;
-            l->cont[l->nloops] = lupd;
-            l->nloops++;
-            emit_stmt(l, n->as.forLoop.body);
-            l->nloops--;
-            if (!l->terminated) ir_br(&l->b, lupd);
-            l->terminated = true;
-            ir_builder_at(&l->b, lupd);
-            l->terminated = false;
             if (n->as.forLoop.update) emit_expr(l, n->as.forLoop.update);
             ir_br(&l->b, lcond);
             l->terminated = true;
