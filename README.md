@@ -95,7 +95,7 @@ your own project.
   [HTML templates](docs/web-template.md), the
   [application layer](docs/web-framework.md) (`tandem new webapp` scaffold)
   and the [development server and production build](docs/web-dev.md)
-  (`tandem web dev`, `tandem web build`) for
+  (`tandem web dev`, `tandem web build`, with fingerprinted assets, precompressed gzip and content-hash ETags) for
   server-rendered pages,
   [no-std mode](docs/no-std.md) (core, alloc and std tiers, with the runtime
   left out of a core binary) and its [core-binary guide](docs/no-std-guide.md), and

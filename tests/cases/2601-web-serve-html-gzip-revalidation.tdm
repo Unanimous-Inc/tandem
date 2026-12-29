@@ -1,0 +1,54 @@
+//! exit: 0
+//! env: ROOT=$ROOT
+//! timeout: 300
+// Rewritten HTML pages are precompressed too: the same URL serves the plain
+// page and its .gz sibling, with the content-hash ETag answering 304.
+const fixture = os.getenv("ROOT") + "/tests/fixtures/web-build-app";
+const base = "/tmp/tandem-case-2601";
+fs.rm(base, { recursive: true, force: true });
+const root = base + "/root";
+const out = base + "/dist";
+fs.mkdir(root, { recursive: true });
+const body = "<p>a long repeated paragraph for compression</p>".repeat(40);
+fs.writeFile(root + "/index.html", "<!doctype html><html><head><link rel=\"stylesheet\" href=\"style.css\"></head><body>" + body + "</body></html>");
+fs.writeFile(root + "/style.css", "body { color: red; }\n");
+
+const built = process.wait(process.spawn(os.getenv("ROOT") + "/bin/tandem",
+  ["web", "build", fixture + "/app.tdm", "--root", root, "--out", out]));
+assert(built.code === 0, "build failed: " + built.stderr);
+const publicDir = out + "/public";
+assert(fs.existsSync(publicDir + "/index.html"), "no index.html");
+assert(fs.existsSync(publicDir + "/index.html.gz"), "no precompressed HTML");
+const html = fs.readFileSync(publicDir + "/index.html");
+assert(html.indexOf("style.") >= 0, "html was not rewritten: " + html);
+const gzSize = fs.stat(publicDir + "/index.html.gz").size;
+assert(gzSize < fs.stat(publicDir + "/index.html").size, "HTML gzip is not smaller");
+
+const probe = net.listen(0);
+const port = net.localPort(probe);
+net.close(probe);
+const pid = process.spawn(out + "/server", [String(port)], { cwd: out });
+await delay(1000);
+const url = "http://127.0.0.1:" + String(port) + "/index.html";
+
+const plain = http.get(url, { "accept-encoding": "identity" });
+assert(plain.status === 200 && plain.body === html);
+assert(plain.headers["content-type"] === "text/html; charset=utf-8");
+assert(plain.headers["cache-control"] === "public, max-age=3600");
+const etag = plain.headers["etag"];
+assert(etag === "\"" + crypto.sha256(html) + "\"", "html ETag is not the content hash");
+
+const packed = http.get(url, { "accept-encoding": "gzip" }, { gzip: false });
+assert(packed.status === 200);
+assert(packed.headers["content-encoding"] === "gzip");
+assert(packed.headers["vary"] === "accept-encoding");
+assert(packed.headers["etag"] === etag);
+assert(packed.body.byteLength() === gzSize);
+
+const cached = http.get(url, { "if-none-match": etag, "accept-encoding": "gzip" }, { gzip: false });
+assert(cached.status === 304);
+assert(cached.body === "" || cached.body === undefined);
+
+process.kill(pid, "SIGTERM");
+process.wait(pid);
+println("web html gzip ok etag=" + etag);

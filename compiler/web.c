@@ -314,6 +314,55 @@ static int write_file_data(const char *path, const void *data, size_t len) {
     return bad ? -1 : 0;
 }
 
+static int is_text_asset(const char *path) {
+    const char *dot = strrchr(path, '.');
+    if (!dot) return 0;
+    static const char *const types[] = {
+        ".html", ".htm", ".css", ".js", ".mjs", ".json", ".svg", ".txt",
+        ".xml", ".map", ".webmanifest", NULL
+    };
+    for (int i = 0; types[i]; i++) {
+        if (strcmp(dot, types[i]) == 0) return 1;
+    }
+    return 0;
+}
+
+// Write `<path>.gz` with a deterministic gzip, skipping the sibling when the
+// compressed bytes are not smaller than the file they describe.
+static void write_gzip_sibling(const char *path) {
+    if (!is_text_asset(path)) return;
+    char gz[PATH_MAX];
+    if (snprintf(gz, sizeof gz, "%s.gz", path) >= (int)sizeof gz) return;
+    int out = open(gz, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (out < 0) return;
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(out);
+        unlink(gz);
+        return;
+    }
+    if (pid == 0) {
+        int nullfd = open("/dev/null", O_RDONLY);
+        if (nullfd >= 0) {
+            dup2(nullfd, STDIN_FILENO);
+            close(nullfd);
+        }
+        dup2(out, STDOUT_FILENO);
+        close(out);
+        execlp("gzip", "gzip", "-n", "-9", "-c", path, (char *)NULL);
+        _exit(127);
+    }
+    close(out);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    struct stat plain, packed;
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
+        stat(path, &plain) != 0 || stat(gz, &packed) != 0 ||
+        packed.st_size >= plain.st_size) {
+        unlink(gz);
+    }
+}
+
 typedef struct {
     char *rel;
     char *hashed;
@@ -424,6 +473,7 @@ static int collect_assets(AssetMap *map, const char *root, const char *out_publi
         return -1;
     }
     free(data);
+    write_gzip_sibling(dst);
     return asset_map_add(map, rel, hashed, 0);
 }
 
@@ -514,6 +564,7 @@ static int write_html_assets(const AssetMap *map, const char *root, const char *
         int rc = write_file_data(dst, rewritten, out_len);
         free(rewritten);
         if (rc != 0) return -1;
+        write_gzip_sibling(dst);
     }
     return 0;
 }
