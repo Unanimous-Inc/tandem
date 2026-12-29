@@ -1,0 +1,8 @@
+//! expect: terminator
+//! names: terminator
+module {
+  func @f() -> i64 {
+  entry:
+    %1 = const i64 1
+  }
+}

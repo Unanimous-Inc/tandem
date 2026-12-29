@@ -1,0 +1,10 @@
+//! expect: undeclared-global
+//! names: @nope
+module {
+  func @f() -> i64 {
+  entry:
+    %1 = global @nope
+    %2 = load i64 %1 align 8
+    ret i64 %2
+  }
+}

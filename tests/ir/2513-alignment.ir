@@ -1,0 +1,10 @@
+//! expect: alignment
+//! names: width
+module {
+  func @f() -> i64 {
+  entry:
+    %1 = alloca 8 align 8
+    %2 = load i64 %1 align 16
+    ret i64 %2
+  }
+}

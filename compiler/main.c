@@ -21,6 +21,7 @@
 
 #include "ast.h"
 #include "version.h"
+#include "ir_verify.h"
 
 void compile_to_ir(const char *path, Buf *out);
 int compile_ir_command(const char *path, Buf *out);
@@ -93,6 +94,7 @@ static const char *USAGE =
     "                from an `extern module` declaration\n"
     "  --c-header <p> (build) with --c-shared, write the C header for the module\n"
     "  --keep        keep the generated .ll next to the binary\n"
+    "  --verify      (ir) verify canonical IR text instead of compiling\n"
     "  --lib <x>     link a library: a bare name is -l<name>, a path is the file\n"
     "  --lib-path <d> add a library search directory, recorded in the rpath\n"
     "  --no-std      build without the standard library (the core tier)\n"
@@ -123,12 +125,14 @@ static struct {
     const char *opt;
     bool keep;
     bool debug;
+    bool verify;
     int tier; // -1: not given on the command line
     int backend; // -1 not given, 0 llvm, 1 own
     // The program's own arguments, after the file (or after `--`), for `run`.
     char **prog_argv;
     int prog_argc;
-} opts = {false, false, false, false, NULL, NULL, NULL, NULL, "-O3", false, false, -1, -1, NULL, 0};
+} opts = {false, false, false, false, NULL, NULL, NULL, NULL, "-O3",
+          false, false, false, -1, -1, NULL, 0};
 
 // Returns an exit status, or -1 to continue.
 static int parse_args(int argc, char **argv) {
@@ -183,6 +187,8 @@ static int parse_args(int argc, char **argv) {
             opts.c_header = argv[++i];
         } else if (strcmp(arg, "--keep") == 0) {
             opts.keep = true;
+        } else if (strcmp(arg, "--verify") == 0) {
+            opts.verify = true;
         } else if (strcmp(arg, "--no-std") == 0) {
             opts.tier = TIER_CORE;
         } else if (strcmp(arg, "--backend") == 0 || strncmp(arg, "--backend=", 10) == 0) {
@@ -383,10 +389,14 @@ int main(int argc, char **argv) {
     if (strcmp(command, "check") == 0) {
         status = check_source(file);
     } else if (strcmp(command, "ir") == 0) {
-        Buf ir;
-        buf_init(&ir);
-        status = compile_ir_command(file, &ir);
-        if (status == 0) fwrite(ir.data ? ir.data : "", 1, ir.len, stdout);
+        if (opts.verify) {
+            status = ir_verify_command(file);
+        } else {
+            Buf ir;
+            buf_init(&ir);
+            status = compile_ir_command(file, &ir);
+            if (status == 0) fwrite(ir.data ? ir.data : "", 1, ir.len, stdout);
+        }
     } else if (strcmp(command, "asm") == 0) {
         if (opts.asm_assemble) {
             status = x64_cli_assemble(file, out);

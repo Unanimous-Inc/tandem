@@ -1,0 +1,15 @@
+//! expect: switch-case
+//! names: 0
+module {
+  func @f(i64) -> i64 {
+  entry:
+    %1 = const i64 0
+    switch %0, other [ 0 -> zero, 0 -> one ]
+  zero:
+    ret i64 %1
+  one:
+    ret i64 %1
+  other:
+    ret i64 %0
+  }
+}

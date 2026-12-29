@@ -1,0 +1,19 @@
+//! expect: phi-placement
+//! names: phi
+module {
+  func @f() -> i64 {
+  entry:
+    %1 = const i1 1
+    condbr %1, left, right
+  left:
+    %2 = const i64 1
+    br join
+  right:
+    %3 = const i64 2
+    br join
+  join:
+    %4 = const i64 0
+    %5 = phi i64 [%2, left], [%3, right]
+    ret i64 %5
+  }
+}

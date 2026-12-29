@@ -62,6 +62,7 @@ test: bin/tandem
 	./tests/gc-stackmap.sh
 	./tests/layout-tests.sh
 	./tests/negative.sh
+	./tests/ir-verify.sh
 	./tests/differential.sh
 
 # The tooling checks on their own: fmt, lint, check, repl, pkg, and the v5
@@ -77,6 +78,10 @@ test-tools: bin/tandem
 # The own-IR unit tests on their own.
 test-ir:
 	./tests/ir-tests.sh
+
+# The IR verifier refusal suite (tests/ir, cases 2500-2519).
+test-ir-verify: bin/tandem
+	./tests/ir-verify.sh
 
 # The documents' machine-checkable claims against this compiler: SPEC.md's
 # keyword list, primitive type names and flag table, and every Tandem block in

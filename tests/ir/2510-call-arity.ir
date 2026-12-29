@@ -1,0 +1,11 @@
+//! expect: call-arity
+//! names: argument
+module {
+  declare @g(i64) -> i64
+  func @f() -> i64 {
+  entry:
+    %1 = const i64 1
+    %2 = call @g(i64 %1, i64 %1) -> i64
+    ret i64 %2
+  }
+}

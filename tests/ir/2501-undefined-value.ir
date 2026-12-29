@@ -1,0 +1,9 @@
+//! expect: undefined-value
+//! names: %5
+module {
+  func @f() -> i64 {
+  entry:
+    %1 = add i64 %5, %5
+    ret i64 %1
+  }
+}
