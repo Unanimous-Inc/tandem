@@ -66,3 +66,28 @@ backend at the same commit.
 
 | capability | LLVM path | own backend | cases | state |
 | --- | --- | --- | ---: | --- |
+| core tier (`--no-std`, `#![no_std]`) | PASS | FAIL | 11/17 | open |
+| alloc tier (`--tier alloc`) | PASS | FAIL | — | open |
+| std tier and full std library | PASS | FAIL | 795/1138 | open |
+| `--shared` loadable libraries (`tests/plugins.sh`) | PASS | FAIL | — | open |
+| `--c-shared` C-ABI modules (`tests/cabi.sh`) | PASS | FAIL | 0/1 | open |
+| C-ABI import (`extern`, `extern module`) | PASS | FAIL | 5/8 | open |
+| C-ABI export (plain C functions and manifest) | PASS | FAIL | 0/1 | open |
+| exceptions (`try`, `catch`, `finally`, `defer`, `throw`) | PASS | FAIL | 16/26 | open |
+| coroutines (`async`/`await`, generator stacks) | PASS | FAIL | 19/23 | open |
+| closures and captures | PASS | FAIL | 7/12 | open |
+| regex | PASS | FAIL | 27/30 | open |
+| classes (methods, inheritance, statics) | PASS | FAIL | 24/27 | open |
+| generators (`yield`) | PASS | FAIL | 4/6 | open |
+| own IR for every construct (`tandem ir`) | PASS | FAIL | — | open |
+| same program semantics (`tests/differential.sh`) | PASS | FAIL | 91/96 | open |
+| debug info (`-g`) | PASS | FAIL | 0/1 | open |
+| wasm target (`tandem wasm`) | PASS | FAIL | — | open |
+| assembly listing (`tandem asm`) | PASS | FAIL | — | open |
+
+The case sets for the construct rows are the `tests/cases` files that name the
+construct (`regex`, `class`, `closure`/`capture`, `coroutine`/`async`/`await`,
+`generator`/`yield`, `exception`/`throw`/`try`/`catch`/`finally`/`defer`) plus
+the `extern`/`extern module` files for C-ABI import; the no-std, cabi,
+differential and plugin rows are their suites. Where a capability has no case
+count the refusal or probe is named below.
