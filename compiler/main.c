@@ -31,6 +31,7 @@ void build_add_lib(const char *item);
 void build_add_lib_dir(const char *dir);
 void build_set_tier(int tier);
 void build_set_backend(int backend);
+void build_set_tiny(bool tiny);
 int build_backend(void);
 int build_library(const char *path, const char *out_path, const char *opt, bool keep);
 int build_c_library(const char *path, const char *out_path, const char *opt, bool keep,
@@ -98,6 +99,8 @@ static const char *USAGE =
     "  --lib <x>     link a library: a bare name is -l<name>, a path is the file\n"
     "  --lib-path <d> add a library search directory, recorded in the rpath\n"
     "  --no-std      build without the standard library (the core tier)\n"
+    "  --tiny        (v5.1, build) freestanding single-segment ELF, no linker\n"
+    "                (off by default; core tier and the own backend only)\n"
     "  --tier <t>    runtime tier: core, alloc or std (default: std)\n"
     "  --backend <b> code generator: llvm (default) or own (x86-64 frame slots)\n"
     "                (TANDEM_BACKEND sets the same switch)\n"
@@ -126,13 +129,14 @@ static struct {
     bool keep;
     bool debug;
     bool verify;
+    bool tiny;
     int tier; // -1: not given on the command line
     int backend; // -1 not given, 0 llvm, 1 own
     // The program's own arguments, after the file (or after `--`), for `run`.
     char **prog_argv;
     int prog_argc;
 } opts = {false, false, false, false, NULL, NULL, NULL, NULL, "-O3",
-          false, false, false, -1, -1, NULL, 0};
+          false, false, false, false, -1, -1, NULL, 0};
 
 // Returns an exit status, or -1 to continue.
 static int parse_args(int argc, char **argv) {
@@ -191,6 +195,8 @@ static int parse_args(int argc, char **argv) {
             opts.verify = true;
         } else if (strcmp(arg, "--no-std") == 0) {
             opts.tier = TIER_CORE;
+        } else if (strcmp(arg, "--tiny") == 0) {
+            opts.tiny = true;
         } else if (strcmp(arg, "--backend") == 0 || strncmp(arg, "--backend=", 10) == 0) {
             const char *b;
             if (strcmp(arg, "--backend") == 0) {
@@ -354,6 +360,12 @@ int main(int argc, char **argv) {
         opts.file = pkg_driver(opts.file);
 
     if (opts.tier >= 0) build_set_tier(opts.tier);
+    if (opts.tiny && opts.backend == 0) {
+        fprintf(stderr, "tandem: --tiny uses the own backend and cannot run with --backend llvm\n");
+        return 2;
+    }
+    if (opts.tiny) build_set_tiny(true);
+    if (opts.tiny && opts.backend < 0) build_set_backend(1);
     if (opts.backend >= 0) build_set_backend(opts.backend);
     const char *command = opts.command;
     const char *file = opts.file;

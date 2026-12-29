@@ -656,9 +656,10 @@ tandem version                    print the version
 | `--c-shared` | `build` writes a C ABI module: plain C exports, a `TDMCAB1` manifest and a self-contained runtime (`docs/c-abi-modules.md`) |
 | `--c-header <p>` | with `--c-shared`, write the C header to `p` |
 | `--no-std` | build without the standard library (the core tier) |
+| `--tiny` | (v5.1, `build`) freestanding single-segment ELF with no linker, off by default (core tier, own backend; `docs/tiny-binaries.md`) |
 | `--verify` | run the IR verifier on the emitted module and report the first failure |
 | `--tier <t>` | runtime tier: core, alloc or std (default: std) |
 | `--backend <b>` | code generator: `llvm` (default) or `own`; `TANDEM_BACKEND` sets the same switch |
 | `-h`, `--help` | this message |
 
-Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `sql.md`, `sqlite.md`, `pg.md`, `db-api.md`, `durability.md`, `reference-divergences.md`.
+Design notes, the full host API reference and the benchmark table live in [`docs/`](docs/): `benchmark-results.md`, `string-semantics.md`, `collections.md`, `filesystem.md`, `net-http.md`, `process.md`, `os.md`, `tooling.md`, `ffi.md`, `borrow-checking.md`, `memory-management.md`, `sql.md`, `sqlite.md`, `pg.md`, `db-api.md`, `durability.md`, `reference-divergences.md`, `tiny-binaries.md`.

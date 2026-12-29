@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# The v5.1 --tiny writer (compiler/tiny.c): freestanding single-segment ELF
+# executables with no section headers, no libc and no linker.
+#
+# Checks the 80-byte constant-exit floor, a write+exit hello, a real core
+# program against its normal build, and the refusal of a non-core tier.
+
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+tandem=$root/bin/tandem
+
+if [ ! -x "$tandem" ]; then
+    echo "tests: build the compiler first (make)" >&2
+    exit 2
+fi
+
+work=$(cd "$(mktemp -d)" && pwd -P)
+trap 'rm -rf "$work"' EXIT
+
+pass=0
+fail=0
+ok() {
+    pass=$((pass + 1))
+    printf 'ok    %s\n' "$1"
+}
+bad() {
+    fail=$((fail + 1))
+    printf 'FAIL  %s\n        %s\n' "$1" "$2"
+}
+
+cat > "$work/exit.tdm" <<'TDM'
+#![no_std]
+fn main(): i64 { return 42; }
+TDM
+
+cat > "$work/hello.tdm" <<'TDM'
+#![no_std]
+fn main(): i64 {
+  writeByte(104);
+  writeByte(101);
+  writeByte(108);
+  writeByte(108);
+  writeByte(111);
+  writeByte(10);
+  return 0;
+}
+TDM
+
+cat > "$work/gcd.tdm" <<'TDM'
+#![no_std]
+fn gcd(a: i64, b: i64): i64 {
+  while (b != 0) {
+    const t: i64 = a % b;
+    a = b;
+    b = t;
+  }
+  return a;
+}
+fn main(): i64 { return gcd(1071, 462); }
+TDM
+
+cat > "$work/std.tdm" <<'TDM'
+println("not core");
+TDM
+
+# 1. The constant-exit floor: the 80-byte header-overlapped ELF runs.
+if "$tandem" build --tiny "$work/exit.tdm" -o "$work/exit" >"$work/exit.out" 2>&1; then
+    n=$(stat -c '%s' "$work/exit")
+    if [ "$n" -le 80 ]; then
+        ok "constant exit builds at the 80-byte floor ($n bytes)"
+    else
+        bad "constant exit builds at the 80-byte floor" "$n bytes"
+    fi
+    "$work/exit"
+    rc=$?
+    if [ "$rc" -eq 42 ]; then
+        ok "the 80-byte exit binary returns 42"
+    else
+        bad "the 80-byte exit binary returns 42" "exit status $rc"
+    fi
+else
+    bad "constant exit tiny build" "$(tr '\n' ' ' <"$work/exit.out")"
+fi
+
+# 2. A write+exit hello: a few hundred bytes, the right output.
+if "$tandem" build --tiny "$work/hello.tdm" -o "$work/hello" >"$work/hello.out" 2>&1; then
+    n=$(stat -c '%s' "$work/hello")
+    if [ "$n" -le 512 ]; then
+        ok "hello builds within a few hundred bytes ($n bytes)"
+    else
+        bad "hello builds within a few hundred bytes" "$n bytes"
+    fi
+    got=$("$work/hello" 2>&1)
+    rc=$?
+    if [ "$got" = "hello" ] && [ "$rc" -eq 0 ]; then
+        ok "hello prints hello and exits 0"
+    else
+        bad "hello prints hello and exits 0" "rc=$rc output='$got'"
+    fi
+    if command -v readelf >/dev/null 2>&1; then
+        if readelf -S "$work/hello" 2>&1 | grep -q "There are no sections"; then
+            ok "hello carries no section headers"
+        else
+            bad "hello carries no section headers" "$(readelf -S "$work/hello" 2>&1 | head -2 | tr '\n' ' ')"
+        fi
+    fi
+else
+    bad "hello tiny build" "$(tr '\n' ' ' <"$work/hello.out")"
+fi
+
+# 3. A real core-tier program beside its normal build.
+if "$tandem" build --tiny "$work/gcd.tdm" -o "$work/gcd.tiny" >"$work/gcd.out" 2>&1 &&
+   "$tandem" build "$work/gcd.tdm" -o "$work/gcd.normal" >>"$work/gcd.out" 2>&1; then
+    nt=$(stat -c '%s' "$work/gcd.tiny")
+    nn=$(stat -c '%s' "$work/gcd.normal")
+    if [ "$nt" -lt 1024 ] && [ "$nt" -lt "$nn" ]; then
+        ok "gcd tiny is ${nt} bytes beside the normal ${nn} bytes"
+    else
+        bad "gcd tiny beats its normal build" "tiny=$nt normal=$nn"
+    fi
+    "$work/gcd.tiny"
+    rt=$?
+    "$work/gcd.normal"
+    rn=$?
+    if [ "$rt" -eq 21 ] && [ "$rn" -eq 21 ]; then
+        ok "the tiny gcd binary returns the same 21 as the normal build"
+    else
+        bad "the tiny gcd binary returns the same 21 as the normal build" "tiny=$rt normal=$rn"
+    fi
+else
+    bad "gcd tiny and normal builds" "$(tr '\n' ' ' <"$work/gcd.out")"
+fi
+
+# 4. --tiny refuses a non-core tier rather than linking a runtime.
+if "$tandem" build --tiny "$work/std.tdm" -o "$work/std.bin" >"$work/std.out" 2>&1; then
+    bad "--tiny refuses the std tier" "build succeeded"
+else
+    if grep -q "core tier only" "$work/std.out"; then
+        ok "--tiny refuses the std tier and names the core tier"
+    else
+        bad "--tiny refuses the std tier" "$(tr '\n' ' ' <"$work/std.out")"
+    fi
+fi
+
+printf '%s passed, %s failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]
