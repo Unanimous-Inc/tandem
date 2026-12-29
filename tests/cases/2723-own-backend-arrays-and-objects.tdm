@@ -1,0 +1,15 @@
+// Array and object literals, member and index reads and writes through the
+// own backend's runtime value lowering.
+const a = [1, 2, 3];
+assert(a.length === 3);
+assert(a[1] === 2);
+a[1] = 20;
+assert(a[1] === 20);
+const b = [0, ...a, 4];
+assert(b.length === 5 && b[2] === 20 && b[4] === 4);
+const o = { x: 1, y: "two" };
+assert(o.x === 1 && o.y === "two");
+o.x = 5;
+assert(o.x === 5);
+assert(o["y"] === "two");
+println("collections ok");

@@ -1231,6 +1231,17 @@ static IrVal emit_expr(L *l, Node *n) {
             }
             return closure;
         }
+        case N_REGEX: {
+            if (!l->std_tier) {
+                compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
+                return IR_NOVAL;
+            }
+            IrVal pat = emit_string_literal(l, n->as.regex.pattern, strlen(n->as.regex.pattern));
+            IrVal flg = emit_string_literal(l, n->as.regex.flags, strlen(n->as.regex.flags));
+            IrVal args[4] = {pat, flg, i32_const(l, n->line), i32_const(l, n->col)};
+            IrType pt[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+            return rt_call(l, "tandem_regex_new", IR_T_I64, pt, args, 4);
+        }
         case N_AWAIT: {
             if (!l->std_tier) {
                 compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
@@ -1258,6 +1269,7 @@ static void emit_decl(L *l, Node *n) {
     Sym *s = n->as.decl.sym;
     if (!s) return;
     Var *v = var_find(l, s->id);
+    if (v && s->captured && !v->is_cell) v->is_cell = true;
     if (!v) {
         // Module-level symbol: global storage was created in the prepass.
         char gname[64];
@@ -1436,6 +1448,16 @@ static void emit_stmt(L *l, Node *n) {
             l->terminated = true;
             ir_builder_at(&l->b, lbody);
             l->terminated = false;
+            if (n->as.forLoop.init && n->as.forLoop.init->kind == N_DECL) {
+                Sym *ls = n->as.forLoop.init->as.decl.sym;
+                Var *lv = ls ? var_find(l, ls->id) : NULL;
+                if (lv && lv->is_cell) {
+                    IrVal oldcell = emit_inst(l, ir_load(&l->b, lv->ptr, IR_T_I64, 8));
+                    IrVal lval = x64_closure_cell_get(&l->b, oldcell);
+                    IrVal ncell = x64_closure_cell_new(&l->b, lval);
+                    ir_store(&l->b, lv->ptr, ncell, 8);
+                }
+            }
             l->brk[l->nloops] = lend;
             l->cont[l->nloops] = lupd;
             l->nloops++;

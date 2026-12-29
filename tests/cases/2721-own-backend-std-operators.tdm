@@ -1,0 +1,13 @@
+// The own backend's std-tier operator lowering: arithmetic, comparison,
+// strict/loose equality, bitwise and truthiness all go through the runtime
+// values. Run with TANDEM_BACKEND=own to exercise the own lowering.
+assert(2 + 3 * 4 === 14);
+assert(7 / 2 === 3.5);
+assert(7 % 2 === 1);
+assert(-(-3) === 3);
+assert(2 < 3 && 3 >= 3);
+assert(1 == "1" && 1 !== "1");
+assert((5 & 3) === 1 && (5 | 2) === 7 && (5 ^ 1) === 4);
+assert(!0 === true && !"" === true && !"x" === false);
+assert((true ? "a" : "b") === "a");
+println("ops ok");

@@ -1,0 +1,7 @@
+// A regex literal and its methods through the own backend's runtime lowering.
+const re = /ab+c/i;
+assert(re.test("xABBc"));
+assert(!re.test("ac"));
+const m = /(\d+)-(\d+)/.exec("10-20");
+assert(m[0] === "10-20" && m[1] === "10" && m[2] === "20");
+println("regex ok");
