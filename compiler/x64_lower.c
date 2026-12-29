@@ -164,7 +164,9 @@ static IrVal rt_call(L *l, const char *name, IrType ret, const IrType *pt,
                      const IrVal *args, uint32_t n) {
     IrSig *sig = ir_sig(l->mod, ret, n, pt, false);
     rt_declare(l, name, sig);
-    return emit_inst(l, ir_call(&l->b, name, sig, args, n, IR_CALL_NO_FAST));
+    IrVal v = emit_inst(l, ir_call(&l->b, name, sig, args, n, IR_CALL_NO_FAST));
+    exc_check(l);
+    return v;
 }
 
 static void rt_call_void(L *l, const char *name, const IrType *pt,
@@ -172,6 +174,7 @@ static void rt_call_void(L *l, const char *name, const IrType *pt,
     IrSig *sig = ir_sig(l->mod, IR_T_VOID, n, pt, false);
     rt_declare(l, name, sig);
     ir_call(&l->b, name, sig, args, n, IR_CALL_NO_FAST);
+    exc_check(l);
 }
 
 // An alloca placed in the function's entry block, wherever it is asked for.
