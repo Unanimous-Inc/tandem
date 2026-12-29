@@ -1467,7 +1467,7 @@ static IrVal emit_expr(L *l, Node *n) {
                 const char *cs;
                 size_t cl;
                 if (const_str(l, obj, &cs, &cl)) {
-                    double d = (double)cl;
+                    double d = (double)utf8_cp_len(cs, cl);
                     if (l->std_tier) {
                         uint64_t bits = 0;
                         memcpy(&bits, &d, 8);
