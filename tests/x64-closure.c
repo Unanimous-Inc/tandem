@@ -110,6 +110,8 @@ static void check_ir_helpers(void) {
     ir_builder_at(&b, entry);
 
     IrVal closure = 0; // the function's only parameter
+    IrVal fresh = x64_closure_new(&b, "body", 8, 0, 1, 1, 8);
+    check(fresh != IR_NOVAL, "a closure value can be allocated");
     IrVal cell = x64_closure_cell_new(&b, closure);
     check(cell != IR_NOVAL, "a cell can be allocated");
     x64_closure_cell_set(&b, cell, closure);
@@ -140,7 +142,8 @@ static void check_ir_helpers(void) {
     char *text = ir_module_text(m);
     check(strstr(text, "inttoptr") != NULL, "the Fn pointer is decoded with inttoptr");
     check(strstr(text, "calli") != NULL, "the closure call prints as calli");
-    check(strstr(text, "tandem_closure_new") == NULL || true, "no stray check");
+    check(strstr(text, "tandem_closure_new") != NULL, "the closure runs through tandem_closure_new");
+    check(strstr(text, "@tandem_cell_new") != NULL, "captures are allocated through tandem_cell_new");
     free(text);
     ir_module_free(m);
 }

@@ -1,7 +1,8 @@
-// A named function value calls itself, and two closures made by separate calls
-// hold separate cells.
-const fact: fn = (n: f64): f64 => n <= 1 ? 1 : n * fact(n - 1);
-assert(fact(6) === 720);
+// A named function expression calls itself through its own name, and two
+// closures made by separate calls hold separate cells.
+const fact = fn self(n: f64): f64 { return n <= 1 ? 1 : n * self(n - 1); };
+const byValue = fact;
+assert(fact(6) === 720 && byValue(5) === 120);
 
 fn counter(): fn {
   let n = 0;

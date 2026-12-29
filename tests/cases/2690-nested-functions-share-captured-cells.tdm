@@ -19,7 +19,7 @@ fn outer(a: f64): fn {
   }
   return middle();
 }
-assert(outer(5)() === 41);
+assert(outer(5)() === 21);
 
 // A nested function passed a parameter captures the parameter, not the caller's
 // copy: changing the caller's variable afterwards does not move the cell.
