@@ -1,0 +1,32 @@
+// try/catch/throw lowering through the own backend: a thrown value is bound
+// to the catch parameter and execution continues after the caught handler.
+fn classify(n: f64): string {
+  try {
+    if (n < 0) throw "negative";
+    if (n === 0) throw "zero";
+    return "positive";
+  } catch (e) {
+    return "caught:" + e;
+  }
+}
+
+assert(classify(-1) === "caught:negative");
+assert(classify(0) === "caught:zero");
+assert(classify(5) === "positive");
+
+let seen = "";
+try {
+  throw 41 + 1;
+} catch (err) {
+  seen = "n=" + err;
+}
+assert(seen === "n=42");
+
+let after = false;
+try {
+  throw "boom";
+} catch (e) {
+  after = true;
+}
+assert(after);
+println("try ok");
