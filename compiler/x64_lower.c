@@ -256,6 +256,18 @@ static IrVal cstring_ptr(L *l, const char *s) {
 }
 
 // truthiness of a boxed value, as an i1 the branch instruction can read.
+static void exc_check(L *l) {
+    if (l->ncatch <= 0) return;
+    IrVal flag = extern_global_load32(l, "tandem_exception_flag");
+    IrVal zero = i32_const(l, 0);
+    IrVal set = emit_inst(l, ir_icmp(&l->b, IR_ICMP_NE, flag, zero));
+    IrBlock *ok = ir_block_new(l->f, NULL);
+    ir_condbr(&l->b, set, l->catch_blocks[l->ncatch - 1], ok);
+    l->terminated = true;
+    ir_builder_at(&l->b, ok);
+    l->terminated = false;
+}
+
 static IrVal truthy_val(L *l, IrVal v) {
     IrType pt[1] = {IR_T_I64};
     IrVal a[1] = {v};
