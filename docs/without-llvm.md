@@ -446,22 +446,22 @@ What each group's gap is, and which stage owns it:
 - **`levenshtein-matrix` and `levenshtein-rows` (10 rows, 56.7-85.2%).** The
   per-cell loop pays a checked character read (two range tests plus the ASCII
   flag), double induction-counter conversions, and a boxed call boundary.
-  S3 owns the memory/string lowering and the call ABI; S5 owns bounds-check
+  S3 owns the memory/string lowering and the call ABI; S9 owns bounds-check
   elision and loop-counter width narrowing. The `levenshtein-rows` 2048 row
   is the outlier: 0.997x in retired instructions yet 2.31x wall time, so its
-  gap is time per instruction (cache/code layout), not count -- S5 must
+  gap is time per instruction (cache/code layout), not count -- S9 must
   explain it row by row.
 - **`levenshtein-batch` (61.4%).** Same character read and boxed boundary as
   the rows above.
 - **`nbody` (17.4% and 21.3%).** The five-body kernel: the boxed numeric ABI
   keeps the inner body from inlining the way clang inlines the C twin. S3's
-  typed f64 fast path and S5's leaf inline own it.
+  typed f64 fast path and S9's leaf inline own it.
 - **`collection` (13.8% to 50.5%).** Three closure callbacks per element
   through `tandem_arr_method` plus one heap `Str` per element. S3's call and
-  closure lowering and S5's inline own the call path; the allocation is
-  runtime work that S6's runtime port must not lose.
+  closure lowering and S9's inline own the call path; the allocation is
+  runtime work that S5's runtime port must not lose.
 - **`string-parts` (69.3%).** A per-character read that still pays the
-  code-point guard and the builder's write path; S3 and S5, and the runtime
+  code-point guard and the builder's write path; S3 and S9, and the runtime
   write path stays what it is today.
 - **`bintree` (passes at 0.68x and 0.62x).** Passing rows: the own backend
   must keep them passing and may not make either more than 2% slower at any
@@ -470,7 +470,7 @@ What each group's gap is, and which stage owns it:
 - **`map-set` (42.5%).** Not a codegen gap. The row builds a million keys as
   `"k" + n`; closing it needs a language representation change (composite
   map keys or short strings inside the value slot) that has been priced and
-  declined twice. The own backend must not regress it; S5 reports it but does
+  declined twice. The own backend must not regress it; S9 reports it but does
   not own it.
 
 Every stage that touches the code generator runs this table against clean main
