@@ -2110,8 +2110,8 @@ static bool parse_instruction(Parser *ps) {
                     args[n] = av;
                     types[n] = at;
                     n++;
-                    if (is_punct(ps, ',')) {
-                        advance(ps);
+                    if (is_punct(ps, ',') || is_punct(ps, '|')) {
+                        if (is_punct(ps, ',')) advance(ps);
                         continue;
                     }
                     break;
