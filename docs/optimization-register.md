@@ -631,8 +631,9 @@ first appears in; the release note follows the tag.
   counter must be used nowhere else, and the row width may not mention the
   counter, or the loop stays general. Quiet gate against main `6a95650` (100
   interleaved rounds, load 1.88-2.29 for the matrix rows): `8 4000` -11.4%,
-  `32 300` -21.2%, `128 20` -11.8%, `512 1` -2.0%, `2048 1` -36.1%; retired
-  instructions on `8 4000` 16.75M -> 14.04M (-16.2%). Passing `bintree` rows
+  `32 300` -21.2%, `128 20` -11.8%, `512 1` -2.0%, `2048 1` -36.1%; re-measured
+  at main `c474826`: -20.4%, -22.3%, -10.1%, -4.3%, -16.7%, passing rows
+  +1.4% and +0.7%. Retired instructions on `8 4000` 16.75M -> 14.04M (-16.2%). Passing `bintree` rows
   +0.7% and -2.2%, every other row inside the scatter. Rows now 5.12x, 4.20x,
   2.87x, 2.40x, 1.99x against C. Cases 2544-2547. Full table in
   `docs/benchmark-results.md`.
