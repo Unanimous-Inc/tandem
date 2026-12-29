@@ -1,0 +1,34 @@
+//! stdout: ^db plan text ok$
+// plan answers EXPLAIN QUERY PLAN text plus a reason: an indexed lookup names
+// the chosen index, while a non-equality or absent predicate reports a scan
+// with the reason.
+
+import * as db from "../../lib/db/db.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "people"("id" INTEGER PRIMARY KEY, "code" TEXT, "name" TEXT, "age" INTEGER)', []);
+conn.exec('INSERT INTO "people"("id", "code", "name", "age") ' +
+  'WITH RECURSIVE "seq"("x") AS (SELECT 1 UNION ALL SELECT "x" + 1 FROM "seq" WHERE "x" < 200) ' +
+  'SELECT "x", \'c\' || "x", \'u\' || "x", "x" % 80 FROM "seq"', []);
+const people = db.table(conn, "people");
+people.createIndex("idx_people_code", ["code"], { unique: true });
+
+const indexed = people.plan({ columns: ["id"], where: { code: "c100" } });
+assert(indexed.includes("idx_people_code"), indexed);
+assert(indexed.includes("USING"), indexed);
+assert(indexed.includes("reason: index-backed plan"), indexed);
+
+const range = people.plan({ columns: ["id"], where: { age: { gt: 40 } } });
+assert(range.includes("SCAN"), range);
+assert(range.includes("reason: no equality predicate on filter columns (age)"), range);
+
+const like = people.plan({ columns: ["id"], where: { name: { like: "u1%" } } });
+assert(like.includes("SCAN"), like);
+assert(like.includes("no equality predicate on filter columns (name)"), like);
+
+const none = people.plan({ columns: ["id"] });
+assert(none.includes("SCAN"), none);
+assert(none.includes("reason: no WHERE predicate to index"), none);
+
+println("db plan text ok");

@@ -48,6 +48,10 @@ wraps the calls exactly as it wraps raw statements today.
 | `table.dropIndex(name)` | rows changed by DDL (0) | `DROP INDEX "name"` |
 | `table.indexes()` | sorted index names | `PRAGMA index_list("t")` on SQLite, `pg_indexes` on PostgreSQL |
 | `table.explain(options?)` | engine plan rows | `EXPLAIN QUERY PLAN` on SQLite, `EXPLAIN` on PostgreSQL |
+| `table.analyze()` | table row count | `COUNT(*)` plus `COUNT(DISTINCT "col")` per indexed column into `db_stats` |
+| `table.stats()` | stats rows for the table | `SELECT ... FROM "db_stats" WHERE "table_name" = ?` |
+| `table.autoIndex(options?)` | created index names | `idx_auto_<table>_<column>` on an unindexed equality column |
+| `table.plan(options?)` | plan text plus `reason:` line | engine plan text; names the chosen index or explains the scan |
 
 `find` with no options is every row and every column. `columns` names the
 projection, so a caller that wants one column does not read the whole row.
@@ -295,6 +299,35 @@ The SQL text itself does not carry an index hint: the engine chooses the
 access path, so the same query source works on SQLite and PostgreSQL. A
 composite index's column order matters; put the columns that equality and join
 predicates constrain first.
+
+## Analyze and plan
+
+`table.analyze()` records the table's row count and a distinct-value count for
+every indexed column in the reserved `db_stats` table (`table_name`,
+`column_name`, `row_count`, `distinct_count`, `index_name`). It replaces the
+previous rows for that table and answers the row count; a table with no index
+gets one row with `column_name` `*` for the row count. `table.stats()` answers
+those rows ordered by column name. Statistics are refreshed when `analyze` is
+called, not automatically on every write.
+
+`table.autoIndex(options)` looks for equality predicates in `where` (a bare
+value, an `IN` list, or an operator object with `eq`/`in`). For a base-table
+column that no index leads with, it creates `idx_auto_<table>_<column>`,
+refreshes the table's statistics and answers the created index names.
+`find`, `findOne` and `plan` call it before compiling, so an equality predicate
+on an unindexed column stops scanning. A composite index only covers its
+leading column; an equality on a later column gets an automatic single-column
+index.
+
+`table.plan(options)` returns the engine's query plan text with a final
+`reason:` line. When an index is searched the plan detail names it (for example
+`SEARCH users USING INDEX idx_users_code (code=?)`) and the reason is
+`index-backed plan`. When the engine scans, the reason says why: a range or
+`LIKE` filter reports `no equality predicate on filter columns (...)`, an empty
+filter reports `no WHERE predicate to index`, and a join that still scans
+reports the equality columns with no usable index. The planner is still the
+engine's own; `plan` adds the reason and the automatic index, and no index hint
+enters the SQL text.
 
 ## Order, limit and offset
 
@@ -592,6 +625,12 @@ one joined table:
   partial indexes, no covering-index clause, no index hints, no `IF NOT EXISTS`
   and no concurrent builds; the planner stays the engine's own and `explain`
   exposes it.
+- **statistics and auto-index are explicit**: `analyze` is the only writer of
+  `db_stats` (a reserved table name), the statistics are row counts and
+  distinct-value counts rather than histograms, and column statistics are
+  introspected on SQLite (PostgreSQL records the row count). `autoIndex` covers
+  equality predicates on base-table columns only, not join keys, ranges, `LIKE`
+  or other operators.
 - **no schema language and no migrations**: tables are created by `CREATE
   TABLE` through `conn.exec`; the handle only addresses a table that exists.
 - **no relations, no lazy loading, no identity map**: `find` answers plain

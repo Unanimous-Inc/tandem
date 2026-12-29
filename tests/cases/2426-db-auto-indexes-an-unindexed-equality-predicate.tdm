@@ -1,0 +1,58 @@
+//! stdout: ^db auto index ok$
+// A predicate on a column with no usable leading index gets an automatic
+// single-column index when planned, is recorded in db_stats, and the plan then
+// chooses it instead of scanning.
+
+import * as db from "../../lib/db/db.tdm";
+import * as bsqlite from "../../lib/sql/bsqlite.tdm";
+
+const conn = bsqlite.open(":memory:");
+conn.exec('CREATE TABLE "products"("id" INTEGER PRIMARY KEY, "sku" TEXT, "category" TEXT)', []);
+conn.exec('INSERT INTO "products"("id", "sku", "category") ' +
+  'WITH RECURSIVE "seq"("x") AS (SELECT 1 UNION ALL SELECT "x" + 1 FROM "seq" WHERE "x" < 300) ' +
+  'SELECT "x", \'s\' || "x", \'c\' || ("x" % 5) FROM "seq"', []);
+const products = db.table(conn, "products");
+assert(products.indexes().length === 0);
+
+const rawBefore = products.explain({ columns: ["id"], where: { sku: "s150" } });
+let beforeText = "";
+for (let i = 0; i < rawBefore.length; i++) {
+  const d = rawBefore[i]["detail"];
+  if (kind d === "string") beforeText += String(d) + " ";
+}
+assert(beforeText.includes("SCAN"), beforeText);
+
+const planned = products.plan({ columns: ["id"], where: { sku: "s150" } });
+assert(planned.includes("idx_auto_products_sku"), planned);
+assert(planned.includes("USING"), planned);
+assert(planned.includes("reason: index-backed plan"), planned);
+assert(products.indexes().join(",") === "idx_auto_products_sku", products.indexes().join(","));
+
+const stats = products.stats();
+assert(stats.length === 1 && stats[0]["column_name"] === "sku");
+assert(stats[0]["row_count"] === 300, String(stats[0]["row_count"]));
+assert(stats[0]["distinct_count"] === 300, String(stats[0]["distinct_count"]));
+assert(stats[0]["index_name"] === "idx_auto_products_sku");
+
+const found = products.find({ columns: ["id", "sku"], where: { sku: { eq: "s150" } } });
+assert(found.length === 1 && found[0]["id"] === 150);
+
+// Planning again does not create a second automatic index.
+products.plan({ columns: ["id"], where: { sku: "s150" } });
+assert(products.indexes().length === 1);
+
+// A composite index only covers its leading column; an equality on its second
+// column still gets an automatic single-column index.
+conn.exec('CREATE TABLE "items"("id" INTEGER PRIMARY KEY, "category" TEXT, "sku" TEXT)', []);
+const items = db.table(conn, "items");
+items.createIndex("idx_items_category_sku", ["category", "sku"]);
+items.createMany([
+  { category: "a", sku: "x1" },
+  { category: "a", sku: "x2" },
+  { category: "b", sku: "x3" },
+]);
+const plannedItems = items.plan({ columns: ["id"], where: { sku: "x2" } });
+assert(plannedItems.includes("idx_auto_items_sku"), plannedItems);
+assert(items.indexes().join(",") === "idx_auto_items_sku,idx_items_category_sku", items.indexes().join(","));
+
+println("db auto index ok");

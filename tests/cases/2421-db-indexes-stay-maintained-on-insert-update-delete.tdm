@@ -54,8 +54,10 @@ assert(updateRefused, "duplicate update must be refused by the unique index");
 assert(users.find({ where: { code: "c4" } }).length === 1);
 assert(users.find({ where: { code: "c2" } }).length === 1);
 
-// Dropping the single index leaves only the composite one.
+// Dropping the single index leaves the composite one and the automatic index
+// created for the score equality that no index led with.
 users.dropIndex("idx_users_code");
-assert(users.indexes().join(",") === "idx_users_team_score", users.indexes().join(","));
+assert(users.indexes().join(",") === "idx_auto_users_score,idx_users_team_score",
+  users.indexes().join(","));
 
 println("db index maintenance ok");
