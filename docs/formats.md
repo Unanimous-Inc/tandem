@@ -157,6 +157,24 @@ file, only the header, index and the one block record it is decoding. The
 fixture generator runs in a child process so the measured child is not forked
 from a parent already carrying the bytes.
 
+### Ranged-read bytes and memory
+
+Measured with `bench/crush/range_memory.py --size 33554432`: a 33,554,432-byte
+fixed-seed random input written by `crush.compressFile` to a 33,557,316-byte
+archive (128 blocks of 256 KiB). Peak RSS is `wait4`'s `ru_maxrss`; bytes read
+are the `read()` returns whose descriptor was the archive itself, taken from
+`strace -yy`. One child per path, load around 6.
+
+| path | archive | blocks | bytes read | peak RSS | time | bytes out |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `crush.extractFiles(path, dir)` | 33,557,316 | 128 | 33,567,180 | 16,608 KiB | 0.305 s | 33,554,432 |
+| `crush.readRange(path, 16777216, 4096)` | 33,557,316 | 128 | 276,104 | 16,736 KiB | 0.015 s | 4,096 |
+
+The whole-file extract reads the archive once; the 4 KiB range reads the
+header, trailer and index plus the single 256 KiB block record that covers the
+offset — 276,104 bytes, no other block decoded. The generator runs in a child
+so the measured child is not forked from a parent carrying the bytes.
+
 ### Streaming JSON writer memory
 
 Measured on beasted (Intel i7-7600U, Linux, 29 December 2026) with
