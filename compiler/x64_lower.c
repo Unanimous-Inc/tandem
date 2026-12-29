@@ -380,12 +380,41 @@ static void declare_locals(L *l, Node *n) {
         declare_locals(l, n->as.forLoop.body);
         return;
     }
+    if (n->kind == N_FOR_OF) {
+        Sym *s = n->as.forOf.sym;
+        if (s && !var_find(l, s->id)) {
+            IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+            var_add(l, s->id, slot, IR_T_I64, false, NULL);
+        }
+        declare_locals(l, n->as.forOf.body);
+        return;
+    }
+    if (n->kind == N_DESTRUCTURE) {
+        for (int i = 0; i < n->as.destructure.items.len; i++)
+            declare_locals(l, n->as.destructure.items.data[i]);
+        return;
+    }
+    if (n->kind == N_TRY) {
+        declare_locals(l, n->as.tryStmt.body);
+        declare_locals(l, n->as.tryStmt.handler);
+        declare_locals(l, n->as.tryStmt.finalizer);
+        return;
+    }
+    if (n->kind == N_SWITCH) {
+        for (int i = 0; i < n->as.switchStmt.cases.len; i++) {
+            Node *cl = n->as.switchStmt.cases.data[i];
+            for (int k = 0; k < cl->as.caseClause.body.len; k++)
+                declare_locals(l, cl->as.caseClause.body.data[k]);
+        }
+        return;
+    }
 }
 
 // ---- expressions ----------------------------------------------------------
 
 static IrVal emit_expr(L *l, Node *n);
 static void emit_stmt(L *l, Node *n);
+static bool cur_block_terminated(L *l);
 
 static IrVal emit_builtin_print(L *l, Node *n, bool newline) {
     NodeVec *args = &n->as.call.args;
@@ -757,6 +786,18 @@ static IrVal emit_expr(L *l, Node *n) {
                 Var *v = var_find(l, s->id);
                 if (!v) { compile_error(n->line, n->col, "no storage for increment"); return IR_NOVAL; }
                 IrVal old = emit_inst(l, ir_load(&l->b, v->ptr, v->ty, 8));
+                if (l->std_tier) {
+                    double d = 1.0;
+                    uint64_t bits = 0;
+                    memcpy(&bits, &d, 8);
+                    IrVal delta = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)bits));
+                    IrVal a[4] = {old, delta, i32_const(l, n->line), i32_const(l, n->col)};
+                    IrType pt[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+                    IrVal nv = rt_call(l, op == OP_INC ? "tandem_add" : "tandem_sub",
+                                       IR_T_I64, pt, a, 4);
+                    ir_store(&l->b, v->ptr, nv, 8);
+                    return nv;
+                }
                 IrType it = (l->std_tier || v->ty == IR_T_I1) ? IR_T_I64 : v->ty;
                 IrVal o = as_type(l, old, v->ty, it);
                 IrVal one = emit_inst(l, ir_const_int(&l->b, it, 1));
@@ -841,6 +882,18 @@ static IrVal emit_expr(L *l, Node *n) {
             Var *v = var_find(l, s->id);
             if (!v) { compile_error(n->line, n->col, "no storage for postfix"); return IR_NOVAL; }
             IrVal old = emit_inst(l, ir_load(&l->b, v->ptr, v->ty, 8));
+            if (l->std_tier) {
+                double d = 1.0;
+                uint64_t bits = 0;
+                memcpy(&bits, &d, 8);
+                IrVal delta = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)bits));
+                IrVal a[4] = {old, delta, i32_const(l, n->line), i32_const(l, n->col)};
+                IrType pt[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+                IrVal nv = rt_call(l, n->as.postfix.op == OP_INC ? "tandem_add" : "tandem_sub",
+                                   IR_T_I64, pt, a, 4);
+                ir_store(&l->b, v->ptr, nv, 8);
+                return old;
+            }
             IrType it = (l->std_tier || v->ty == IR_T_I1) ? IR_T_I64 : v->ty;
             IrVal o = as_type(l, old, v->ty, it);
             IrVal one = emit_inst(l, ir_const_int(&l->b, it, 1));
@@ -1132,10 +1185,20 @@ static void emit_stmt(L *l, Node *n) {
     switch (n->kind) {
         case N_EMPTY:
         case N_FN_DECL:
+        case N_IFACE_DECL:
+        case N_TYPE_ALIAS:
             return;
         case N_BLOCK: {
             NodeVec *items = &n->as.block.items;
-            for (int i = 0; i < items->len; i++) emit_stmt(l, items->data[i]);
+            for (int i = 0; i < items->len; i++) {
+                if (cur_block_terminated(l)) break;
+                emit_stmt(l, items->data[i]);
+            }
+            return;
+        }
+        case N_DESTRUCTURE: {
+            for (int i = 0; i < n->as.destructure.items.len; i++)
+                emit_stmt(l, n->as.destructure.items.data[i]);
             return;
         }
         case N_EXPR_STMT:
@@ -1164,9 +1227,9 @@ static void emit_stmt(L *l, Node *n) {
             IrVal c = as_type(l, emit_expr(l, n->as.ifs.cond),
                               ast_type(n->as.ifs.cond), IR_T_I1);
             IrBlock *bt = ir_block_new(l->f, NULL);
-            IrBlock *be = ir_block_new(l->f, NULL);
+            IrBlock *be = n->as.ifs.els ? ir_block_new(l->f, NULL) : NULL;
             IrBlock *bend = ir_block_new(l->f, NULL);
-            ir_condbr(&l->b, c, bt, n->as.ifs.els ? be : bend);
+            ir_condbr(&l->b, c, bt, be ? be : bend);
             l->terminated = true;
             ir_builder_at(&l->b, bt);
             l->terminated = false;
@@ -1175,7 +1238,7 @@ static void emit_stmt(L *l, Node *n) {
             if (!tterm) ir_br(&l->b, bend);
             l->terminated = true;
             bool eterm = false;
-            if (n->as.ifs.els) {
+            if (be) {
                 ir_builder_at(&l->b, be);
                 l->terminated = false;
                 emit_stmt(l, n->as.ifs.els);
@@ -1183,10 +1246,11 @@ static void emit_stmt(L *l, Node *n) {
                 if (!eterm) ir_br(&l->b, bend);
                 l->terminated = true;
             }
-            if (tterm && eterm && n->as.ifs.els) {
+            if (tterm && eterm && be) {
                 // Both arms returned their own terminator; the join block is
                 // still emitted for the other arms' edges and marked dead.
                 ir_builder_at(&l->b, bend);
+                ir_unreachable(&l->b);
                 l->terminated = true;
                 return;
             }
@@ -1279,6 +1343,106 @@ static void emit_stmt(L *l, Node *n) {
             if (n->as.forLoop.update) emit_expr(l, n->as.forLoop.update);
             ir_br(&l->b, lcond);
             l->terminated = true;
+            ir_builder_at(&l->b, lend);
+            l->terminated = false;
+            return;
+        }
+        case N_FOR_OF: {
+            if (!l->std_tier || n->as.forOf.isAwait) {
+                compile_error(n->line, n->col, "this statement is not lowered by the own backend yet");
+                return;
+            }
+            Node *iterNode = n->as.forOf.iter;
+            IrVal itv = as_type(l, emit_expr(l, iterNode), ast_type(iterNode), IR_T_I64);
+            IrVal a3[3] = {itv, i32_const(l, n->line), i32_const(l, n->col)};
+            IrType p3[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+            IrVal state = rt_call(l, "tandem_iter_begin", IR_T_I64, p3, a3, 3);
+            IrBlock *lcond = ir_block_new(l->f, NULL);
+            IrBlock *lbody = ir_block_new(l->f, NULL);
+            IrBlock *lend = ir_block_new(l->f, NULL);
+            ir_br(&l->b, lcond);
+            l->terminated = true;
+            ir_builder_at(&l->b, lcond);
+            l->terminated = false;
+            IrType p1[1] = {IR_T_I64};
+            IrVal item = rt_call(l, "tandem_iter_step", IR_T_I64, p1, &state, 1);
+            IrVal done = rt_call(l, "tandem_iter_done", IR_T_I1, p1, &state, 1);
+            ir_condbr(&l->b, done, lend, lbody);
+            l->terminated = true;
+            ir_builder_at(&l->b, lbody);
+            l->terminated = false;
+            Sym *sym = n->as.forOf.sym;
+            Var *v = sym ? var_find(l, sym->id) : NULL;
+            if (v) ir_store(&l->b, v->ptr, item, 8);
+            l->brk[l->nloops] = lend;
+            l->cont[l->nloops] = lcond;
+            l->nloops++;
+            emit_stmt(l, n->as.forOf.body);
+            l->nloops--;
+            if (!cur_block_terminated(l)) ir_br(&l->b, lcond);
+            l->terminated = true;
+            ir_builder_at(&l->b, lend);
+            l->terminated = false;
+            return;
+        }
+        case N_SWITCH: {
+            if (!l->std_tier) {
+                compile_error(n->line, n->col, "this statement is not lowered by the own backend yet");
+                return;
+            }
+            Node *discNode = n->as.switchStmt.disc;
+            IrVal dv = as_type(l, emit_expr(l, discNode), ast_type(discNode), IR_T_I64);
+            IrVal slot = entry_alloca(l, 8, 8);
+            ir_store(&l->b, slot, dv, 8);
+            int nc = n->as.switchStmt.cases.len;
+            IrBlock *lend = ir_block_new(l->f, NULL);
+            IrBlock **cb = (IrBlock **)calloc((size_t)(nc ? nc : 1), sizeof(IrBlock *));
+            int defidx = -1;
+            for (int i = 0; i < nc; i++) {
+                Node *cl = n->as.switchStmt.cases.data[i];
+                cb[i] = ir_block_new(l->f, NULL);
+                if (!cl->as.caseClause.test) defidx = i;
+            }
+            // Dispatch: strict equality against each test in source order.
+            for (int i = 0; i < nc; i++) {
+                Node *cl = n->as.switchStmt.cases.data[i];
+                if (!cl->as.caseClause.test) continue;
+                IrVal cur = emit_inst(l, ir_load(&l->b, slot, IR_T_I64, 8));
+                Node *tn = cl->as.caseClause.test;
+                IrVal tv = as_type(l, emit_expr(l, tn), ast_type(tn), IR_T_I64);
+                IrVal eq = rt_call(l, "tandem_strict_eq", IR_T_I1,
+                                   (IrType[2]){IR_T_I64, IR_T_I64},
+                                   (IrVal[2]){cur, tv}, 2);
+                IrBlock *nt = ir_block_new(l->f, NULL);
+                ir_condbr(&l->b, eq, cb[i], nt);
+                l->terminated = true;
+                ir_builder_at(&l->b, nt);
+                l->terminated = false;
+            }
+            if (defidx >= 0) {
+                ir_br(&l->b, cb[defidx]);
+            } else {
+                ir_br(&l->b, lend);
+            }
+            l->terminated = true;
+            l->brk[l->nloops] = lend;
+            l->cont[l->nloops] = l->nloops > 0 ? l->cont[l->nloops - 1] : lend;
+            l->nloops++;
+            for (int i = 0; i < nc; i++) {
+                ir_builder_at(&l->b, cb[i]);
+                l->terminated = false;
+                Node *cl = n->as.switchStmt.cases.data[i];
+                for (int k = 0; k < cl->as.caseClause.body.len; k++) {
+                    if (cur_block_terminated(l)) break;
+                    emit_stmt(l, cl->as.caseClause.body.data[k]);
+                }
+                if (!cur_block_terminated(l)) {
+                    if (i + 1 < nc) ir_br(&l->b, cb[i + 1]);
+                    else ir_br(&l->b, lend);
+                }
+            }
+            l->nloops--;
+            free(cb);
             ir_builder_at(&l->b, lend);
             l->terminated = false;
             return;
@@ -1503,6 +1667,14 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
     l.ret = IR_T_VOID;
     install_globals(&l);
 
+    for (int mi = 0; mi < prog->initOrder.len; mi++) {
+        Module *mm = prog->initOrder.data[mi];
+        for (int i = 0; i < mm->body.len; i++) {
+            Node *st = mm->body.data[i];
+            if (st->kind == N_FN_DECL || st->kind == N_DECL) continue;
+            declare_locals(&l, st);
+        }
+    }
     for (int mi = 0; mi < prog->initOrder.len && !l.terminated; mi++) {
         Module *mm = prog->initOrder.data[mi];
         for (int i = 0; i < mm->body.len && !l.terminated; i++) {
