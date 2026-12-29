@@ -1163,6 +1163,47 @@ static IrVal emit_expr(L *l, Node *n) {
         }
         case N_POSTFIX: {
             Node *t = n->as.postfix.arg;
+            if (l->std_tier && t->kind == N_MEMBER) {
+                IrVal ov = as_type(l, emit_expr(l, t->as.member.object),
+                                   ast_type(t->as.member.object), IR_T_I64);
+                const char *prop = t->as.member.prop ? t->as.member.prop : "";
+                IrVal ga[4] = {ov, cstring_ptr(l, prop), i32_const(l, t->line), i32_const(l, t->col)};
+                IrType gp[4] = {IR_T_I64, IR_T_PTR, IR_T_I32, IR_T_I32};
+                IrVal old = rt_call(l, "tandem_member_get", IR_T_I64, gp, ga, 4);
+                double d = 1.0;
+                uint64_t bits = 0;
+                memcpy(&bits, &d, 8);
+                IrVal delta = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)bits));
+                IrVal ba[4] = {old, delta, i32_const(l, n->line), i32_const(l, n->col)};
+                IrType bp[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+                IrVal nv = rt_call(l, n->as.postfix.op == OP_INC ? "tandem_add" : "tandem_sub",
+                                   IR_T_I64, bp, ba, 4);
+                IrVal sa[5] = {ov, cstring_ptr(l, prop), nv, i32_const(l, t->line), i32_const(l, t->col)};
+                IrType sp[5] = {IR_T_I64, IR_T_PTR, IR_T_I64, IR_T_I32, IR_T_I32};
+                rt_call_void(l, "tandem_obj_set", sp, sa, 5);
+                return old;
+            }
+            if (l->std_tier && t->kind == N_INDEX) {
+                IrVal ov = as_type(l, emit_expr(l, t->as.index.object),
+                                   ast_type(t->as.index.object), IR_T_I64);
+                IrVal iv = as_type(l, emit_expr(l, t->as.index.index),
+                                   ast_type(t->as.index.index), IR_T_I64);
+                IrVal ga[4] = {ov, iv, i32_const(l, t->line), i32_const(l, t->col)};
+                IrType gp[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+                IrVal old = rt_call(l, "tandem_index_get", IR_T_I64, gp, ga, 4);
+                double d = 1.0;
+                uint64_t bits = 0;
+                memcpy(&bits, &d, 8);
+                IrVal delta = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)bits));
+                IrVal ba[4] = {old, delta, i32_const(l, n->line), i32_const(l, n->col)};
+                IrType bp[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+                IrVal nv = rt_call(l, n->as.postfix.op == OP_INC ? "tandem_add" : "tandem_sub",
+                                   IR_T_I64, bp, ba, 4);
+                IrVal sa[5] = {ov, iv, nv, i32_const(l, t->line), i32_const(l, t->col)};
+                IrType sp[5] = {IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+                rt_call_void(l, "tandem_index_set", sp, sa, 5);
+                return old;
+            }
             Sym *s = t->as.name.sym;
             Var *v = var_find(l, s->id);
             if (!v) { compile_error(n->line, n->col, "no storage for postfix"); return IR_NOVAL; }
