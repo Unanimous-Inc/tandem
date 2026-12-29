@@ -140,6 +140,12 @@ test-plugins: bin/tandem
 test-cabi: bin/tandem
 	./tests/cabi.sh
 
+# The SysV x86-64 calling convention: compiler/x64_abi.c emits assembly that the
+# host C compiler links against probes for argument registers, stack alignment,
+# struct eightbytes, callee-saved preservation and the varargs register-save area.
+test-x64-abi:
+	./tests/x64-abi.sh
+
 # The worker-pool unit tests drive the pool directly from a C main thread.
 test-pool:
 	./tests/pool-tests.sh
@@ -184,4 +190,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean
+.PHONY: all test test-tools test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-x64-abi test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean
