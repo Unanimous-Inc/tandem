@@ -341,7 +341,7 @@ a wasi-libc sysroot, and `tandem asm` prints clang's assembly. When clang goes,
 ## 6. Tests that prove no clang and no LLVM on the machine
 
 Three checks. The script and its CI job are in the tree from 29 December 2026
-as the S5/S6 landing gate; the script fails on main while clang still compiles
+as the S5 landing gate; the script fails on main while clang still compiles
 the runtime, so the job lives in a dispatch-only workflow and is not a check
 on ordinary pull requests until the runtime port lands. The stage's landing PR
 moves the job into `ci.yml` and adds it to `build + test`'s needs. The named

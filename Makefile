@@ -66,7 +66,7 @@ test: bin/tandem
 	./tests/differential.sh
 	./tests/no-toolchain.sh
 
-# The S5/S6 landing gate on its own: a build with no C compiler or LLVM tool
+# The S5 landing gate on its own: a build with no C compiler or LLVM tool
 # on PATH and binaries whose DT_NEEDED names no LLVM library.
 test-no-toolchain: bin/tandem
 	./tests/no-toolchain.sh

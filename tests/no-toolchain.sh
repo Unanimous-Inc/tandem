@@ -3,7 +3,7 @@
 # Tandem program with no C compiler or LLVM tool on PATH, and check that the
 # produced binaries need no LLVM library.
 #
-# This is the S5/S6 landing gate. It fails on main while clang still compiles
+# This is the S5 landing gate. It fails on main while clang still compiles
 # the runtime; it passes only when a Tandem build starts no C compiler and no
 # LLVM tool at all.
 set -u

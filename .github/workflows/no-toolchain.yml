@@ -1,6 +1,6 @@
 name: No-toolchain gate
 
-# S5/S6 gate (docs/without-llvm.md section 6): the compiler is built with make
+# S5 gate (docs/without-llvm.md section 6): the compiler is built with make
 # and gcc only, and a Tandem program is built and run with no C compiler or
 # LLVM tool on PATH, in a bare Debian trixie container with no clang, llvm or
 # lld package. It fails on main until the runtime port lands (clang still
