@@ -146,6 +146,14 @@ placeholder, the mask, the cursor's cell and the scroll.
 field and a masked `password` field, `tab` to move between them, `enter` to
 sign in.
 
+The widget's frame is the same budget as any other: `bench/tui/timing.tdm`'s
+`input-10k` scenario draws the 10,000-line log with a focused field over it and
+feeds the field a key a frame (a character, then backspace, so the field and its
+caret are redrawn every frame). 60 frames, five runs on beasted at load average
+5.4: median **1.487 ms**, p95 **1.713 ms** — the field costs the cells it shows
+and the caret, not the log behind it, and the frame stays inside the 16 ms
+budget.
+
 ## Key events
 
 `tui.key()` answers an object with the fields a UI library reports:
