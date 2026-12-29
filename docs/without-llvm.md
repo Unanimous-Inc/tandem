@@ -342,9 +342,9 @@ a wasi-libc sysroot, and `tandem asm` prints clang's assembly. When clang goes,
 
 Three checks. The script and its CI job are in the tree from 29 December 2026
 as the S5/S6 landing gate; the script fails on main while clang still compiles
-the runtime, so the CI job is tolerated (`continue-on-error: true`) and kept
-out of `build + test` until the runtime port lands. The stage's landing PR
-removes that tolerance and adds the job to `build + test`'s needs. The named
+the runtime, so the job lives in a dispatch-only workflow and is not a check
+on ordinary pull requests until the runtime port lands. The stage's landing PR
+moves the job into `ci.yml` and adds it to `build + test`'s needs. The named
 refusal arrives with the stage that adds the diagnosis command.
 
 - **`tests/no-toolchain.sh`.** Creates a directory whose `clang`, `clang-23`,
@@ -360,14 +360,16 @@ refusal arrives with the stage that adds the diagnosis command.
   `libLLVM*`, `libclang*` or `liblld*` is needed. It runs as
   `make test-no-toolchain` and in the `test` target; it joins
   `tests/tooling.sh` once the stage lands and the gate is green.
-- **CI job `no-toolchain`.** A `debian:trixie-slim` container with only `make`
-  and `gcc` for building the compiler itself (plus git, CA certificates and
-  binutils for the checkout and `objdump`): no clang, no llvm, no lld package.
-  It runs `make` then `tests/no-toolchain.sh` and the core/alloc cases. Until
-  the runtime port lands it is marked `continue-on-error: true` so main stays
-  green; once the stage lands it goes red if any CI image change reintroduces
-  clang into the path. The existing `ubuntu-latest` jobs still run on their
-  images; this job is the one that proves the claim.
+- **CI job `no-toolchain`.** In `.github/workflows/no-toolchain.yml`, a
+  `debian:trixie-slim` container with only `make` and `gcc` for building the
+  compiler itself (plus git, CA certificates and binutils for the checkout and
+  `objdump`): no clang, no llvm, no lld package. It runs `make` then
+  `tests/no-toolchain.sh` and the core/alloc cases. Until the runtime port
+  lands the workflow is dispatch-only, so the red gate blocks no pull request
+  or main push; once the stage lands the job moves into `ci.yml` and goes red
+  if any CI image change reintroduces clang into the path. The existing
+  `ubuntu-latest` jobs still run on their images; this job is the one that
+  proves the claim.
 - **A named refusal when the toolchain is found anyway.** The compiler exposes
   its toolchain decisions: `tandem doctor` (or `tandem --toolchain-info`)
   prints the backend, linker and runtime-compiler it would use, and
