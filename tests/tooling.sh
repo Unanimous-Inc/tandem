@@ -3014,6 +3014,103 @@ if wanted weak-hooks; then
     fi
 fi
 
+# --------------------------------------------------------------- own-parity
+#
+# docs/own-parity.md is the own-backend parity ledger: a row for every suite
+# tests/own-suite.sh knows and every user-visible capability, with the commit
+# the counts were recorded at. The check fails on a missing or unknown suite
+# row, a malformed row, a missing or unknown recorded commit, and, when a tally
+# from a real run is supplied, a count that differs from that run. The controls
+# tamper with copies of the ledger and a tally so a clean answer proves the
+# checks fire.
+if wanted own-parity; then
+    if bash "$here/own-parity-check.sh" >"$work/own-parity.out" 2>&1; then
+        ok "own-parity ($(cat "$work/own-parity.out"))"
+    else
+        bad own-parity "$(tr '\n' ' ' <"$work/own-parity.out")"
+    fi
+
+    pw="$work/own-parity"
+    mkdir -p "$pw"
+    ledger="$root/docs/own-parity.md"
+
+    if ! grep -v '^| run\.sh |' "$ledger" > "$pw/missing.md"; then
+        bad own-parity-control "could not read $ledger"
+    elif bash "$here/own-parity-check.sh" --ledger "$pw/missing.md" \
+            >"$pw/missing.out" 2>&1; then
+        bad own-parity-control "a ledger missing the run.sh row was accepted"
+    elif ! grep -q 'run\.sh' "$pw/missing.out"; then
+        bad own-parity-control "missing run.sh row was refused without naming it: $(tr '\n' ' ' <"$pw/missing.out")"
+    else
+        ok "own-parity (control: a missing suite row is refused)"
+    fi
+
+    cp "$ledger" "$pw/unknown.md"
+    printf '| bogus.sh | PASS | PASS | 1 | 0 | green |\n' >> "$pw/unknown.md"
+    if bash "$here/own-parity-check.sh" --ledger "$pw/unknown.md" \
+            >"$pw/unknown.out" 2>&1; then
+        bad own-parity-control "a ledger naming an unknown suite was accepted"
+    elif ! grep -q 'bogus\.sh' "$pw/unknown.out"; then
+        bad own-parity-control "unknown suite row was refused without naming it: $(tr '\n' ' ' <"$pw/unknown.out")"
+    else
+        ok "own-parity (control: an unknown suite row is refused)"
+    fi
+
+    grep -v '^Counts recorded at commit ' "$ledger" > "$pw/nocommit.md"
+    if bash "$here/own-parity-check.sh" --ledger "$pw/nocommit.md" \
+            >"$pw/nocommit.out" 2>&1; then
+        bad own-parity-control "a ledger with no recorded commit was accepted"
+    elif ! grep -q 'does not name the commit' "$pw/nocommit.out"; then
+        bad own-parity-control "missing recorded commit was refused without saying so: $(tr '\n' ' ' <"$pw/nocommit.out")"
+    else
+        ok "own-parity (control: a ledger with no recorded commit is refused)"
+    fi
+
+    sed 's/^Counts recorded at commit `[0-9a-f]*`/Counts recorded at commit `0000000000000000000000000000000000000000`/' \
+        "$ledger" > "$pw/badcommit.md"
+    if bash "$here/own-parity-check.sh" --ledger "$pw/badcommit.md" \
+            >"$pw/badcommit.out" 2>&1; then
+        bad own-parity-control "a ledger naming an unknown commit was accepted"
+    elif ! grep -q 'not in this tree' "$pw/badcommit.out"; then
+        bad own-parity-control "unknown commit was refused without saying so: $(tr '\n' ' ' <"$pw/badcommit.out")"
+    else
+        ok "own-parity (control: a ledger naming an unknown commit is refused)"
+    fi
+
+    awk -F'|' '
+        function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+        /^\|/ {
+            name = trim($2)
+            if (name ~ /^[a-z0-9-]+\.sh$/) {
+                printf "| %s | %s | %s | %s |\n", name, trim($4), trim($5), trim($6)
+            }
+        }
+    ' "$ledger" > "$pw/tally-ok.md"
+    if bash "$here/own-parity-check.sh" --tally "$pw/tally-ok.md" \
+            >"$pw/tally-ok.out" 2>&1; then
+        ok "own-parity (a tally that matches the ledger is accepted)"
+    else
+        bad own-parity-control "a matching tally was refused: $(tr '\n' ' ' <"$pw/tally-ok.out")"
+    fi
+
+    awk -F'|' -v OFS='|' '
+        function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+        $2 ~ /^[ \t]*run\.sh[ \t]*$/ && !done {
+            $5 = " " (trim($5) + 1) " "
+            done = 1
+        }
+        { print }
+    ' "$pw/tally-ok.md" > "$pw/tally-bad.md"
+    if bash "$here/own-parity-check.sh" --tally "$pw/tally-bad.md" \
+            >"$pw/tally-bad.out" 2>&1; then
+        bad own-parity-control "a tally whose run.sh count differs was accepted"
+    elif ! grep -q 'do not match' "$pw/tally-bad.out"; then
+        bad own-parity-control "differing tally was refused without saying so: $(tr '\n' ' ' <"$pw/tally-bad.out")"
+    else
+        ok "own-parity (control: a differing tally count is refused)"
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
