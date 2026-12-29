@@ -356,3 +356,29 @@ Three checks, one script and two CI jobs, all run at the PR head:
 The tests live with the suite: the codegen cases take numbers from the
 2500-2519 block, and the script itself is part of `tests/tooling.sh` so it
 runs on every PR once the own backend exists.
+
+## 7. The release
+
+The release stops shipping the compiler half of LLVM, and keeps the linker:
+
+- `.github/workflows/release.yml`: the "Bundle the toolchain" step drops
+  `clang`, `llc`, `llvm-link`, the clang resource headers and
+  `libclang-cpp.so`; it keeps `ld.lld` and the libraries `ld.lld` itself
+  loads (on Linux `libLLVM.so` and the `liblld*.so` modules). The archive
+  verify step (`test -x "$work/toolchain/bin/clang"`) is replaced by
+  `test -x "$work/toolchain/bin/ld.lld"` and a build-and-run of the hello
+  fixture. The release notes table stops saying "clang, lld and LLVM are in
+  the archive" and says lld alone is.
+- `install.sh`: copies `toolchain/` only if it carries `ld.lld`; its warning
+  "clang is not on your PATH. 'tandem --version' works without it, compiling a
+  program does not" is deleted, because it stops being true.
+- `packaging/aur/PKGBUILD` drops `depends = clang`; `packaging/deb/build.sh`
+  and `packaging/appimage/build.sh` copy the lld-only toolchain and their
+  descriptions lose the "emits LLVM IR and clang turns it into" sentence.
+- The compiler's `toolchain_dir()` lookup stays (for lld), and `cc_name()` /
+  `llvm-link` / `llc` lookups are deleted with the code that used them.
+
+After the runtime port (stage 6) the archive's `runtime/` is Tandem source,
+compiled by the Tandem compiler; during the interim it carries the prebuilt
+runtime objects from section 5. The macOS archive gets its lld from the same
+bundle (`ld64.lld`), not from Xcode.
