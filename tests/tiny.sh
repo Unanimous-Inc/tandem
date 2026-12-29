@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# The v5.1 --tiny writer (compiler/tiny.c): freestanding single-segment ELF
-# executables with no section headers, no libc and no linker.
+# The v5.1 tiny writer (compiler/tiny.c): freestanding single-segment ELF
+# executables with no section headers, no libc and no linker. It is the own
+# backend's default for the core tier; --tiny is accepted and asks for it too,
+# while std-tier programs build the richer binary automatically.
 #
 # Checks the 80-byte constant-exit floor, a write+exit hello, a real core
-# program against its normal build, and the refusal of a non-core tier.
+# program against its normal build, the own-backend default, and the std-tier
+# fallback (including --tiny on std).
 
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -107,6 +110,49 @@ if "$tandem" build --tiny "$work/hello.tdm" -o "$work/hello" >"$work/hello.out" 
     fi
 else
     bad "hello tiny build" "$(tr '\n' ' ' <"$work/hello.out")"
+fi
+
+# 2b. The own backend builds a core program small by default, with no flag.
+if "$tandem" build --backend own --no-std "$work/exit.tdm" -o "$work/exit-own" >"$work/own.out" 2>&1; then
+    n=$(stat -c '%s' "$work/exit-own")
+    if [ "$n" -le 80 ]; then
+        ok "own backend core default is tiny ($n bytes)"
+    else
+        bad "own backend core default is tiny" "$n bytes"
+    fi
+    "$work/exit-own"
+    rc=$?
+    if [ "$rc" -eq 42 ]; then
+        ok "the own-default exit binary returns 42"
+    else
+        bad "the own-default exit binary returns 42" "exit status $rc"
+    fi
+else
+    bad "own backend core default build" "$(tr '\n' ' ' <"$work/own.out")"
+fi
+
+if "$tandem" build --backend own --no-std "$work/hello.tdm" -o "$work/hello-own" >"$work/hello-own.out" 2>&1 &&
+   [ "$("$work/hello-own" 2>&1)" = "hello" ]; then
+    n=$(stat -c '%s' "$work/hello-own")
+    if [ "$n" -le 512 ]; then
+        ok "own backend hello default is tiny ($n bytes)"
+    else
+        bad "own backend hello default is tiny" "$n bytes"
+    fi
+else
+    bad "own backend hello default build" "$(tr '\n' ' ' <"$work/hello-own.out")"
+fi
+
+# 2c. --tiny remains accepted on a core program (same freestanding result).
+if "$tandem" build --tiny "$work/exit.tdm" -o "$work/exit-flag" >"$work/flag.out" 2>&1; then
+    n=$(stat -c '%s' "$work/exit-flag")
+    if [ "$n" -le 80 ]; then
+        ok "--tiny stays accepted on core ($n bytes)"
+    else
+        bad "--tiny stays accepted on core" "$n bytes"
+    fi
+else
+    bad "--tiny stays accepted on core" "$(tr '\n' ' ' <"$work/flag.out")"
 fi
 
 # 3. A real core-tier program beside its normal build.
