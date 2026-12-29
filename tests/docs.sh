@@ -28,6 +28,9 @@
 #             is refused
 #   tiers     the module tier table in docs/no-std.md equals the table generated
 #             from the first-line declarations in every lib/ and std/ module
+#   stages    every stage row in docs/without-llvm.md marked landed names only
+#             files this tree holds and commands `tandem --help` prints, and
+#             carries no status outside the three the document defines
 #
 # A ```tandem-refused fence is how a document shows what the compiler refuses:
 # a language reference that can only show what compiles cannot explain a type
@@ -96,7 +99,7 @@ wanted() {
     esac
 }
 
-known_groups="version keywords types flags blocks tiers"
+known_groups="version keywords types flags blocks tiers stages"
 
 if [ -n "$filter" ]; then
     matched=0
@@ -564,6 +567,76 @@ group_tiers() {
         first=$(diff -u "$work/doc-module-tiers.txt" "$generated" | sed -n '3p')
         bad "$name: docs/no-std.md lists every module's declared tier" "table drift: $first -- regenerate with tools/module-tiers.sh"
     fi
+}
+
+group_stages() {
+    name=stages
+    if ! wanted "$name"; then return; fi
+
+    doc=$root/docs/without-llvm.md
+    if [ ! -f "$doc" ]; then
+        bad "$name: no v5 plan" "docs/without-llvm.md is missing"
+        return
+    fi
+
+    rows=$work/stage-rows.txt
+    awk -F'|' '
+        /^\| S[0-9]/ {
+            gsub(/^[ \t]+|[ \t]+$/, "", $2)
+            gsub(/^[ \t]+|[ \t]+$/, "", $5)
+            printf "%s\t%s\t%s %s\n", $2, $5, $3, $4
+        }
+    ' "$doc" > "$rows"
+
+    if [ ! -s "$rows" ]; then
+        bad "$name: no stage table" \
+            "docs/without-llvm.md has no row starting \`| S<number>\`; the status column cannot be read"
+        return
+    fi
+
+    "$tandem" --help > "$work/help.txt" 2>&1 || :
+
+    total=0
+    landed=0
+    commands=0
+    while IFS=$(printf '\t') read -r stage status text; do
+        total=$((total + 1))
+        case "$status" in
+            "not started"|"in flight") continue ;;
+            landed*) ;;
+            *)
+                bad "$name: $stage has status \"$status\"" \
+                    "docs/without-llvm.md's stage table allows \`not started\`, \`in flight\` or \`landed <PR>@<sha>\`"
+                continue
+                ;;
+        esac
+        landed=$((landed + 1))
+
+        # The files the row promises must be in the tree. A stage that reads
+        # landed while its named source file is absent is a tick without the
+        # work behind it.
+        for tok in $(printf '%s\n' "$text" | grep -oE '`[A-Za-z0-9_./-]+`' | tr -d '`' | sort -u); do
+            case "$tok" in
+                */*.c|*/*.h|*/*.sh|*.tdm)
+                    if [ ! -e "$root/$tok" ]; then
+                        bad "$name: $stage is marked landed and names \`$tok\`, which this tree does not hold" \
+                            "docs/without-llvm.md stage table says \"$status\" for $stage; \`$tok\` is not in the checkout"
+                    fi
+                    ;;
+            esac
+        done
+
+        # A command the row promises must be one the compiler prints in --help.
+        for cmd in $(printf '%s\n' "$text" | grep -oE '`tandem [a-z][a-z0-9-]*' | sed 's/^`tandem //' | sort -u); do
+            commands=$((commands + 1))
+            if ! grep -qE "^  $cmd( |$)" "$work/help.txt"; then
+                bad "$name: $stage is marked landed and names \`tandem $cmd\`, which --help does not print" \
+                    "\`tandem --help\` lists no command \`$cmd\`; the stage row promises it"
+            fi
+        done
+    done < "$rows"
+
+    ok "$name: $total stages, $landed landed, $commands landed commands checked against --help"
 }
 
 for g in $known_groups; do

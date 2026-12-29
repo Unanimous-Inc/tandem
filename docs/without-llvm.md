@@ -1,8 +1,12 @@
 # Without LLVM: Tandem's own backend
 
-**Status: this is the v5 plan.** It lands now as a design document; none of its
-code stages start before v4.14 ships (Shahzain, 29 December 2026). The v4.14
-scope and its release date do not change.
+**Status: this is the v5 plan, and its first four stages are under way.** The
+document landed as a design on 29 December 2026 with the calendar that none of
+its code stages start before v4.14 ships; Shahzain ordered S1 to S4 done the
+same day, so that calendar no longer holds. Section 9 carries a status beside
+every stage, and a stage reads `landed` there only when its own gate has passed
+in this tree. Everything described under "Where the compiler is today" is what
+actually compiles on `main` until then.
 
 ## The decision
 
@@ -29,7 +33,7 @@ runtime ABI are kept.
 
 ## Where the compiler is today
 
-At `98ea33d0edd8efb7b829235fe862f462365ff642cf56c521fc7eeee5aee3b440`
+At `4b3432a98b85818311dd1723c2000a7b2302aa518e9c064bc48d6ccd6952c627`
 (29 December 2026):
 
 ```
@@ -37,15 +41,15 @@ source -> lexer.c -> parser.c -> analyze.c/types.c -> irgen.c (LLVM IR text)
        -> clang -c (one object per partition) -> clang + ld.lld (final link)
 ```
 
-- `compiler/` is 35,562 lines across `*.c` and `*.h`. The pieces this plan
-  replaces are `compiler/irgen.c` (10,463 lines, which emits textual LLVM IR)
-  and the toolchain half of `compiler/build.c` (1,572 lines: `TANDEM_CC`,
+- `compiler/` is 35,698 lines across `*.c` and `*.h` (23 files). The pieces
+  this plan replaces are `compiler/irgen.c` (10,463 lines, which emits textual
+  LLVM IR) and the toolchain half of `compiler/build.c` (1,640 lines: `TANDEM_CC`,
   `TANDEM_TOOLCHAIN`, `TANDEM_LD`, `probe_environment`, `runtime_ir`,
   `linker_name`, the `clang`/`llvm-link`/`llc` argv builders).
 - `irgen.c` partitions a program into one IR module per core (up to 16,
   `backend_jobs` in `build.c`), emits LLVM IR text, and `build.c` compiles each
-  partition with `clang -O3 -c`. The runtime -- 47 `.c` files and 11 `.h`
-  files, 59,925 and 18,871 lines -- is compiled by clang to LLVM IR at `-O1`
+  partition with `clang -O3 -c`. The runtime -- 48 `.c` files and 11 `.h`
+  files, 60,411 and 18,877 lines -- is compiled by clang to LLVM IR at `-O1`
   (`-S -emit-llvm`), cached by content hash under `~/.cache/tandem/runtime-*`,
   merged into partition 0 with `llvm-link`, then the objects are linked by
   `clang` driving `ld.lld`.
@@ -60,9 +64,9 @@ source -> lexer.c -> parser.c -> analyze.c/types.c -> irgen.c (LLVM IR text)
   installs `clang-18 lld-18 llvm-18` and copies `clang`, `ld.lld`,
   `llvm-link`, `llc`, `libLLVM.so.18.1`, `libclang-cpp.so.18.1`, the clang
   resource headers and their licence texts into `toolchain/`;
-  `packaging/aur/PKGBUILD` depends on `clang`; `packaging/deb/build.sh`,
-  `packaging/appimage/build.sh` and `install.sh` copy and look for that
-  directory.
+  `packaging/aur/PKGBUILD` carries no clang dependency (`depends=('gcc')`),
+  and its comments, `packaging/deb/build.sh`, `packaging/appimage/build.sh`
+  and `install.sh` copy and look for that directory.
 
 ## 1. Our IR
 
@@ -267,24 +271,26 @@ release size.
 ## 5. The runtime and std without clang: what the tree forces
 
 The runtime is not a C library that happens to be nearby; it is Tandem's
-semantics. At `98ea33d` it is 47 C files (59,925 lines) and 11 headers
-(18,871 lines). It is compiled from source on the machine, by clang, on first
+semantics. At `4b3432a` it is 48 C files (60,411 lines) and 11 headers
+(18,877 lines). It is compiled from source on the machine, by clang, on first
 use. If clang goes and nothing replaces it, every Tandem compile fails at the
 runtime, not at the user's code.
 
 What the tree actually requires of its C-to-Tandem replacement, from reading
 the runtime:
 
-- C11 + POSIX headers across 47 files: `<stdlib.h>`/`<string.h>` in all of
-  them, `<stdio.h>` in 26, `<unistd.h>` in 16, `<math.h>` and `<errno.h>` in
-  13; sockets, pthreads, `dlopen`/`dlsym` (4 files), `setjmp`/`longjmp` (4),
-  `va_list` varargs (4), `poll`, `ioctl`, `dirent`, `mmap`;
+- C11 + POSIX headers across the 48 files: `<stdlib.h>` in 47 of them,
+  `<string.h>` in 44, `<stdio.h>` in 24, `<unistd.h>` in 16, `<math.h>` in 14
+  and `<errno.h>` in 13; sockets, pthreads, `dlopen`/`dlsym` (5 files),
+  `setjmp`/`longjmp` (5), `va_list` varargs (3), `poll` (6), `ioctl` (5),
+  `dirent` (4), `mmap` (2);
 - machine-dependent code in `runtime/coro.c`: the coroutine stack switch is
-  inline x86-64 assembly (three `__asm__` blocks, with a wasm path for
-  wasm32);
+  inline assembly (four `__asm__` blocks across its x86-64 and Apple arm64
+  branches, with a wasm path for wasm32);
 - optional system libraries linked when present: sqlite3 (`runtime/sqlite.c`),
-  zstd (`runtime/zstd.c`), lzma (`runtime/xz.c`), zlib for gzip;
-- the compiler's own C sources (`compiler/`, 35,562 lines) are built by a C
+  zstd (`runtime/zstd.c`), lzma (`runtime/xz.c`), zlib for gzip
+  (`runtime/gzip.c`);
+- the compiler's own C sources (`compiler/`, 35,698 lines) are built by a C
   compiler at build time; that build step is not part of the user's compile.
 
 **The three candidates, and the recommendation.**
@@ -326,7 +332,11 @@ a wasi-libc sysroot, and `tandem asm` prints clang's assembly. When clang goes,
 
 ## 6. Tests that prove no clang and no LLVM on the machine
 
-Three checks, one script and two CI jobs, all run at the PR head:
+Three checks, one script and two CI jobs, run at the PR head once they exist.
+None of them is in the tree today: the script and the diagnosis command arrive
+with the stages that add the own backend, the CI job when the last clang call
+leaves the build. They are specified here so the stage that adds one lands it
+with its gate.
 
 - **`tests/no-toolchain.sh`.** Creates a directory whose `clang`, `clang-23`,
   `cc`, `gcc`, `llvm-link`, `llc`, `ld.lld` and `ld.gold` are executable stubs
@@ -372,9 +382,11 @@ The release stops shipping the compiler half of LLVM, and keeps the linker:
 - `install.sh`: copies `toolchain/` only if it carries `ld.lld`; its warning
   "clang is not on your PATH. 'tandem --version' works without it, compiling a
   program does not" is deleted, because it stops being true.
-- `packaging/aur/PKGBUILD` drops `depends = clang`; `packaging/deb/build.sh`
-  and `packaging/appimage/build.sh` copy the lld-only toolchain and their
-  descriptions lose the "emits LLVM IR and clang turns it into" sentence.
+- `packaging/aur/PKGBUILD` already has no clang dependency (`depends = ('gcc')`);
+  its comment naming the bundled clang/lld toolchain loses clang.
+  `packaging/deb/build.sh` and `packaging/appimage/build.sh` copy the lld-only
+  toolchain and their descriptions lose the "emits LLVM IR and clang turns it
+  into" sentence.
 - The compiler's `toolchain_dir()` lookup stays (for lld), and `cc_name()` /
   `llvm-link` / `llc` lookups are deleted with the code that used them.
 
@@ -461,22 +473,30 @@ optimizer's contribution is visible as a number rather than claimed.
 
 ## 9. Stages, order, and what "lands green" means
 
-**Calendar:** this is the v5 arc. No stage below starts before v4.14 ships
-(Shahzain, 29 December 2026); this document lands now so the work has a shape
-when v4.14 is out. Each stage is its own PR (or small stack), lands green at
-its head, and leaves `main` shippable.
+**Calendar:** this is the v5 arc. The document landed with the calendar that no
+stage starts before v4.14 ships; on 29 December 2026 Shahzain ordered S1 to S4
+done the same day, and those four are in flight. Each stage is its own PR (or
+small stack), lands green at its head, and leaves `main` shippable.
 
-| stage | what it lands | "lands green" means |
-| --- | --- | --- |
-| S1. Own IR | `compiler/ir.h`, `compiler/ir.c`: typed SSA, passes entry points, verifier; `tandem ir` prints it; verifier runs on every compile | every suite passes unchanged at the head; verifier refusal cases in 2500-2519; the LLVM path still builds until S4 |
-| S2. x86-64 core | `compiler/x64.c`: frame-slot backend, integer core, own assembly listing (`tandem asm`) | all core-tier cases and `examples/01-hello.tdm` (core) build and run under `--backend=own`; `-O0` output compared against the case expectations; default backend unchanged |
-| S3. Full x86-64 | f64, tagged values and layouts, runtime calls, GC stack maps, exceptions, coroutines, closures, C ABI | `TANDEM_BACKEND=own` passes `tests/run.sh`, `negative.sh`, `differential.sh`, `cabi.sh`, `no-std.sh`, `gc-tests.sh`, `guard-tests.sh`, `docs.sh` |
-| S4. ELF64 + object reader | `compiler/elf.c`, `compiler/objdump.c`; own objects linked by lld; `--backend=own` becomes the default | suite passes through own objects; `readelf` cross-check of sections/symbols/relocations; a stub-clang compile succeeds with clang not invoked for the program |
-| S5. Optimization and the 22 rows | local promotion, folding, leaf inline, DCE, bounds-check elision, counter narrowing; measured pass per row | the 22-row table re-timed on `beasted` against clean main, all 22 deltas named, no passing row >2% slower, each owned row's gap named and closed or still listed; compile time measured against clang -O3 |
-| S6. Runtime in Tandem | runtime files ported one by one, differential against their C twins; release ships Tandem runtime source (prebuilt objects in the interim) | `tests/no-toolchain.sh` and the `debian:trixie-slim` CI job green with no C compiler on `PATH`; no stub invoked; `DT_NEEDED` free of LLVM libraries |
-| S7. arm64 + Mach-O | `compiler/arm64.c`, Mach-O writer; macOS CI runs the suite | the same suite green on `macos-15-intel` (and an arm64 runner once added), own writer linking through `ld64.lld` |
-| S8. Own linker | integrate the winner from `Unanimous-Inc/tandem-ld` (thread `jam_01MAZHJWR6NP76FBDJC5MNNW4X`); default only if fastest on the published link benchmark | the link-time benchmark table has it first; every linked binary in the suite runs; LLD remains the fallback flag |
-| S9. Delete LLVM | remove the LLVM text emitter, clang probes, `llvm-link`/`llc`, clang from `release.yml`, packaging dependencies, and the doc/install text that promises clang | suite green at the head; `tests/no-toolchain.sh` green; release builds and verifies its archive without clang anywhere in the workflow |
+| stage | what it lands | "lands green" means | status |
+| --- | --- | --- | --- |
+| S1. Own IR | `compiler/ir.h`, `compiler/ir.c`: typed SSA, passes entry points, verifier; `tandem ir` prints it; verifier runs on every compile | every suite passes unchanged at the head; verifier refusal cases in 2500-2519; the LLVM path still builds until S4 | in flight |
+| S2. x86-64 core | `compiler/x64.c`: frame-slot backend, integer core, own assembly listing (`tandem asm`) | all core-tier cases and `examples/01-hello.tdm` (core) build and run under `--backend=own`; `-O0` output compared against the case expectations; default backend unchanged | in flight |
+| S3. Full x86-64 | `compiler/x64.c`: f64, tagged values and layouts, runtime calls, GC stack maps, exceptions, coroutines, closures, C ABI | `TANDEM_BACKEND=own` passes `tests/run.sh`, `negative.sh`, `differential.sh`, `cabi.sh`, `no-std.sh`, `gc-tests.sh`, `guard-tests.sh`, `docs.sh` | in flight |
+| S4. ELF64 + object reader | `compiler/elf.c`, `compiler/objdump.c`, the `tandem objdump` reader; own objects linked by lld; `--backend=own` becomes the default | suite passes through own objects; `readelf` cross-check of sections/symbols/relocations; a stub-clang compile succeeds with clang not invoked for the program | in flight |
+| S5. Optimization and the 22 rows | local promotion, folding, leaf inline, DCE, bounds-check elision, counter narrowing; measured pass per row | the 22-row table re-timed on `beasted` against clean main, all 22 deltas named, no passing row >2% slower, each owned row's gap named and closed or still listed; compile time measured against clang -O3 | not started |
+| S6. Runtime in Tandem | runtime files ported one by one, differential against their C twins; release ships Tandem runtime source (prebuilt objects in the interim) | `tests/no-toolchain.sh` and the `debian:trixie-slim` CI job green with no C compiler on `PATH`; no stub invoked; `DT_NEEDED` free of LLVM libraries | not started |
+| S7. arm64 + Mach-O | `compiler/arm64.c`, Mach-O writer; macOS CI runs the suite | the same suite green on `macos-15-intel` (and an arm64 runner once added), own writer linking through `ld64.lld` | not started |
+| S8. Own linker | integrate the winner from `Unanimous-Inc/tandem-ld` (thread `jam_01MAZHJWR6NP76FBDJC5MNNW4X`); default only if fastest on the published link benchmark | the link-time benchmark table has it first; every linked binary in the suite runs; LLD remains the fallback flag | not started |
+| S9. Delete LLVM | remove the LLVM text emitter, clang probes, `llvm-link`/`llc`, clang from `release.yml`, packaging dependencies, and the doc/install text that promises clang | suite green at the head; `tests/no-toolchain.sh` green; release builds and verifies its archive without clang anywhere in the workflow | not started |
+
+**Status.** The status column is the stage's state in this tree, nothing else:
+`in flight` while its PRs are open, `not started` before that, and `landed
+<PR>@<sha>` only once the gate in its row has passed on `main`, written in the
+PR that lands it. The `stages` group in `tests/docs.sh` backs the table up: a
+stage marked `landed` whose row names a file this tree does not hold, or a
+`tandem` command the compiler's `--help` does not print, fails `make test-docs`.
+A stage that is not landed has no claim made about it.
 
 The gates are cumulative: later stages do not waive earlier ones. Two details
 that are part of the green bar rather than a later cleanup:
