@@ -17,4 +17,4 @@ A file is selectable only when its differential is clean. The switch lives in
 the differential harness today; swapping the runtime build to the Tandem object
 is the compiler-side half of the stage (documented in `docs/without-llvm.md`).
 
-Ported so far: `path`, `md`, `csv`, `jsonwrite`.
+Ported so far: `path`, `md`, `csv`, `jsonwrite`, `lz4`, `core`, `objects`.
