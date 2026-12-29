@@ -490,3 +490,57 @@ that are part of the green bar rather than a later cleanup:
   other. The own backend may land slower than clang at first; the switch to
   default waits until the table shows no passing row more than 2% slower and
   every over-1.00x row has a named stage that owns its gap.
+
+### Compile time today, and the link-time baseline
+
+Measured on `beasted` (x86-64, Intel Core i7-7600U, 2 cores / 4 threads, 15 GiB;
+clang 23.1.7, LLD 23.1.7, gold 1.16, bfd 2.47) on 29 December 2026, with the
+compiler binary built at `319bd77` (the clone this document is written on is
+`98ea33d`). The 1-minute load average was 10.4 to 10.8 through the compile
+runs and 10.41 through the link rounds -- the box is shared, which is why the
+link rounds interleave the linkers.
+
+Compile time of a real Tandem program (`benchmarks/map-set.tdm`, runtime IR
+cached):
+
+| step | median | notes |
+| --- | ---: | --- |
+| `tandem check` (parse + analyse) | 4 ms | 5 reps, all 3-5 ms |
+| `tandem ir` (program IR emission) | 4 ms | 5 reps; 71,658 bytes of LLVM IR text |
+| `tandem build` (warm runtime cache) | 26.7 s | 5 reps: 23.5, 24.1, 26.7, 27.4, 29.4 s |
+| `clang -O3 -c` on the merged runtime+program bitcode | 35.4 s | 3 reps: 34.1, 35.4, 39.8 s; 2,991,036 bytes bitcode -> 3,160,768-byte object |
+| cold runtime cache (47 `.c` -> `.ll` at `-O1`) | did not finish inside 300 s | 46 of 47 `.ll` files written under load; one-off per runtime content hash |
+
+The backend step is effectively the whole compile: 4 ms of front end and IR
+emission on one side, 35.4 s of clang on the other. That is the bar the own
+backend is measured against in S5, in both directions: the table above says
+what clang's `-O3` costs in compile time; the own compiler's build time is
+reported beside it at its first measurement.
+
+**Link time of the same program.** Tandem emits the runtime and the program as
+one merged object: 3,160,768 bytes, 5,901 symbols, 28 ELF sections. The link
+line its build uses is `clang-23 -fuse-ld=lld program.o -o out -pthread -lm
+-ldl -Wl,--export-dynamic -lsqlite3 -lzstd -llzma`. Running the same linker
+arguments (crt objects, `-pie`, libraries) directly with each linker, 11
+interleaved rounds each, median:
+
+| linker | median | min | max | note |
+| --- | ---: | ---: | ---: | --- |
+| ld.lld 23.1.7 | 51.4 ms | 45.1 ms | 96.4 ms | today's default |
+| ld.gold 1.16 | 68.4 ms | 60.4 ms | 85.2 ms | |
+| ld.bfd 2.47 | 103.9 ms | 94.9 ms | 135.2 ms | |
+| clang driver + ld.lld | 93.2 ms | 72.9 ms | 192.1 ms | includes ~40 ms of driver |
+| mold | not installed | | | the bar from its published numbers |
+
+These are the comparable numbers for the parallel `tandem-ld` effort: the same
+program, the same object, the same link line, the same box. The target is to
+beat every row above, and mold's and LLD's published numbers on the general
+benchmark ("the fastest, not one of the fastest"). The link is 51 ms against
+a 27 s compile, so link speed is not the reason for the stage; the reason is
+that when the compiler is ours, the linker is the last LLVM binary in the
+path, and a 51 ms lld link is the number to beat rather than a promise.
+
+The full 22-row benchmark table is re-timed at S1's start (after v4.14) against
+the main it lands on, and again at every stage that changes codegen; the table
+above is the pass at `d2f9356` and is the only whole-table timed pass on this
+tree today.
