@@ -1,0 +1,8 @@
+//! expect: 2550-nested-index-row-out-of-range-panics\.tdm:7:[0-9]+: Range error: array index 5 is out of bounds for an array of length 2
+// The row subscript is checked against the outer array's length before the
+// row header is read; its panic names the inner subscript's line.
+const d: f64[][] = [[1, 2], [3]];
+let i = 5;
+let j = 0;
+const v = d[i][j];
+println(v);
