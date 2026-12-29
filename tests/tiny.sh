@@ -178,15 +178,32 @@ else
     bad "gcd tiny and normal builds" "$(tr '\n' ' ' <"$work/gcd.out")"
 fi
 
-# 4. --tiny refuses a non-core tier rather than linking a runtime.
-if "$tandem" build --tiny "$work/std.tdm" -o "$work/std.bin" >"$work/std.out" 2>&1; then
-    bad "--tiny refuses the std tier" "build succeeded"
-else
-    if grep -q "core tier only" "$work/std.out"; then
-        ok "--tiny refuses the std tier and names the core tier"
+# 4. A std-tier program keeps the richer output automatically; --tiny on it
+#    must build and run rather than fail.
+if "$tandem" build --tiny "$work/std.tdm" -o "$work/std.bin" >"$work/std.out" 2>&1 && [ -x "$work/std.bin" ]; then
+    got=$("$work/std.bin" 2>&1)
+    if [ "$got" = "not core" ]; then
+        ok "--tiny on a std program falls back to the full binary and runs it"
     else
-        bad "--tiny refuses the std tier" "$(tr '\n' ' ' <"$work/std.out")"
+        bad "--tiny on a std program falls back to the full binary and runs it" "output '$got'"
     fi
+else
+    bad "--tiny on a std program falls back to the full binary and runs it" "$(tr '\n' ' ' <"$work/std.out")"
+fi
+
+# 5. The default (LLVM) core path is unchanged by the tiny default.
+if "$tandem" build --backend llvm --no-std "$work/exit.tdm" -o "$work/exit-llvm" >"$work/llvm.out" 2>&1 &&
+   [ -x "$work/exit-llvm" ]; then
+    n=$(stat -c '%s' "$work/exit-llvm")
+    "$work/exit-llvm"
+    rc=$?
+    if [ "$n" -gt 80 ] && [ "$rc" -eq 42 ]; then
+        ok "the explicit LLVM core path still builds a full binary ($n bytes)"
+    else
+        bad "the explicit LLVM core path still builds a full binary" "size=$n rc=$rc"
+    fi
+else
+    bad "the explicit LLVM core path still builds a full binary" "$(tr '\n' ' ' <"$work/llvm.out")"
 fi
 
 printf '%s passed, %s failed\n' "$pass" "$fail"
