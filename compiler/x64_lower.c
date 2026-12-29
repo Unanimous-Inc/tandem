@@ -1629,6 +1629,25 @@ static IrVal emit_expr(L *l, Node *n) {
             IrType pt[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
             return rt_call(l, "tandem_regex_new", IR_T_I64, pt, args, 4);
         }
+        case N_YIELD: {
+            if (!l->std_tier) {
+                compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
+                return IR_NOVAL;
+            }
+            IrVal v = IR_NOVAL;
+            if (n->as.yieldExpr.arg)
+                v = as_type(l, emit_expr(l, n->as.yieldExpr.arg),
+                            ast_type(n->as.yieldExpr.arg), IR_T_I64);
+            else
+                v = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+            if (n->as.yieldExpr.delegate) {
+                IrVal args[3] = {v, i32_const(l, n->line), i32_const(l, n->col)};
+                IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+                return rt_call(l, "tandem_yield_star", IR_T_I64, pt, args, 3);
+            }
+            IrType pt[1] = {IR_T_I64};
+            return rt_call(l, "tandem_yield", IR_T_I64, pt, &v, 1);
+        }
         case N_AWAIT: {
             if (!l->std_tier) {
                 compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
