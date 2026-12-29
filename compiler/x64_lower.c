@@ -214,6 +214,13 @@ static const char *intern_cstring(L *l, const char *s) {
     return l->cstr_names[l->ncstrs - 1];
 }
 
+static IrVal extern_global_load(L *l, const char *name) {
+    if (!ir_module_find_global(l->mod, name))
+        ir_module_global(l->mod, ir_strdup(l->mod, name), 8, 8, false, true, NULL, 0);
+    IrVal addr = emit_inst(l, ir_global_addr(&l->b, name));
+    return emit_inst(l, ir_load(&l->b, addr, IR_T_I64, 8));
+}
+
 static IrVal cstring_ptr(L *l, const char *s) {
     const char *name = intern_cstring(l, s);
     return emit_inst(l, ir_global_addr(&l->b, name));
@@ -726,6 +733,9 @@ static IrVal emit_expr(L *l, Node *n) {
                 uint64_t imm = TAG_IMM_V | (uint64_t)(h ? h->id : 0);
                 return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)imm));
             }
+            if (l->std_tier && s->kind == SYM_CLASS && s->cls && s->cls->isNative &&
+                s->cls->nativeGlobal)
+                return extern_global_load(l, s->cls->nativeGlobal);
             Var *v = var_find(l, s->id);
             if (!v) {
                 if (l->std_tier && init_of(l, s->id)) {
