@@ -138,6 +138,11 @@ test-cabi: bin/tandem
 test-pool:
 	./tests/pool-tests.sh
 
+# The ELF64 writer's unit test: the fixture object is cross-checked with
+# readelf, linked with ld.lld and run against the C twin.
+test-elf:
+	./tests/elf-tests.sh
+
 # The stack-overflow guard's unit tests: the chained-fault path and the
 # alternate stack on a worker thread, neither reachable from a Tandem case.
 test-guard:

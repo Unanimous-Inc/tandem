@@ -2460,6 +2460,26 @@ fi
 # its trailing space: `<<<<<<< ours`, `||||||| base` and `>>>>>>> theirs`. A bare
 # `=======` is deliberately not checked -- it is the underline of a Markdown
 # heading and appears in these documents by design.
+# ---------------------------------------------------------------- elf writer
+#
+# compiler/elf.c writes ELF64 relocatable objects for the own backend. Its
+# object is read back by readelf (sections, symbols, relocations in order),
+# linked with ld.lld when present, and run; the output must match the same
+# program built by the C compiler, and the linked stack must stay
+# non-executable because of .note.GNU-stack.
+if wanted elf; then
+    if [ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] &&
+        command -v readelf >/dev/null 2>&1; then
+        if out=$("$here/elf-tests.sh" 2>&1); then
+            ok "elf (ELF64 writer: readelf cross-check, link and run)"
+        else
+            bad "elf (ELF64 writer)" "$(printf '%s' "$out" | tr '\n' ' ')"
+        fi
+    else
+        skip_group elf "needs Linux x86_64 and readelf"
+    fi
+fi
+
 if wanted tree; then
     markers_in() {
         git -C "$1" grep -lE '^(<<<<<<< |\|\|\|\|\|\|\| |>>>>>>> )' -- . 2>/dev/null
