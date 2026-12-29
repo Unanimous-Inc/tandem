@@ -8,7 +8,7 @@
 #include "irlower.h"
 #include "version.h"
 #include "x64.h"
-#include "irlower.h"
+#include "ir_verify.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -760,6 +760,12 @@ int compile_ir_command(const char *path, Buf *out) {
     if (tier == TIER_CORE) {
         IrModule *m = ir_lower_core(&analyzed, tier);
         if (!m) return 1;
+        IrVerifyError verr;
+        if (!ir_verify(m, &verr)) {
+            ir_verify_report(stderr, &verr);
+            ir_module_free(m);
+            return 1;
+        }
         char *text = ir_module_text(m);
         ir_module_free(m);
         if (!text) return 1;
@@ -1107,6 +1113,14 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     IrModule *mod = tier == TIER_CORE ? ir_lower_core(analyzed, tier)
                                       : x64_lower_program(analyzed, tier);
     if (!mod) return 1;
+    {
+        IrVerifyError verr;
+        if (!ir_verify(mod, &verr)) {
+            ir_verify_report(stderr, &verr);
+            ir_module_free(mod);
+            return 1;
+        }
+    }
     Buf asm_text;
     buf_init(&asm_text);
     bool ok = x64_emit_module(mod, &asm_text);
