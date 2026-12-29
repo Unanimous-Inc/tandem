@@ -3077,6 +3077,17 @@ if wanted own-parity; then
         ok "own-parity (control: a ledger naming an unknown commit is refused)"
     fi
 
+    sed 's/| regex | PASS | FAIL | 27\/30 | open |/| regex | PASS | PASS | 27\/30 | open |/' \
+        "$ledger" > "$pw/badcap.md"
+    if bash "$here/own-parity-check.sh" --ledger "$pw/badcap.md" \
+            >"$pw/badcap.out" 2>&1; then
+        bad own-parity-control "a capability row ticked PASS without green was accepted"
+    elif ! grep -q 'not ticked green' "$pw/badcap.out"; then
+        bad own-parity-control "inconsistent capability row was refused without saying so: $(tr '\n' ' ' <"$pw/badcap.out")"
+    else
+        ok "own-parity (control: a capability row with an inconsistent state is refused)"
+    fi
+
     awk -F'|' '
         function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
         /^\|/ {
