@@ -6,11 +6,13 @@
 
 ## Preface
 
-This is not the manual. [`README.md`](README.md) is the manual: it documents the
-language, the commands and the semantics, line by line. This document is the
-position behind the manual: what Tandem is, what it believes, how it is built,
-and what it refuses to become. It is written for whoever comes next --
-contributor, user, skeptic, or agent.
+This is not the manual. [`SPEC.md`](SPEC.md) is the language specification and
+[`README.md`](README.md) is the short front door; [`AGENTS.md`](site/public/AGENTS.md)
+is the one-file agent guide. Together they document the language, the commands
+and the semantics, line by line. This document is the position behind the
+manual: what Tandem is, what it believes, how it is built, and what it refuses
+to become. It is written for whoever comes next -- contributor, user, skeptic,
+or agent.
 
 The rule of this document is the rule of the project: if a claim here cannot be
 traced to code, a test, or a benchmark in this repository, treat it as a bug in
@@ -67,19 +69,24 @@ The rest of this document says what that bet commits us to.
 1. **A language.** A TypeScript-flavoured surface with classes, interfaces,
    generics, coroutines, async/await, exceptions, modules, closures and a
    handful of carefully chosen host objects.
-2. **A compiler.** Ten C translation units -- lexer, parser, type system,
-   analyser, IR generator, module loader, builtin tables, build driver,
-   utilities and CLI -- that turn source into a native binary.
-3. **A runtime.** Eleven C sources that implement the dynamic half of the
-   language: values and the heap, strings, arrays, classes, coroutines and the
-   scheduler, crypto, gzip, the network stack, the file system, the process and
-   its signals, regular expressions, and the worker pool.
-4. **A tool.** One binary, `bin/tandem`, with four commands -- `run`, `build`,
-   `ir`, `asm` -- and a Makefile that builds it.
-5. **A body of evidence.** More than <!--case-count-floor-->400<!--/case-count-floor--> test cases, 14 example programs, 6 benchmarks
-   paired against hand-written C, two demos, and two table generators. Every
-   `.tdm` program under `tests/cases` is a case; `./tests/tooling.sh
-   --case-count` prints the exact number from the tree.
+2. **A compiler.** The C sources under `compiler/` -- lexer, parser, type
+   system, analyser, IR generator, own x86-64 backend, module loader, builtin
+   tables, build driver, source tools and CLI -- that turn source into a
+   native binary.
+3. **A runtime.** The C sources under `runtime/` that implement the dynamic
+   half of the language: values and the heap, strings, arrays, classes,
+   coroutines and the scheduler, crypto, gzip, the network stack, the file
+   system, the process and its signals, regular expressions, and the worker
+   pool.
+4. **A tool.** One binary, `bin/tandem`, with the commands in
+   [`SPEC.md`](SPEC.md) §13 -- run, build, check, fmt, lint, test, repl, pkg,
+   wasm, asm, web, exports, update and the rest -- and a Makefile that builds
+   it.
+5. **A body of evidence.** More than <!--case-count-floor-->400<!--/case-count-floor--> test cases, 14 example programs, 15 benchmarks
+   paired against hand-written C, the demos under `demos/`, and the table
+   generators under `tools/`. Every `.tdm` program under `tests/cases` is a
+   case; `./tests/tooling.sh --case-count` prints the exact number from the
+   tree.
    Without these, the first four are only intentions.
 
 ---
@@ -251,10 +258,13 @@ The escape hatch is still checked.
 
 ### 7. Depend on the machine, not on a movement.
 
-Tandem needs a C compiler and `make` to build the compiler, and `clang` to
-turn generated code into a binary. That is the entire dependency story. No
-Bun. No Node. No package manager. No lockfile. No transitive ecosystem to
-audit before saying hello.
+Tandem needs a C compiler and `make` to build the compiler. Compiling a
+program uses `clang` (LLVM) as the default code generator today, and a release
+archive carries its own `clang`, `ld.lld` and the LLVM libraries they load; the
+v5 arc in [`docs/without-llvm.md`](docs/without-llvm.md) replaces that with
+Tandem's own IR, x86-64 code generator, ELF/Mach-O writer and a runtime ported
+to Tandem, with LLD kept as the bundled linker. No Bun. No Node. Packages are
+`package.tdm` and TOON manifests managed by `loki`, not a `node_modules` tree.
 
 The runtime caches itself under `$XDG_CACHE_HOME/tandem` (or `~/.cache/tandem`)
 by a hash of its sources. HTTPS uses the system OpenSSL when it is installed,
@@ -269,19 +279,22 @@ package manager to say hello.
 
 ### 8. The toolchain must fit in one hand.
 
-One binary. Four commands:
+One binary. The core commands:
 
 ```sh
 bin/tandem run   examples/01-hello.tdm
 bin/tandem build examples/01-hello.tdm -o hello
+bin/tandem check examples/01-hello.tdm
 bin/tandem ir    examples/01-hello.tdm
 bin/tandem asm   examples/01-hello.tdm
 ```
 
 `-O0` through `-O3` selects the optimisation level (default `-O3`); `--keep`
-leaves the generated `.ll` next to the binary. `TANDEM_CC` names the compiler
-for generated code, `TANDEM_RUNTIME` the runtime source directory,
-`TANDEM_JOBS` the number of backend processes.
+leaves the generated IR next to the binary. `TANDEM_CC` names the compiler for
+generated code, `TANDEM_RUNTIME` the runtime source directory, `TANDEM_JOBS`
+the number of backend processes, and `TANDEM_BACKEND` / `--backend` picks the
+code generator (`llvm` is the default; `own`, the in-flight x86-64 backend, is
+described in `docs/own-parity.md`).
 
 The `ir` and `asm` commands are not debugging leftovers. They are part of the
 contract: a language that optimises aggressively owes its users a way to see
@@ -1059,9 +1072,17 @@ this document says so rather than implying more than the runtime does.
 ### 5.1 The pipeline
 
 ```
-source → tokens → AST → analysis → LLVM IR → clang -O3 → executable
-         lexer.c  parser.c  analyze.c   irgen.c    build.c
+source → tokens → AST → analysis → IR → code generator → objects → link → executable
+         lexer.c  parser.c  analyze.c  irgen.c  clang -O3 or x64.c  elf.c + ld.lld
 ```
+
+Today the default code generator is LLVM: `irgen.c` emits textual LLVM IR,
+`build.c` compiles each partition with `clang -O3`, and the objects are linked
+with `ld.lld`. The v5 own backend is landing beside it behind `--backend=own`:
+`ir.c` is the typed SSA IR, `x64.c` and its lowering files emit x86-64, and
+`elf.c` writes ELF64 objects. [`docs/without-llvm.md`](docs/without-llvm.md)
+is the plan that removes clang and LLVM; [`docs/own-parity.md`](docs/own-parity.md)
+is the parity gate the own backend must pass before it becomes the default.
 
 Every arrow is a real program boundary, and every stage can be inspected:
 `tandem ir` stops after IR generation; `tandem asm` goes one step further.
@@ -1070,25 +1091,28 @@ Every arrow is a real program boundary, and every stage can be inspected:
 
 | File | Lines | What it owns |
 |---|---:|---|
-| `compiler/lexer.c` | 522 | Tokenizer: source text in, flat token array out. No regexes in the hot path; classification by character code. |
-| `compiler/parser.c` | 2,434 | Recursive-descent parser. Precedence, loosest first: assignment (right) < ternary < `\|\|` < `&&` < equality < relational < shift < additive < multiplicative < unary < postfix < primary. |
-| `compiler/types.c` | 1,165 | The static type lattice, subtyping, joins, unification, and the annotation tables the runtime uses. |
-| `compiler/analyze.c` | 4,824 | Resolver and analyzer. Scopes, symbols, name resolution, class hierarchies, static types, constant folding, dead-code removal, check elimination. Runs to a fixpoint. |
-| `compiler/irgen.c` | 4,082 | LLVM IR generation. Locals as entry-block allocas for mem2reg; unboxed doubles; direct calls; module initialisers; `tandem_entry`. |
-| `compiler/modules.c` | 133 | Module loading by canonical path, once per module, following imports and cycles. |
-| `compiler/builtins.c` | 970 | The builtin tables: ids, arities and result types. |
-| `compiler/build.c` | 585 | Build driver: runtime source discovery, content-hash cache, clang invocation, parallel backend, linking. |
-| `compiler/util.c` | 291 | Arena allocation, growable buffers, int and string maps, error reporting. |
-| `compiler/fmt.c` | 830 | The canonical source printer behind `tandem fmt`, and the directory walk the source tools share. |
-| `compiler/lint.c` | 654 | `tandem lint`: five rules, one walk for structure and one for name uses. |
-| `compiler/repl.c` | 216 | `tandem repl`: a session kept as source, compiled line by line. |
-| `compiler/pkg.c` | 384 | `tandem pkg`: `package.tdm`, dependency resolution, load order. |
-| `compiler/main.c` | 203 | The CLI: `run`, `build`, `ir`, `asm`, `fmt`, `check`, `lint`, `repl`, `pkg`. |
+| `compiler/lexer.c` | 683 | Tokenizer: source text in, flat token array out. No regexes in the hot path; classification by character code. |
+| `compiler/parser.c` | 2,982 | Recursive-descent parser. Precedence, loosest first: assignment (right) < ternary < `\|\|` < `&&` < equality < relational < shift < additive < multiplicative < unary < postfix < primary. |
+| `compiler/types.c` | 1,445 | The static type lattice, subtyping, joins, unification, and the annotation tables the runtime uses. |
+| `compiler/analyze.c` | 6,384 | Resolver and analyzer. Scopes, symbols, name resolution, class hierarchies, static types, constant folding, dead-code removal, check elimination. Runs to a fixpoint. |
+| `compiler/irgen.c` | 11,029 | LLVM IR generation. Locals as entry-block allocas for mem2reg; unboxed doubles; direct calls; module initialisers; `tandem_entry`. |
+| `compiler/ir.c` | 2,454 | The own typed SSA IR: construction, printing (`tandem ir` on the core tier) and the passes entry points; `ir_verify.c` is its verifier. |
+| `compiler/x64.c` | 641 | The own x86-64 emitter, with `x64_lower.c` (2,613), `x64asm.c` (2,406) and the SSE, runtime-call, exception and coroutine pieces beside it. |
+| `compiler/elf.c` | 618 | The ELF64 object writer; `objdump.c` (468) is the `tandem objdump` reader. |
+| `compiler/modules.c` | 435 | Module loading by canonical path, once per module, following imports and cycles; bare package names resolve through `package.tdm`. |
+| `compiler/builtins.c` | 1,732 | The builtin tables: ids, arities and result types. |
+| `compiler/build.c` | 1,865 | Build driver: runtime source discovery, content-hash cache, backend dispatch (`llvm` default, `own`), parallel backend, linking. |
+| `compiler/util.c` | 298 | Arena allocation, growable buffers, int and string maps, error reporting. |
+| `compiler/fmt.c` | 1,055 | The canonical source printer behind `tandem fmt`, and the directory walk the source tools share. |
+| `compiler/lint.c` | 665 | `tandem lint`: five rules, one walk for structure and one for name uses. |
+| `compiler/repl.c` | 831 | `tandem repl`: a session kept as source, compiled line by line. |
+| `compiler/pkg.c` | 408 | `tandem pkg`: `package.tdm`, dependency resolution, load order. |
+| `compiler/main.c` | 435 | The CLI: the commands listed in [`SPEC.md`](SPEC.md) §13. |
 
-Fourteen translation units, 17,293 lines, built in parallel by `make -j`: a
-serial build of the same sources takes about three times as long. Every line
-count in this document is `wc -l` over the files named, blank and comment lines
-included.
+The compiler is 40 `.c` files and 20 `.h` files, 53,924 lines by `wc -l` over
+`compiler/` on 29 December 2026 (blank and comment lines included), built in
+parallel by `make -j`. Every line count in this document is `wc -l` over the
+files named.
 
 The five source tools (`fmt`, `check`, `lint`, `repl`, `pkg`) are separate
 translation units because none of them is on the build path: `fmt` and `lint`
@@ -1118,26 +1142,25 @@ instead of a C stack overflow.
 
 | File | Lines | What it owns |
 |---|---:|---|
-| `runtime/core.c` | 2,711 | Values, the heap and GC, strings, arrays, closures, calls, run-time type checks, errors, number formatting. |
-| `runtime/builtins.c` | 1,759 | Output, conversions, string and array methods, the host objects (`Math`, `JSON`, `Promise`), and the `Date` class with its calendar arithmetic. |
-| `runtime/coro.c` | 1,200 | Stackful coroutines, promises, timers and the scheduler/event loop. |
-| `runtime/objects.c` | 960 | Classes, instances and dynamic member access. |
-| `runtime/crypto.c` | 2,068 | SHA-1/256/512, MD5, HMAC, PBKDF2, AES-256-GCM. Self-contained C11; also builds alone as a self-test against published vectors. |
-| `runtime/net.c` | 4,356 | TCP/UDP sockets, the HTTP client and server, TLS (dlopen'd OpenSSL), HTTP/2 + HPACK, WebSockets. |
-| `runtime/gzip.c` | 539 | gzip/DEFLATE deflation and inflation (RFC 1951/1952), no zlib. |
-| `runtime/pool.c` | 560 | The native worker pool: bounded queues, adaptive threads, coroutine-aware backpressure. |
-| `runtime/fs.c` | 3,111 | The filesystem host object: whole-file and directory operations, metadata, links, globbing, inotify watching, xattrs, the descriptor layer, and promise-returning async forms on the worker pool. |
-| `runtime/regex.c` | 1,454 | Regular expression literals: a backtracking matcher (groups, named backrefs, lookaround, Unicode properties) and the regexp methods. |
-| `runtime/os.c` | 2,920 | The process and system host object: identity and credentials, environment, signals, system statistics, command execution (sync and promise forms on the worker pool), and the raw `fork`/`exec`/`waitpid`/pipe layer. |
-| `runtime/tandem.h` | 1,062 | The ABI: values, object layouts, function declarations shared with generated code. |
-| `runtime/unicode_tables.h` | 1,711 | Generated Unicode property tables (grapheme clusters and general categories). |
+| `runtime/core.c` | 5,934 | Values, the heap and GC, strings, arrays, closures, calls, run-time type checks, errors, number formatting. |
+| `runtime/builtins.c` | 6,949 | Output, conversions, string and array methods, the host objects (`Math`, `JSON`, `Promise`), and the `Date` class with its calendar arithmetic. |
+| `runtime/coro.c` | 1,633 | Stackful coroutines, promises, timers and the scheduler/event loop. |
+| `runtime/objects.c` | 2,751 | Classes, instances and dynamic member access. |
+| `runtime/crypto.c` | 2,070 | SHA-1/256/512, MD5, HMAC, PBKDF2, AES-256-GCM. Self-contained C11; also builds alone as a self-test against published vectors. |
+| `runtime/net.c` | 5,639 | TCP/UDP sockets, the HTTP client and server, TLS (dlopen'd OpenSSL), HTTP/2 + HPACK, WebSockets. |
+| `runtime/gzip.c` | 827 | gzip/DEFLATE deflation and inflation (RFC 1951/1952), no zlib. |
+| `runtime/pool.c` | 587 | The native worker pool: bounded queues, adaptive threads, coroutine-aware backpressure. |
+| `runtime/fs.c` | 3,883 | The filesystem host object: whole-file and directory operations, metadata, links, globbing, inotify watching, xattrs, the descriptor layer, and promise-returning async forms on the worker pool. |
+| `runtime/regex.c` | 2,713 | Regular expression literals: a backtracking matcher (groups, named backrefs, lookaround, Unicode properties) and the regexp methods. |
+| `runtime/os.c` | 3,170 | The process and system host object: identity and credentials, environment, signals, system statistics, command execution (sync and promise forms on the worker pool), and the raw `fork`/`exec`/`waitpid`/pipe layer. |
+| `runtime/tandem.h` | 1,805 | The ABI: values, object layouts, function declarations shared with generated code. |
+| `runtime/unicode_tables.h` | 3,268 | Generated Unicode property tables (grapheme clusters and general categories). |
 | `runtime/hpack_tables.h` | 655 | Generated HPACK tables. |
 | `runtime/crypto.h` | 144 | The crypto module's interface. |
 
-The eleven C sources come to 21,096 lines and the four headers to 3,572, by
-`wc -l` with blank and comment lines included. Adding the compiler's three
-headers (`ast.h`, `builtins.h`, `tandemc.h`, 1,218 lines) gives the 4,790
-header total in Appendix A.
+The 48 C sources come to 61,408 lines and the 12 headers to 19,089, by
+`wc -l` with blank and comment lines included, on 29 December 2026. Adding the
+compiler's 20 headers gives the compiler total in Appendix A.
 
 ### 5.4 The value ABI
 
@@ -1199,8 +1222,9 @@ without knowing which kind of function it is.
   Tandem program reuse it; changes to runtime sources miss the cache and
   rebuild it.
 - **Parallel backend.** A program with enough functions is split into modules
-  that `clang` compiles concurrently and then links. Code generation is most
-  of the cost of compiling a large program; the front end is a few percent.
+  that the backend compiles concurrently (`clang` today, the own emitter at
+  `--backend=own`) and then links. Code generation is most of the cost of
+  compiling a large program; the front end is a few percent.
 
 ### 5.7 The optimisation ledger
 
@@ -1214,12 +1238,12 @@ What the compiler promises to do, why it can, and what it buys:
 | Devirtualisation | No class in the program overrides the method | Direct method call |
 | Inline caches | Per call site, cache last class and resolved method; call code pointer on match | Fast dynamic dispatch without a global lookup |
 | Constant folding / propagation | Through `const` bindings; fixed-point analysis | Less code, fewer checks |
-| Dead-code removal | Unreachable statements, constant conditions, unused declarations | Smaller IR, faster clang |
+| Dead-code removal | Unreachable statements, constant conditions, unused declarations | Smaller IR, faster backend |
 | Closure capture narrowing | Only used variables are captured; each captured variable lives in a heap cell, others in stack slots | Fewer allocations, better register promotion |
 | Amortised string building | `s = s + e` / `s += e` appends in place when the buffer is provably unshared (`STR_OWNED`, frozen before any other use) | Linear, not quadratic, string building |
 | In-place array append | `arr.push(v)` stores into spare capacity inline, calls out only to grow | Fewer calls in loops |
 | Direct generator resume | `for ... of` over a visible generator resumes it directly | No iterator object or per-step result allocation |
-| Parallel backend | Split into modules, clang compiles concurrently, link | Wall-clock compile time |
+| Parallel backend | Split into modules, the backend compiles them concurrently, link | Wall-clock compile time |
 
 ### 5.8 What stays dynamic, on purpose
 
@@ -1405,9 +1429,9 @@ colour, all in the language.
 
 ### 6.4 Documentation is part of the artifact
 
-`README.md` documents the language and the architecture; `docs/worker-pool.md`
-documents the one place where threads enter the runtime. This manifesto is the
-third leg: the why. When behaviour changes, these documents are expected to
+`SPEC.md` documents the language, `README.md` is the front door, `AGENTS.md`
+is the one-file agent guide, and `docs/worker-pool.md` documents the one place
+where threads enter the runtime. This manifesto is the why. When behaviour changes, these documents are expected to
 change with it -- and `verify-unicode` says so explicitly: never weaken a
 property to make it pass; update the skill and the README together if the
 semantics intentionally change.
@@ -1527,49 +1551,57 @@ We will keep the demos.
 
 ## Appendix A: the inventory
 
-| Thing | Count |
+| Thing | Count (29 December 2026) |
 |---|---|
-| Compiler translation units (`.c`) | 10 |
-| Runtime sources (`.c`) | 11 |
-| Lines of C in the compiler | 15,010 |
-| Lines of C in the runtime | 21,096 |
-| Header lines (compiler, `.h`) | 1,218 |
-| Header lines (runtime, `.h`) | 3,572 |
-| Header lines, total | 4,790 |
-| Example programs | 13 |
-| Benchmarks (each paired with C) | 6 |
-| Demos | 2 |
-| Table generators (`tools/`) | 2 |
-| Commands on the CLI | 4 (`run`, `build`, `ir`, `asm`) |
+| Compiler sources (`.c`) | 40 |
+| Compiler headers (`.h`) | 20 |
+| Lines in `compiler/` | 53,924 |
+| Runtime sources (`.c`) | 48 |
+| Runtime headers (`.h`) | 12 |
+| Lines in `runtime/` | 80,497 |
+| Example programs | 14 |
+| Benchmarks (each paired with C) | 15 |
+| Demos | 4 `.tdm` programs under `demos/` plus the spinning-car renderer |
+| Commands on the CLI | see [`SPEC.md`](SPEC.md) §13 |
 
 ## Appendix B: the command sheet
 
 ```sh
 make                  # build bin/tandem
-make -j               # build the ten translation units in parallel
+make -j               # build the compiler's translation units in parallel
 make test             # the case suite
+make test-docs        # the documented keywords, types, flags and Tandem blocks
 make examples         # all fourteen example programs
 make bench            # native Tandem against hand-written C
 make clean            # remove bin/ and the object files
 
 bin/tandem run   <file.tdm>            # compile and run
-bin/tandem build <file.tdm> -o <out>   # native binary
-bin/tandem ir    <file.tdm>            # print LLVM IR
-bin/tandem asm   <file.tdm>            # print assembly
-
-bin/tandem fmt   [--check] [--strict] <paths>   # canonical layout; --check writes nothing
-                                       # --strict: an unparseable file is an error, not a skip
-bin/tandem lint  [--deny]  <paths>     # unused, unreachable, self-assign, empty catch, shadow
+bin/tandem build <file.tdm> -o <out>   # native binary (--shared / --c-shared for a library)
 bin/tandem check <file.tdm>            # typecheck only: no IR, no link
+bin/tandem ir    <file.tdm>            # own IR for a core-tier program, LLVM IR otherwise
+bin/tandem asm   <file.tdm>            # print assembly
+bin/tandem wasm  <file.tdm> -o <out.wasm>   # wasm32-wasip1 module
+bin/tandem fmt   [--check] [--strict] <paths>   # canonical layout; --check writes nothing
+bin/tandem lint  [--deny]  <paths>     # unused, unreachable, self-assign, empty catch, shadow
 bin/tandem repl                        # a line at a time, :quit leaves
 bin/tandem pkg   <package-dir>         # resolve a local package and its load order
+bin/tandem test  [--watch]             # run the case files
+bin/tandem exports [--json] lib.so     # print a library's surface
+bin/tandem objdump file.o              # object header, sections, symbols, relocations
+bin/tandem web dev | build             # web app dev server / production build
+bin/tandem update                      # install the latest release over this install
 
 -O0 .. -O3            # optimisation level (default -O3)
---keep                # keep the generated .ll next to the binary
+--keep                # keep the generated IR next to the binary
+--no-std / --tier     # core tier or runtime tier: core, alloc, std
+--verify              # verify emitted IR
+--backend <b>         # llvm (default) or own (x86-64, in flight)
 
 TANDEM_CC             # compiler used for generated code
 TANDEM_RUNTIME        # runtime source directory
 TANDEM_JOBS           # backend parallelism
+TANDEM_BACKEND        # llvm (default) or own
+TANDEM_LD             # linker choice (lld default, bfd, gold, path, native)
 TANDEM_GC_OFF=1       # disable collection
 TANDEM_GC_STRESS=1    # collect on every allocation
 TANDEM_WORKERS        # worker pool: auto | N
@@ -1578,7 +1610,9 @@ TANDEM_WORKERS_MAX    # cap the automatic pool size
 
 ## Appendix C: where to read next
 
-- [`README.md`](README.md) -- the language and the architecture, in full.
+- [`SPEC.md`](SPEC.md) -- the language specification, and [`README.md`](README.md) -- the short front door.
+- [`AGENTS.md`](site/public/AGENTS.md) -- the one-file agent guide (also at https://tandem.artificialx.dev/AGENTS.md).
+- [`docs/without-llvm.md`](docs/without-llvm.md) and [`docs/own-parity.md`](docs/own-parity.md) -- the v5 own-backend plan and its parity gate.
 - [`docs/worker-pool.md`](docs/worker-pool.md) -- the threading exception, in
   detail.
 - `compiler/tandemc.h`, `compiler/ast.h`, `runtime/tandem.h` -- the three
