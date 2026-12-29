@@ -382,3 +382,79 @@ After the runtime port (stage 6) the archive's `runtime/` is Tandem source,
 compiled by the Tandem compiler; during the interim it carries the prebuilt
 runtime objects from section 5. The macOS archive gets its lld from the same
 bundle (`ld64.lld`), not from Xcode.
+
+## 8. The honest cost
+
+The numbers the own backend has to live up to are the current 22-row table.
+The official pass is the one in `docs/benchmark-results.md` at
+`d2f935633f4983ea5d73180452bf8b573b36813c077330e90dd737168487e626`
+(27 December 2026), on `beasted`, 15 interleaved rounds per row (31 for the
+two passing `bintree` rows), Tandem built by this tree at `-O3` with the runtime
+at `-O2`, C built by `clang-23 -O2 -lm`, every row's Tandem timed region at
+least 50 ms (`repeat` column there). It is the only whole-table timed pass on
+this tree; 2 of 22 rows pass. The gap column is what Tandem has to remove from
+its own time to reach 1.00x (`1 - 1/ratio`), row by row on `beasted`, not an
+average. Geomean is 2.076x and is not a target: every row is.
+
+| workload | size | tandem ms | C ms | tandem/C | gap to close | at 1.00x | owner stage |
+| --- | --- | ---: | ---: | ---: | ---: | :--: | --- |
+| levenshtein-matrix | 8 4000 | 10.667 | 1.586 | 6.73x | 85.1% | fail | S3, S5 |
+| levenshtein-matrix | 32 300 | 4.660 | 0.691 | 6.74x | 85.2% | fail | S3, S5 |
+| levenshtein-matrix | 128 20 | 2.654 | 0.763 | 3.48x | 71.3% | fail | S3, S5 |
+| levenshtein-matrix | 512 1 | 2.695 | 1.037 | 2.60x | 61.5% | fail | S3, S5 |
+| levenshtein-matrix | 2048 1 | 60.846 | 15.668 | 3.88x | 74.2% | fail | S3, S5 |
+| levenshtein-rows | 8 4000 | 3.092 | 1.203 | 2.57x | 61.1% | fail | S3, S5 |
+| levenshtein-rows | 32 300 | 2.379 | 0.906 | 2.63x | 62.0% | fail | S3, S5 |
+| levenshtein-rows | 128 20 | 2.263 | 0.928 | 2.44x | 59.0% | fail | S3, S5 |
+| levenshtein-rows | 512 1 | 1.781 | 0.753 | 2.36x | 57.6% | fail | S3, S5 |
+| levenshtein-rows | 2048 1 | 28.964 | 12.541 | 2.31x | 56.7% | fail | S3, S5 |
+| levenshtein-batch | one run | 5.310 | 2.049 | 2.59x | 61.4% | fail | S3, S5 |
+| nbody | 200000 | 53.397 | 44.061 | 1.21x | 17.4% | fail | S3, S5 |
+| nbody | 1000000 | 204.196 | 160.673 | 1.27x | 21.3% | fail | S3, S5 |
+| bintree | 14 2 | 5.403 | 7.978 | 0.68x | pass (32% under) | pass | keep |
+| bintree | 16 4 | 40.873 | 66.438 | 0.62x | pass (38% under) | pass | keep |
+| collection | 20000 | 0.539 | 0.466 | 1.16x | 13.8% | fail | S3, S5 |
+| collection | 50000 | 1.792 | 1.422 | 1.26x | 20.6% | fail | S3, S5 |
+| collection | 100000 | 6.022 | 3.879 | 1.55x | 35.5% | fail | S3, S5 |
+| collection | 200000 | 13.824 | 8.972 | 1.54x | 35.1% | fail | S3, S5 |
+| collection | 1000000 | 56.808 | 28.102 | 2.02x | 50.5% | fail | S3, S5 |
+| string-parts | one run | 0.156 | 0.048 | 3.26x | 69.3% | fail | S3, S5 |
+| map-set | one run | 1329.702 | 766.387 | 1.74x | 42.5% | fail | not codegen |
+
+What each group's gap is, and which stage owns it:
+
+- **`levenshtein-matrix` and `levenshtein-rows` (10 rows, 56.7-85.2%).** The
+  per-cell loop pays a checked character read (two range tests plus the ASCII
+  flag), double induction-counter conversions, and a boxed call boundary.
+  S3 owns the memory/string lowering and the call ABI; S5 owns bounds-check
+  elision and loop-counter width narrowing. The `levenshtein-rows` 2048 row
+  is the outlier: 0.997x in retired instructions yet 2.31x wall time, so its
+  gap is time per instruction (cache/code layout), not count -- S5 must
+  explain it row by row.
+- **`levenshtein-batch` (61.4%).** Same character read and boxed boundary as
+  the rows above.
+- **`nbody` (17.4% and 21.3%).** The five-body kernel: the boxed numeric ABI
+  keeps the inner body from inlining the way clang inlines the C twin. S3's
+  typed f64 fast path and S5's leaf inline own it.
+- **`collection` (13.8% to 50.5%).** Three closure callbacks per element
+  through `tandem_arr_method` plus one heap `Str` per element. S3's call and
+  closure lowering and S5's inline own the call path; the allocation is
+  runtime work that S6's runtime port must not lose.
+- **`string-parts` (69.3%).** A per-character read that still pays the
+  code-point guard and the builder's write path; S3 and S5, and the runtime
+  write path stays what it is today.
+- **`bintree` (passes at 0.68x and 0.62x).** Passing rows: the own backend
+  must keep them passing and may not make either more than 2% slower at any
+  stage (the bar every change is held to). They sit under 1.00x with 32% and
+  38% room.
+- **`map-set` (42.5%).** Not a codegen gap. The row builds a million keys as
+  `"k" + n`; closing it needs a language representation change (composite
+  map keys or short strings inside the value slot) that has been priced and
+  declined twice. The own backend must not regress it; S5 reports it but does
+  not own it.
+
+Every stage that touches the code generator runs this table against clean main
+on `beasted`, carries machine, flags, reps, load and the C baseline per row,
+and does not land if a passing row is more than 2% slower. The first pass is
+the own backend at its default `-O3` plus the frame-slot `-O0` column, so the
+optimizer's contribution is visible as a number rather than claimed.
