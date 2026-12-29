@@ -483,8 +483,11 @@ optimizer's contribution is visible as a number rather than claimed.
 
 **Calendar:** this is the v5 arc. The document landed with the calendar that no
 stage starts before v4.14 ships; on 29 December 2026 Shahzain ordered S1 to S4
-done the same day, and those four are in flight. Each stage is its own PR (or
-small stack), lands green at its head, and leaves `main` shippable.
+done the same day, and then reordered the remaining stages: runtime-in-Tandem
+comes forward as S5 and started the same day, arm64 and Mach-O move to S6, the
+own linker to S7, delete-LLVM to S8, and optimization drops to the last stage,
+S9. S1 to S5 are in flight. Each stage is its own PR (or small stack), lands
+green at its head, and leaves `main` shippable.
 
 | stage | what it lands | "lands green" means | status |
 | --- | --- | --- | --- |
@@ -508,11 +511,13 @@ A stage that is not landed has no claim made about it.
 
 At `216b3fb1`, S1's IR files (#789), S2's frame-slot backend, SysV ABI and
 encoder (#791, #795, #792) and S3's exceptions, SSE, runtime calls and
-coroutines (#784, #783, #785, #781) are merged on `main`. No stage has its
-whole row's gate yet -- `tandem ir` still prints LLVM IR, plain `tandem asm`
-still prints clang's assembly, the string/collection, GC-stack-map and C-ABI
-lowerings are not in, and there is no ELF writer -- so all four read `in
-flight`.
+coroutines (#784, #783, #785, #781) are merged on `main`. S5 (runtime in
+Tandem) was ordered to start on 29 December 2026 and is in flight; no runtime
+file has its ported twin's gate yet. No stage has its whole row's gate yet --
+`tandem ir` still prints LLVM IR, plain `tandem asm` still prints clang's
+assembly, the string/collection, GC-stack-map and C-ABI lowerings are not in,
+there is no ELF writer, and the runtime's C is still compiled by clang -- so
+S1 to S5 all read `in flight`.
 
 The gates are cumulative: later stages do not waive earlier ones. Two details
 that are part of the green bar rather than a later cleanup:
