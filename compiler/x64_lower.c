@@ -996,6 +996,17 @@ static IrVal emit_expr(L *l, Node *n) {
                 return rt_call(l, "tandem_builtin", IR_T_I64, pt, &id, 1);
             }
             if (l->std_tier && s->kind == SYM_HOST) {
+                if (s->hostName && (strcmp(s->hostName, "argv") == 0 ||
+                                    strcmp(s->hostName, "Map") == 0 ||
+                                    strcmp(s->hostName, "Set") == 0 ||
+                                    strcmp(s->hostName, "URLSearchParams") == 0)) {
+                    const char *gn = strcmp(s->hostName, "argv") == 0
+                        ? "tandem_argv_value"
+                        : strcmp(s->hostName, "Map") == 0 ? "tandem_Map_class"
+                        : strcmp(s->hostName, "Set") == 0 ? "tandem_Set_class"
+                                                          : "tandem_Params_class";
+                    return extern_global_load(l, gn);
+                }
                 const HostInfo *h = host_info(s->hostName);
                 uint64_t imm = TAG_IMM_V | (uint64_t)(h ? h->id : 0);
                 return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)imm));
