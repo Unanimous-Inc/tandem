@@ -1279,6 +1279,28 @@ fi
 # skips cleanly elsewhere rather than failing for a missing toolchain. The
 # wasm-audit group beside it needs neither and always runs.
 
+# ------------------------------------------------------------ x64 runtime calls
+#
+# The own backend's runtime call unit: the canonical runtime function list,
+# System V marshalling, result handling and the safepoint predicate, exercised
+# against every entry in its table with the x64 helpers captured as text.
+
+if wanted x64-rt; then
+    cc=${CC:-cc}
+    if out=$($cc -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter \
+        -I "$root/compiler" -I "$root" \
+        -o "$work/x64_rt_test" "$root/tests/x64_rt_test.c" \
+        "$root/compiler/x64_rt.c" "$root/compiler/ir.c" 2>&1); then
+        if out=$("$work/x64_rt_test" 2>&1); then
+            ok "x64_rt ($out)"
+        else
+            bad x64_rt "$(printf '%s' "$out" | tr '\n' ' ')"
+        fi
+    else
+        bad "x64_rt (build)" "$(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+fi
+
 if wanted wasm; then
     wasm_sysroot=${TANDEM_WASI_SYSROOT:-}
     if [ -z "$wasm_sysroot" ] && [ -d "$HOME/.local/opt/wasi/wasi-sysroot-35.0+m" ]; then
