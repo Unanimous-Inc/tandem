@@ -5,6 +5,7 @@
 // The C runtime is compiled once and cached by a hash of its sources.
 
 #include "ast.h"
+#include "irlower.h"
 #include "version.h"
 #include "x64.h"
 #ifdef __APPLE__
@@ -717,6 +718,36 @@ int check_source(const char *path) {
         validate_alloc_tier(&analyzed);
     }
     ann_table_free(&analyzed.anns);
+    return 0;
+}
+
+// `tandem ir`: the own IR for a core-tier program, the LLVM text otherwise
+// until the own backend replaces the LLVM path (stage S4).
+int compile_ir_command(const char *path, Buf *out) {
+    Program prog;
+    memset(&prog, 0, sizeof prog);
+    g_err_file = path;
+    Module *main_module = module_load(&prog, path, NULL, 0, 0);
+    prog.mainModule = main_module;
+    if (g_parse_errors > 0) return 1;
+    validate_module_tiers(&prog, effective_tier(main_module));
+    Analyzed analyzed;
+    memset(&analyzed, 0, sizeof analyzed);
+    analyze(&prog, &analyzed);
+    int tier = effective_tier(main_module);
+    g_last_compile_tier = tier;
+    if (tier == TIER_CORE) {
+        IrModule *m = ir_lower_core(&analyzed, tier);
+        if (!m) return 1;
+        char *text = ir_module_text(m);
+        ir_module_free(m);
+        if (!text) return 1;
+        buf_str(out, text);
+        free(text);
+        return 0;
+    }
+    if (tier == TIER_ALLOC) validate_alloc_tier(&analyzed);
+    generate_ir(&analyzed, out);
     return 0;
 }
 

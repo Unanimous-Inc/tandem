@@ -622,7 +622,7 @@ One call form per host object: `cbor.encode(v)`, `crush.compress(s, name?)`, `cr
 ```
 tandem run file.tdm [-- args]     compile to a native binary and run it
 tandem build file.tdm [-o out]    write a native binary
-tandem ir file.tdm                print the LLVM IR
+tandem ir file.tdm                print the own IR (core tier; LLVM IR otherwise)
 tandem asm file.tdm               print the assembly
 tandem asm --assemble file.s [-o out]
                                   encode x86-64 assembly and print the listing

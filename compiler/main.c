@@ -23,6 +23,7 @@
 #include "version.h"
 
 void compile_to_ir(const char *path, Buf *out);
+int compile_ir_command(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 int build_cached(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 void build_add_lib(const char *item);
@@ -63,7 +64,7 @@ static const char *USAGE =
     "  exports  print the surface a compiled library offers (`tandem exports\n"
     "           libfoo.so`), read from the file without loading it; `--json`\n"
     "           prints it as one JSON object for tooling\n"
-    "  ir       print the LLVM IR\n"
+    "  ir       print the own IR for a core-tier program (LLVM IR otherwise)\n"
     "  wasm     compile to a wasm32-wasip1 module (see playground/)\n"
     "  asm      print the assembly clang would produce, or --assemble a\n"
     "           file.s into a listing (with -o for the raw bytes) or\n"
@@ -368,8 +369,8 @@ int main(int argc, char **argv) {
     } else if (strcmp(command, "ir") == 0) {
         Buf ir;
         buf_init(&ir);
-        compile_to_ir(file, &ir);
-        fwrite(ir.data ? ir.data : "", 1, ir.len, stdout);
+        status = compile_ir_command(file, &ir);
+        if (status == 0) fwrite(ir.data ? ir.data : "", 1, ir.len, stdout);
     } else if (strcmp(command, "asm") == 0) {
         if (opts.asm_assemble) {
             status = x64_cli_assemble(file, out);

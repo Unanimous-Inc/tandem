@@ -2554,6 +2554,88 @@ if wanted x64; then
     check_x64_refusal "an unknown register" "mov %r99, %rax" "unknown register"
 fi
 
+# ------------------------------------------------------- own IR printing
+#
+# `tandem ir` prints the own IR for a core-tier program (docs/without-llvm.md
+# section 1): a whole module, not LLVM text, for every core program. The LLVM
+# text stays for the std/alloc tiers until the own backend replaces it.
+if wanted own-ir; then
+    irwork="$work/own-ir"
+    mkdir -p "$irwork"
+    cat > "$irwork/core.tdm" <<'TDM'
+#![no_std]
+const salt: i64 = 3;
+fn add(a: i64, b: i64): i64 { return a + b * salt; }
+fn main(): i64 {
+  let sum = 0;
+  for (let i = 0; i < 5; i++) {
+    if (i % 2 == 0) { sum = add(sum, i); } else { sum += i; }
+  }
+  return sum;
+}
+TDM
+    if "$tandem" ir "$irwork/core.tdm" > "$irwork/core.ir" 2> "$irwork/core.err" &&
+        [ -s "$irwork/core.ir" ]; then
+        if grep -q '^module' "$irwork/core.ir" &&
+            grep -q '@t_fn_' "$irwork/core.ir" &&
+            grep -q 'add i64' "$irwork/core.ir" &&
+            grep -q 'condbr' "$irwork/core.ir" &&
+            grep -q '@main' "$irwork/core.ir" &&
+            grep -q 'ret i64' "$irwork/core.ir"; then
+            ok "own-ir (core program prints a whole module)"
+        else
+            bad "own-ir (core program prints a whole module)" "missing expected IR: $(head -3 "$irwork/core.ir" | tr '\n' '|')"
+        fi
+        if grep -q 'target triple' "$irwork/core.ir"; then
+            bad "own-ir (not LLVM text)" "the output is still LLVM IR"
+        else
+            ok "own-ir (not LLVM text)"
+        fi
+    else
+        bad "own-ir (core program prints a whole module)" "$(tr '\n' '|' < "$irwork/core.err")"
+    fi
+
+    cat > "$irwork/io.tdm" <<'TDM'
+#![no_std]
+fn main(): i64 {
+  const first: i64 = readByte();
+  if (first != 97) return 1;
+  return writeByte(first);
+}
+TDM
+    if "$tandem" ir "$irwork/io.tdm" > "$irwork/io.ir" 2> "$irwork/io.err" &&
+        grep -q 't_core_read_byte' "$irwork/io.ir" &&
+        grep -q 't_core_write_byte' "$irwork/io.ir"; then
+        ok "own-ir (readByte/writeByte lower to declared externs)"
+    else
+        bad "own-ir (readByte/writeByte lower to declared externs)" "$(tr '\n' '|' < "$irwork/io.err")"
+    fi
+
+    cat > "$irwork/f64.tdm" <<'TDM'
+#![no_std]
+fn half(x: f64): f64 { return x / 2.0; }
+fn main(): i64 {
+  let r: f64 = half(5.0);
+  if (r > 2.0) return 1;
+  return 0;
+}
+TDM
+    if "$tandem" ir "$irwork/f64.tdm" > "$irwork/f64.ir" 2> "$irwork/f64.err" &&
+        grep -q 'fdiv f64' "$irwork/f64.ir" &&
+        grep -q 'fcmp ogt' "$irwork/f64.ir"; then
+        ok "own-ir (f64 arithmetic and comparison)"
+    else
+        bad "own-ir (f64 arithmetic and comparison)" "$(tr '\n' '|' < "$irwork/f64.err")"
+    fi
+
+    if "$tandem" ir "$root/examples/01-hello.tdm" > "$irwork/std.ir" 2> "$irwork/std.err" &&
+        grep -q 'target triple' "$irwork/std.ir"; then
+        ok "own-ir (a std-tier program still prints LLVM IR until S4)"
+    else
+        bad "own-ir (a std-tier program still prints LLVM IR until S4)" "$(tr '\n' '|' < "$irwork/std.err")"
+    fi
+fi
+
 # ------------------------------------------------------- conflict markers
 #
 # A conflict marker that reaches a commit is a night of the crew's time: a
