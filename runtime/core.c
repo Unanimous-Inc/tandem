@@ -503,10 +503,11 @@ static void gcmap_mark_frame(const TandemGcSite *s, const char *rbp) {
 // [rbp+8]; a safepoint record for that return address marks only its listed
 // slots, and every other region falls back to the conservative word scan.
 #if !defined(__wasm__)
-static void scan_stack_with_maps(char *low, char *top) {
+static void scan_stack_with_maps(char *top) {
+    char here;
     char *rbp = (char *)__builtin_frame_address(0);
-    if (rbp > low) scan_stack_range(low, rbp);
-    while (rbp && rbp >= low && rbp < top) {
+    if (rbp > &here) scan_stack_range(&here, rbp);
+    while (rbp && rbp < top) {
         char *parent;
         uintptr_t ret;
         memcpy(&parent, rbp, sizeof parent);
@@ -695,7 +696,7 @@ static void gc_collect(void) {
         }
 #else
         if (precise_stack && !(cur && cur->stack)) {
-            scan_stack_with_maps(&here, stack_high);
+            scan_stack_with_maps(stack_high);
             if (tandem_scheduler_sp)
                 scan_stack_range((char *)tandem_scheduler_sp, stack_high);
         } else if (cur && cur->stack) {

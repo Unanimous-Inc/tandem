@@ -41,11 +41,20 @@ __attribute__((noinline)) static void collect_here(int precise) {
     tandem_gc_collect();
 }
 
+// Overwrite the frames the allocation calls used, so a stale copy of the dead
+// pointer left by tandem_alloc cannot be found in a runtime frame by the
+// conservative fallback scan.
+__attribute__((noinline)) static void clobber_stack(void) {
+    volatile char pad[32768];
+    memset((void *)pad, 0, sizeof pad);
+}
+
 __attribute__((noinline)) static void run_frame(int precise) {
     char *volatile keep = (char *)tandem_alloc(128);
     char *volatile dead = (char *)tandem_alloc(256);
     memset(keep, 0x11, 128);
     memset(dead, 0x5a, 256);
+    clobber_stack();
 
     memset(&g_site, 0, sizeof g_site);
     g_site.frame_size = 4096;
@@ -75,6 +84,9 @@ __attribute__((noinline)) static void run_frame(int precise) {
 
 int main(int argc, char **argv) {
     int precise = argc > 1 && strcmp(argv[1], "precise") == 0;
+    char stack_top;
+    unsetenv("TANDEM_GC_OFF");
+    tandem_gc_start(&stack_top);
     // First baseline collection settles the runtime's own roots.
     tandem_gc_collect();
     double base = tandem_gc_live_bytes();
