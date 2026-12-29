@@ -1529,6 +1529,9 @@ static int build_own_tiny(const char *out_path, bool keep, Analyzed *analyzed, i
     if (keep) {
         char *asm_path = str_fmt("%s.s", out_path);
         write_file(asm_path, asm_text.data ? asm_text.data : "", asm_text.len);
+        char *obj_path = str_fmt("%s.o", out_path);
+        char oerr[256] = "";
+        own_assemble_object(asm_text.data ? asm_text.data : "", obj_path, oerr, sizeof oerr);
     }
     bool wrote = tiny_write_executable(out_path, asm_text.data ? asm_text.data : "", terr,
                                        sizeof terr);
@@ -2148,7 +2151,8 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
 // always compiles. Returns the clang status.
 int build_cached(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     uint64_t key = 0;
-    if (build_backend() == 1 || keep || !program_cache_key(path, opt, debug, false, &key))
+    if (build_backend() == 1 || g_tiny || keep ||
+        !program_cache_key(path, opt, debug, false, &key))
         return build(path, out_path, opt, keep, debug);
     char *root = cache_root();
     mkdir_p(root);
