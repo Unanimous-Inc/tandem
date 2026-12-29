@@ -1,0 +1,33 @@
+// Two closures over the same local share one cell, and a nested function two
+// levels deep still reaches the outermost binding.
+fn makePair(): fn[] {
+  let count = 0;
+  fn inc(): f64 { count++; return count; }
+  fn dec(): f64 { count--; return count; }
+  return [inc, dec];
+}
+const pair = makePair();
+const inc = pair[0];
+const dec = pair[1];
+assert(inc() === 1 && inc() === 2 && dec() === 1 && inc() === 2);
+
+fn outer(a: f64): fn {
+  let b = a * 2;
+  fn middle(): fn {
+    let c = b + 1;
+    return () => c + b;
+  }
+  return middle();
+}
+assert(outer(5)() === 21);
+
+// A nested function passed a parameter captures the parameter, not the caller's
+// copy: changing the caller's variable afterwards does not move the cell.
+fn keeper(x: f64): fn {
+  const held = x;
+  return () => held;
+}
+let v = 7;
+const k = keeper(v);
+v = 99;
+assert(k() === 7);

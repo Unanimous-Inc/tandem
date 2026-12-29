@@ -1,0 +1,23 @@
+// A callback crosses a call boundary as a function value and is called from
+// inside the callee; the closure still sees its captured variables.
+fn apply(f: fn, x: f64): f64 { return f(x); }
+let total = 0;
+const add = (x: f64) => { total += x; return total; };
+assert(apply(add, 2) === 2 && apply(add, 3) === 5 && total === 5);
+
+fn each(xs: f64[], f: fn) {
+  for (let i = 0; i < xs.length; i++) f(i, xs[i]);
+}
+const seen = [];
+each([10, 20, 30], (i, v) => { seen.push(i * 100 + v); });
+assert(seen.join(",") === "10,120,230");
+
+// Built-in callbacks take the same path.
+assert([1, 2, 3, 4].map(x => x * 2).join(",") === "2,4,6,8");
+assert([1, 2, 3, 4].filter(x => x % 2 === 0).join(",") === "2,4");
+
+// Extra arguments are tolerated: a callback with fewer parameters ignores them.
+fn call3(f: fn): f64 { return f(1, 2, 3); }
+const first = (a: f64) => a;
+const second = (a: f64, b: f64) => b;
+assert(call3(first) === 1 && call3(second) === 2);

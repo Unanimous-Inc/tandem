@@ -1,0 +1,25 @@
+// The closure calling convention carries six arguments; defaults and rest
+// parameters go through their own paths, and missing arguments are undefined.
+fn six(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64): f64 {
+  return a * 100000 + b * 10000 + c * 1000 + d * 100 + e * 10 + f;
+}
+const byValue = six;
+assert(byValue(1, 2, 3, 4, 5, 6) === 123456);
+
+fn countArgs(f: fn): f64 { return f(1, 2, 3, 4, 5, 6); }
+const two = (a: f64, b: f64) => a + b;
+assert(countArgs(two) === 3);
+const zero = () => 7;
+assert(countArgs(zero) === 7);
+
+fn withDefault(a: f64, b: f64 = 5): f64 { return a + b; }
+assert(withDefault(1) === 6);
+const def = withDefault;
+assert(def(2) === 7 && def(2, 3) === 5);
+
+fn rest(...xs: f64[]): f64 {
+  let t = 0;
+  for (const x of xs) t += x;
+  return t;
+}
+assert(rest(1, 2, 3, 4, 5, 6, 7) === 28);
