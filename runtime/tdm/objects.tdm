@@ -13,6 +13,71 @@
 // tests/runtime-port/objects.tdm. The C implementation stays the default; this
 // module is selected only when its differential is clean.
 
+class TMapStore {
+  keys: any[] = [];
+  vals: any[] = [];
+}
+
+fn map_key_eq(a: any, b: any): boolean {
+  if (kind a == "number" && kind b == "number") {
+    if (a != a && b != b) return true;
+  }
+  return a === b;
+}
+
+fn map_find(m: TMapStore, key: any): f64 {
+  let i = 0;
+  while (i < m.keys.length) {
+    if (map_key_eq(m.keys[i], key)) return i;
+    i++;
+  }
+  return -1;
+}
+
+export fn objects_map_new(): any {
+  return new TMapStore();
+}
+
+export fn objects_map_get(m: any, key: any): any {
+  const store = m as TMapStore;
+  const at = map_find(store, key);
+  if (at < 0) return undefined;
+  return store.vals[at];
+}
+
+export fn objects_map_set(m: any, key: any, value: any): any {
+  const store = m as TMapStore;
+  const at = map_find(store, key);
+  if (at < 0) {
+    store.keys.push(key);
+    store.vals.push(value);
+  } else {
+    store.vals[at] = value;
+  }
+  return m;
+}
+
+export fn objects_map_has(m: any, key: any): boolean {
+  return map_find(m as TMapStore, key) >= 0;
+}
+
+export fn objects_map_delete(m: any, key: any): boolean {
+  const store = m as TMapStore;
+  const at = map_find(store, key);
+  if (at < 0) return false;
+  store.keys.splice(at, 1);
+  store.vals.splice(at, 1);
+  return true;
+}
+
+export fn objects_map_size(m: any): f64 {
+  return (m as TMapStore).keys.length;
+}
+
+export fn objects_map_keys(m: any): any[] {
+  return (m as TMapStore).keys.slice();
+}
+
 export fn objects_error_text(e: any): string {
   const name = String(e.name);
   const msg = String(e.message);
