@@ -2798,6 +2798,49 @@ if wanted strcol; then
     fi
 fi
 
+# -------------------------------------------------------------- darwin-link
+#
+# A tandem program on Darwin failed to link over two symbols: the weak
+# __start_/__stop_tandem_gc_maps bounds (ld64 refuses an undefined weak
+# reference) and tandem_exe_path, which the compiler defined in build.c but the
+# runtime referenced from dyn.c/cabi.c. The runtime objects linked into every
+# program must carry weak *definitions* of the map bounds and a definition of
+# tandem_exe_path, and the Darwin branches must come from the target platform.
+if wanted darwin-link; then
+    if command -v nm >/dev/null 2>&1; then
+        tmplink=$(cd "$(mktemp -d)" && pwd -P)
+        # Same flags the compiler uses when it builds the runtime object.
+        rtflags="-O1 -c -fno-strict-aliasing -fno-omit-frame-pointer -DTANDEM_NO_SQLITE -DTANDEM_NO_ZSTD -DTANDEM_NO_LZMA -I $root/runtime"
+        # shellcheck disable=SC2086
+        if cc $rtflags "$root/runtime/core.c" -o "$tmplink/core.o" 2>"$tmplink/core.log"; then
+            undef=$(nm -P "$tmplink/core.o" | awk '$2 == "w" || $2 == "v" { print $1 }' | sort -u)
+            if [ -z "$undef" ]; then
+                ok "darwin-link (runtime/core.o carries no undefined weak symbol)"
+            else
+                bad darwin-link "undefined weak symbol(s) in runtime/core.o: $(printf '%s' "$undef" | tr '\n' ' ')"
+            fi
+            for sym in tandem_gc_maps_begin tandem_gc_maps_end; do
+                if nm -P "$tmplink/core.o" | awk -v s="$sym" '$1 == s && $2 ~ /^[VvWw]$/ { found = 1 } END { exit !found }'; then
+                    ok "darwin-link (runtime/core.o defines weak $sym)"
+                else
+                    bad darwin-link "runtime/core.o has no weak definition of $sym"
+                fi
+            done
+            if nm -P "$tmplink/core.o" | awk '$1 == "tandem_exe_path" && $2 ~ /^[TtDdBbRr]$/ { found = 1 } END { exit !found }'; then
+                ok "darwin-link (runtime/core.o defines tandem_exe_path)"
+            else
+                bad darwin-link "runtime/core.o has no definition of tandem_exe_path"
+            fi
+        else
+            bad darwin-link "runtime/core.c did not compile: $(tr '\n' ' ' <"$tmplink/core.log")"
+        fi
+        rm -rf "$tmplink"
+
+    else
+        skip_group darwin-link "no nm here"
+    fi
+fi
+
 # --------------------------------------------------------------- weak-hooks
 #
 # An optional lowering hook declared weak with no definition links on GNU ld
