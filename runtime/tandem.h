@@ -42,21 +42,8 @@
 
 typedef uint64_t Value;
 
-#define TAG_IMM ((uint64_t)0x7FF9ULL << 48)
-#define TAG_PTR ((uint64_t)0x7FFAULL << 48)
-#define TAG_INT ((uint64_t)0x7FFDULL << 48)
-#define TAG_SSTR ((uint64_t)SSTR_TAG << 48)
-#define TAG_SSTR6 ((uint64_t)SSTR_TAG6 << 48)
-#define MASK48  0x0000FFFFFFFFFFFFULL
-// One quiet NaN for every double NaN in a Value, clear of the tag space.
-#define CANON_NAN ((uint64_t)0x7FF8000000000000ULL)
-#define INT_PAYLOAD_MIN (-((int64_t)1 << 47))
-#define INT_PAYLOAD_MAX (((int64_t)1 << 47) - 1)
-
-#define V_FALSE (TAG_IMM | 0ULL)
-#define V_TRUE  (TAG_IMM | 1ULL)
-#define V_NULL  (TAG_IMM | 2ULL)
-#define V_UNDEF (TAG_IMM | 3ULL)
+// The tag bits, payload masks and the V_* immediates come from
+// runtime/layout.h with the rest of the compiler/runtime ABI.
 
 // The host tags: the immediate value that names a host object. One list is the
 // record of which number belongs to which object, so two objects cannot take
@@ -186,37 +173,19 @@ static const TandemHostTag TANDEM_HOST_TAGS[] = {
 enum { TANDEM_HOST_TAGS_COUNT = (int)(sizeof TANDEM_HOST_TAGS / sizeof TANDEM_HOST_TAGS[0]) };
 #endif
 
-static inline bool is_imm(Value v) { return (v >> 48) == 0x7FF9; }
-static inline bool is_ptr(Value v) { return (v >> 48) == 0x7FFA; }
-static inline bool is_int(Value v) { return (v >> 48) == 0x7FFD; }
-static inline bool is_sstr(Value v) {
-    return (v >> 48) - SSTR_TAG <= 1;
-}
-static inline bool is_double(Value v) {
-    uint64_t t = v >> 48;
-    return t < 0x7FF9 || t > 0x7FFD;
-}
+// One implementation of the value encoding, in runtime/layout.h, so the
+// compiler and the runtime cannot answer a tag test differently.
+static inline bool is_imm(Value v) { return tdm_is_imm(v); }
+static inline bool is_ptr(Value v) { return tdm_is_ptr(v); }
+static inline bool is_int(Value v) { return tdm_is_int(v); }
+static inline bool is_sstr(Value v) { return tdm_is_sstr(v); }
+static inline bool is_double(Value v) { return tdm_is_double(v); }
 // A number for readers that do not care which side of the tag an int lives on.
-// With the integer tag at the top of the tag run, both integers and doubles
-// are exactly `tag - 0x7FF9 > 3` (the wrapped low tags land far above 3).
-static inline bool is_num(Value v) {
-    return (v >> 48) - 0x7FF9 > 3;
-}
-static inline int64_t to_int(Value v) {
-    return (int64_t)(v << 16) >> 16;
-}
-static inline Value from_int(int64_t i) {
-    return TAG_INT | ((uint64_t)i & MASK48);
-}
-static inline bool int_fits(int64_t i) {
-    return i >= INT_PAYLOAD_MIN && i <= INT_PAYLOAD_MAX;
-}
-static inline Value from_double(double d) {
-    if (d != d) return CANON_NAN;
-    Value v;
-    memcpy(&v, &d, 8);
-    return v;
-}
+static inline bool is_num(Value v) { return tdm_is_num(v); }
+static inline int64_t to_int(Value v) { return tdm_to_int(v); }
+static inline Value from_int(int64_t i) { return tdm_from_int(i); }
+static inline bool int_fits(int64_t i) { return tdm_int_fits(i); }
+static inline Value from_double(double d) { return tdm_from_double(d); }
 __attribute__((noinline)) static double int_to_double_slow(Value v) {
     return (double)to_int(v);
 }
@@ -226,44 +195,17 @@ static inline double to_double(Value v) {
     memcpy(&d, &v, 8);
     return d;
 }
-static inline Value ptr_value(const void *p) {
-    return TAG_PTR | ((uint64_t)(uintptr_t)p & MASK48);
-}
-static inline void *to_ptr(Value v) {
-    return (void *)(uintptr_t)(v & MASK48);
-}
-static inline uint64_t imm_code(Value v) { return v & MASK48; }
+static inline Value ptr_value(const void *p) { return tdm_tag_ptr(p); }
+static inline void *to_ptr(Value v) { return tdm_untag_ptr(v); }
+static inline uint64_t imm_code(Value v) { return tdm_imm_code(v); }
 
 // ---- heap objects -------------------------------------------------------
-
-enum {
-    T_STR = 1,
-    T_ARR = 2,
-    T_CELL = 3,
-    T_FN = 4,
-    T_CORO = 5,
-    T_PROMISE = 6,
-    T_BOUND = 7,
-    T_RESULT = 8,
-    T_ITER = 9,
-    T_FREE = 10,
-    T_CLASS = 11,
-    T_INST = 12,
-    T_MBOUND = 13,
-    T_OBJMAP = 14,
-    T_MANUAL = 15,
-    T_REGEX = 16,
-    T_MAP = 17, // the storage behind a Map or Set instance
-    T_PARTIAL = 18, // a function bound to leading arguments: `f.bind(receiver, a)`
-    T_FOREIGN = 19, // a C address: a `cstring` or a `ptr` (runtime/ffi.c)
-    T_LIB = 20, // a dynamically loaded library: `dyn.open`'s handle
-    T_BUILDER = 21, // the storage behind a Builder instance (runtime/builder.c)
-};
 
 typedef struct {
     uint32_t tag;
     uint32_t size; // bytes, multiple of 8
 } Obj;
+_Static_assert(sizeof(Obj) == OBJ_HEADER_BYTES, "Obj header size moved");
 
 // One entry of a Map's hash index: the top half of the key's hash, and the
 // position in keys/vals it names, or -1 for an empty slot.
@@ -489,6 +431,7 @@ typedef struct {
     Value *data;   // 16, separately allocated so the array can grow in place
     uint32_t flags; // ARR_PACKED when the payload follows the header
 } Arr;
+_Static_assert(sizeof(Arr) == ARR_HEADER_BYTES, "Arr header size moved");
 
 typedef struct {
     Obj h;   // 0
@@ -611,6 +554,7 @@ typedef struct {
     Value klass; // 8
     Value fields[]; // 16
 } Inst;
+_Static_assert(sizeof(Inst) == OFF_INST_FIELDS, "Inst header size moved");
 
 // A plain object produced by an object literal or JSON.parse: an insertion-
 // ordered string-keyed map, with a hash index over the entries so a lookup does

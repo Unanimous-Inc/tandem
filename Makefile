@@ -59,6 +59,7 @@ test: bin/tandem
 	./tests/guard-tests.sh
 	./tests/gc-tests.sh
 	./tests/gc-stackmap.sh
+	./tests/layout-tests.sh
 	./tests/negative.sh
 	./tests/differential.sh
 
@@ -177,6 +178,12 @@ test-gc:
 # compiler/x64_eh.c lowers them into the own IR.
 test-eh:
 	./tests/eh-unit.sh
+
+# Tagged value encoding and struct/tuple/array layout arithmetic for the own
+# backend: the numbers the compiler computes against the runtime's struct
+# offsets, and the emitted machine code for the tag/box/unbox intrinsics.
+test-layout:
+	./tests/layout-tests.sh
 
 test-pool-tsan:
 	TSAN=1 ./tests/pool-tests.sh

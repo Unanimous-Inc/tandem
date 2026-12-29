@@ -12,6 +12,7 @@ are slower or noisier.
 | stdlib fuzz | `tests/stdlib-fuzz.sh` | HTML escaping, URL decoding, router matching and session cookie parsing under ASan/UBSan on adversarial bytes, plus a corpus-seeded front-end pass over `tests/cases` (`make test-stdlib-fuzz`) |
 | tooling | `tests/tooling.sh` | `tandem fmt`, `lint`, `check`, `repl`, `pkg`, and the Zed project tasks |
 | guard | `tests/guard-tests.sh` | the stack-overflow guard's C paths |
+| layout | `tests/layout-tests.sh` | tagged value encoding and struct/tuple/array layouts for the own backend (`make test-layout`) |
 | negative | `tests/negative.sh` | the compiler **refuses** bad programs, at compile time |
 | differential | `tests/differential.sh` | Tandem and a reference language agree, or differ on the record |
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |

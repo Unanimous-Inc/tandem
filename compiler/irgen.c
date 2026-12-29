@@ -22,26 +22,11 @@
 // runtime declarations that take a size_t say i32 and the calls pass one.
 bool g_wasm_target = false;
 
-#define MASK48 0x0000FFFFFFFFFFFFULL
 // The bound the integer loop guard proves every loop counter and its limit
 // inside, wide enough for any real loop length and far from overflow.
 #define INT_LOOP_SAFE 1073741824LL /* 2^30 */
 // Field slots named to the optimiser as non-overlapping (see MK_FIELD).
 #define TBAA_FIELDS 256
-#define TAG_IMM 0x7FF9000000000000ULL
-#define TAG_PTR 0x7FFA000000000000ULL
-
-// Add this to a value's top 16 bits (v >> 48) and compare unsigned against 1:
-// the result is 0 for TAG_IMM, 1 for TAG_PTR and larger for anything else, so
-// `ugt 1` is exactly "this is a number". The bias is the negation of the
-// *shifted-down* tag, because what is being added to is the 16-bit field, not
-// the whole word.
-#define TAG_BIAS (0 - (TAG_IMM >> 48))
-
-#define V_FALSE (TAG_IMM | 0ULL)
-#define V_TRUE (TAG_IMM | 1ULL)
-#define V_NULL (TAG_IMM | 2ULL)
-#define V_UNDEF (TAG_IMM | 3ULL)
 
 #define FN_GEN 1
 #define FN_ASYNC 2
@@ -52,9 +37,10 @@ bool g_wasm_target = false;
 #define IFACE_MEM_OPTIONAL 1
 #define IFACE_MEM_METHOD 2
 
-// Must match the runtime's object tags and layouts in runtime/tandem.h.
-#define TAG_FN 4
-#define TAG_INST 12
+// The runtime's object tags and layouts come from runtime/layout.h, the same
+// file the runtime reads.
+#define TAG_FN T_FN
+#define TAG_INST T_INST
 #define OFF_FN_FLAGS 12
 #define OFF_FN_CODE 16
 

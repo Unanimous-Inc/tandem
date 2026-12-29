@@ -2546,8 +2546,8 @@ static inline char *join_grow(Str **sp, char **buf, size_t *cap, size_t at,
     // one long piece at the front must not ask for the terabyte behind it.
     size_t grown = *cap;
     while (grown < want) grown *= 2;
-    size_t before = (sizeof(Str) + (size_t)*cap + 1 + 7u) & ~(size_t)7u;
-    size_t after = (sizeof(Str) + grown + 1 + 7u) & ~(size_t)7u;
+    size_t before = tdm_str_bytes((size_t)*cap);
+    size_t after = tdm_str_bytes(grown);
     if (tandem_alloc_extend_tail(s->data, before, after)) {
         s->cap = (uint32_t)grown;
         *cap = grown;
