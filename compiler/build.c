@@ -11,6 +11,7 @@
 #include "version.h"
 #include "x64.h"
 #include "ir_verify.h"
+#include "tiny.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -57,6 +58,8 @@ void build_set_tier(int tier) { g_tier_override = tier; }
 // to LLVM, so a suite run under TANDEM_BACKEND=own cannot measure clang.
 static int g_backend = -1;
 void build_set_backend(int backend) { g_backend = backend; }
+static bool g_tiny = false;
+void build_set_tiny(bool tiny) { g_tiny = tiny; }
 int build_backend(void) {
     if (g_backend < 0) {
         const char *env = getenv("TANDEM_BACKEND");
@@ -1419,6 +1422,119 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     return status;
 }
 
+
+// The own backend's v5.1 tiny mode: a freestanding single-segment ELF written
+// directly from our assembly, with no linker and no libc. Code, constants and
+// data share one PT_LOAD and there are no section headers.
+static bool tiny_uses_call(const IrModule *m, const char *name) {
+    for (const IrFunc *f = m->funcs; f; f = f->next) {
+        if (f->is_decl) continue;
+        for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+            for (const IrInst *i = f->blocks[bi]->first; i; i = i->next)
+                if (i->op == IR_CALL && i->u.call.callee &&
+                    strcmp(i->u.call.callee, name) == 0)
+                    return true;
+        }
+    }
+    return false;
+}
+
+static int build_own_tiny(const char *out_path, bool keep, Analyzed *analyzed, int tier) {
+    if (tier != TIER_CORE) {
+        fprintf(stderr,
+                "tandem: --tiny supports the core tier only; add #![no_std] or build with --no-std\n");
+        return 1;
+    }
+    IrModule *mod = ir_lower_core(analyzed, tier);
+    if (!mod) return 1;
+    {
+        IrVerifyError verr;
+        if (!ir_verify(mod, &verr)) {
+            ir_verify_report(stderr, &verr);
+            ir_module_free(mod);
+            return 1;
+        }
+    }
+    int exit_status = 0;
+    char terr[256] = "";
+    if (tiny_const_exit(mod, &exit_status)) {
+        // A constant exit needs no code at all: the ELF header and program
+        // header overlap into the 80-byte floor.
+        ir_module_free(mod);
+        if (!tiny_write_exit_only(out_path, exit_status, terr, sizeof terr)) {
+            fprintf(stderr, "tandem: tiny writer: %s\n", terr);
+            return 1;
+        }
+        return 0;
+    }
+    bool uses_w = tiny_uses_call(mod, "t_core_write_byte");
+    bool uses_r = tiny_uses_call(mod, "t_core_read_byte");
+    Buf asm_text;
+    buf_init(&asm_text);
+    buf_str(&asm_text,
+            "\t.text\n"
+            "\t.globl _start\n"
+            "\t.type _start, @function\n"
+            "_start:\n"
+            "\tcall main\n"
+            "\tmovl %eax, %edi\n"
+            "\tmovl $60, %eax\n"
+            "\tsyscall\n");
+    bool ok = x64_emit_module(mod, &asm_text);
+    if (!ok) {
+        fprintf(stderr, "tandem: the own backend could not lower this program\n");
+        free(asm_text.data);
+        ir_module_free(mod);
+        return 1;
+    }
+    if (uses_w) {
+        buf_str(&asm_text,
+                "\n\t.text\n"
+                "\t.globl t_core_write_byte\n"
+                "\t.type t_core_write_byte, @function\n"
+                "t_core_write_byte:\n"
+                "\tmovb %dil, -8(%rsp)\n"
+                "\tmovl $1, %eax\n"
+                "\tmovl $1, %edi\n"
+                "\tleaq -8(%rsp), %rsi\n"
+                "\tmovl $1, %edx\n"
+                "\tsyscall\n"
+                "\tret\n");
+    }
+    if (uses_r) {
+        buf_str(&asm_text,
+                "\n\t.text\n"
+                "\t.globl t_core_read_byte\n"
+                "\t.type t_core_read_byte, @function\n"
+                "t_core_read_byte:\n"
+                "\tmovl $0, %eax\n"
+                "\txorl %edi, %edi\n"
+                "\tleaq -8(%rsp), %rsi\n"
+                "\tmovl $1, %edx\n"
+                "\tsyscall\n"
+                "\tcmpq $1, %rax\n"
+                "\tjne .Lcore_eof\n"
+                "\tmovzbq -8(%rsp), %rax\n"
+                "\tret\n"
+                ".Lcore_eof:\n"
+                "\tmovq $-1, %rax\n"
+                "\tret\n");
+    }
+    if (keep) {
+        char *asm_path = str_fmt("%s.s", out_path);
+        write_file(asm_path, asm_text.data ? asm_text.data : "", asm_text.len);
+    }
+    bool wrote = tiny_write_executable(out_path, asm_text.data ? asm_text.data : "", terr,
+                                       sizeof terr);
+    free(asm_text.data);
+    ir_module_free(mod);
+    if (!wrote) {
+        fprintf(stderr, "tandem: tiny writer: %s\n", terr);
+        return 1;
+    }
+    return 0;
+}
+
 // Build `path` into the native binary `out_path`. Returns the clang status.
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     build_set_level(opt);
@@ -1433,6 +1549,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
     int tier = effective_tier(main_module);
+    if (g_tiny) return build_own_tiny(out_path, keep, &analyzed, tier);
     if (build_backend() == 1) {
         if (tier == TIER_ALLOC) {
             compile_error(0, 0, "the own backend supports the core and std tiers");

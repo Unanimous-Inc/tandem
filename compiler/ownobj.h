@@ -14,6 +14,13 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "elf.h"
+
+// Assembles `text` into an in-memory ELF64 object description. Returns false
+// with a sentence in `err` when the text holds a form the assembler does not
+// know.
+bool own_assemble(const char *text, ElfObject *out, char *err, size_t errcap);
+
 // Assembles `text` into an ELF64 object at `obj_path`. Returns false with a
 // sentence in `err` when the text holds a form the assembler does not know.
 bool own_assemble_object(const char *text, const char *obj_path, char *err, size_t errcap);

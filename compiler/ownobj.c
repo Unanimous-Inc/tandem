@@ -398,7 +398,7 @@ static int do_directive(OwnAsm *a, char *line, int lineno) {
     return set_err(a, "line %d: unknown directive %s", lineno, dir);
 }
 
-bool own_assemble_object(const char *text, const char *obj_path, char *err, size_t errcap) {
+bool own_assemble(const char *text, ElfObject *out, char *err, size_t errcap) {
     OwnAsm a;
     memset(&a, 0, sizeof a);
     a.cur = sec_get(&a, ".text", TELF_SHT_PROGBITS, TELF_SHF_ALLOC | TELF_SHF_EXECINSTR, 16);
@@ -580,7 +580,14 @@ bool own_assemble_object(const char *text, const char *obj_path, char *err, size
         r.addend = f->reloc_type ? 0 : -4;
         vec_push(obj.relocs, r);
     }
+    if (out) *out = obj;
+    return true;
+}
 
+bool own_assemble_object(const char *text, const char *obj_path, char *err, size_t errcap) {
+    ElfObject obj;
+    memset(&obj, 0, sizeof obj);
+    if (!own_assemble(text, &obj, err, errcap)) return false;
     char werr[256] = "";
     if (!elf_write(obj_path, &obj, werr, sizeof werr)) {
         snprintf(err, errcap, "%s", werr);
