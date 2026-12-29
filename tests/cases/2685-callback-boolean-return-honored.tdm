@@ -1,0 +1,10 @@
+//! stdout: 7
+// A callback's boolean return decides the branch in the calling function.
+export fn pick(cb: fn(i32, string): boolean): i32 {
+  if (cb(1, "a")) {
+    return 7;
+  }
+  return 3;
+}
+
+println(String(pick((n, s) => n + s.length > 1)));

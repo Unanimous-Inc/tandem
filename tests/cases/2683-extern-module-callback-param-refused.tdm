@@ -1,0 +1,6 @@
+//! expect: is a callback
+// A C function pointer is passed by a C host to an exported function; a
+// Tandem-side `extern module` declaration cannot carry a callback parameter.
+extern module mod from "./absent.so" {
+  fn apply(cb: fn(i32, string): i32, n: i32): i32;
+}
