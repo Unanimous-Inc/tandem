@@ -416,20 +416,30 @@ uint32_t ir_block_succs(const IrBlock *b, IrBlock **out, uint32_t cap) {
     return total;
 }
 
+static bool block_targets(const IrBlock *p, const IrBlock *b) {
+    const IrInst *t = p->last;
+    if (!t) return false;
+    switch (t->op) {
+        case IR_BR:
+            return t->u.br.dest == b;
+        case IR_CONDBR:
+            return t->u.condbr.t == b || t->u.condbr.f == b;
+        case IR_SWITCH:
+            if (t->u.sw.def == b) return true;
+            for (uint32_t i = 0; i < t->u.sw.ncases; i++)
+                if (t->u.sw.cases[i].dest == b) return true;
+            return false;
+        default:
+            return false;
+    }
+}
+
 uint32_t ir_block_preds(const IrFunc *f, const IrBlock *b, IrBlock **out,
                         uint32_t cap) {
     uint32_t total = 0;
     for (uint32_t i = 0; i < f->nblocks; i++) {
         IrBlock *p = f->blocks[i];
-        IrBlock *succs[64];
-        uint32_t n = ir_block_succs(p, succs, 64);
-        bool is_pred = false;
-        for (uint32_t j = 0; j < n; j++)
-            if (succs[j] == b) {
-                is_pred = true;
-                break;
-            }
-        if (!is_pred) continue;
+        if (!block_targets(p, b)) continue;
         if (total < cap) out[total] = p;
         total++;
     }

@@ -74,7 +74,7 @@ static void test_builder_golden(void) {
         "  func internal @adder(i64, i64) -> i64 {\n"
         "  entry:\n"
         "    %2 = add i64 %0, %1\n"
-        "    %3 = icmp slt i64 %2, %0\n"
+        "    %3 = icmp slt %2, %0\n"
         "    condbr %3, yes, no\n"
         "  yes:\n"
         "    ret i64 %2\n"
