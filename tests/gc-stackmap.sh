@@ -19,7 +19,7 @@ fail=0
 # shellcheck disable=SC2086
 $cc -O1 -std=c11 -Wall -Wextra -Wno-unused-function -Wno-unused-parameter \
     -I "$root/compiler" -I "$root/runtime" -o "$tmp/x64_gc_test" \
-    "$here/x64_gc_test.c" "$root/compiler/x64_gc.c" || exit 1
+    "$here/x64_gc_test.c" "$root/compiler/x64_gc.c" "$root/compiler/util.c" || exit 1
 for case_name in live record; do
     if "$tmp/x64_gc_test" "$case_name" >"$tmp/out" 2>"$tmp/err"; then
         printf 'ok    x64_gc %s\n' "$case_name"

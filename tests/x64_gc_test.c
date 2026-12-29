@@ -145,7 +145,7 @@ int main(int argc, char **argv) {
         ctx.mod = &mod;
         ctx.fn = &fn;
         ctx.frame_bytes = 32;
-        int64_t slots[4] = {0, 0, -8, -16};
+        int64_t slots[4] = {-16, -8, -8, -24};
         ctx.slot = slots;
         ctx.nslots = 4;
         if (!x64_gc_safepoint(&ctx, &insts[0])) fail("hook returned false");
