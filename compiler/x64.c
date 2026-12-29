@@ -81,12 +81,17 @@ static void layout_slots(X64Ctx *ctx) {
     ctx->slot = (int64_t *)calloc(ctx->nslots, sizeof(int64_t));
     uint32_t off = 0;
     for (uint32_t v = 0; v < f->nvalues; v++) {
-        uint32_t size = 8;
         const IrInst *d = f->values[v].def;
         if (d && d->op == IR_ALLOCA) {
-            size = d->u.alloca.bytes < 8 ? 8 : align_up(d->u.alloca.bytes, 16);
+            uint32_t size = d->u.alloca.bytes < 8 ? 8 : align_up(d->u.alloca.bytes, 16);
+            off += size;
+            // The alloca's value (the region's address) is stored in its own
+            // 8-byte slot; the region itself sits 8 bytes above that slot.
+            off += 8;
+            ctx->slot[v] = -(int64_t)off;
+            continue;
         }
-        off += size;
+        off += 8;
         ctx->slot[v] = -(int64_t)off;
     }
     ctx->frame_bytes = align_up(off, 16);
@@ -124,8 +129,7 @@ static void emit_phi_copies(X64Ctx *ctx, const IrBlock *from, const IrBlock *to)
     uint32_t n = 0;
     for (const IrInst *i = to->first; i && i->op == IR_PHI; i = i->next) n++;
     if (n == 0) return;
-    uint32_t k = 0;
-    for (const IrInst *i = to->first; i && i->op == IR_PHI; i = i->next, k++) {
+    for (const IrInst *i = to->first; i && i->op == IR_PHI; i = i->next) {
         for (uint32_t a = 0; a < i->u.phi.narms; a++) {
             if (i->u.phi.arms[a].block == from) {
                 x64_load_slot(ctx, i->u.phi.arms[a].val, "%rax");
@@ -135,7 +139,7 @@ static void emit_phi_copies(X64Ctx *ctx, const IrBlock *from, const IrBlock *to)
         }
     }
     // Pop in reverse so a swap of two phis does not clobber a source.
-    for (const IrInst *i = to->first; i && i->op == IR_PHI; i = i->next, k++) {
+    for (const IrInst *i = to->first; i && i->op == IR_PHI; i = i->next) {
         for (uint32_t a = 0; a < i->u.phi.narms; a++) {
             if (i->u.phi.arms[a].block == from) {
                 x64_line(ctx, "\tpopq %%rax");
@@ -367,13 +371,20 @@ static void emit_prologue(X64Ctx *ctx, const IrFunc *f) {
     x64_line(ctx, "\tmovq %%rsp, %%rbp");
     if (ctx->frame_bytes) x64_line(ctx, "\tsubq $%u, %%rsp", ctx->frame_bytes);
     if (x64_cabi_enter) x64_cabi_enter(ctx, f);
+    uint32_t gp = 0, fp = 0, stk = 0;
     for (uint32_t k = 0; k < f->nparams; k++) {
-        if (k < 6) {
-            x64_line(ctx, "\tmovq %s, %lld(%%rbp)", gp_arg_regs[k],
+        IrType pt = k < f->sig->nparams ? f->sig->params[k] : IR_T_I64;
+        bool on_stack = (pt == IR_T_F64) ? (fp >= 8) : (gp >= 6);
+        if (on_stack) {
+            x64_line(ctx, "\tmovq %u(%%rbp), %%rax", 16 + stk * 8);
+            x64_store_slot(ctx, k, "%rax");
+            stk++;
+        } else if (pt == IR_T_F64) {
+            x64_line(ctx, "\tmovq %s, %lld(%%rbp)", fp_arg_regs[fp++],
                      (long long)x64_slot(ctx, k));
         } else {
-            x64_line(ctx, "\tmovq %u(%%rbp), %%rax", 16 + (k - 6) * 8);
-            x64_store_slot(ctx, k, "%rax");
+            x64_line(ctx, "\tmovq %s, %lld(%%rbp)", gp_arg_regs[gp++],
+                     (long long)x64_slot(ctx, k));
         }
     }
 }
@@ -411,11 +422,11 @@ static void emit_terminator(X64Ctx *ctx, const IrInst *i, const IrBlock *cur,
         }
         case IR_SWITCH: {
             uint32_t n = i->u.sw.ncases;
-            char *labs = n ? (char *)calloc(n, 64) : NULL;
+            char *labs = n ? (char *)calloc(n, 192) : NULL;
             x64_load_slot(ctx, i->u.sw.val, "%rax");
             for (uint32_t k = 0; k < n; k++) {
-                char *l = labs + k * 64;
-                snprintf(l, 64, ".Lx64_%s_s%d", prefix, x64_new_label(ctx));
+                char *l = labs + k * 192;
+                snprintf(l, 192, ".Lx64_%s_s%d", prefix, x64_new_label(ctx));
                 x64_line(ctx, "\tmovabsq $%lld, %%rcx", (long long)i->u.sw.cases[k].key);
                 x64_line(ctx, "\tcmpq %%rcx, %%rax");
                 x64_line(ctx, "\tje %s", l);
@@ -428,7 +439,7 @@ static void emit_terminator(X64Ctx *ctx, const IrInst *i, const IrBlock *cur,
             }
             for (uint32_t k = 0; k < n; k++) {
                 char dest[160];
-                x64_line(ctx, "%s:", labs + k * 64);
+                x64_line(ctx, "%s:", labs + k * 192);
                 emit_phi_copies(ctx, cur, i->u.sw.cases[k].dest);
                 block_label(ctx, i->u.sw.cases[k].dest, dest, sizeof dest);
                 x64_line(ctx, "\tjmp %s", dest);
@@ -437,7 +448,14 @@ static void emit_terminator(X64Ctx *ctx, const IrInst *i, const IrBlock *cur,
             break;
         }
         case IR_RET: {
-            if (i->u.ret.val != IR_NOVAL) x64_load_slot(ctx, i->u.ret.val, "%rax");
+            if (i->u.ret.val != IR_NOVAL) {
+                if (ir_val_type(ctx->fn, i->u.ret.val) == IR_T_F64) {
+                    x64_load_slot(ctx, i->u.ret.val, "%rax");
+                    x64_line(ctx, "\tmovq %%rax, %%xmm0");
+                } else {
+                    x64_load_slot(ctx, i->u.ret.val, "%rax");
+                }
+            }
             emit_epilogue_line(ctx);
             break;
         }
@@ -499,7 +517,7 @@ bool x64_emit_func(X64Ctx *ctx, const IrFunc *fn) {
                     break;
                 case IR_ALLOCA:
                     x64_line(ctx, "\tleaq %lld(%%rbp), %%rax",
-                             (long long)x64_slot(ctx, i->id));
+                             (long long)(x64_slot(ctx, i->id) + 8));
                     x64_store_slot(ctx, i->id, "%rax");
                     break;
                 case IR_LOAD:
@@ -595,7 +613,7 @@ static void emit_globals(X64Ctx *ctx, const IrModule *m) {
                 buf_printf(&line, "%u", (unsigned)g->init[j]);
             }
             buf_str(&line, "\n");
-            buf_puts(ctx->out, line.data ? line.data : "");
+            if (line.data) buf_add(ctx->out, line.data, line.len);
             free(line.data);
             k = end;
         }

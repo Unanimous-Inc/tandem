@@ -9,6 +9,7 @@
 #define TANDEM_X64_H
 
 #include "tandemc.h"
+#include "ast.h"
 #include "ir.h"
 
 typedef struct X64Ctx {
@@ -76,6 +77,6 @@ bool x64_layout_emit(X64Ctx *ctx, const IrInst *i);
 // ---- lowering from the analysed tree (temporary until S1 lowering lands) --
 // Lower an analysed program to our IR. Supports the integer core and the
 // minimal std surface examples/01-hello.tdm needs.
-IrModule *x64_lower_program(struct Analyzed *a, int tier);
+IrModule *x64_lower_program(Analyzed *a, int tier);
 
 #endif
