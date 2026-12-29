@@ -968,6 +968,11 @@ Value tandem_crush_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
 
 // jstream: the streaming JSON reader's handles (runtime/jsonstream.c).
 Value tandem_jstream_method(uint32_t id, int argc, Value a0, Value a1, Value a2);
+bool tandem_jsonwrite_is_handle(Value v);
+Value tandem_jsonwrite_writer(Value opts);
+Value tandem_jsonwrite_push(Value handle, Value ev);
+Value tandem_jsonwrite_end(Value handle);
+Value tandem_jsonwrite_close(Value handle);
 
 // csv: records of fields, read into rows and written back out (runtime/csv.c).
 Value tandem_csv_method(uint32_t id, int argc, Value a0, Value a1, Value a2);

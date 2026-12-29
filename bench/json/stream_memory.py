@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Peak RSS of the streaming JSON writer against JSON.stringify.
+
+Both paths write about the requested number of bytes to /dev/null. The
+stringify path builds the whole array of records and the whole JSON string in
+memory first; the writer path formats one event at a time and hands each chunk
+straight to the file descriptor.
+
+    python3 bench/json/stream_memory.py --tandem bin/tandem --size 104857600
+"""
+
+import argparse
+import os
+import subprocess
+import tempfile
+import time
+
+STREAM_SRC = """\
+fn emit(w: any, fd: f64, ev: any): string {
+  const chunk: any = JSON.push(w, ev);
+  fs.writeSync(fd, chunk);
+  return String(chunk);
+}
+
+const target = Number(argv[0]);
+const fd = fs.openSync("/dev/null", "w");
+const payload = "a\\"b\\\\c\\n".repeat(8192);
+const w = JSON.writer();
+let written = 0;
+let i = 0;
+while (written < target) {
+  written += emit(w, fd, { type: "begin-object" }).length;
+  written += emit(w, fd, { type: "key", value: "i" }).length;
+  written += emit(w, fd, { type: "number", value: i }).length;
+  written += emit(w, fd, { type: "key", value: "text" }).length;
+  written += emit(w, fd, { type: "string", value: payload }).length;
+  written += emit(w, fd, { type: "key", value: "ok" }).length;
+  written += emit(w, fd, { type: "boolean", value: true }).length;
+  written += emit(w, fd, { type: "end-object" }).length;
+  written += emit(w, fd, { type: "document-end" }).length;
+  i++;
+}
+JSON.end(w);
+JSON.close(w);
+println(String(written));
+"""
+
+WHOLE_SRC = """\
+const target = Number(argv[0]);
+const fd = fs.openSync("/dev/null", "w");
+const payload = "a\\"b\\\\c\\n".repeat(8192);
+const rows: any[] = [];
+let approx = 0;
+let i = 0;
+while (approx < target) {
+  rows.push({ i: i, text: payload + i.toString(), ok: true });
+  approx += payload.length * 3 / 2 + 48;
+  i++;
+}
+const text: any = JSON.stringify(rows);
+const out: string = String(text);
+fs.writeSync(fd, out);
+println(String(out.length));
+"""
+
+
+def run_peak_rusage(cmd):
+    start = time.monotonic()
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out = proc.stdout.read()
+    err = proc.stderr.read()
+    proc.stdout.close()
+    proc.stderr.close()
+    _, status, ru = os.wait4(proc.pid, 0)
+    elapsed = time.monotonic() - start
+    if status != 0:
+        raise SystemExit("failed (%d): %s %s" % (status, " ".join(cmd), err.decode(errors="replace")))
+    return ru.ru_maxrss, out.decode().strip(), elapsed
+
+
+def build(tandem, src, out, tmp):
+    script = os.path.join(tmp, os.path.basename(out) + ".tdm")
+    with open(script, "w") as f:
+        f.write(src)
+    subprocess.run([tandem, "build", "-o", out, script], check=True)
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--tandem", default="bin/tandem")
+    ap.add_argument("--size", type=int, default=100 * 1024 * 1024)
+    ap.add_argument("--dir", default=None)
+    ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--build-only", action="store_true")
+    ap.add_argument("--run-only", action="store_true")
+    args = ap.parse_args()
+
+    tmp = args.dir or tempfile.mkdtemp(prefix="tandem-json-memory-")
+    os.makedirs(tmp, exist_ok=True)
+    stream_bin = os.path.join(tmp, "json-stream")
+    whole_bin = os.path.join(tmp, "json-whole")
+    if not args.run_only:
+        build(args.tandem, STREAM_SRC, stream_bin, tmp)
+        build(args.tandem, WHOLE_SRC, whole_bin, tmp)
+    if args.build_only:
+        print(tmp)
+        return
+
+    rows = []
+    for label, binary in (("JSON.writer", stream_bin), ("JSON.stringify", whole_bin)):
+        rss, written, elapsed = run_peak_rusage([binary, str(args.size)])
+        rows.append((label, int(written), rss, elapsed))
+
+    print("target bytes: %d" % args.size)
+    print("| path | output bytes | peak RSS | time |")
+    print("| --- | ---: | ---: | ---: |")
+    for label, written, rss, elapsed in rows:
+        print("| `%s` | %d | %d KiB | %.2f s |" % (label, written, rss, elapsed))
+
+    if not args.keep and not args.dir:
+        for name in os.listdir(tmp):
+            os.unlink(os.path.join(tmp, name))
+        os.rmdir(tmp)
+
+
+if __name__ == "__main__":
+    main()

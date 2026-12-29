@@ -13,7 +13,7 @@
 static const char *const RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "coro.c", "pool.c", "objects.c", "crypto.c",
     "net.c", "gzip.c", "fs.c", "regex.c", "os.c", "path.c", "url.c", "process.c",
-    "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "crush.c", "csv.c", "toml.c", "cbor.c", "msgpack.c", "yaml.c", "proto.c", "md.c", "toon.c", "jsonstream.c",
+    "stream.c", "tar.c", "zip.c", "dyn.c", "lz4.c", "snappy.c", "zstd.c", "xz.c", "crush.c", "csv.c", "toml.c", "cbor.c", "msgpack.c", "yaml.c", "proto.c", "md.c", "toon.c", "jsonstream.c", "jsonwrite.c",
     "image.c", "png.c", "jpeg.c", "gif.c", "resize.c", "canvas.c", "font.c",
     "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", "builder.c", "cabi.c", NULL,
 };
@@ -1218,7 +1218,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
 
 static const char *const WASM_RUNTIME_SOURCES[] = {
     "core.c", "builtins.c", "objects.c", "regex.c", "unicode.c",
-    "path.c", "guard.c", "toon.c", "jsonstream.c", "coro.c", "wasm.c", NULL
+    "path.c", "guard.c", "toon.c", "jsonstream.c", "jsonwrite.c", "coro.c", "wasm.c", NULL
 };
 
 // The alloc tier's wasm runtime leaves out the std host surfaces. wasm.c

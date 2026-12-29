@@ -1,0 +1,126 @@
+// json-stream: the writer takes the reader's event stream and produces the
+// same compact JSON text JSON.stringify builds from the value.
+//
+// The fixture expected.json was written by Python's json module with compact
+// separators; sample.json is the indented reference document.
+
+fn readerEvents(text: string, chunk: f64): any[] {
+  const r = JSON.reader();
+  const out: any[] = [];
+  let i = 0;
+  while (i < text.length) {
+    let end = i + chunk;
+    if (end > text.length) end = text.length;
+    JSON.push(r, text.slice(i, end));
+    i = end;
+    let ev = JSON.next(r);
+    while (ev !== null) {
+      out.push(ev);
+      ev = JSON.next(r);
+    }
+  }
+  JSON.end(r);
+  let ev = JSON.next(r);
+  while (ev !== null) {
+    out.push(ev);
+    ev = JSON.next(r);
+  }
+  JSON.close(r);
+  return out;
+}
+
+fn encodeEvents(events: any[]): string {
+  const w = JSON.writer();
+  let out = "";
+  for (let i = 0; i < events.length; i++) {
+    out += JSON.push(w, events[i]);
+  }
+  out += JSON.end(w);
+  JSON.close(w);
+  return out;
+}
+
+const sample = fs.readFileSync("tests/cases/lib/jsonstream/sample.json");
+const expected = fs.readFileSync("tests/cases/lib/jsonstream/expected.json");
+
+// ---- the whole fixture, every chunk size ----
+const sizes: f64[] = [1, 2, 5, 13, 4096];
+for (let s = 0; s < sizes.length; s++) {
+  const evs = readerEvents(sample, sizes[s]);
+  const text = encodeEvents(evs);
+  assert(text === JSON.stringify(JSON.parse(expected)), "round trip at chunk " + sizes[s]);
+  assert(JSON.stringify(JSON.parse(text)) === JSON.stringify(JSON.parse(sample)),
+    "reparsed value at chunk " + sizes[s]);
+}
+
+// ---- the writer's chunks concatenate to the parsed value ----
+{
+  const text = encodeEvents(readerEvents(sample, 3));
+  const back = JSON.parse(text);
+  assert(back.name === "Ada", "name");
+  assert(back.escaped === 'line\nbreak\ttab"quote\\slash/', "escapes");
+  assert(back.unicode === "héllo 世界 😀", "unicode");
+  assert(back.controls.charCodeAt(0) === 1 && back.controls.charCodeAt(1) === 31,
+    "control escapes");
+  assert(back.numbers[6] === -0.025, "number");
+  assert(back.nested.a.b[1].c === "deep", "nested");
+  assert(back.items[1].tags[1] === "y", "items");
+}
+
+// ---- characters RFC 8259 requires escaped, and a UTF-8 body kept literal ----
+{
+  const s = 'nul\u0000 bell\u0007 quote" back\\ tab\t nl\n cr\r form\f backspace\b 世界 😀';
+  const w = JSON.writer();
+  let out = "";
+  out += JSON.push(w, { type: "string", value: s });
+  out += JSON.end(w);
+  JSON.close(w);
+  assert(out.charCodeAt(0) === 34, "starts with a quote");
+  assert(out.includes('\\u0000') && out.includes('\\u0007'), "controls escaped: " + out);
+  assert(out.includes('\\"') && out.includes("\\\\"), "quote and backslash escaped");
+  assert(out.includes("\\t") && out.includes("\\n") && out.includes("\\r"), "short escapes");
+  assert(out.includes("\\f") && out.includes("\\b"), "form feed and backspace");
+  assert(out.includes("世界") && out.includes("😀"), "UTF-8 kept literal");
+  assert(JSON.parse(out) === s, "escaped string parses back");
+}
+
+// ---- numbers are formatted once, exactly as JSON.stringify formats them ----
+{
+  const nums: f64[] = [0, -1, 42, 3.5, -0.25, 1000, 1e21, 0.000001, 1.7976931348623157e308];
+  for (let i = 0; i < nums.length; i++) {
+    const w = JSON.writer();
+    const chunk = JSON.push(w, { type: "number", value: nums[i] });
+    JSON.end(w);
+    JSON.close(w);
+    assert(chunk === JSON.stringify(nums[i]), "number " + nums[i] + ": " + chunk);
+  }
+  const specials: f64[] = [0 / 0, 1 / 0, -1 / 0];
+  for (let i = 0; i < specials.length; i++) {
+    const w = JSON.writer();
+    const chunk = JSON.push(w, { type: "number", value: specials[i] });
+    JSON.end(w);
+    JSON.close(w);
+    assert(chunk === "null", "non-finite number is null: " + chunk);
+  }
+}
+
+// ---- empty containers and a single scalar document ----
+{
+  const w = JSON.writer();
+  let out = "";
+  out += JSON.push(w, { type: "begin-object" });
+  out += JSON.push(w, { type: "end-object" });
+  out += JSON.push(w, { type: "document-end" });
+  out += JSON.push(w, { type: "begin-array" });
+  out += JSON.push(w, { type: "end-array" });
+  out += JSON.end(w);
+  JSON.close(w);
+  assert(out === "{}\n[]", "empty containers: " + JSON.stringify(out));
+}
+{
+  const w = JSON.writer();
+  const out = JSON.push(w, { type: "boolean", value: false });
+  const end = JSON.end(w);
+  JSON.close(w);
+  assert(out === "false" && end === "", "scalar chunk and end: " + out);
+}

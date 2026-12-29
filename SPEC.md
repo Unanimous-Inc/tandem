@@ -577,7 +577,7 @@ Built-in functions and globals: `print`, `println`, `delay(ms)`, `assert(cond, m
 | Object | Surface |
 | --- | --- |
 | `Math` | `floor ceil round trunc abs sqrt pow max min random sign log log2 log10 log1p exp expm1 sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh cbrt hypot fround imul clz32 f16round`; `PI E LN2 SQRT2` |
-| `JSON` | `stringify(value, replacer?, space?)`, `parse(text)`, and the streaming reader `reader(options?) push(handle, chunk) next(handle) end(handle) done(handle) close(handle) position(handle)` (see [docs/json-stream.md](docs/json-stream.md)) |
+| `JSON` | `stringify(value, replacer?, space?)`, `parse(text)`, the streaming reader `reader(options?) push(handle, chunk) next(handle) end(handle) done(handle) close(handle) position(handle)`, and the streaming writer `writer(options?) push(handle, event) end(handle)` (see [docs/json-stream.md](docs/json-stream.md)) |
 | `Object` | `keys values entries hasOwn assign fromEntries groupBy getOwnPropertyDescriptor getOwnPropertyDescriptors getOwnPropertyNames is isFrozen isSealed isExtensible` |
 | `Array` | `isArray from fromAsync of` |
 | `Promise` | `all allSettled race any try withResolvers resolve reject`; instance `then catch finally` |

@@ -1,0 +1,181 @@
+// json-stream: the writer's grammar guards, depth ceiling, JSON Lines
+// documents and protocol refusals.
+
+fn caughtFor(w: any, ev: any): string {
+  let caught = "";
+  try {
+    JSON.push(w, ev);
+  } catch (e) {
+    caught = String(e);
+  }
+  return caught;
+}
+
+// ---- JSON Lines: document-end separates root values with a newline ----
+{
+  const w = JSON.writer();
+  let out = "";
+  out += JSON.push(w, { type: "begin-object" });
+  out += JSON.push(w, { type: "key", value: "kind" });
+  out += JSON.push(w, { type: "string", value: "object" });
+  out += JSON.push(w, { type: "key", value: "n" });
+  out += JSON.push(w, { type: "number", value: 1 });
+  out += JSON.push(w, { type: "end-object" });
+  out += JSON.push(w, { type: "document-end" });
+  out += JSON.push(w, { type: "begin-array" });
+  out += JSON.push(w, { type: "number", value: 1 });
+  out += JSON.push(w, { type: "number", value: 2 });
+  out += JSON.push(w, { type: "number", value: 3 });
+  out += JSON.push(w, { type: "end-array" });
+  out += JSON.push(w, { type: "document-end" });
+  out += JSON.push(w, { type: "null" });
+  out += JSON.end(w);
+  JSON.close(w);
+  assert(out === '{"kind":"object","n":1}\n[1,2,3]\nnull', "ndjson: " + JSON.stringify(out));
+  const lines = out.split("\n");
+  assert(lines.length === 3, "line count: " + lines.length);
+  assert(JSON.parse(lines[0]).n === 1 && JSON.parse(lines[1])[1] === 2, "parsed lines");
+}
+
+// ---- a second root value needs document-end first ----
+{
+  const w = JSON.writer();
+  JSON.push(w, { type: "number", value: 1 });
+  const caught = caughtFor(w, { type: "number", value: 2 });
+  assert(caught.includes("push document-end before the next document"), caught);
+  JSON.end(w);
+  JSON.close(w);
+}
+
+// ---- key and container grammar ----
+{
+  const w = JSON.writer();
+  let caught = caughtFor(w, { type: "key", value: "x" });
+  assert(caught.includes("key outside an object"), caught);
+
+  JSON.push(w, { type: "begin-object" });
+  caught = caughtFor(w, { type: "number", value: 1 });
+  assert(caught.includes("expected a key before a value"), caught);
+
+  JSON.push(w, { type: "key", value: "a" });
+  caught = caughtFor(w, { type: "key", value: "b" });
+  assert(caught.includes("previous key has no value"), caught);
+
+  caught = caughtFor(w, { type: "end-object" });
+  assert(caught.includes("key without a value"), caught);
+
+  JSON.push(w, { type: "number", value: 1 });
+  caught = caughtFor(w, { type: "end-array" });
+  assert(caught.includes("end-array without a matching begin-array"), caught);
+
+  JSON.push(w, { type: "end-object" });
+  JSON.end(w);
+  JSON.close(w);
+}
+{
+  const w = JSON.writer();
+  JSON.push(w, { type: "begin-array" });
+  let caught = caughtFor(w, { type: "end-object" });
+  assert(caught.includes("end-object without a matching begin-object"), caught);
+  caught = caughtFor(w, { type: "document-end" });
+  assert(caught.includes("document-end inside a container"), caught);
+  JSON.push(w, { type: "end-array" });
+  JSON.end(w);
+  JSON.close(w);
+}
+{
+  const w = JSON.writer();
+  let caught = caughtFor(w, { type: "document-end" });
+  assert(caught.includes("document-end before a complete document"), caught);
+  caught = caughtFor(w, { type: "end-object" });
+  assert(caught.includes("end-object without a matching begin-object"), caught);
+  JSON.end(w);
+  JSON.close(w);
+}
+
+// ---- event shape and type refusals ----
+{
+  const w = JSON.writer();
+  assert(caughtFor(w, "nope").includes("writer event must be an object"), "non-object event");
+  assert(caughtFor(w, {}).includes("writer event needs a string type"), "missing type");
+  assert(caughtFor(w, { type: "nope" }).includes("unknown writer event type"), "unknown type");
+  assert(caughtFor(w, { type: "string", value: 1 }).includes("needs a string value"), "string value");
+  assert(caughtFor(w, { type: "number", value: "1" }).includes("needs a number value"), "number value");
+  assert(caughtFor(w, { type: "boolean", value: "true" }).includes("needs true or false"), "boolean value");
+  JSON.push(w, { type: "begin-object" });
+  const badKey = caughtFor(w, { type: "key", value: 7 });
+  assert(badKey.includes("needs a string value"), "key value: " + badKey);
+  JSON.push(w, { type: "end-object" });
+  JSON.end(w);
+  JSON.close(w);
+}
+
+// ---- the nesting ceiling names its number ----
+{
+  const w = JSON.writer({ depth: 2 });
+  JSON.push(w, { type: "begin-array" });
+  JSON.push(w, { type: "begin-array" });
+  const caught = caughtFor(w, { type: "begin-object" });
+  assert(caught.includes("writer depth limit of 2"), caught);
+  JSON.push(w, { type: "end-array" });
+  JSON.push(w, { type: "end-array" });
+  JSON.end(w);
+  JSON.close(w);
+}
+
+// ---- end() refuses an unfinished document, and push refuses after end ----
+{
+  const w = JSON.writer();
+  JSON.push(w, { type: "begin-object" });
+  let caught = "";
+  try {
+    JSON.end(w);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("writer ended inside a container"), caught);
+  JSON.push(w, { type: "key", value: "a" });
+  JSON.push(w, { type: "number", value: 1 });
+  JSON.push(w, { type: "end-object" });
+  assert(JSON.end(w) === "", "end returns an empty final chunk");
+  caught = caughtFor(w, { type: "number", value: 2 });
+  assert(caught.includes("cannot push after JSON.end"), caught);
+  JSON.close(w);
+}
+
+// ---- handles and options ----
+{
+  let caught = "";
+  try {
+    JSON.writer({ depth: 0 });
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("writer depth must be a number from 1 to 256"), caught);
+
+  caught = "";
+  try {
+    JSON.push(99, { type: "null" });
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("unknown reader handle"), caught);
+
+  const w = JSON.writer();
+  caught = "";
+  try {
+    JSON.next(w);
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("unknown reader handle"), caught);
+  JSON.end(w);
+  JSON.close(w);
+  caught = "";
+  try {
+    JSON.push(w, { type: "null" });
+  } catch (e) {
+    caught = String(e);
+  }
+  assert(caught.includes("unknown writer handle"), caught);
+}

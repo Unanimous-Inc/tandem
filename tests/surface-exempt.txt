@@ -38,3 +38,5 @@ JSON.end declared on JSON and dispatched by tandem_jstream_method in runtime/jso
 JSON.done declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
 JSON.close declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
 JSON.position declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
+
+JSON.writer declared on JSON and dispatched by tandem_jstream_method in runtime/jsonstream.c
