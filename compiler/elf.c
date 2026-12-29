@@ -29,11 +29,6 @@ static void put_zeros(Buf *b, size_t n) {
     for (size_t i = 0; i < n; i++) put_u8(b, 0);
 }
 
-static void buf_align_to(Buf *b, uint64_t align) {
-    if (align < 2) return;
-    while (b->len % align) put_u8(b, 0);
-}
-
 static bool is_pow2(uint64_t v) { return v && !(v & (v - 1)); }
 
 typedef struct {
@@ -60,6 +55,29 @@ typedef struct {
     uint8_t bind;
     uint8_t visibility;
 } SymRow;
+
+static uint64_t reloc_width(uint32_t type) {
+    switch (type) {
+    case TELF_R_X86_64_NONE: return 0;
+    case TELF_R_X86_64_64:
+    case TELF_R_X86_64_PC64:
+    case TELF_R_X86_64_SIZE64: return 8;
+    case TELF_R_X86_64_PC32:
+    case TELF_R_X86_64_GOT32:
+    case TELF_R_X86_64_PLT32:
+    case TELF_R_X86_64_GOTPCREL:
+    case TELF_R_X86_64_32:
+    case TELF_R_X86_64_32S:
+    case TELF_R_X86_64_SIZE32:
+    case TELF_R_X86_64_GOTPCRELX:
+    case TELF_R_X86_64_REX_GOTPCRELX: return 4;
+    case TELF_R_X86_64_16:
+    case TELF_R_X86_64_PC16: return 2;
+    case TELF_R_X86_64_8:
+    case TELF_R_X86_64_PC8: return 1;
+    default: return UINT64_MAX;
+    }
+}
 
 bool elf_write(const char *path, const ElfObject *obj, char *err, size_t errcap) {
 #define FAIL(...)                                                             \
@@ -98,6 +116,19 @@ bool elf_write(const char *path, const ElfObject *obj, char *err, size_t errcap)
         if (!rl->symbol || !rl->symbol[0]) {
             free(has_rela);
             FAIL("relocation %d has no symbol", r);
+        }
+        uint64_t width = reloc_width(rl->type);
+        if (width == UINT64_MAX) {
+            free(has_rela);
+            FAIL("relocation %d in %s has unsupported type %" PRIu32, r,
+                 obj->sections.data[rl->section].name, rl->type);
+        }
+        const ElfSection *rs = &obj->sections.data[rl->section];
+        uint64_t rsize = rs->type == TELF_SHT_NOBITS ? rs->size : (uint64_t)rs->data.len;
+        if (rl->offset > rsize || rsize - rl->offset < width) {
+            free(has_rela);
+            FAIL("relocation %d at offset %" PRIu64 " in %s (%" PRIu64 " bytes) runs past the "
+                 "section", r, rl->offset, rs->name, rsize);
         }
         has_rela[rl->section] = true;
     }
@@ -157,6 +188,22 @@ bool elf_write(const char *path, const ElfObject *obj, char *err, size_t errcap)
             free(has_rela);
             free(user_sym_idx);
             FAIL("symbol %s names section %d, out of range", sym->name, sym->section);
+        }
+        if (sym->section >= 0) {
+            const ElfSection *sec = &obj->sections.data[sym->section];
+            uint64_t secsize = sec->type == TELF_SHT_NOBITS ? sec->size : (uint64_t)sec->data.len;
+            if (sym->value > secsize || secsize - sym->value < sym->size) {
+                free(has_rela);
+                free(user_sym_idx);
+                FAIL("symbol %s (value %" PRIu64 ", size %" PRIu64 ") runs past section %s "
+                     "(%" PRIu64 " bytes)", sym->name, sym->value, sym->size, sec->name,
+                     secsize);
+            }
+        }
+        if (sym->visibility > TELF_STV_PROTECTED) {
+            free(has_rela);
+            free(user_sym_idx);
+            FAIL("symbol %s has visibility %u", sym->name, sym->visibility);
         }
         user_sym_idx[i] = sym->bind == TELF_STB_LOCAL ? next_local++ : next_global++;
     }
