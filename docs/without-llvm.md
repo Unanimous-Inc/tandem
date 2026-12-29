@@ -585,3 +585,18 @@ The full 22-row benchmark table is re-timed at S1's start (after v4.14) against
 the main it lands on, and again at every stage that changes codegen; the table
 above is the pass at `d2f9356` and is the only whole-table timed pass on this
 tree today.
+
+## v5.1 — beyond the v5 stages
+
+v5.1 is a separate arc after the v5.0 backend's stages, ordered by Shahzain on
+29 December 2026. It is not part of the S1-S9 list, has no row in the stage
+table above, and is not counted against the v5.0 gates. It carries two items:
+
+- **Tiny binaries (`tandem build --tiny`).** A build mode that writes no
+  section headers, one `PT_LOAD` segment, and an entry point overlapping the
+  ELF header: the target is an exit-only program in the 40 to 80 byte range
+  and a hello program in a few hundred bytes. Built by the crew thread
+  `jam_01MB19PA70VH6Q5W0S7V49SHTT`.
+- **A native GUI toolkit.** Shahzain's words: "native gui with syntax that
+  doesnt suck". Its syntax is designed first and shown to Shahzain for approval
+  before any build work starts.
