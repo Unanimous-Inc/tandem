@@ -103,7 +103,7 @@ your own project.
 - [docs/zed.md](docs/zed.md) — using Tandem in Zed: the extension, the language
   server, snippets and the project tasks.
 - Benchmarks: against `clang -O2` C over 22 workloads, 2 of 22 rows are at or
-  under 1.00x and the geomean is 2.03x — see
+  under 1.00x and the geomean is 2.076x — see
   [docs/benchmark-results.md](docs/benchmark-results.md).
 - [MANIFESTO.md](MANIFESTO.md) — what Tandem is for. MIT licence, see
   [LICENSE](LICENSE).
