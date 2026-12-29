@@ -328,7 +328,7 @@ the runtime:
 runtime objects once, in release CI, and ships them per platform instead of
 compiling C on the user's machine. That is a release packaging change, is
 reversible, and it lets the clang-free user machine be tested before the whole
-runtime is in Tandem. The compiler's own build stays a C build until stage 6;
+runtime is in Tandem. The compiler's own build stays a C build until stage 5;
 the no-clang promise is about *using* the compiler, and the CI job in section 6
 proves it with no C compiler on PATH.
 
@@ -398,7 +398,7 @@ The release stops shipping the compiler half of LLVM, and keeps the linker:
 - The compiler's `toolchain_dir()` lookup stays (for lld), and `cc_name()` /
   `llvm-link` / `llc` lookups are deleted with the code that used them.
 
-After the runtime port (stage 6) the archive's `runtime/` is Tandem source,
+After the runtime port (stage 5) the archive's `runtime/` is Tandem source,
 compiled by the Tandem compiler; during the interim it carries the prebuilt
 runtime objects from section 5. The macOS archive gets its lld from the same
 bundle (`ld64.lld`), not from Xcode.
