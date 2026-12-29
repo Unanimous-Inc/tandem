@@ -212,6 +212,34 @@ jobs:
       - name: No-std tests
         run: make test-nostd
 
+  # S5/S6 gate (docs/without-llvm.md section 6): the compiler is built with
+  # make and gcc only, and a Tandem program is built and run with no C compiler
+  # or LLVM tool on PATH, in a bare Debian trixie container with no clang, llvm
+  # or lld package. It fails on main until the runtime port lands (clang still
+  # compiles the runtime); continue-on-error keeps build + test green until
+  # then. The stage's landing PR removes continue-on-error and adds this job to
+  # build + test's needs.
+  no-toolchain:
+    name: no toolchain
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: debian:trixie-slim
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install make, gcc, git and binutils only
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends make gcc git ca-certificates binutils
+      - name: Build the compiler
+        run: make -j2
+      - name: No-toolchain gate
+        run: ./tests/no-toolchain.sh
+      - name: Core and alloc cases
+        run: |
+          ./tests/no-std.sh
+          ./tests/collections.sh
+
   negative:
     name: negative
     runs-on: ubuntu-latest

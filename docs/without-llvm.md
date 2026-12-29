@@ -340,29 +340,34 @@ a wasi-libc sysroot, and `tandem asm` prints clang's assembly. When clang goes,
 
 ## 6. Tests that prove no clang and no LLVM on the machine
 
-Three checks, one script and two CI jobs, run at the PR head once they exist.
-None of them is in the tree today: the script and the diagnosis command arrive
-with the stages that add the own backend, the CI job when the last clang call
-leaves the build. They are specified here so the stage that adds one lands it
-with its gate.
+Three checks. The script and its CI job are in the tree from 29 December 2026
+as the S5/S6 landing gate; the script fails on main while clang still compiles
+the runtime, so the CI job is tolerated (`continue-on-error: true`) and kept
+out of `build + test` until the runtime port lands. The stage's landing PR
+removes that tolerance and adds the job to `build + test`'s needs. The named
+refusal arrives with the stage that adds the diagnosis command.
 
 - **`tests/no-toolchain.sh`.** Creates a directory whose `clang`, `clang-23`,
   `cc`, `gcc`, `llvm-link`, `llc`, `ld.lld` and `ld.gold` are executable stubs
   that append their path to a marker file and exit 97. It prepends that
   directory to `PATH` (and unsets `TANDEM_CC`, `TANDEM_LD`, `TANDEM_TOOLCHAIN`,
-  `TANDEM_RUNTIME`), then runs `tandem build` on a std program and a
-  `--no-std` core program, runs both, and checks their output. The test fails
-  if the marker file exists, printing the first stub path and argv that was
-  called: *"clang was invoked during a build: /tmp/.../clang (argv: ...)"*.
-  It also reads the produced binary's `DT_NEEDED` with `objdump -p` (or `otool
-  -L` on Darwin) and fails if any `libLLVM*`, `libclang*` or `liblld*` is
-  needed. It is in `tests/tooling.sh` and in the `test` target.
+  `TANDEM_RUNTIME`, along with `TANDEM_BACKEND` and `TANDEM_LINKER`), then runs
+  `tandem build` on a std program and a `--no-std` core program, runs both, and
+  checks their output. The test fails if the marker file exists, printing the
+  first stub path and argv that was called: *"clang was invoked during a build:
+  /tmp/.../clang (argv: ...)"*. It also reads the produced binary's
+  `DT_NEEDED` with `objdump -p` (or `otool -L` on Darwin) and fails if any
+  `libLLVM*`, `libclang*` or `liblld*` is needed. It runs as
+  `make test-no-toolchain` and in the `test` target; it joins
+  `tests/tooling.sh` once the stage lands and the gate is green.
 - **CI job `no-toolchain`.** A `debian:trixie-slim` container with only `make`
-  and `gcc` for building the compiler itself: no clang, no llvm, no lld
-  package. It runs `make` then `tests/no-toolchain.sh` and the core/alloc cases.
-  It goes red if any CI image change reintroduces clang into the path. The
-  existing `ubuntu-latest` jobs still run on their images; the new job is the
-  one that proves the claim.
+  and `gcc` for building the compiler itself (plus git, CA certificates and
+  binutils for the checkout and `objdump`): no clang, no llvm, no lld package.
+  It runs `make` then `tests/no-toolchain.sh` and the core/alloc cases. Until
+  the runtime port lands it is marked `continue-on-error: true` so main stays
+  green; once the stage lands it goes red if any CI image change reintroduces
+  clang into the path. The existing `ubuntu-latest` jobs still run on their
+  images; this job is the one that proves the claim.
 - **A named refusal when the toolchain is found anyway.** The compiler exposes
   its toolchain decisions: `tandem doctor` (or `tandem --toolchain-info`)
   prints the backend, linker and runtime-compiler it would use, and
@@ -370,10 +375,12 @@ with its gate.
   A case asserts that with the stub PATH the answer names the own backend, and
   that if a build finds a clang when pointed at a stub the error sentence
   names the path and the variable that selected it, not a bare "clang failed".
+  This command is not in the tree yet.
 
 The tests live with the suite: the codegen cases take numbers from the
-2500-2519 block, and the script itself is part of `tests/tooling.sh` so it
-runs on every PR once the own backend exists.
+2500-2519 block, and the script runs in its own `no-toolchain` CI job and as
+`make test-no-toolchain`; it joins `tests/tooling.sh` once the runtime port
+lands.
 
 ## 7. The release
 
