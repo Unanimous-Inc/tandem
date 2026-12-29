@@ -1,0 +1,10 @@
+// Module globals mutated from closures and functions.
+let calls = 0;
+const numbers = [1, 2, 3];
+const seen = numbers.map((v) => { calls = calls + 1; return v * 2; });
+assert(seen.join(",") === "2,4,6" && calls === 3);
+
+let order = "";
+fn bump(): string { order = order + "b"; return order; }
+assert(bump() === "b" && bump() === "bb" && order === "bb");
+println("global captures ok");
