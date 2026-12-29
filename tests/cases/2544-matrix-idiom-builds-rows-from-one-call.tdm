@@ -1,0 +1,41 @@
+//! stdout: ^matrix idiom ok$
+//
+// The row-after-row numeric matrix the emitter recognises: one allocation
+// builds every zero row, and the matrix still answers as an array of arrays.
+// Lengths, the initial zeroes, independent rows and a row's boundary writes
+// all have to hold.
+fn build(m: f64, n: f64): f64[][] {
+  const d: f64[][] = [];
+  for (let i = 0; i <= m; i++) {
+    const row: f64[] = [];
+    for (let j = 0; j <= n; j++) {
+      row.push(0);
+    }
+    d.push(row);
+  }
+  return d;
+}
+
+const d = build(3, 4);
+assert(d.length === 4, "four rows");
+assert(d[0].length === 5, "every row has five cells");
+assert(d[3][4] === 0, "cells start at zero");
+d[1][2] = 7;
+d[3][0] = 9;
+assert(d[1][2] === 7, "a row keeps its write");
+assert(d[0][2] === 0, "rows are independent");
+assert(d[3][0] === 9, "the last row keeps its write");
+
+const one = build(0, 0);
+assert(one.length === 1, "a one-by-one matrix has one row");
+assert(one[0].length === 1, "and one cell");
+assert(one[0][0] === 0, "which is zero");
+
+let total = 0;
+for (let i = 0; i < d.length; i++) {
+  for (let j = 0; j < d[i].length; j++) {
+    total += d[i][j];
+  }
+}
+assert(total === 16, "the whole matrix sums to what was written");
+print("matrix idiom ok");

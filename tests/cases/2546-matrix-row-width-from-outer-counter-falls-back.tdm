@@ -1,0 +1,25 @@
+//! stdout: ^ragged row ok$
+//
+// A row whose width depends on the outer counter is not a rectangle: the
+// matrix keeps the general path and each row keeps its own length.
+fn triangle(m: f64): f64[][] {
+  const d: f64[][] = [];
+  for (let i = 0; i <= m; i++) {
+    const row: f64[] = [];
+    for (let j = 0; j <= i; j++) {
+      row.push(0);
+    }
+    d.push(row);
+  }
+  return d;
+}
+
+const t = triangle(3);
+assert(t.length === 4, "four rows");
+assert(t[0].length === 1, "the first row has one cell");
+assert(t[1].length === 2, "the second has two");
+assert(t[3].length === 4, "the last has four");
+t[2][1] = 8;
+assert(t[2][1] === 8, "a ragged row keeps its write");
+assert(t[2].length === 3, "and its length");
+print("ragged row ok");

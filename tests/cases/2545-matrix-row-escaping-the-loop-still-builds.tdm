@@ -1,0 +1,40 @@
+//! stdout: ^escaped row ok$
+//
+// A row that leaves the build loop -- returned, or captured by a closure --
+// keeps the general array-of-arrays path, and answers the same as the
+// recognised one: same lengths, same independence, same writes.
+fn build_and_keep(m: f64, n: f64): f64[] {
+  const d: f64[][] = [];
+  for (let i = 0; i <= m; i++) {
+    const row: f64[] = [];
+    for (let j = 0; j <= n; j++) {
+      row.push(0);
+    }
+    d.push(row);
+  }
+  return d[m];
+}
+
+const last = build_and_keep(2, 3);
+assert(last.length === 4, "the escaped row has every cell");
+assert(last[3] === 0, "and its cells start at zero");
+last[1] = 5;
+assert(last[1] === 5, "the escaped row takes a write");
+
+fn build_and_read(m: f64, n: f64): f64 {
+  const d: f64[][] = [];
+  let kept: f64[] = [];
+  for (let i = 0; i <= m; i++) {
+    const row: f64[] = [];
+    for (let j = 0; j <= n; j++) {
+      row.push(0);
+    }
+    d.push(row);
+    kept = row;
+  }
+  kept[2] = 11;
+  return d[m][2];
+}
+
+assert(build_and_read(2, 2) === 11, "a row read after the loop is the row in the matrix");
+print("escaped row ok");

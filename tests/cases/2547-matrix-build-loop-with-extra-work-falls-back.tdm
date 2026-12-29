@@ -1,0 +1,38 @@
+//! stdout: ^extra work ok$
+//
+// A build loop that does more than make rows is left alone, and a loop that
+// fills with a constant other than zero takes the recognised path with that
+// value. Both must answer exactly as written.
+fn sums(m: f64, n: f64): f64 {
+  const d: f64[][] = [];
+  let count = 0;
+  for (let i = 0; i <= m; i++) {
+    const row: f64[] = [];
+    for (let j = 0; j <= n; j++) {
+      row.push(0);
+    }
+    count++;
+    d.push(row);
+  }
+  d[0][0] = count;
+  return d[0][0];
+}
+
+assert(sums(2, 2) === 3, "the loop counted its rows");
+
+fn ones(m: f64, n: f64): f64[][] {
+  const d: f64[][] = [];
+  for (let i = 0; i <= m; i++) {
+    const row: f64[] = [];
+    for (let j = 0; j <= n; j++) {
+      row.push(1);
+    }
+    d.push(row);
+  }
+  return d;
+}
+
+const o = ones(2, 1);
+assert(o[1][1] === 1, "a fill of one keeps its value");
+assert(o[0][0] === 1, "in every row");
+print("extra work ok");

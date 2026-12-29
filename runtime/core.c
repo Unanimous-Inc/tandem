@@ -2665,6 +2665,85 @@ Value tandem_array_new_numbers(size_t cap) {
     return array_new_typed(cap, true);
 }
 
+// A numeric matrix the compiler recognised while emitting a row loop: `rows`
+// rows of `cols` zeroes, each row a numeric array, carved in one pass from the
+// arena when it has room. Returns 0 when the counts are not whole and
+// non-negative, or when the slab does not fit, and the emitter then runs the
+// general loop it recognised.
+Value tandem_matrix_new(double rows_d, double cols_d, double fill_d) {
+    if (!(rows_d >= 0.0) || !(cols_d >= 0.0)) return 0;
+    if (rows_d != (double)(long long)rows_d ||
+        cols_d != (double)(long long)cols_d)
+        return 0;
+    size_t rows = (size_t)rows_d, cols = (size_t)cols_d;
+    if (rows > (1u << 22) || cols > (1u << 22)) return 0;
+    Value outer = array_new_typed(rows, false);
+    Arr *o = as_arr(outer);
+    o->len = (uint32_t)rows;
+    size_t cap = cols < 4 ? 4 : cols;
+    bool packed = cap <= ARR_PACK_MAX;
+    size_t row_size = (sizeof(Arr) + cap * sizeof(Value) + 7u) & ~(size_t)7u;
+    size_t head_size = (sizeof(Arr) + 7u) & ~(size_t)7u;
+    size_t payload_size = cap * sizeof(Value);
+    size_t per_row = packed
+                         ? sizeof(Block) + row_size
+                         : sizeof(Block) + head_size + sizeof(Block) + payload_size;
+    bool slab = gc_enabled && gc_allocated < gc_threshold &&
+                (size_t)(arena_end - arena_ptr) >= per_row * rows;
+    for (size_t i = 0; i < rows; i++) {
+        Arr *ra;
+        if (slab) {
+            // One block for a packed row, two above the packed size: its
+            // header, then its payload. Both are cut here so a row costs no
+            // call into the allocator.
+            Block *hb = (Block *)arena_ptr;
+            note_block_start(chunks, (char *)hb);
+            hb->size = (uint32_t)(packed ? row_size : head_size);
+            hb->mark = 0;
+            hb->magic = BLOCK_MAGIC ^ hb->size;
+            hb->kind = packed ? BLOCK_KIND_NUMBERS : BLOCK_KIND_BYTES;
+            arena_ptr += sizeof(Block) + hb->size;
+            gc_allocated += hb->size;
+            stat_alloc_calls++;
+            stat_alloc_bytes += hb->size;
+            ra = (Arr *)(hb + 1);
+            ra->h.tag = T_ARR;
+            ra->h.size = sizeof(Arr);
+            ra->len = (uint32_t)cols;
+            ra->cap = (uint32_t)cap;
+            ra->flags = packed ? ARR_PACKED : 0u;
+            if (packed) {
+                ra->data = (Value *)((char *)ra + sizeof(Arr));
+            } else {
+                Block *db = (Block *)arena_ptr;
+                note_block_start(chunks, (char *)db);
+                db->size = (uint32_t)payload_size;
+                db->mark = 0;
+                db->magic = BLOCK_MAGIC ^ db->size;
+                db->kind = BLOCK_KIND_NUMBERS;
+                arena_ptr += sizeof(Block) + db->size;
+                gc_allocated += db->size;
+                stat_alloc_calls++;
+                stat_alloc_bytes += db->size;
+                ra->data = (Value *)(db + 1);
+            }
+        } else {
+            Value rv = array_new_typed(cols, true);
+            ra = as_arr(rv);
+            ra->len = (uint32_t)cols;
+        }
+        if (fill_d == 0.0) {
+            memset(ra->data, 0, cols * sizeof(Value));
+        } else {
+            Value fv;
+            memcpy(&fv, &fill_d, sizeof fv);
+            for (size_t j = 0; j < cols; j++) ra->data[j] = fv;
+        }
+        o->data[i] = ptr_value(ra);
+    }
+    return outer;
+}
+
 // A write from another translation unit: the array may be one the compiler
 // flagged as numbers, and the value may be anything.
 void tandem_array_note_write(Value arr, Value v) {
