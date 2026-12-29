@@ -263,7 +263,10 @@ uint32_t x64_gc_live_at(const IrFunc *f, const IrInst *call, IrVal *out, uint32_
     return total;
 }
 
-// ---- x64.c hook: emit one safepoint record -------------------------------
+// ---- x64.c hooks: emit the map section and its records -------------------
+
+// True once this module has emitted its begin label.
+static bool gc_maps_started;
 
 bool x64_gc_safepoint(X64Ctx *ctx, const IrInst *i) {
     if (!ctx || !i || !x64_gc_is_safepoint_call(i)) return false;
@@ -308,7 +311,12 @@ bool x64_gc_safepoint(X64Ctx *ctx, const IrInst *i) {
     }
     x64_line(ctx, ".Lgc_site_%s_%d:", pfx, lid);
     x64_line(ctx, "\t.section tandem_gc_maps,\"a\",@progbits");
-    x64_line(ctx, "\t.balign 8");
+    if (!gc_maps_started) {
+        x64_line(ctx, "\t.balign 8");
+        x64_line(ctx, "\t.globl tandem_gc_maps_begin");
+        x64_line(ctx, "tandem_gc_maps_begin:");
+        gc_maps_started = true;
+    }
     x64_line(ctx, "\t.quad .Lgc_site_%s_%d", pfx, lid);
     for (uint32_t w = 0; w < TANDEM_GCMAP_MAX_WORDS; w++)
         x64_line(ctx, "\t.quad %llu", (unsigned long long)bits[w]);
