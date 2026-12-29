@@ -15,6 +15,16 @@ stale copy to report. The compiler answers `tandem --version` with
 compare them, and `.github/workflows/release.yml` refuses to publish when they
 disagree.
 
+## Rolling release
+
+Tandem is rolling release like Arch: there is no LTS, and the latest release
+is the only supported version. An older release may still be installed (for
+example with `install.sh --version` or `loki tandem install`), but it is
+unsupported — `tandem update` or `brew upgrade tandem` moves the install to
+current. The release carries `install.sh`, `SHA256SUMS` and archives for Linux
+x86-64, macOS arm64 and macOS x86-64; there is no Windows build and Windows
+users run Tandem inside WSL.
+
 ## The scheme
 
 Tandem has **no compatibility contract yet**. Nothing here promises that a
