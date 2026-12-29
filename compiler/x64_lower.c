@@ -1677,7 +1677,7 @@ static void emit_decl(L *l, Node *n) {
     Sym *s = n->as.decl.sym;
     if (!s) return;
     Var *v = var_find(l, s->id);
-    if (v && s->captured && !v->is_cell) v->is_cell = true;
+    if (v && s->captured && !v->is_cell && !v->is_global) v->is_cell = true;
     if (!v) {
         // Module-level symbol: global storage was created in the prepass.
         char gname[64];
