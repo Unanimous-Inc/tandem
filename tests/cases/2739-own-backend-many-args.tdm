@@ -1,0 +1,21 @@
+// Functions with more than six parameters bind every argument from argv.
+fn total(a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64): f64 {
+  return a + b + c + d + e + f + g + h;
+}
+assert(total(1, 2, 3, 4, 5, 6, 7, 8) === 36);
+
+const restSum = (first: f64, ...rest: f64[]): f64 => {
+  let n = first;
+  for (const v of rest) n = n + v;
+  return n;
+};
+assert(restSum(1, 2, 3, 4) === 10);
+
+class Box {
+  base: f64 = 1;
+  sum8(self: Box, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64): f64 {
+    return self.base + a + b + c + d + e + f + g;
+  }
+}
+assert(new Box().sum8(1, 2, 3, 4, 5, 6, 7) === 29);
+println("many args ok");
