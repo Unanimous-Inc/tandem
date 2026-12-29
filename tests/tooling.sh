@@ -3123,7 +3123,7 @@ if wanted own-parity; then
 fi
 
 # ------------------------------------------------------------ runtime port
-# S6 of docs/without-llvm.md: each Tandem port in runtime/tdm/ is compared with
+# Each Tandem port (runtime-in-Tandem stage, docs/without-llvm.md): in runtime/tdm/ is compared with
 # its C twin on the same inputs by its test in tests/runtime-port/. The C file
 # stays the default; the differential is what makes a port selectable.
 if wanted runtime-port; then
