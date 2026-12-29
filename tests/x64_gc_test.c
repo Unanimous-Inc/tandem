@@ -151,7 +151,7 @@ int main(int argc, char **argv) {
         if (!x64_gc_safepoint(&ctx, &insts[0])) fail("hook returned false");
         const char *text = out.data ? out.data : "";
         if (!strstr(text, ".section tandem_gc_maps")) fail("no map section");
-        if (!strstr(text, ".Lgc_site_0:")) fail("no site label");
+        if (!strstr(text, ".Lgc_site_probe_0:")) fail("no site label");
         // %0 lives at -16, i.e. index 1 -> bits word 2.
         if (!strstr(text, "\t.quad 2\n")) fail("slot bit for %0 absent");
         if (!strstr(text, "\t.long 32\n")) fail("frame size absent");
