@@ -1058,6 +1058,10 @@ static IrVal emit_expr(L *l, Node *n) {
                 return extern_global_load(l, s->cls->nativeGlobal);
             Var *v = var_find(l, s->id);
             if (!v) {
+                if (l->std_tier && (s->kind == SYM_FN || s->constFn)) {
+                    FnNode *vf = s->constFn ? s->constFn : s->fn;
+                    if (vf) return emit_closure_value(l, vf);
+                }
                 if (l->std_tier && init_of(l, s->id)) {
                     // A name with no storage yet: fold its initialiser.
                     const char *cs;
