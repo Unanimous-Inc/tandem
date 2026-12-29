@@ -1131,6 +1131,87 @@ TDM
         bad run-keep "got [$k1], want second"
     fi
 
+    # `tandem build` keeps the binary it linked under the same content key:
+    # the second build of the same program with the same flags is served from
+    # the cache, and the output path is the caller's own file each time.
+    bcache="$work/level/bcache"
+    mkdir -p "$bcache" "$work/level/bout"
+    runs=0
+    rb=0
+    for d in "$bcache"/tandem/build-*; do [ -x "$d/prog" ] && rb=$((rb + 1)); done
+    printf 'println("built");\n' >"$work/level/b.tdm"
+    if ! XDG_CACHE_HOME="$bcache" "$tandem" build "$work/level/b.tdm" \
+            -o "$work/level/bout/one" >"$work/level/b1.err" 2>&1; then
+        bad build-cache-cold "$(tr '\n' '|' <"$work/level/b1.err")"
+    elif ! XDG_CACHE_HOME="$bcache" "$tandem" build "$work/level/b.tdm" \
+            -o "$work/level/bout/two" >"$work/level/b2.err" 2>&1; then
+        bad build-cache-warm "$(tr '\n' '|' <"$work/level/b2.err")"
+    else
+        o1=$("$work/level/bout/one" 2>&1)
+        o2=$("$work/level/bout/two" 2>&1)
+        for d in "$bcache"/tandem/build-*; do [ -x "$d/prog" ] && runs=$((runs + 1)); done
+        if [ "$o1" = "built" ] && [ "$o2" = "built" ] && [ "$runs" -eq 1 ]; then
+            ok build-cache-hit
+        else
+            bad build-cache-hit "printed [$o1] [$o2] with $runs build entries, want built built with 1"
+        fi
+    fi
+
+    # An edited source is a different key and the new binary prints the new
+    # text; `-O2` beside the default `-O3` is another entry for the same source.
+    printf 'println("edited");\n' >"$work/level/b.tdm"
+    if ! XDG_CACHE_HOME="$bcache" "$tandem" build "$work/level/b.tdm" \
+            -o "$work/level/bout/edit" >"$work/level/b3.err" 2>&1; then
+        bad build-cache-content "$(tr '\n' '|' <"$work/level/b3.err")"
+    else
+        oe=$("$work/level/bout/edit" 2>&1)
+        printf 'println("edited");\n' >"$work/level/b.tdm"
+        if ! XDG_CACHE_HOME="$bcache" "$tandem" build -O2 "$work/level/b.tdm" \
+                -o "$work/level/bout/fast" >"$work/level/b4.err" 2>&1; then
+            bad build-cache-flags "$(tr '\n' '|' <"$work/level/b4.err")"
+        else
+            n=0
+            for d in "$bcache"/tandem/build-*; do [ -x "$d/prog" ] && n=$((n + 1)); done
+            if [ "$oe" = "edited" ] && [ "$n" -eq 3 ]; then
+                ok build-cache-content
+                ok build-cache-flags
+            else
+                bad build-cache-content "printed [$oe] with $n entries, want edited with 3"
+            fi
+        fi
+    fi
+
+    # A changed compiler is a different key: a copy of the compiler with one
+    # byte added builds into an entry of its own instead of reusing the one
+    # the real compiler wrote.
+    cp "$tandem" "$work/level/tandem-copy"
+    printf '\0' >>"$work/level/tandem-copy"
+    chmod 755 "$work/level/tandem-copy"
+    printf 'println("rebuilt");\n' >"$work/level/b.tdm"
+    if ! XDG_CACHE_HOME="$bcache" "$work/level/tandem-copy" build "$work/level/b.tdm" \
+            -o "$work/level/bout/copy" >"$work/level/b5.err" 2>&1; then
+        bad build-cache-rebuilt "$(tr '\n' '|' <"$work/level/b5.err")"
+    else
+        n=0
+        for d in "$bcache"/tandem/build-*; do [ -x "$d/prog" ] && n=$((n + 1)); done
+        oc=$("$work/level/bout/copy" 2>&1)
+        if [ "$n" -eq 4 ] && [ "$oc" = "rebuilt" ]; then
+            ok build-cache-rebuilt
+        else
+            bad build-cache-rebuilt "printed [$oc] with $n entries, want rebuilt with 4"
+        fi
+    fi
+
+    # --keep asks for the merged runtime beside the output, so it compiles and
+    # is never served from the cache.
+    if XDG_CACHE_HOME="$bcache" "$tandem" build --keep "$work/level/b.tdm" \
+            -o "$work/level/bout/kept" >"$work/level/b6.err" 2>&1 &&
+        [ -f "$work/level/bout/kept.merged.bc" ]; then
+        ok build-keep
+    else
+        bad build-keep "expected kept.merged.bc beside the output: $(tr '\n' '|' <"$work/level/b6.err")"
+    fi
+
 fi
 
 # ---------------------------------------------------------------- toolchain

@@ -21,6 +21,7 @@
 
 void compile_to_ir(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
+int build_cached(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 void build_add_lib(const char *item);
 void build_add_lib_dir(const char *dir);
 void build_set_tier(int tier);
@@ -360,7 +361,7 @@ int main(int argc, char **argv) {
         if (c_shared && !out) target = str_fmt("%s.so", target);
         status = c_shared ? build_c_library(file, target, opt, keep, c_header)
                  : keep_shared ? build_library(file, target, opt, keep)
-                               : build(file, target, opt, keep, debug);
+                               : build_cached(file, target, opt, keep, debug);
         if (status != 0) fprintf(stderr, "tandem: clang failed\n");
     } else if (strcmp(command, "run") == 0) {
         status = run_source(file, opt, keep, debug, opts.prog_argc, opts.prog_argv);

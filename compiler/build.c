@@ -5,6 +5,7 @@
 // The C runtime is compiled once and cached by a hash of its sources.
 
 #include "ast.h"
+#include "version.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -1459,15 +1460,19 @@ int emit_assembly(const char *path, const char *opt, Buf *out) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
 
-// The content hash a `tandem run` binary is cached under: every source the
-// program is made of, the flags that shape the binary, and the compiler's own
-// identity. An entry is only served to the compiler that would have produced
-// it, so a rebuilt or upgraded compiler starts cold. Returns false when the
-// program has syntax errors: those have been reported and `build` reports them
-// the way it always has.
-static bool run_cache_key(const char *path, const char *opt, bool debug, uint64_t *out) {
+// The content hash a binary built from `path` is cached under: every source the
+// program is made of, the flags that shape the binary, what the compiler says
+// it is, and the compiler's own bytes. An entry is only served to the compiler
+// that would have produced it, so a rebuilt or upgraded compiler starts cold.
+// `fast` marks the runtime-from-objects build `run` uses, which is a different
+// binary from the merged-IR one `build` makes. Returns false when the program
+// has syntax errors: those have been reported and `build` reports them the way
+// it always has.
+static bool program_cache_key(const char *path, const char *opt, bool debug, bool fast,
+                              uint64_t *out) {
     uint64_t h = 1469598103934665603ULL;
-    hash_bytes(&h, "tandem-run-v1", 14);
+    hash_bytes(&h, "tandem-program-v2", 17);
+    hash_bytes(&h, TANDEM_VERSION, strlen(TANDEM_VERSION));
     char exe[PATH_MAX];
     if (tandem_exe_path(exe, sizeof exe)) {
         size_t len = 0;
@@ -1479,6 +1484,7 @@ static bool run_cache_key(const char *path, const char *opt, bool debug, uint64_
     }
     hash_bytes(&h, opt, strlen(opt));
     if (debug) hash_bytes(&h, "-g", 2);
+    if (fast) hash_bytes(&h, "fast", 4);
     hash_bytes(&h, cc_name(), strlen(cc_name()));
     hash_bytes(&h, runtime_dir(), strlen(runtime_dir()));
     for (int i = 0; i < cli_libs.len; i++) {
@@ -1507,6 +1513,23 @@ static bool run_cache_key(const char *path, const char *opt, bool debug, uint64_
     return true;
 }
 
+// Copy a file byte for byte and make the copy executable. Returns 0 when the
+// copy was written in full.
+static int install_executable(const char *from, const char *to) {
+    size_t len = 0;
+    char *data = read_whole(from, &len);
+    if (!data) return -1;
+    char *tmp = str_fmt("%s.%d", to, (int)getpid());
+    write_file(tmp, data, len);
+    free(data);
+    chmod(tmp, 0755);
+    if (rename(tmp, to) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
+}
+
 // Compile and run. A binary whose content key is already in the cache is run
 // as it is; otherwise the program is built in a temporary directory, the
 // directory is published into the cache when the build succeeded, and it is
@@ -1522,7 +1545,7 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
     uint64_t key = 0;
     char *pubdir = NULL;
     char *pub_bin = NULL;
-    if (!keep && run_cache_key(path, opt, debug, &key)) {
+    if (!keep && program_cache_key(path, opt, debug, true, &key)) {
         char *root = cache_root();
         mkdir_p(root);
         pubdir = str_fmt("%s/run-%016" PRIx64, root, key);
@@ -1568,5 +1591,49 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
     unlink(str_fmt("%s.ll", binary));
     rmdir(dir);
     free(child);
+    return status;
+}
+
+// Build `path` into `out_path`, from the cache when this exact build is already
+// there. The entry holds the finished binary under the same key `run` uses minus
+// the fast tier, so a rebuild of the compiler, a changed source, or a changed
+// flag set is a different key. A copy of the cached binary goes to `out_path`;
+// the caller's path is never a cache entry itself, so writing over or removing
+// the output cannot damage the cache. `--keep` asks for the intermediate IR and
+// object files beside the output, which a cached build does not have, so it
+// always compiles. Returns the clang status.
+int build_cached(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
+    uint64_t key = 0;
+    if (keep || !program_cache_key(path, opt, debug, false, &key))
+        return build(path, out_path, opt, keep, debug);
+    char *root = cache_root();
+    mkdir_p(root);
+    char *entry = str_fmt("%s/build-%016" PRIx64, root, key);
+    char *cached = str_fmt("%s/prog", entry);
+    if (access(cached, X_OK) == 0 && install_executable(cached, out_path) == 0) return 0;
+
+    // Built beside its entry so publishing is a rename, and away from the
+    // output path so a failed build leaves neither intermediates nor a binary.
+    char *dir = str_fmt("%s/build-%016" PRIx64 "-XXXXXX", root, key);
+    if (!mkdtemp(dir)) {
+        const char *tmp = getenv("TMPDIR");
+        if (!tmp || !*tmp) tmp = "/tmp";
+        dir = str_fmt("%s/tandem-XXXXXX", tmp);
+        if (!mkdtemp(dir)) fatal_error("cannot create a temporary directory: %s", strerror(errno));
+    }
+    char *binary = str_fmt("%s/prog", dir);
+    int status = build(path, binary, opt, keep, debug);
+    if (status == 0) {
+        unlink(str_fmt("%s.ll", binary));
+        unlink(str_fmt("%s.o", binary));
+        if (rename(dir, entry) == 0)
+            status = install_executable(cached, out_path);
+        else
+            status = install_executable(binary, out_path);
+    }
+    unlink(binary);
+    unlink(str_fmt("%s.ll", binary));
+    unlink(str_fmt("%s.o", binary));
+    rmdir(dir);
     return status;
 }
