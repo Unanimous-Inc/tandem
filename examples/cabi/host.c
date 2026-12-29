@@ -54,6 +54,9 @@ int main(int argc, char **argv) {
         (tdm_slice (*)(tdm_slice, int32_t))sym(h, "tdm_greet_scale");
     int32_t (*greet_above)(tdm_slice, double) =
         (int32_t (*)(tdm_slice, double))sym(h, "tdm_greet_above");
+    double (*greet_spread)(int32_t, int32_t, int32_t, int32_t, double, double) =
+        (double (*)(int32_t, int32_t, int32_t, int32_t, double, double))sym(h,
+                                                                             "tdm_greet_spread");
     int32_t (*greet_apply)(tdm_greet_cb_apply_0, int32_t) =
         (int32_t (*)(tdm_greet_cb_apply_0, int32_t))sym(h, "tdm_greet_apply");
     void (*greet_keep)(tdm_greet_cb_apply_0) =
@@ -128,6 +131,7 @@ int main(int argc, char **argv) {
     double fs[3] = {1.5, 2.5, 0.5};
     tdm_slice fsl = { fs, 3 };
     printf("above=%d\n", greet_above(fsl, 1.0));
+    printf("spread=%.2f\n", greet_spread(1, 2, 3, 4, 0.125, 0.25));
 
     // Callback round trip: the module calls our function during the call and
     // honors its return value; the pointer is not kept past the call.

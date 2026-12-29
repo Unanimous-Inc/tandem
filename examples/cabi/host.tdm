@@ -15,6 +15,7 @@ extern module greet from "./libgreet.so" {
   fn blank(): string;
   fn scale(xs: i32[], k: i32): i32[];
   fn above(xs: f64[], limit: f64): i32;
+  fn spread(a: i32, b: i32, c: i32, d: i32, x: f64, y: f64): f64;
 }
 
 unsafe {
@@ -42,6 +43,7 @@ unsafe {
   println("doubled=" + String(greet.doubled([1, 2, 3, 4])));
   println("scaled=" + String(greet.scale([1, 2, 3, 4], 3)));
   println("above=" + greet.above([1.5, 2.5, 0.5], 1.0));
+  println("spread=" + greet.spread(1, 2, 3, 4, 0.125, 0.25));
 
   let caught = "";
   try {
