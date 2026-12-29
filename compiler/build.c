@@ -6,6 +6,7 @@
 
 #include "ast.h"
 #include "version.h"
+#include "x64.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -45,6 +46,10 @@ static const char *const RUNTIME_HEADERS[] = {"tandem.h", "layout.h", "hostmetho
 static int g_tier_override = -1;
 static int g_last_compile_tier = TIER_STD;
 void build_set_tier(int tier) { g_tier_override = tier; }
+// Code generator selection: 0 = LLVM IR + clang, 1 = own IR + x86-64.
+static int g_backend = 0;
+void build_set_backend(int backend) { g_backend = backend; }
+int build_backend(void) { return g_backend; }
 
 static int effective_tier(const Module *m) {
     int t = m && m->tierAttr >= 0 ? m->tierAttr : TIER_STD;
@@ -1032,6 +1037,79 @@ static int build_alloc(const char *out_path, const char *opt, bool keep, bool de
     return status;
 }
 
+// The own backend: lower the analysed program to our IR, emit x86-64 assembly,
+// assemble it with the platform assembler and link (the runtime objects join
+// the link for the std tier; the core tier is the whole binary).
+static int build_own(const char *out_path, const char *opt, bool keep, bool debug,
+                     Analyzed *analyzed, int tier) {
+    IrModule *mod = x64_lower_program(analyzed, tier);
+    if (!mod) return 1;
+    Buf asm_text;
+    buf_init(&asm_text);
+    bool ok = x64_emit_module(mod, &asm_text);
+    ir_module_free(mod);
+    if (!ok) {
+        fprintf(stderr, "tandem: the own backend could not lower this program\n");
+        free(asm_text.data);
+        return 1;
+    }
+    char *asm_path = str_fmt("%s.s", out_path);
+    write_file(asm_path, asm_text.data ? asm_text.data : "", asm_text.len);
+    free(asm_text.data);
+    char *obj_path = str_fmt("%s.o", out_path);
+    char *cargv[12];
+    int n = 0;
+    cargv[n++] = (char *)cc_name();
+    cargv[n++] = (char *)opt;
+    if (debug) cargv[n++] = (char *)"-g";
+    cargv[n++] = (char *)"-c";
+    cargv[n++] = asm_path;
+    cargv[n++] = (char *)"-o";
+    cargv[n++] = obj_path;
+    cargv[n] = NULL;
+    int status = run(cargv);
+    if (status == 0) {
+        if (tier == TIER_CORE) {
+            char *argv[12];
+            n = 0;
+            argv[n++] = (char *)cc_name();
+            argv[n++] = (char *)opt;
+            argv[n++] = obj_path;
+            argv[n++] = (char *)"-o";
+            argv[n++] = (char *)out_path;
+            argv[n] = NULL;
+            status = run(argv);
+        } else {
+            char *objects = arena_strdup(runtime_objects(debug));
+            char *objs[RUNTIME_MAX_FILES];
+            split_paths(objects, objs, RUNTIME_MAX_FILES - 1);
+            char *argv[160];
+            n = 0;
+            argv[n++] = (char *)cc_name();
+            const char *ld = ld_flag();
+            if (ld) argv[n++] = (char *)ld;
+            argv[n++] = obj_path;
+            for (int i = 0; objs[i] && n < 140; i++) argv[n++] = objs[i];
+            argv[n++] = (char *)"-o";
+            argv[n++] = (char *)out_path;
+            if (debug) argv[n++] = (char *)"-g";
+            argv[n++] = (char *)"-pthread";
+            argv[n++] = (char *)"-lm";
+#ifndef __APPLE__
+            argv[n++] = (char *)"-ldl";
+            argv[n++] = (char *)"-Wl,--export-dynamic";
+#endif
+            if (have_sqlite()) argv[n++] = (char *)"-lsqlite3";
+            if (have_zstd()) argv[n++] = (char *)"-lzstd";
+            if (have_lzma()) argv[n++] = (char *)"-llzma";
+            argv[n] = NULL;
+            status = run(argv);
+        }
+    }
+    if (!keep) { unlink(asm_path); unlink(obj_path); }
+    return status;
+}
+
 // Build `path` into the native binary `out_path`. Returns the clang status.
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     build_set_level(opt);
@@ -1046,6 +1124,13 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
     int tier = effective_tier(main_module);
+    if (g_backend == 1) {
+        if (tier == TIER_ALLOC) {
+            compile_error(0, 0, "the own backend supports the core and std tiers");
+            return 1;
+        }
+        return build_own(out_path, opt, keep, debug, &analyzed, tier);
+    }
     if (tier == TIER_CORE) return build_core(out_path, opt, keep, debug, &analyzed, tier);
     if (tier == TIER_ALLOC) {
         validate_alloc_tier(&analyzed);
@@ -1556,7 +1641,7 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
     uint64_t key = 0;
     char *pubdir = NULL;
     char *pub_bin = NULL;
-    if (!keep && program_cache_key(path, opt, debug, true, &key)) {
+    if (g_backend != 1 && !keep && program_cache_key(path, opt, debug, true, &key)) {
         char *root = cache_root();
         mkdir_p(root);
         pubdir = str_fmt("%s/run-%016" PRIx64, root, key);
@@ -1615,7 +1700,7 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
 // always compiles. Returns the clang status.
 int build_cached(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     uint64_t key = 0;
-    if (keep || !program_cache_key(path, opt, debug, false, &key))
+    if (g_backend == 1 || keep || !program_cache_key(path, opt, debug, false, &key))
         return build(path, out_path, opt, keep, debug);
     char *root = cache_root();
     mkdir_p(root);

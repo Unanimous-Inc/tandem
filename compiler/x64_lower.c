@@ -1,0 +1,1125 @@
+// Lowering from the analysed tree to our own IR, for the own backend.
+//
+// Temporary home until the S1 lowering unit lands: covers the integer core
+// (i64 arithmetic, comparisons, if/while/for, break/continue, calls, globals,
+// return) and the minimal std surface examples/01-hello.tdm uses (string
+// literals, println/print, string index and method calls, constant folding of
+// numeric and string expressions).
+
+#include "x64.h"
+#include "ast.h"
+#include "builtins.h"
+
+#include <stdarg.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define TAG_PTR_V 0x7FFA000000000000ULL
+#define TAG_IMM_V 0x7FF9000000000000ULL
+#define V_UNDEF_V (TAG_IMM_V | 3ULL)
+
+typedef struct {
+    int sym_id;
+    IrVal ptr;     // alloca or global address value
+    IrType ty;
+    bool is_global;
+    const char *gname;
+} Var;
+
+typedef struct {
+    FnNode *fn;
+    IrFunc *irf;
+    char *name;
+} FnMap;
+
+typedef struct {
+    int sym_id;
+    Node *init;
+} InitMap;
+
+typedef struct {
+    IrModule *mod;
+    IrFunc *f;
+    IrBuilder b;
+    int tier;
+    int tmp;
+    Var *vars;
+    int nvars, capvars;
+    FnMap *fns;
+    int nfns, capfns;
+    InitMap *inits;
+    int ninits, capinits;
+    IrBlock *brk[64];
+    IrBlock *cont[64];
+    int nloops;
+    IrType ret;
+    bool terminated;
+    int strseq;
+    // string literal intern cache
+    char **str_vals;
+    size_t *str_lens;
+    char **str_names;
+    int nstrs, capstrs;
+    bool std_tier;
+    int *gsyms;
+    int ngsyms, capgsyms;
+} L;
+
+static void init_add(L *l, int sym_id, Node *init) {
+    if (l->ninits == l->capinits) {
+        l->capinits = l->capinits ? l->capinits * 2 : 32;
+        l->inits = (InitMap *)realloc(l->inits, (size_t)l->capinits * sizeof(InitMap));
+    }
+    l->inits[l->ninits++] = (InitMap){sym_id, init};
+}
+
+static Node *init_of(L *l, int sym_id) {
+    for (int i = l->ninits - 1; i >= 0; i--)
+        if (l->inits[i].sym_id == sym_id) return l->inits[i].init;
+    return NULL;
+}
+
+static void var_add(L *l, int sym_id, IrVal ptr, IrType ty, bool is_global,
+                    const char *gname) {
+    if (l->nvars == l->capvars) {
+        l->capvars = l->capvars ? l->capvars * 2 : 32;
+        l->vars = (Var *)realloc(l->vars, (size_t)l->capvars * sizeof(Var));
+    }
+    l->vars[l->nvars++] = (Var){sym_id, ptr, ty, is_global, gname};
+}
+
+static Var *var_find(L *l, int sym_id) {
+    for (int i = l->nvars - 1; i >= 0; i--)
+        if (l->vars[i].sym_id == sym_id) return &l->vars[i];
+    return NULL;
+}
+
+static void fn_add(L *l, FnNode *fn, IrFunc *irf, const char *name) {
+    if (l->nfns == l->capfns) {
+        l->capfns = l->capfns ? l->capfns * 2 : 16;
+        l->fns = (FnMap *)realloc(l->fns, (size_t)l->capfns * sizeof(FnMap));
+    }
+    l->fns[l->nfns++] = (FnMap){fn, irf, strdup(name)};
+}
+
+static FnMap *fn_find(L *l, FnNode *fn) {
+    for (int i = 0; i < l->nfns; i++)
+        if (l->fns[i].fn == fn) return &l->fns[i];
+    return NULL;
+}
+
+static IrVal emit_inst(L *l, IrInst *i) {
+    if (!i) return IR_NOVAL;
+    return i->id;
+}
+
+// ---- compile-time constants ----------------------------------------------
+
+static bool const_str(L *l, Node *n, const char **out, size_t *len) {
+    if (!n) return false;
+    if (n->kind == N_STR) {
+        *out = n->as.str.value;
+        *len = n->as.str.len;
+        return true;
+    }
+    if (n->kind == N_NAME) {
+        Sym *s = n->as.name.sym;
+        if (!s) return false;
+        Node *init = init_of(l, s->id);
+        if (!init) return false;
+        return const_str(l, init, out, len);
+    }
+    if (n->kind == N_BINARY && n->as.binary.op == OP_ADD) {
+        const char *a, *b;
+        size_t al, bl;
+        if (!const_str(l, n->as.binary.left, &a, &al)) return false;
+        if (!const_str(l, n->as.binary.right, &b, &bl)) return false;
+        char *s = (char *)malloc(al + bl + 1);
+        memcpy(s, a, al);
+        memcpy(s + al, b, bl);
+        s[al + bl] = 0;
+        *out = s;
+        *len = al + bl;
+        // caller owns; intern cache copies it
+        return true;
+    }
+    return false;
+}
+
+static bool const_num(Node *n, double *out) {
+    if (!n) return false;
+    switch (n->kind) {
+        case N_NUM: *out = n->as.num.value; return true;
+        case N_UNARY:
+            if (n->as.unary.op == OP_NEG) {
+                double v;
+                if (!const_num(n->as.unary.arg, &v)) return false;
+                *out = -v;
+                return true;
+            }
+            return false;
+        case N_BINARY: {
+            double a, b;
+            if (!const_num(n->as.binary.left, &a) || !const_num(n->as.binary.right, &b))
+                return false;
+            switch (n->as.binary.op) {
+                case OP_ADD: *out = a + b; return true;
+                case OP_SUB: *out = a - b; return true;
+                case OP_MUL: *out = a * b; return true;
+                case OP_DIV: *out = a / b; return true;
+                case OP_MOD: {
+                    long long ia = (long long)a, ib = (long long)b;
+                    if (ib == 0) return false;
+                    *out = (double)(ia % ib);
+                    return true;
+                }
+                default: return false;
+            }
+        }
+        default: return false;
+    }
+}
+
+// ---- strings and globals --------------------------------------------------
+
+static const char *intern_string(L *l, const char *s, size_t len) {
+    for (int i = 0; i < l->nstrs; i++)
+        if (l->str_lens[i] == len && memcmp(l->str_vals[i], s, len) == 0)
+            return l->str_names[i];
+    char name[64];
+    snprintf(name, sizeof name, ".Lstr%d", l->strseq++);
+    uint32_t cplen = 0;
+    // Count UTF-8 code points for the cached length.
+    for (size_t i = 0; i < len; i++)
+        if (((unsigned char)s[i] & 0xC0) != 0x80) cplen++;
+    uint32_t size = (uint32_t)((32 + len + 1 + 7) & ~(size_t)7);
+    uint8_t *init = (uint8_t *)calloc(size, 1);
+    uint32_t tag = 1; // T_STR
+    memcpy(init + 0, &tag, 4);
+    memcpy(init + 4, &size, 4);
+    uint32_t ulen = (uint32_t)len;
+    memcpy(init + 8, &ulen, 4);
+    uint32_t cap = 0x40000000u | ulen; // STR_ASCII
+    if (cplen != ulen) cap = ulen;
+    memcpy(init + 12, &cap, 4);
+    memcpy(init + 24, &cplen, 4);
+    memcpy(init + 32, s, len);
+    init[32 + len] = 0;
+    ir_module_global(l->mod, ir_strdup(l->mod, name), size, 8, true, false, init, size)->is_internal = true;
+    free(init);
+    if (l->nstrs == l->capstrs) {
+        l->capstrs = l->capstrs ? l->capstrs * 2 : 16;
+        l->str_vals = (char **)realloc(l->str_vals, (size_t)l->capstrs * sizeof(char *));
+        l->str_lens = (size_t *)realloc(l->str_lens, (size_t)l->capstrs * sizeof(size_t));
+        l->str_names = (char **)realloc(l->str_names, (size_t)l->capstrs * sizeof(char *));
+    }
+    l->str_vals[l->nstrs] = strdup(s);
+    l->str_lens[l->nstrs] = len;
+    l->str_names[l->nstrs] = strdup(name);
+    l->nstrs++;
+    return l->str_names[l->nstrs - 1];
+}
+
+// Emit a tagged string Value (i64 slot holding ptr | TAG_PTR).
+static IrVal emit_string_literal(L *l, const char *s, size_t len) {
+    const char *name = intern_string(l, s, len);
+    IrVal addr = emit_inst(l, ir_global_addr(&l->b, name));
+    return emit_inst(l, ir_gep_const(&l->b, addr, (int64_t)TAG_PTR_V));
+}
+
+// ---- types ----------------------------------------------------------------
+
+static IrType ast_type(Node *n) {
+    if (!n || !n->t) return IR_T_I64;
+    switch (n->t->k) {
+        case TY_BOOLEAN: return IR_T_I1;
+        case TY_NUMBER: return n->t->bits == 0 ? IR_T_F64 : IR_T_I64;
+        case TY_NEVER: return IR_T_VOID;
+        default: return IR_T_I64;
+    }
+}
+
+static IrVal as_type(L *l, IrVal v, IrType from, IrType to) {
+    if (from == to || v == IR_NOVAL) return v;
+    if (to == IR_T_I64 && from == IR_T_I1)
+        return emit_inst(l, ir_conv(&l->b, IR_ZEXT, v, IR_T_I64));
+    if (to == IR_T_I1 && from == IR_T_I64) {
+        IrVal zero = emit_inst(l, ir_const_int(&l->b, IR_T_I64, 0));
+        return emit_inst(l, ir_icmp(&l->b, IR_ICMP_NE, v, zero));
+    }
+    if (to == IR_T_F64) return emit_inst(l, ir_conv(&l->b, IR_SITOFP, v, IR_T_F64));
+    if (from == IR_T_F64) return emit_inst(l, ir_conv(&l->b, IR_FPTOSI, v, IR_T_I64));
+    return v;
+}
+
+// ---- declarations ---------------------------------------------------------
+
+
+// Walk a function body and create a frame slot (an IR alloca in the entry
+// block) for every declaration and parameter before lowering starts.
+static void declare_locals(L *l, Node *n) {
+    if (!n) return;
+    if (n->kind == N_BLOCK) {
+        NodeVec *items = &n->as.block.items;
+        for (int i = 0; i < items->len; i++) declare_locals(l, items->data[i]);
+        return;
+    }
+    if (n->kind == N_DECL) {
+        Sym *s = n->as.decl.sym;
+        if (s && !var_find(l, s->id)) {
+            IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+            IrType ty = ast_type(n->as.decl.ann ? n->as.decl.init : n->as.decl.init);
+            if (n->as.decl.init) ty = ast_type(n->as.decl.init);
+            var_add(l, s->id, slot, ty, false, NULL);
+        }
+        if (n->as.decl.init) declare_locals(l, n->as.decl.init);
+        return;
+    }
+    if (n->kind == N_IF) {
+        declare_locals(l, n->as.ifs.then);
+        declare_locals(l, n->as.ifs.els);
+        return;
+    }
+    if (n->kind == N_WHILE) { declare_locals(l, n->as.whileLoop.body); return; }
+    if (n->kind == N_DO_WHILE) { declare_locals(l, n->as.doWhile.body); return; }
+    if (n->kind == N_FOR) {
+        declare_locals(l, n->as.forLoop.init);
+        declare_locals(l, n->as.forLoop.body);
+        return;
+    }
+}
+
+// ---- expressions ----------------------------------------------------------
+
+static IrVal emit_expr(L *l, Node *n);
+static void emit_stmt(L *l, Node *n);
+
+static IrVal emit_builtin_print(L *l, Node *n, bool newline) {
+    NodeVec *args = &n->as.call.args;
+    IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+    IrVal vals[7];
+    uint32_t argc = (uint32_t)args->len;
+    vals[0] = undef;
+    vals[1] = emit_inst(l, ir_const_int(&l->b, IR_T_I32, (int64_t)argc));
+    for (uint32_t k = 0; k < 6; k++) {
+        if (k < argc) {
+            IrVal a = emit_expr(l, args->data[k]);
+            vals[2 + k] = as_type(l, a, ast_type(args->data[k]), IR_T_I64);
+        } else {
+            vals[2 + k] = undef;
+        }
+    }
+    IrType pt[8] = {IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64,
+                    IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64};
+    IrSig *sig = ir_sig(l->mod, IR_T_I64, 8, pt, false);
+    return emit_inst(l, ir_call(&l->b, newline ? "tandem_b_println" : "tandem_b_print",
+                                sig, vals, 8, 0));
+}
+
+static IrVal emit_runtime_method(L *l, Node *n) {
+    // `recv.method(args)` on a string: tandem_str_method(id, self, argc, ...)
+    Node *m = n->as.call.callee;
+    Node *obj = m->as.member.object;
+    int argc = n->as.call.args.len;
+    IrVal recv = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
+    IrVal vals[9];
+    vals[0] = emit_inst(l, ir_const_int(&l->b, IR_T_I32, m->as.member.methodId));
+    vals[1] = recv;
+    vals[2] = emit_inst(l, ir_const_int(&l->b, IR_T_I32, argc));
+    IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+    for (int k = 0; k < 6; k++) {
+        if (k < argc)
+            vals[3 + k] = as_type(l, emit_expr(l, n->as.call.args.data[k]),
+                                  ast_type(n->as.call.args.data[k]), IR_T_I64);
+        else
+            vals[3 + k] = undef;
+    }
+    IrType pt[9] = {IR_T_I32, IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64,
+                    IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64};
+    IrSig *sig = ir_sig(l->mod, IR_T_I64, 9, pt, false);
+    return emit_inst(l, ir_call(&l->b, "tandem_str_method", sig, vals, 9, 0));
+}
+
+static IrVal emit_call(L *l, Node *n) {
+    int bid = n->as.call.builtinId;
+    if (bid == B_PRINTLN) return emit_builtin_print(l, n, true);
+    if (bid == B_PRINT) return emit_builtin_print(l, n, false);
+    Node *callee = n->as.call.callee;
+    if (l->std_tier && callee && callee->kind == N_MEMBER) {
+        Node *obj = callee->as.member.object;
+        if (obj && obj->t && obj->t->k == TY_STRING) return emit_runtime_method(l, n);
+    }
+    FnNode *target = n->as.call.target;
+    if (!target && callee && callee->kind == N_NAME) {
+        Sym *s = callee->as.name.sym;
+        if (s && (s->kind == SYM_FN || s->constFn)) target = s->fn ? s->fn : s->constFn;
+    }
+    if (!target) {
+        compile_error(n->line, n->col, "the own backend cannot resolve this call yet");
+        return IR_NOVAL;
+    }
+    FnMap *fm = fn_find(l, target);
+    if (!fm) {
+        compile_error(n->line, n->col, "the own backend cannot resolve '%s'", target->name);
+        return IR_NOVAL;
+    }
+    int argc = n->as.call.args.len;
+    IrVal args[32];
+    IrType pt[32];
+    IrSig *sig = fm->irf->sig;
+    for (int k = 0; k < argc && k < 32; k++) {
+        Node *a = n->as.call.args.data[k];
+        IrType want = (sig && (uint32_t)k < sig->nparams) ? sig->params[k] : IR_T_I64;
+        pt[k] = want;
+        args[k] = as_type(l, emit_expr(l, a), ast_type(a), want);
+    }
+    (void)pt;
+    if ((uint32_t)argc != sig->nparams) {
+        // Fill missing fixed params with undef (std) or zero (core).
+        for (uint32_t k = (uint32_t)argc; k < sig->nparams; k++)
+            args[k] = emit_inst(l, ir_const_int(&l->b, sig->params[k], 0));
+        argc = (int)sig->nparams;
+    }
+    return emit_inst(l, ir_call(&l->b, fm->name, sig, args, (uint32_t)argc, 0));
+}
+
+static IrVal emit_expr(L *l, Node *n) {
+    if (!n) return IR_NOVAL;
+    switch (n->kind) {
+        case N_NUM: {
+            if (l->std_tier) {
+                double d = 0;
+                if (!const_num(n, &d)) d = n->as.num.value;
+                uint64_t bits = 0;
+                memcpy(&bits, &d, 8);
+                return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)bits));
+            }
+            if (ast_type(n) == IR_T_F64)
+                return emit_inst(l, ir_const_f64(&l->b, n->as.num.value));
+            return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)n->as.num.value));
+        }
+        case N_BOOL:
+            if (l->std_tier)
+                return emit_inst(l, ir_const_int(&l->b, IR_T_I64,
+                                                 n->as.boolean.value ? (int64_t)(TAG_IMM_V | 1)
+                                                                     : (int64_t)TAG_IMM_V));
+            return emit_inst(l, ir_const_bool(&l->b, n->as.boolean.value));
+        case N_STR: {
+            if (!l->std_tier) {
+                compile_error(n->line, n->col, "a string needs the std tier");
+                return IR_NOVAL;
+            }
+            return emit_string_literal(l, n->as.str.value, n->as.str.len);
+        }
+        case N_NAME: {
+            Sym *s = n->as.name.sym;
+            if (!s) return IR_NOVAL;
+            Var *v = var_find(l, s->id);
+            if (!v) {
+                if (l->std_tier && init_of(l, s->id)) {
+                    // A name with no storage yet: fold its initialiser.
+                    const char *cs;
+                    size_t cl;
+                    if (const_str(l, n, &cs, &cl)) return emit_string_literal(l, cs, cl);
+                    double d;
+                    if (const_num(init_of(l, s->id), &d)) {
+                        uint64_t bits = 0;
+                        memcpy(&bits, &d, 8);
+                        return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)bits));
+                    }
+                }
+                compile_error(n->line, n->col, "'%s' has no storage in the own backend", s->name);
+                return IR_NOVAL;
+            }
+            if (l->std_tier) {
+                IrVal p = v->ptr;
+                return emit_inst(l, ir_load(&l->b, p, IR_T_I64, 8));
+            }
+            return emit_inst(l, ir_load(&l->b, v->ptr, v->ty, 8));
+        }
+        case N_BINARY: {
+            BinOp op = n->as.binary.op;
+            if (l->std_tier) {
+                // Compile-time constant arithmetic and string concatenation.
+                const char *cs;
+                size_t cl;
+                if (op == OP_ADD && const_str(l, n, &cs, &cl))
+                    return emit_string_literal(l, cs, cl);
+                double d;
+                if (const_num(n, &d)) {
+                    uint64_t bits = 0;
+                    memcpy(&bits, &d, 8);
+                    return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)bits));
+                }
+                if (op == OP_ADD) {
+                    IrVal a = as_type(l, emit_expr(l, n->as.binary.left),
+                                      ast_type(n->as.binary.left), IR_T_I64);
+                    IrVal b = as_type(l, emit_expr(l, n->as.binary.right),
+                                      ast_type(n->as.binary.right), IR_T_I64);
+                    IrVal args[4] = {a, b,
+                                     emit_inst(l, ir_const_int(&l->b, IR_T_I32, n->line)),
+                                     emit_inst(l, ir_const_int(&l->b, IR_T_I32, n->col))};
+                    IrType pt[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+                    IrSig *sig = ir_sig(l->mod, IR_T_I64, 4, pt, false);
+                    return emit_inst(l, ir_call(&l->b, "tandem_add", sig, args, 4, 0));
+                }
+                compile_error(n->line, n->col, "the own backend does not lower this std operator yet");
+                return IR_NOVAL;
+            }
+            IrVal a = emit_expr(l, n->as.binary.left);
+            IrVal b = emit_expr(l, n->as.binary.right);
+            IrType at = ast_type(n->as.binary.left), bt = ast_type(n->as.binary.right);
+            bool cmp = op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE ||
+                       op == OP_EQ || op == OP_NE || op == OP_SEQ || op == OP_SNE;
+            if (cmp) {
+                IrType common = (at == IR_T_F64 || bt == IR_T_F64) ? IR_T_F64 : IR_T_I64;
+                if (at == IR_T_I1 && bt == IR_T_I1 && (op == OP_EQ || op == OP_NE))
+                    common = IR_T_I1;
+                a = as_type(l, a, at, common);
+                b = as_type(l, b, bt, common);
+                if (common == IR_T_F64) {
+                    IrPred p = op == OP_LT ? IR_FCMP_OLT : op == OP_GT ? IR_FCMP_OGT
+                               : op == OP_LE ? IR_FCMP_OLE : op == OP_GE ? IR_FCMP_OGE
+                               : (op == OP_NE || op == OP_SNE) ? IR_FCMP_ONE : IR_FCMP_OEQ;
+                    return emit_inst(l, ir_fcmp(&l->b, p, a, b));
+                }
+                IrPred p = op == OP_LT ? IR_ICMP_SLT : op == OP_GT ? IR_ICMP_SGT
+                           : op == OP_LE ? IR_ICMP_SLE : op == OP_GE ? IR_ICMP_SGE
+                           : (op == OP_NE || op == OP_SNE) ? IR_ICMP_NE : IR_ICMP_EQ;
+                return emit_inst(l, ir_icmp(&l->b, p, a, b));
+            }
+            IrType res = (at == IR_T_F64 || bt == IR_T_F64) ? IR_T_F64 : IR_T_I64;
+            a = as_type(l, a, at, res);
+            b = as_type(l, b, bt, res);
+            IrOp iop;
+            switch (op) {
+                case OP_ADD: iop = res == IR_T_F64 ? IR_FADD : IR_ADD; break;
+                case OP_SUB: iop = res == IR_T_F64 ? IR_FSUB : IR_SUB; break;
+                case OP_MUL: iop = res == IR_T_F64 ? IR_FMUL : IR_MUL; break;
+                case OP_DIV: iop = res == IR_T_F64 ? IR_FDIV : IR_SDIV; break;
+                case OP_MOD: iop = res == IR_T_F64 ? IR_FREM : IR_SREM; break;
+                case OP_BAND: iop = IR_AND; break;
+                case OP_BOR: iop = IR_OR; break;
+                case OP_BXOR: iop = IR_XOR; break;
+                case OP_SHL: iop = IR_SHL; break;
+                case OP_SHR: iop = IR_ASHR; break;
+                case OP_USHR: iop = IR_LSHR; break;
+                default:
+                    compile_error(n->line, n->col, "the own backend does not lower this operator");
+                    return IR_NOVAL;
+            }
+            if (res == IR_T_F64) return emit_inst(l, ir_bin(&l->b, iop, a, b));
+            return emit_inst(l, ir_bin(&l->b, iop, a, b));
+        }
+        case N_UNARY: {
+            UnOp op = n->as.unary.op;
+            if (op == OP_INC || op == OP_DEC) {
+                Node *t = n->as.unary.arg;
+                if (t->kind != N_NAME) {
+                    compile_error(n->line, n->col, "unsupported increment target");
+                    return IR_NOVAL;
+                }
+                Sym *s = t->as.name.sym;
+                Var *v = var_find(l, s->id);
+                if (!v) { compile_error(n->line, n->col, "no storage for increment"); return IR_NOVAL; }
+                IrVal old = emit_inst(l, ir_load(&l->b, v->ptr, v->ty, 8));
+                IrType it = (l->std_tier || v->ty == IR_T_I1) ? IR_T_I64 : v->ty;
+                IrVal o = as_type(l, old, v->ty, it);
+                IrVal one = emit_inst(l, ir_const_int(&l->b, it, 1));
+                IrVal nv = emit_inst(l, ir_bin(&l->b, op == OP_INC ? IR_ADD : IR_SUB, o, one));
+                ir_store(&l->b, v->ptr, nv, 8);
+                return old;
+            }
+            IrVal a = emit_expr(l, n->as.unary.arg);
+            IrType at = ast_type(n->as.unary.arg);
+            if (op == OP_NOT) {
+                if (l->std_tier) {
+                    // truthiness of a Value is not needed for hello
+                }
+                IrVal c = as_type(l, a, at, IR_T_I1);
+                IrVal one = emit_inst(l, ir_const_bool(&l->b, true));
+                return emit_inst(l, ir_bin(&l->b, IR_XOR, c, one));
+            }
+            if (op == OP_NEG) {
+                IrVal z = emit_inst(l, ir_const_int(&l->b, IR_T_I64, 0));
+                IrVal av = as_type(l, a, at, IR_T_I64);
+                return emit_inst(l, ir_bin(&l->b, IR_SUB, z, av));
+            }
+            if (op == OP_BNOT) {
+                IrVal av = as_type(l, a, at, IR_T_I64);
+                IrVal m1 = emit_inst(l, ir_const_int(&l->b, IR_T_I64, -1));
+                return emit_inst(l, ir_bin(&l->b, IR_XOR, av, m1));
+            }
+            compile_error(n->line, n->col, "unsupported unary operator in the own backend");
+            return IR_NOVAL;
+        }
+        case N_POSTFIX: {
+            Node *t = n->as.postfix.arg;
+            Sym *s = t->as.name.sym;
+            Var *v = var_find(l, s->id);
+            if (!v) { compile_error(n->line, n->col, "no storage for postfix"); return IR_NOVAL; }
+            IrVal old = emit_inst(l, ir_load(&l->b, v->ptr, v->ty, 8));
+            IrType it = (l->std_tier || v->ty == IR_T_I1) ? IR_T_I64 : v->ty;
+            IrVal o = as_type(l, old, v->ty, it);
+            IrVal one = emit_inst(l, ir_const_int(&l->b, it, 1));
+            IrVal nv = emit_inst(l, ir_bin(&l->b,
+                                           n->as.postfix.op == OP_INC ? IR_ADD : IR_SUB,
+                                           o, one));
+            ir_store(&l->b, v->ptr, nv, 8);
+            return old;
+        }
+        case N_ASSIGN: {
+            Node *t = n->as.assign.target;
+            if (t->kind != N_NAME) {
+                compile_error(n->line, n->col, "unsupported assignment target in the own backend");
+                return IR_NOVAL;
+            }
+            Sym *s = t->as.name.sym;
+            Var *v = var_find(l, s->id);
+            if (!v) { compile_error(n->line, n->col, "no storage for '%s'", s->name); return IR_NOVAL; }
+            IrVal val = emit_expr(l, n->as.assign.value);
+            IrType vt = ast_type(n->as.assign.value);
+            IrVal conv = as_type(l, val, vt, v->ty);
+            ir_store(&l->b, v->ptr, conv, 8);
+            return conv;
+        }
+        case N_TERNARY: {
+            IrVal c = as_type(l, emit_expr(l, n->as.ternary.cond),
+                              ast_type(n->as.ternary.cond), IR_T_I1);
+            IrBlock *bt = ir_block_new(l->f, NULL);
+            IrBlock *be = ir_block_new(l->f, NULL);
+            IrBlock *bend = ir_block_new(l->f, NULL);
+            ir_condbr(&l->b, c, bt, be);
+            ir_builder_at(&l->b, bt);
+            l->terminated = false;
+            IrVal tv = emit_expr(l, n->as.ternary.then);
+            if (!l->terminated) ir_br(&l->b, bend);
+            l->terminated = true;
+            ir_builder_at(&l->b, be);
+            l->terminated = false;
+            IrVal fv = emit_expr(l, n->as.ternary.els);
+            if (!l->terminated) ir_br(&l->b, bend);
+            l->terminated = true;
+            ir_builder_at(&l->b, bend);
+            l->terminated = false;
+            (void)fv;
+            return tv;
+        }
+        case N_LOGICAL: {
+            IrVal a = emit_expr(l, n->as.logical.left);
+            IrVal b = emit_expr(l, n->as.logical.right);
+            IrType t = ast_type(n);
+            IrOp op = n->as.logical.op == OP_AND ? IR_AND : IR_OR;
+            return emit_inst(l, ir_bin(&l->b, op,
+                                       as_type(l, a, ast_type(n->as.logical.left),
+                                               t == IR_T_I1 ? IR_T_I1 : IR_T_I64),
+                                       as_type(l, b, ast_type(n->as.logical.right),
+                                               t == IR_T_I1 ? IR_T_I1 : IR_T_I64)));
+        }
+        case N_MEMBER: {
+            Node *obj = n->as.member.object;
+            if (n->as.member.memberKind == MK_LENGTH) {
+                const char *cs;
+                size_t cl;
+                if (const_str(l, obj, &cs, &cl)) {
+                    double d = (double)cl;
+                    if (l->std_tier) {
+                        uint64_t bits = 0;
+                        memcpy(&bits, &d, 8);
+                        return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)bits));
+                    }
+                    return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)d));
+                }
+                compile_error(n->line, n->col, "the own backend only folds .length on a literal string");
+                return IR_NOVAL;
+            }
+            compile_error(n->line, n->col, "the own backend does not lower this member access yet");
+            return IR_NOVAL;
+        }
+        case N_INDEX: {
+            Node *obj = n->as.index.object;
+            if (l->std_tier && obj && obj->t && obj->t->k == TY_STRING) {
+                IrVal s = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
+                Node *idx = n->as.index.index;
+                IrVal iv;
+                double d;
+                if (const_num(idx, &d)) {
+                    uint64_t bits = 0;
+                    memcpy(&bits, &d, 8);
+                    iv = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)bits));
+                } else {
+                    iv = as_type(l, emit_expr(l, idx), ast_type(idx), IR_T_I64);
+                }
+                IrVal args[2] = {s, iv};
+                IrType pt[2] = {IR_T_I64, IR_T_F64};
+                IrSig *sig = ir_sig(l->mod, IR_T_I64, 2, pt, false);
+                return emit_inst(l, ir_call(&l->b, "tandem_str_char", sig, args, 2, 0));
+            }
+            compile_error(n->line, n->col, "unsupported index in the own backend");
+            return IR_NOVAL;
+        }
+        case N_CALL:
+            return emit_call(l, n);
+        case N_AS:
+            return emit_expr(l, n->as.asExpr.expr);
+        default:
+            compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
+            return IR_NOVAL;
+    }
+}
+
+// ---- statements -----------------------------------------------------------
+
+static void emit_decl(L *l, Node *n) {
+    Sym *s = n->as.decl.sym;
+    if (!s) return;
+    Var *v = var_find(l, s->id);
+    if (!v) {
+        // Module-level symbol: global storage was created in the prepass.
+        char gname[64];
+        snprintf(gname, sizeof gname, ".Lg%d", s->id);
+        IrVal addr = emit_inst(l, ir_global_addr(&l->b, ir_strdup(l->mod, gname)));
+        var_add(l, s->id, addr, IR_T_I64, true, ir_strdup(l->mod, gname));
+        v = var_find(l, s->id);
+    }
+    if (n->as.decl.init) {
+        IrVal init = emit_expr(l, n->as.decl.init);
+        IrVal conv = as_type(l, init, ast_type(n->as.decl.init), v->ty);
+        ir_store(&l->b, v->ptr, conv, 8);
+    }
+}
+
+
+static void emit_stmt(L *l, Node *n) {
+    if (!n || l->terminated) return;
+    switch (n->kind) {
+        case N_EMPTY:
+        case N_FN_DECL:
+            return;
+        case N_BLOCK: {
+            NodeVec *items = &n->as.block.items;
+            for (int i = 0; i < items->len; i++) emit_stmt(l, items->data[i]);
+            return;
+        }
+        case N_EXPR_STMT:
+            emit_expr(l, n->as.exprStmt.expr);
+            return;
+        case N_DECL:
+            emit_decl(l, n);
+            return;
+        case N_RETURN: {
+            if (l->ret == IR_T_VOID) {
+                ir_ret_void(&l->b);
+            } else {
+                IrVal v = IR_NOVAL;
+                if (n->as.ret.arg) {
+                    v = as_type(l, emit_expr(l, n->as.ret.arg),
+                                ast_type(n->as.ret.arg), l->ret);
+                } else {
+                    v = emit_inst(l, ir_const_int(&l->b, l->ret, 0));
+                }
+                ir_ret(&l->b, v);
+            }
+            l->terminated = true;
+            return;
+        }
+        case N_IF: {
+            IrVal c = as_type(l, emit_expr(l, n->as.ifs.cond),
+                              ast_type(n->as.ifs.cond), IR_T_I1);
+            IrBlock *bt = ir_block_new(l->f, NULL);
+            IrBlock *be = ir_block_new(l->f, NULL);
+            IrBlock *bend = ir_block_new(l->f, NULL);
+            ir_condbr(&l->b, c, bt, n->as.ifs.els ? be : bend);
+            l->terminated = true;
+            ir_builder_at(&l->b, bt);
+            l->terminated = false;
+            emit_stmt(l, n->as.ifs.then);
+            bool tterm = l->terminated;
+            if (!tterm) ir_br(&l->b, bend);
+            l->terminated = true;
+            bool eterm = false;
+            if (n->as.ifs.els) {
+                ir_builder_at(&l->b, be);
+                l->terminated = false;
+                emit_stmt(l, n->as.ifs.els);
+                eterm = l->terminated;
+                if (!eterm) ir_br(&l->b, bend);
+                l->terminated = true;
+            }
+            if (tterm && eterm && n->as.ifs.els) {
+                // Both arms returned their own terminator; the join block is
+                // still emitted for the other arms' edges and marked dead.
+                ir_builder_at(&l->b, bend);
+                l->terminated = true;
+                return;
+            }
+            ir_builder_at(&l->b, bend);
+            l->terminated = false;
+            return;
+        }
+        case N_WHILE: {
+            IrBlock *lcond = ir_block_new(l->f, NULL);
+            IrBlock *lbody = ir_block_new(l->f, NULL);
+            IrBlock *lend = ir_block_new(l->f, NULL);
+            ir_br(&l->b, lcond);
+            l->terminated = true;
+            ir_builder_at(&l->b, lcond);
+            l->terminated = false;
+            IrVal c = as_type(l, emit_expr(l, n->as.whileLoop.cond),
+                              ast_type(n->as.whileLoop.cond), IR_T_I1);
+            ir_condbr(&l->b, c, lbody, lend);
+            l->terminated = true;
+            ir_builder_at(&l->b, lbody);
+            l->terminated = false;
+            l->brk[l->nloops] = lend;
+            l->cont[l->nloops] = lcond;
+            l->nloops++;
+            emit_stmt(l, n->as.whileLoop.body);
+            l->nloops--;
+            if (!l->terminated) ir_br(&l->b, lcond);
+            ir_builder_at(&l->b, lend);
+            l->terminated = false;
+            return;
+        }
+        case N_DO_WHILE: {
+            IrBlock *lbody = ir_block_new(l->f, NULL);
+            IrBlock *lcond = ir_block_new(l->f, NULL);
+            IrBlock *lend = ir_block_new(l->f, NULL);
+            ir_br(&l->b, lbody);
+            l->terminated = true;
+            ir_builder_at(&l->b, lbody);
+            l->terminated = false;
+            l->brk[l->nloops] = lend;
+            l->cont[l->nloops] = lcond;
+            l->nloops++;
+            emit_stmt(l, n->as.doWhile.body);
+            l->nloops--;
+            if (!l->terminated) ir_br(&l->b, lcond);
+            ir_builder_at(&l->b, lcond);
+            l->terminated = false;
+            IrVal c = as_type(l, emit_expr(l, n->as.doWhile.cond),
+                              ast_type(n->as.doWhile.cond), IR_T_I1);
+            ir_condbr(&l->b, c, lbody, lend);
+            l->terminated = true;
+            ir_builder_at(&l->b, lend);
+            l->terminated = false;
+            return;
+        }
+        case N_FOR: {
+            IrBlock *linit = ir_block_new(l->f, NULL);
+            IrBlock *lcond = ir_block_new(l->f, NULL);
+            IrBlock *lbody = ir_block_new(l->f, NULL);
+            IrBlock *lupd = ir_block_new(l->f, NULL);
+            IrBlock *lend = ir_block_new(l->f, NULL);
+            ir_br(&l->b, linit);
+            l->terminated = true;
+            ir_builder_at(&l->b, linit);
+            l->terminated = false;
+            if (n->as.forLoop.init) emit_stmt(l, n->as.forLoop.init);
+            if (!l->terminated) ir_br(&l->b, lcond);
+            l->terminated = true;
+            ir_builder_at(&l->b, lcond);
+            l->terminated = false;
+            if (n->as.forLoop.cond) {
+                IrVal c = as_type(l, emit_expr(l, n->as.forLoop.cond),
+                                  ast_type(n->as.forLoop.cond), IR_T_I1);
+                ir_condbr(&l->b, c, lbody, lend);
+            } else {
+                ir_br(&l->b, lbody);
+            }
+            l->terminated = true;
+            ir_builder_at(&l->b, lbody);
+            l->terminated = false;
+            l->brk[l->nloops] = lend;
+            l->cont[l->nloops] = lupd;
+            l->nloops++;
+            emit_stmt(l, n->as.forLoop.body);
+            l->nloops--;
+            if (!l->terminated) ir_br(&l->b, lupd);
+            l->terminated = true;
+            ir_builder_at(&l->b, lupd);
+            l->terminated = false;
+            if (n->as.forLoop.update) emit_expr(l, n->as.forLoop.update);
+            ir_br(&l->b, lcond);
+            l->terminated = true;
+            ir_builder_at(&l->b, lend);
+            l->terminated = false;
+            return;
+        }
+        case N_BREAK:
+        case N_CONTINUE: {
+            if (l->nloops == 0) {
+                compile_error(n->line, n->col, "'break'/'continue' outside a loop");
+                return;
+            }
+            IrBlock *dest = n->kind == N_BREAK ? l->brk[l->nloops - 1]
+                                               : l->cont[l->nloops - 1];
+            ir_br(&l->b, dest);
+            l->terminated = true;
+            return;
+        }
+        default:
+            compile_error(n->line, n->col, "this statement is not lowered by the own backend yet");
+            return;
+    }
+}
+
+// ---- functions and module -------------------------------------------------
+
+typedef struct {
+    FnNode *fn;
+    char *name;
+} FnDeclEntry;
+
+static const char *fn_ir_name(L *l, FnNode *fn) {
+    char buf[64];
+    snprintf(buf, sizeof buf, "t_fn_%d", fn->info ? fn->info->id : fn->line);
+    return ir_strdup(l->mod, buf);
+}
+
+static IrFunc *declare_fn(L *l, FnNode *fn) {
+    IrType pt[32];
+    uint32_t np = (uint32_t)fn->params.len;
+    for (uint32_t i = 0; i < np && i < 32; i++) {
+        Param *p = fn->params.data[i];
+        Ty *t = p->ann ? ann_to_ty(p->ann) : (p->sym ? p->sym->ty : NULL);
+        if (!t) t = p->sym ? p->sym->ty : NULL;
+        IrType it = IR_T_I64;
+        if (t) {
+            if (t->k == TY_BOOLEAN) it = IR_T_I1;
+            else if (t->k == TY_NUMBER && t->bits == 0) it = IR_T_F64;
+            else if (t->k == TY_NUMBER) it = IR_T_I64;
+        }
+        if (l->std_tier) it = IR_T_I64;
+        pt[i] = it;
+    }
+    Ty *rt = fn->ret ? ann_to_ty(fn->ret) : NULL;
+    if (!rt && fn->info) rt = fn->info->retTy;
+    IrType ret = IR_T_I64;
+    if (rt) {
+        if (rt->k == TY_BOOLEAN) ret = IR_T_I1;
+        else if (rt->k == TY_NUMBER && rt->bits == 0) ret = IR_T_F64;
+        else if (rt->k == TY_NEVER) ret = IR_T_I64;
+    }
+    if (l->std_tier) ret = IR_T_I64;
+    const char *name = fn_ir_name(l, fn);
+    IrSig *sig = ir_sig(l->mod, ret, np, pt, false);
+    IrFunc *irf = ir_module_func(l->mod, name, sig, false);
+    fn_add(l, fn, irf, name);
+    return irf;
+}
+
+static void install_globals(L *l) {
+    for (int i = 0; i < l->ngsyms; i++) {
+        char gname[64];
+        snprintf(gname, sizeof gname, ".Lg%d", l->gsyms[i]);
+        IrVal addr = emit_inst(l, ir_global_addr(&l->b, ir_strdup(l->mod, gname)));
+        var_add(l, l->gsyms[i], addr, IR_T_I64, true, ir_strdup(l->mod, gname));
+    }
+}
+
+static bool cur_block_terminated(L *l) {
+    IrBlock *b = l->b.block;
+    return b && b->last && ir_op_is_terminator(b->last->op);
+}
+
+static void lower_fn(L *l, FnNode *fn) {
+    FnMap *fm = fn_find(l, fn);
+    if (!fm) return;
+    IrFunc *irf = fm->irf;
+    l->f = irf;
+    l->nvars = 0;
+    l->nloops = 0;
+    ir_builder_init(&l->b, l->mod, irf);
+    IrBlock *entry = ir_block_new(irf, "entry");
+    ir_builder_at(&l->b, entry);
+    l->terminated = false;
+    l->ret = irf->sig->ret;
+    install_globals(l);
+
+    // Parameters become frame slots, filled from the incoming argument values.
+    for (int i = 0; i < (int)fn->params.len; i++) {
+        Param *p = fn->params.data[i];
+        IrType pt = (uint32_t)i < irf->sig->nparams ? irf->sig->params[i] : IR_T_I64;
+        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+        var_add(l, p->sym ? p->sym->id : -1, slot, pt, false, NULL);
+        ir_store(&l->b, slot, i, 8);
+    }
+    declare_locals(l, fn->body);
+    emit_stmt(l, fn->body);
+    if (!cur_block_terminated(l)) {
+        if (l->ret == IR_T_VOID) ir_ret_void(&l->b);
+        else if (l->ret == IR_T_F64)
+            ir_ret(&l->b, emit_inst(l, ir_const_f64(&l->b, 0.0)));
+        else ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, l->ret, 0)));
+    }
+}
+
+// Globals the runtime and the full IR generator expect the program to define.
+static void emit_runtime_globals(IrModule *mod) {
+    ir_module_global(mod, "tandem_exception_flag", 4, 4, false, false, NULL, 0);
+    uint64_t undef = V_UNDEF_V;
+    ir_module_global(mod, "tandem_exception_value", 8, 8, false, false, &undef, 8);
+    ir_module_global(mod, "tandem_here_line", 4, 4, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_here_col", 4, 4, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_here_file", 8, 8, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_frame_top", 8, 8, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_exc_line", 4, 4, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_exc_col", 4, 4, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_exc_file", 8, 8, false, false, NULL, 0);
+    // Static tables the runtime references by name (empty shape, no classes or
+    // modules namespaces in this slice).
+    ir_module_global(mod, "tandem_modulepaths", 8, 8, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_nsfns", 8, 8, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_ifacenames", 8, 8, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_ifacemems", 16, 8, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_ifacerange", 8, 4, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_classrefs", 8, 8, false, false, NULL, 0);
+    int32_t minus1 = -1;
+    ir_module_global(mod, "tandem_anns", 16, 4, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_annparams", 4, 4, false, false, &minus1, 4);
+    ir_module_global(mod, "ns_0", 8, 8, false, false, NULL, 0);
+    for (int k = 0; k < 10; k++) {
+        char nm[32];
+        snprintf(nm, sizeof nm, "cls_%d", k);
+        ir_module_global(mod, ir_strdup(mod, nm), 8, 8, false, false, NULL, 0);
+    }
+}
+
+IrModule *x64_lower_program(Analyzed *a, int tier) {
+    Program *prog = a->prog;
+    module_init_order(prog);
+    IrModule *mod = ir_module_new();
+    if (tier != TIER_CORE) emit_runtime_globals(mod);
+    L l;
+    memset(&l, 0, sizeof l);
+    l.mod = mod;
+    l.tier = tier;
+    l.std_tier = tier != TIER_CORE;
+
+    // Collect module-level initialisers (for constant string folding).
+    for (int mi = 0; mi < prog->initOrder.len; mi++) {
+        Module *mm = prog->initOrder.data[mi];
+        for (int i = 0; i < mm->body.len; i++) {
+            Node *st = mm->body.data[i];
+            if (st->kind == N_DECL)
+                init_add(&l, st->as.decl.sym ? st->as.decl.sym->id : -1,
+                         st->as.decl.init);
+        }
+    }
+
+    // Declare every module-level function first so calls can name them.
+    for (int mi = 0; mi < prog->initOrder.len; mi++) {
+        Module *mm = prog->initOrder.data[mi];
+        for (int i = 0; i < mm->body.len; i++) {
+            Node *st = mm->body.data[i];
+            if (st->kind == N_FN_DECL && st->as.fnDecl.fn)
+                declare_fn(&l, st->as.fnDecl.fn);
+        }
+    }
+
+    // Module-level globals: one 8-byte cell per top-level declaration.
+    for (int mi = 0; mi < prog->initOrder.len; mi++) {
+        Module *mm = prog->initOrder.data[mi];
+        for (int i = 0; i < mm->body.len; i++) {
+            Node *st = mm->body.data[i];
+            if (st->kind != N_DECL) continue;
+            Sym *s = st->as.decl.sym;
+            if (!s) continue;
+            char gname[64];
+            snprintf(gname, sizeof gname, ".Lg%d", s->id);
+            ir_module_global(mod, ir_strdup(mod, gname), 8, 8, false, false,
+                             NULL, 0)->is_internal = true;
+            if (l.ngsyms == l.capgsyms) {
+                l.capgsyms = l.capgsyms ? l.capgsyms * 2 : 16;
+                l.gsyms = (int *)realloc(l.gsyms, (size_t)l.capgsyms * sizeof(int));
+            }
+            l.gsyms[l.ngsyms++] = s->id;
+        }
+    }
+
+    // Lower function bodies.
+    for (int mi = 0; mi < prog->initOrder.len; mi++) {
+        Module *mm = prog->initOrder.data[mi];
+        for (int i = 0; i < mm->body.len; i++) {
+            Node *st = mm->body.data[i];
+            if (st->kind == N_FN_DECL && st->as.fnDecl.fn)
+                lower_fn(&l, st->as.fnDecl.fn);
+        }
+    }
+
+    // The entry function: `tandem_entry` for std (the runtime's TandemFn ABI),
+    // `main` for core.
+    bool core = tier == TIER_CORE;
+    const char *entry_name = core ? "tandem_main_body" : "tandem_entry";
+    IrType ept[8] = {IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64,
+                     IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64};
+    IrSig *esig = core ? ir_sig0(mod, IR_T_VOID) : ir_sig(mod, IR_T_I64, 8, ept, false);
+    IrFunc *ef = ir_module_func(mod, entry_name, esig, false);
+    l.f = ef;
+    l.nvars = 0;
+    l.nloops = 0;
+    ir_builder_init(&l.b, mod, ef);
+    IrBlock *entry = ir_block_new(ef, "entry");
+    ir_builder_at(&l.b, entry);
+    l.terminated = false;
+    l.ret = IR_T_VOID;
+    install_globals(&l);
+
+    for (int mi = 0; mi < prog->initOrder.len && !l.terminated; mi++) {
+        Module *mm = prog->initOrder.data[mi];
+        for (int i = 0; i < mm->body.len && !l.terminated; i++) {
+            Node *st = mm->body.data[i];
+            if (st->kind == N_FN_DECL) continue;
+            emit_stmt(&l, st);
+        }
+    }
+    if (!cur_block_terminated(&l)) {
+        if (core) ir_ret_void(&l.b);
+        else ir_ret(&l.b, emit_inst(&l, ir_const_int(&l.b, IR_T_I64, (int64_t)V_UNDEF_V)));
+    }
+
+    if (core) {
+        // C entry: call the program's `main` (if any) and return its value.
+        IrFunc *mainfn = NULL;
+        for (int i = 0; i < prog->mainModule->body.len; i++) {
+            Node *st = prog->mainModule->body.data[i];
+            if (st->kind == N_FN_DECL && st->as.fnDecl.fn &&
+                strcmp(st->as.fnDecl.fn->name, "main") == 0)
+                mainfn = fn_find(&l, st->as.fnDecl.fn)
+                             ? fn_find(&l, st->as.fnDecl.fn)->irf
+                             : NULL;
+        }
+        IrSig *msig = ir_sig0(mod, IR_T_I32);
+        IrFunc *mf = ir_module_func(mod, "main", msig, false);
+        l.f = mf;
+        l.nvars = 0;
+        ir_builder_init(&l.b, mod, mf);
+        IrBlock *mb = ir_block_new(mf, "entry");
+        ir_builder_at(&l.b, mb);
+        l.terminated = false;
+        IrVal rv = emit_inst(&l, ir_const_int(&l.b, IR_T_I32, 0));
+        IrInst *initcall = ir_call(&l.b, entry_name, esig, NULL, 0, 0);
+        (void)initcall;
+        if (mainfn) {
+            IrVal r64 = emit_inst(&l, ir_call(&l.b, mainfn->name, mainfn->sig, NULL, 0, 0));
+            rv = r64;
+            if (mainfn->sig->ret == IR_T_I1) rv = emit_inst(&l, ir_conv(&l.b, IR_ZEXT, r64, IR_T_I32));
+            else if (mainfn->sig->ret == IR_T_I64) rv = emit_inst(&l, ir_conv(&l.b, IR_TRUNC, r64, IR_T_I32));
+        }
+        ir_ret(&l.b, rv);
+    }
+
+    free(l.vars);
+    free(l.fns);
+    free(l.inits);
+    free(l.gsyms);
+    for (int i = 0; i < l.nstrs; i++) {
+        free(l.str_vals[i]);
+        free(l.str_names[i]);
+    }
+    free(l.str_vals);
+    free(l.str_lens);
+    free(l.str_names);
+    return mod;
+}

@@ -25,6 +25,7 @@ int build_cached(const char *path, const char *out_path, const char *opt, bool k
 void build_add_lib(const char *item);
 void build_add_lib_dir(const char *dir);
 void build_set_tier(int tier);
+void build_set_backend(int backend);
 int build_library(const char *path, const char *out_path, const char *opt, bool keep);
 int build_c_library(const char *path, const char *out_path, const char *opt, bool keep,
                     const char *header_path);
@@ -85,6 +86,7 @@ static const char *USAGE =
     "  --lib-path <d> add a library search directory, recorded in the rpath\n"
     "  --no-std      build without the standard library (the core tier)\n"
     "  --tier <t>    runtime tier: core, alloc or std (default: std)\n"
+    "  --backend=<b> code generator: llvm (default) or own (x86-64 frame slots)\n"
     "  -h, --help    show this message\n";
 
 static char *strip_extension(const char *file) {
@@ -108,10 +110,11 @@ static struct {
     bool keep;
     bool debug;
     int tier; // -1: not given on the command line
+    int backend; // 0 llvm, 1 own
     // The program's own arguments, after the file (or after `--`), for `run`.
     char **prog_argv;
     int prog_argc;
-} opts = {false, false, NULL, NULL, NULL, NULL, "-O3", false, false, -1, NULL, 0};
+} opts = {false, false, NULL, NULL, NULL, NULL, "-O3", false, false, -1, 0, NULL, 0};
 
 // Returns an exit status, or -1 to continue.
 static int parse_args(int argc, char **argv) {
@@ -164,6 +167,14 @@ static int parse_args(int argc, char **argv) {
             opts.keep = true;
         } else if (strcmp(arg, "--no-std") == 0) {
             opts.tier = TIER_CORE;
+        } else if (strncmp(arg, "--backend=", 10) == 0) {
+            const char *b = arg + 10;
+            if (strcmp(b, "own") == 0) opts.backend = 1;
+            else if (strcmp(b, "llvm") == 0) opts.backend = 0;
+            else {
+                fprintf(stderr, "tandem: unknown backend '%s': use llvm or own\n", b);
+                return 2;
+            }
         } else if (strcmp(arg, "--tier") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "tandem: --tier needs core, alloc or std\n\n%s", USAGE);
@@ -307,6 +318,7 @@ int main(int argc, char **argv) {
         opts.file = pkg_driver(opts.file);
 
     if (opts.tier >= 0) build_set_tier(opts.tier);
+    build_set_backend(opts.backend);
     const char *command = opts.command;
     const char *file = opts.file;
     const char *out = opts.out;
