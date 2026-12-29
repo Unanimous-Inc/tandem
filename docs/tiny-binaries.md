@@ -1,17 +1,40 @@
-# Tiny executables (`--tiny`, v5.1)
+# Tiny executables (v5.1, own-backend core default)
 
-`--tiny` is a **v5.1 feature, off by default**. `tandem build --tiny` takes a
-core-tier (no-std) program and writes a freestanding ELF64 executable directly:
-no linker, no libc, no runtime, no section headers, and one `PT_LOAD` segment
-for the whole image.
+The tiny writer is the **own backend's default output for core-tier programs**.
+`tandem build --backend own --no-std prog.tdm -o prog` (or `--tiny` on any
+core program) now writes a freestanding ELF64 executable directly: no linker,
+no libc, no runtime, no section headers, and one `PT_LOAD` segment for the
+whole image. `--tiny` stays accepted and is a no-op where this is already the
+default.
 
 ```sh
-tandem build --tiny prog.tdm -o prog
+tandem build --backend own --no-std prog.tdm -o prog
+tandem build --tiny prog.tdm -o prog        # accepted compatibility switch
 ```
 
-The normal `tandem build` path is unchanged. `--tiny` uses the own backend and
-requires `#![no_std]` or `--no-std`; a std or alloc program is refused with the
-core tier named.
+Programs that need more than a bare single-segment ELF are never failed silently:
+std and alloc tiers, or a platform other than Linux x86-64, automatically take
+the full build path (the LLVM or own rich output). If the tiny lowering cannot
+represent a core program, the build prints `tiny layout unavailable` and falls
+back to the full binary. The explicit `--backend llvm` path is unchanged by
+this change.
+
+## Measured sizes (before and after)
+
+Measured on beasted (Linux x86-64), 30 December 2026:
+
+| program | before: `--backend own` normal | after: own-backend default | LLVM default (unchanged) |
+| --- | ---: | ---: | ---: |
+| `#![no_std] fn main(): i64 { return 42; }` | 6,568 | **80** | 15,808 |
+| `writeByte` hello (`hello\n`, six calls) | failed (`t_core_write_byte` unresolved) | **392** | 15,896 |
+| `gcd(1071, 462)` core program | 7,384 | **536** | 15,840 |
+| std `println("hello")` | 2,230,808 | **2,230,808** (rich fallback) | 2,230,808 |
+
+Running outputs: the 80-byte exit binary returns 42; the 392-byte hello prints
+`hello` and exits 0; the 536-byte gcd binary returns 21, the same as the normal
+build; the std program still prints `hello` through the full runtime. The tiny
+files have `readelf -S` report `There are no sections in this file.` and `size`
+reports 0 for text/data/bss on the general tiny files.
 
 ## What the file contains
 
@@ -28,20 +51,6 @@ The general layout (`tiny_write_executable` in `compiler/tiny.c`) writes:
 A tiny `_start` stub calls the program's `main` and exits with the low byte of
 its return value through syscall 60. `writeByte` and `readByte` compile to
 direct `read`/`write` syscalls in the same segment.
-
-## Measured sizes
-
-Measured on beasted (Linux x86-64) on 29 December 2026:
-
-| program | tiny bytes | normal `tandem build` bytes | runs |
-| --- | ---: | ---: | --- |
-| `#![no_std] fn main(): i64 { return 42; }` | **80** | 15,808 | exits 42 |
-| `writeByte` hello (`hello\n`, six calls) | **392** | 15,896 | prints `hello`, exits 0 |
-| `gcd(1071, 462)` core program | **536** | 15,840 | exits 21 (same as the normal build) |
-
-The exit-only case returns 42 with a file of 80 bytes: the ELF header and
-program header share bytes, and the entry instruction stream runs through the
-mandatory `\x7fELF` magic as REX prefixes.
 
 ## Where the floor comes from
 
