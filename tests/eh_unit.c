@@ -68,8 +68,9 @@ typedef struct TestHost {
 static IrVal host_expr(void *ud, Node *n) {
     TestHost *t = (TestHost *)ud;
     t->exprs++;
-    (void)n;
-    IrInst *c = ir_const_int(&t->b, IR_T_I64, 0x7FF9000000000003LL);
+    int64_t v = 0x7FF9000000000003LL;
+    if (n && n->kind == N_NUM) v = (int64_t)n->as.num.value;
+    IrInst *c = ir_const_int(&t->b, IR_T_I64, v);
     return c ? c->id : IR_NOVAL;
 }
 
@@ -96,8 +97,33 @@ static void host_stmt(void *ud, Node *n) {
             host_stmts(t, &n->as.block.items);
             break;
         case N_EXPR_STMT:
-            host_expr(ud, n);
+            if (ir_module_find_global(t->mod, "trace")) {
+                // A marker: bump the hit count and record which marker ran.
+                IrVal ta = ir_global_addr(&t->b, "trace")->id;
+                IrVal cur = ir_load(&t->b, ta, IR_T_I32, 4)->id;
+                IrVal one = ir_const_int(&t->b, IR_T_I32, 1)->id;
+                IrVal sum = ir_bin(&t->b, IR_ADD, cur, one)->id;
+                ir_store(&t->b, ta, sum, 4);
+                IrVal seq = host_expr(ud, n->as.exprStmt.expr);
+                IrVal sa = ir_global_addr(&t->b, "seq")->id;
+                ir_store(&t->b, sa, seq, 8);
+            } else {
+                host_expr(ud, n);
+            }
             break;
+        case N_BREAK:
+        case N_CONTINUE: {
+            bool is_continue = n->kind == N_CONTINUE;
+            if (eh_exit_pending(t->eh)) {
+                eh_exit(t->eh,
+                        is_continue ? EH_REASON_CONTINUE : EH_REASON_BREAK,
+                        IR_NOVAL);
+            } else if (t->loop) {
+                ir_br(&t->b, t->loop);
+                t->terminated = true;
+            }
+            break;
+        }
         case N_RETURN:
             if (eh_exit_pending(t->eh)) {
                 IrVal v = host_expr(ud, n->as.ret.arg);
@@ -133,8 +159,11 @@ static void host_use_block(void *ud, IrBlock *blk) {
 static void host_bind_catch(void *ud, Sym *sym, IrVal value) {
     TestHost *t = (TestHost *)ud;
     (void)sym;
-    (void)value;
     t->bound++;
+    if (ir_module_find_global(t->mod, "bound")) {
+        IrVal ba = ir_global_addr(&t->b, "bound")->id;
+        ir_store(&t->b, ba, value, 8);
+    }
 }
 static int host_loop_depth(void *ud, bool is_continue) {
     (void)is_continue;
@@ -600,6 +629,410 @@ static void test_defer_wraps_rest_of_block(void) {
     free(t);
 }
 
+
+// ---- a small IR interpreter ----------------------------------------------
+//
+// The text checks above show the shape of the lowering; this section runs it.
+// The own IR has no exception opcode, so a throw/catch/finally program is
+// ordinary control flow over two globals, and interpreting the subset the
+// lowering emits proves the semantics the error cases depend on: the caught
+// value, the finally order, return through a finally, throw in a finally, and
+// an uncaught throw leaving with the flag set.
+
+#define I_GLOBAL 0x10000ULL
+#define I_ALLOCA 0x20000ULL
+
+typedef struct {
+    const IrModule *m;
+    const IrFunc *f;
+    uint64_t *vals;
+    int nvals;
+    uint8_t gmem[32][16];
+    uint64_t gsize[32];
+    const char *gnames[32];
+    int ng;
+    uint8_t amem[128][8];
+    int na;
+    int steps;
+    bool returned;
+    uint64_t retval;
+    bool fault;
+} Interp;
+
+static int interp_global(Interp *it, const char *name) {
+    for (int i = 0; i < it->ng; i++)
+        if (strcmp(it->gnames[i], name) == 0) return i;
+    return -1;
+}
+
+static uint64_t interp_global_val(Interp *it, const char *name) {
+    int g = interp_global(it, name);
+    if (g < 0) return 0;
+    uint64_t v = 0;
+    memcpy(&v, it->gmem[g], it->gsize[g] < 8 ? (size_t)it->gsize[g] : 8);
+    return v;
+}
+
+static bool interp_init(Interp *it, const IrModule *m, const IrFunc *f) {
+    memset(it, 0, sizeof *it);
+    it->m = m;
+    it->f = f;
+    it->nvals = (int)f->nvalues;
+    it->vals = (uint64_t *)calloc((size_t)it->nvals + 1, sizeof(uint64_t));
+    if (!it->vals) return false;
+    for (const IrGlobal *g = m->globals; g; g = g->next) {
+        if (it->ng >= 32) return false;
+        int i = it->ng++;
+        it->gnames[i] = g->name;
+        it->gsize[i] = g->size > 16 ? 16 : g->size;
+        if (g->init && g->init_len)
+            memcpy(it->gmem[i], g->init,
+                   g->init_len > 16 ? 16 : g->init_len);
+    }
+    return true;
+}
+
+static void interp_free(Interp *it) { free(it->vals); }
+
+static uint8_t *interp_ptr(Interp *it, uint64_t p, uint64_t *size) {
+    if (p >= I_ALLOCA && p < I_ALLOCA + 128) {
+        int a = (int)(p - I_ALLOCA);
+        if (a >= it->na) it->na = a + 1;
+        *size = 8;
+        return it->amem[a];
+    }
+    if (p >= I_GLOBAL && p < I_GLOBAL + 32) {
+        int g = (int)(p - I_GLOBAL);
+        *size = it->gsize[g];
+        return it->gmem[g];
+    }
+    *size = 0;
+    return NULL;
+}
+
+static uint64_t interp_load(Interp *it, uint64_t p, IrType ty) {
+    uint64_t size = 0;
+    uint8_t *mem = interp_ptr(it, p, &size);
+    if (!mem) { it->fault = true; return 0; }
+    uint32_t w = (uint32_t)ir_type_bytes(ty);
+    if (w > size) { it->fault = true; return 0; }
+    uint64_t v = 0;
+    memcpy(&v, mem, w);
+    return v;
+}
+
+static void interp_store(Interp *it, uint64_t p, uint64_t v, IrType ty) {
+    uint64_t size = 0;
+    uint8_t *mem = interp_ptr(it, p, &size);
+    if (!mem) { it->fault = true; return; }
+    uint32_t w = (uint32_t)ir_type_bytes(ty);
+    if (w > size) { it->fault = true; return; }
+    memcpy(mem, &v, w);
+}
+
+// Walks one function from its entry block. Returns true when it reached a ret.
+static bool interp_run(Interp *it) {
+    const IrFunc *f = it->f;
+    const IrBlock *blk = ir_func_entry(f);
+    if (!blk) return false;
+    for (int guard = 0; guard < 20000; guard++) {
+        const IrInst *i = blk->first;
+        for (; i; i = i->next) {
+            it->steps++;
+            switch (i->op) {
+                case IR_CONST:
+                    it->vals[i->id] = (uint64_t)i->u.c.i;
+                    break;
+                case IR_GLOBAL: {
+                    int g = interp_global(it, i->u.global.name);
+                    if (g < 0) { it->fault = true; return false; }
+                    it->vals[i->id] = I_GLOBAL + (uint64_t)g;
+                    break;
+                }
+                case IR_ALLOCA: {
+                    if (it->na >= 128) { it->fault = true; return false; }
+                    it->vals[i->id] = I_ALLOCA + (uint64_t)it->na++;
+                    break;
+                }
+                case IR_LOAD:
+                    it->vals[i->id] = interp_load(it, it->vals[i->u.load.ptr],
+                                                  i->type);
+                    break;
+                case IR_STORE:
+                    interp_store(it, it->vals[i->u.store.ptr],
+                                 it->vals[i->u.store.val],
+                                 f->values[i->u.store.val].type);
+                    break;
+                case IR_ADD:
+                case IR_SUB:
+                case IR_MUL: {
+                    uint64_t a = it->vals[i->u.bin.a];
+                    uint64_t b = it->vals[i->u.bin.b];
+                    uint64_t r = i->op == IR_ADD ? a + b
+                               : i->op == IR_SUB ? a - b
+                                                 : a * b;
+                    it->vals[i->id] = r;
+                    break;
+                }
+                case IR_ICMP: {
+                    uint64_t a = it->vals[i->u.cmp.a];
+                    uint64_t b = it->vals[i->u.cmp.b];
+                    bool r = false;
+                    switch (i->u.cmp.pred) {
+                        case IR_ICMP_EQ: r = a == b; break;
+                        case IR_ICMP_NE: r = a != b; break;
+                        case IR_ICMP_SLT: r = (int64_t)a < (int64_t)b; break;
+                        case IR_ICMP_SLE: r = (int64_t)a <= (int64_t)b; break;
+                        case IR_ICMP_SGT: r = (int64_t)a > (int64_t)b; break;
+                        case IR_ICMP_SGE: r = (int64_t)a >= (int64_t)b; break;
+                        case IR_ICMP_ULT: r = a < b; break;
+                        case IR_ICMP_ULE: r = a <= b; break;
+                        case IR_ICMP_UGT: r = a > b; break;
+                        case IR_ICMP_UGE: r = a >= b; break;
+                        default: break;
+                    }
+                    it->vals[i->id] = r ? 1 : 0;
+                    break;
+                }
+                case IR_ZEXT:
+                case IR_SEXT:
+                case IR_TRUNC:
+                    it->vals[i->id] = it->vals[i->u.conv.v];
+                    break;
+                case IR_BR:
+                    blk = i->u.br.dest;
+                    goto next_block;
+                case IR_CONDBR: {
+                    uint64_t c = it->vals[i->u.condbr.cond];
+                    blk = c ? i->u.condbr.t : i->u.condbr.f;
+                    goto next_block;
+                }
+                case IR_RET:
+                    if (i->u.ret.val != IR_NOVAL)
+                        it->retval = it->vals[i->u.ret.val];
+                    it->returned = true;
+                    return true;
+                default:
+                    it->fault = true;
+                    return false;
+            }
+        }
+    next_block:
+        if (!blk) return false;
+    }
+    it->fault = true;
+    return false;
+}
+
+// ---- semantic cases through the interpreter -------------------------------
+
+#define EH_V_UNDEF_TEST 0x7FF9000000000003ULL
+
+static TestHost *start_sem(IrModule *m, const char *name, EhHost *h) {
+    eh_module_declare(m);
+    ir_module_global(m, "trace", 4, 4, false, false, NULL, 0);
+    ir_module_global(m, "seq", 8, 8, false, false, NULL, 0);
+    ir_module_global(m, "bound", 8, 8, false, false, NULL, 0);
+    IrFunc *fn = NULL;
+    return start_fn(m, name, IR_T_I64, &fn, h);
+}
+
+static void finish_sem(TestHost *t, Interp *it, IrModule *m) {
+    IrInst *c = ir_const_int(&t->b, IR_T_I64, 100);
+    ir_ret(&t->b, c->id);
+    t->terminated = true;
+    CHECK(interp_init(it, m, t->fn));
+    CHECK(interp_run(it));
+    CHECK(!it->fault);
+}
+
+static void test_sem_throw_catch_finally(void) {
+    IrModule *m = ir_module_new();
+    EhHost h;
+    TestHost *t = start_sem(m, "sem1", &h);
+    Sym sym;
+    memset(&sym, 0, sizeof sym);
+    Node *tr = try_node(block_node(throw_node(num_node(7))),
+                        block_node(expr_stmt(num_node(8))),
+                        block_node(expr_stmt(num_node(9))), &sym);
+    CHECK(eh_stmt(t->eh, tr));
+    Interp it;
+    finish_sem(t, &it, m);
+    CHECK(it.returned);
+    CHECK(it.retval == 100);
+    CHECK(interp_global_val(&it, "bound") == 7);
+    CHECK(interp_global_val(&it, "trace") == 2);
+    CHECK(interp_global_val(&it, "seq") == 9); // catch then finally
+    CHECK(interp_global_val(&it, "tandem_exception_flag") == 0);
+    CHECK(interp_global_val(&it, "tandem_exception_value") == EH_V_UNDEF_TEST);
+    interp_free(&it);
+    eh_state_free(t->eh);
+    ir_module_free(m);
+    free(t);
+}
+
+static void test_sem_uncaught_throw(void) {
+    IrModule *m = ir_module_new();
+    EhHost h;
+    TestHost *t = start_sem(m, "sem2", &h);
+    Node *th = throw_node(num_node(9));
+    th->line = 3;
+    CHECK(eh_stmt(t->eh, th));
+    CHECK(t->terminated);
+    Interp it;
+    CHECK(interp_init(&it, m, t->fn));
+    CHECK(interp_run(&it));
+    CHECK(!it.fault);
+    CHECK(it.returned);
+    CHECK(it.retval == EH_V_UNDEF_TEST);
+    CHECK(interp_global_val(&it, "tandem_exception_flag") == 1);
+    CHECK(interp_global_val(&it, "tandem_exception_value") == 9);
+    CHECK(interp_global_val(&it, "tandem_exc_line") == 3);
+    interp_free(&it);
+    eh_state_free(t->eh);
+    ir_module_free(m);
+    free(t);
+}
+
+static void test_sem_finally_on_throw_then_catch(void) {
+    IrModule *m = ir_module_new();
+    EhHost h;
+    TestHost *t = start_sem(m, "sem3", &h);
+    Sym sym;
+    memset(&sym, 0, sizeof sym);
+    Node *inner = try_node(block_node(throw_node(num_node(5))), NULL,
+                           block_node(expr_stmt(num_node(1))), NULL);
+    Node *outer = try_node(block_node(inner),
+                           block_node(expr_stmt(num_node(2))), NULL, &sym);
+    CHECK(eh_stmt(t->eh, outer));
+    Interp it;
+    finish_sem(t, &it, m);
+    CHECK(it.returned);
+    CHECK(it.retval == 100);
+    CHECK(interp_global_val(&it, "bound") == 5);
+    CHECK(interp_global_val(&it, "trace") == 2);
+    CHECK(interp_global_val(&it, "seq") == 2); // finally ran first
+    CHECK(interp_global_val(&it, "tandem_exception_flag") == 0);
+    interp_free(&it);
+    eh_state_free(t->eh);
+    ir_module_free(m);
+    free(t);
+}
+
+static void test_sem_return_through_finally(void) {
+    IrModule *m = ir_module_new();
+    EhHost h;
+    TestHost *t = start_sem(m, "sem4", &h);
+    Node *ret = node(N_RETURN, 4);
+    ret->as.ret.arg = num_node(21);
+    Node *tr = try_node(block_node(ret), NULL,
+                        block_node(expr_stmt(num_node(1))), NULL);
+    CHECK(eh_stmt(t->eh, tr));
+    Interp it;
+    finish_sem(t, &it, m);
+    CHECK(it.returned);
+    CHECK(it.retval == 21);
+    CHECK(interp_global_val(&it, "trace") == 1);
+    interp_free(&it);
+    eh_state_free(t->eh);
+    ir_module_free(m);
+    free(t);
+}
+
+static void test_sem_throw_in_finally_overrides_return(void) {
+    IrModule *m = ir_module_new();
+    EhHost h;
+    TestHost *t = start_sem(m, "sem5", &h);
+    Node *ret = node(N_RETURN, 4);
+    ret->as.ret.arg = num_node(1);
+    Node *tr = try_node(block_node(ret), NULL,
+                        block_node(throw_node(num_node(3))), NULL);
+    CHECK(eh_stmt(t->eh, tr));
+    Interp it;
+    CHECK(interp_init(&it, m, t->fn));
+    CHECK(interp_run(&it));
+    CHECK(!it.fault);
+    CHECK(it.returned);
+    CHECK(interp_global_val(&it, "tandem_exception_flag") == 1);
+    CHECK(interp_global_val(&it, "tandem_exception_value") == 3);
+    interp_free(&it);
+    eh_state_free(t->eh);
+    ir_module_free(m);
+    free(t);
+}
+
+static void test_sem_return_in_finally_overrides_throw(void) {
+    IrModule *m = ir_module_new();
+    EhHost h;
+    TestHost *t = start_sem(m, "sem6", &h);
+    Node *ret = node(N_RETURN, 5);
+    ret->as.ret.arg = num_node(2);
+    Node *tr = try_node(block_node(throw_node(num_node(1))), NULL,
+                        block_node(ret), NULL);
+    CHECK(eh_stmt(t->eh, tr));
+    Interp it;
+    finish_sem(t, &it, m);
+    CHECK(it.returned);
+    CHECK(it.retval == 2);
+    CHECK(interp_global_val(&it, "tandem_exception_flag") == 0);
+    interp_free(&it);
+    eh_state_free(t->eh);
+    ir_module_free(m);
+    free(t);
+}
+
+static void test_sem_defer_runs_after_rest(void) {
+    IrModule *m = ir_module_new();
+    EhHost h;
+    TestHost *t = start_sem(m, "sem7", &h);
+    Node *defer = node(N_DEFER, 1);
+    defer->as.deferStmt.body = block_node(expr_stmt(num_node(2)));
+    Node *blk = node(N_BLOCK, 1);
+    vec_push(blk->as.block.items, defer);
+    vec_push(blk->as.block.items, expr_stmt(num_node(1)));
+    host_stmt(t, blk);
+    Interp it;
+    finish_sem(t, &it, m);
+    CHECK(it.returned);
+    CHECK(it.retval == 100);
+    CHECK(interp_global_val(&it, "trace") == 2);
+    CHECK(interp_global_val(&it, "seq") == 2); // deferred statement last
+    interp_free(&it);
+    eh_state_free(t->eh);
+    ir_module_free(m);
+    free(t);
+}
+
+static void test_sem_break_through_finally(void) {
+    IrModule *m = ir_module_new();
+    EhHost h;
+    TestHost *t = start_sem(m, "sem8", &h);
+    t->loop = host_block_new(t, "loop");
+    {
+        IrBlock *here = t->b.block;
+        IrInst *before = t->b.before;
+        ir_builder_at(&t->b, t->loop);
+        IrInst *zero = ir_const_int(&t->b, IR_T_I64, 77);
+        ir_ret(&t->b, zero->id);
+        t->b.block = here;
+        t->b.before = before;
+    }
+    t->loop_depth = 1;
+    Node *brk = node(N_BREAK, 5);
+    Node *tr = try_node(block_node(brk), NULL,
+                        block_node(expr_stmt(num_node(1))), NULL);
+    CHECK(eh_stmt(t->eh, tr));
+    Interp it;
+    finish_sem(t, &it, m);
+    CHECK(it.returned);
+    CHECK(it.retval == 77); // the break landed at the loop head
+    CHECK(interp_global_val(&it, "trace") == 1);
+    interp_free(&it);
+    eh_state_free(t->eh);
+    ir_module_free(m);
+    free(t);
+}
+
 int main(void) {
     test_module_globals();
     test_throw_catch_finally();
@@ -611,6 +1044,14 @@ int main(void) {
     test_return_in_finally_overrides_throw();
     test_throw_in_finally_overrides_return();
     test_rethrow_from_catch();
+    test_sem_throw_catch_finally();
+    test_sem_uncaught_throw();
+    test_sem_finally_on_throw_then_catch();
+    test_sem_return_through_finally();
+    test_sem_throw_in_finally_overrides_return();
+    test_sem_return_in_finally_overrides_throw();
+    test_sem_defer_runs_after_rest();
+    test_sem_break_through_finally();
     test_defer_wraps_rest_of_block();
     if (fails) {
         fprintf(stderr, "%d check(s) failed\n", fails);
