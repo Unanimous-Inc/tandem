@@ -54,6 +54,7 @@ test: bin/tandem
 	./tests/run.sh
 	./tests/tooling.sh
 	./tests/elf.sh
+	./tests/own-elf.sh
 	./tests/elf-writer.sh
 	./tests/link.sh
 	./tests/guard-tests.sh
@@ -68,6 +69,7 @@ test: bin/tandem
 test-tools: bin/tandem
 	./tests/tooling.sh
 	./tests/ir-tests.sh
+	./tests/own-elf.sh
 	./tests/elf.sh
 	./tests/elf-writer.sh
 	./tests/link.sh

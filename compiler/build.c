@@ -6,6 +6,8 @@
 
 #include "ast.h"
 #include "irlower.h"
+#include "ownobj.h"
+#include "link.h"
 #include "version.h"
 #include "x64.h"
 #include "irlower.h"
@@ -420,17 +422,46 @@ static void probe_environment(void) {
     }
 }
 
+// The own backend never compiles a probe: it looks for the development header
+// and the library file instead, so a Tandem program compile starts no C
+// compiler at all.
+static bool path_readable(const char *path) { return access(path, R_OK) == 0; }
+
+static bool header_present(const char *header) {
+    static const char *const dirs[] = {
+        "/usr/include", "/usr/local/include", "/usr/include/x86_64-linux-gnu",
+        "/usr/local/include/x86_64-linux-gnu", NULL};
+    for (int i = 0; dirs[i]; i++)
+        if (path_readable(str_fmt("%s/%s", dirs[i], header))) return true;
+    return false;
+}
+
+static bool library_present(const char *name) {
+    static const char *const dirs[] = {
+        "/usr/lib/x86_64-linux-gnu", "/usr/lib64", "/usr/lib", "/lib/x86_64-linux-gnu",
+        "/lib64", NULL};
+    static const char *const suffixes[] = {".so", ".a", ".so.0", NULL};
+    for (int i = 0; dirs[i]; i++)
+        for (int j = 0; suffixes[j]; j++)
+            if (path_readable(str_fmt("%s/lib%s%s", dirs[i], name, suffixes[j]))) return true;
+    return false;
+}
+
 static bool have_sqlite(void) {
+    if (build_backend() == 1)
+        return header_present("sqlite3.h") && library_present("sqlite3");
     probe_environment();
     return have_sqlite_flag == 1;
 }
 
 static bool have_zstd(void) {
+    if (build_backend() == 1) return header_present("zstd.h") && library_present("zstd");
     probe_environment();
     return have_zstd_flag == 1;
 }
 
 static bool have_lzma(void) {
+    if (build_backend() == 1) return header_present("lzma.h") && library_present("lzma");
     probe_environment();
     return have_lzma_flag == 1;
 }
@@ -1102,6 +1133,11 @@ static int build_alloc(const char *out_path, const char *opt, bool keep, bool de
 // the link for the std tier; the core tier is the whole binary).
 static int build_own(const char *out_path, const char *opt, bool keep, bool debug,
                      Analyzed *analyzed, int tier) {
+    if (tier == TIER_ALLOC) {
+        fprintf(stderr, "tandem: the own backend supports the core and std tiers\n");
+        return 1;
+    }
+    (void)opt;
     // The core tier uses the S1 lowering; the std slice still uses the
     // temporary lowering until its own path lands.
     IrModule *mod = tier == TIER_CORE ? ir_lower_core(analyzed, tier)
@@ -1118,59 +1154,66 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     }
     char *asm_path = str_fmt("%s.s", out_path);
     write_file(asm_path, asm_text.data ? asm_text.data : "", asm_text.len);
-    free(asm_text.data);
     char *obj_path = str_fmt("%s.o", out_path);
-    char *cargv[12];
-    int n = 0;
-    cargv[n++] = (char *)cc_name();
-    cargv[n++] = (char *)opt;
-    if (debug) cargv[n++] = (char *)"-g";
-    cargv[n++] = (char *)"-c";
-    cargv[n++] = asm_path;
-    cargv[n++] = (char *)"-o";
-    cargv[n++] = obj_path;
-    cargv[n] = NULL;
-    int status = run(cargv);
-    if (status == 0) {
-        if (tier == TIER_CORE) {
-            char *argv[12];
-            n = 0;
-            argv[n++] = (char *)cc_name();
-            argv[n++] = (char *)opt;
-            argv[n++] = obj_path;
-            argv[n++] = (char *)"-no-pie";
-            argv[n++] = (char *)"-o";
-            argv[n++] = (char *)out_path;
-            argv[n] = NULL;
-            status = run(argv);
-        } else {
-            char *objects = arena_strdup(runtime_objects(debug));
-            char *objs[RUNTIME_MAX_FILES];
-            split_paths(objects, objs, RUNTIME_MAX_FILES - 1);
-            char *argv[160];
-            n = 0;
-            argv[n++] = (char *)cc_name();
-            const char *ld = ld_flag();
-            if (ld) argv[n++] = (char *)ld;
-            argv[n++] = obj_path;
-            for (int i = 0; objs[i] && n < 140; i++) argv[n++] = objs[i];
-            argv[n++] = (char *)"-no-pie";
-            argv[n++] = (char *)"-o";
-            argv[n++] = (char *)out_path;
-            if (debug) argv[n++] = (char *)"-g";
-            argv[n++] = (char *)"-pthread";
-            argv[n++] = (char *)"-lm";
-#ifndef __APPLE__
-            argv[n++] = (char *)"-ldl";
-            argv[n++] = (char *)"-Wl,--export-dynamic";
-#endif
-            if (have_sqlite()) argv[n++] = (char *)"-lsqlite3";
-            if (have_zstd()) argv[n++] = (char *)"-lzstd";
-            if (have_lzma()) argv[n++] = (char *)"-llzma";
-            argv[n] = NULL;
-            status = run(argv);
-        }
+    char aerr[256] = "";
+    if (!own_assemble_object(asm_text.data ? asm_text.data : "", obj_path, aerr, sizeof aerr)) {
+        fprintf(stderr, "tandem: own assembler: %s\n", aerr);
+        free(asm_text.data);
+        if (!keep) unlink(asm_path);
+        return 1;
     }
+    free(asm_text.data);
+
+    // Link with ld.lld directly: no clang driver for the program.
+    char *objects[RUNTIME_MAX_FILES];
+    int nobjects = 0;
+    objects[nobjects++] = obj_path;
+    if (tier != TIER_CORE) {
+        char *joined = arena_strdup(runtime_objects(debug));
+        char *rt[RUNTIME_MAX_FILES];
+        split_paths(joined, rt, RUNTIME_MAX_FILES - 2);
+        for (int i = 0; rt[i] && nobjects < RUNTIME_MAX_FILES - 1; i++) objects[nobjects++] = rt[i];
+    }
+    const char *libs[160];
+    int nlibs = 0;
+    libs[nlibs++] = "-lc";
+    libs[nlibs++] = "-lm";
+    libs[nlibs++] = "-lgcc";
+    if (have_sqlite()) libs[nlibs++] = "-lsqlite3";
+    if (have_zstd()) libs[nlibs++] = "-lzstd";
+    if (have_lzma()) libs[nlibs++] = "-llzma";
+    const Program *prog = analyzed->prog;
+    for (int i = 0; i < cli_libs.len && nlibs < 150; i++) {
+        const char *item = cli_libs.data[i];
+        libs[nlibs++] = strchr(item, '/') ? item : str_fmt("-l%s", item);
+    }
+    for (int i = 0; i < prog->externLibs.len && nlibs < 155; i++)
+        libs[nlibs++] = str_fmt("-l%s", prog->externLibs.data[i]);
+    const char *dirs[64];
+    int ndirs = 0;
+    for (int i = 0; i < cli_lib_dirs.len && ndirs < 30; i++) dirs[ndirs++] = cli_lib_dirs.data[i];
+    for (int i = 0; i < prog->libDirs.len && ndirs < 60; i++) dirs[ndirs++] = prog->libDirs.data[i];
+#ifndef __APPLE__
+    const char *flags[] = {"--export-dynamic", "-z", "notext"};
+    int nflags = 3;
+#else
+    const char *flags[] = {NULL};
+    int nflags = 0;
+#endif
+    LldLink spec;
+    memset(&spec, 0, sizeof spec);
+    spec.out_path = out_path;
+    spec.objects = (const char *const *)objects;
+    spec.nobjects = nobjects;
+    spec.lib_dirs = dirs;
+    spec.nlib_dirs = ndirs;
+    spec.libs = libs;
+    spec.nlibs = nlibs;
+    spec.flags = flags;
+    spec.nflags = nflags;
+    char lerr[256] = "";
+    int status = lld_link(&spec, lerr, sizeof lerr);
+    if (status != 0) fprintf(stderr, "tandem: own link failed: %s\n", lerr[0] ? lerr : "ld.lld");
     if (!keep) { unlink(asm_path); unlink(obj_path); }
     return status;
 }

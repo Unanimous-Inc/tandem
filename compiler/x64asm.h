@@ -227,6 +227,10 @@ bool x64_place_label(X64Code *c, const char *name, size_t addr);
 // Resolves every pending fixup; fails naming a label that was never bound.
 bool x64_finish(X64Code *c);
 
+// Parses one instruction line (mnemonic and operands, no label, no directive)
+// into `out`. Does not encode it; x64_code_emit does.
+bool x64_parse_insn_line(const char *line, X64Insn *out, char *err, size_t errsz);
+
 // Assembles AT&T text into `out` (the caller frees nothing extra; `out` holds
 // its own buffer). Returns false with a line-numbered sentence in `err`.
 bool x64_assemble(const char *text, X64Code *out, char *err, size_t errsz);
