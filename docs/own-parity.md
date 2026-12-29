@@ -40,8 +40,23 @@ it — when any count differs from that tally.
 These are the eight suites the own-suite runner knows. `PASS` means the suite
 exited zero with no failing case; a row is green only on that condition.
 
+Counts recorded at commit `2fb8006c0678340c78bd6683153ff9e40ba6e705feec8b7987c93f697843b96d`
+(main, 29 December 2026), from a run on `beasted`:
+
+```
+TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tmp/own-suite.md
+```
+
 | suite | LLVM path | own backend | passed | failed | state |
 | --- | --- | --- | ---: | ---: | --- |
+| run.sh | PASS | FAIL | 795 | 343 | open |
+| negative.sh | PASS | PASS | 81 | 0 | green |
+| differential.sh | PASS | FAIL | 91 | 5 | open |
+| cabi.sh | PASS | FAIL | 0 | 1 | open |
+| no-std.sh | PASS | FAIL | 11 | 6 | open |
+| gc-tests.sh | PASS | PASS | 2 | 0 | green |
+| guard-tests.sh | PASS | PASS | 4 | 0 | green |
+| docs.sh | PASS | PASS | 39 | 0 | green |
 
 ## Capabilities
 
