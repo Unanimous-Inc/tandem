@@ -1793,6 +1793,7 @@ Value tandem_entry(Value self, int argc, Value a0, Value a1, Value a2,
 void tandem_coro_switch(void **save_sp, void *new_sp);
 void *tandem_get_sp(void);
 void tandem_init(void);
+bool tandem_exe_path(char *buf, size_t cap);
 void tandem_dotenv_load(void);
 const char *tandem_env_value(const char *name);
 size_t tandem_dotenv_count(void);

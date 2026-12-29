@@ -25,6 +25,9 @@ double tandem_char_cost[256] = {[1 ... 255] = 1.0};
 #if !defined(__wasm__)
 #include <sys/mman.h>
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 // ---- arena allocator and garbage collector ------------------------------
 //
@@ -250,14 +253,42 @@ static RootFn *root_fns = NULL;
 static int nroot_fns = 0, cap_root_fns = 0;
 static char *stack_high = NULL; // approximate top of the main C stack
 
+// Absolute path of the running executable, or false when it cannot be read.
+// Linux exposes it through /proc; Darwin through _NSGetExecutablePath. The
+// runtime owns this so a produced program carries its own definition: the
+// compiler's copy lives in tandem itself, never in the program it builds.
+bool tandem_exe_path(char *buf, size_t cap) {
+    if (!buf || cap == 0) return false;
+#ifdef __APPLE__
+    uint32_t size = (uint32_t)cap;
+    if (_NSGetExecutablePath(buf, &size) != 0) return false;
+    buf[cap - 1] = 0;
+    return true;
+#elif defined(__wasm__)
+    (void)buf;
+    (void)cap;
+    return false;
+#else
+    ssize_t n = readlink("/proc/self/exe", buf, cap - 1);
+    if (n <= 0) return false;
+    buf[n] = 0;
+    return true;
+#endif
+}
+
 // ---- precise stack maps --------------------------------------------------
 
-// The own backend emits a TandemGcSite array into this section (gcmap.h). The
-// linker defines the bounds; both symbols are weak so a program built by the
-// LLVM path (or any program with no maps) links unchanged and the collector
-// falls back to the conservative stack scan.
-extern const TandemGcSite __start_tandem_gc_maps[] __attribute__((weak));
-extern const TandemGcSite __stop_tandem_gc_maps[] __attribute__((weak));
+// The own backend emits a TandemGcSite array into the `tandem_gc_maps`
+// section and delimits it with tandem_gc_maps_begin/end (gcmap.h). The weak
+// definitions here alias one empty site so a program built by the LLVM path
+// (or any program with no maps) links unchanged, and the own backend's strong
+// labels replace them. Definitions, not undefined weak references: ld64 on
+// Darwin refuses the latter at link time.
+static const TandemGcSite tandem_gc_maps_none[1] = {{0}};
+extern const TandemGcSite tandem_gc_maps_begin[1]
+    __attribute__((weak, alias("tandem_gc_maps_none")));
+extern const TandemGcSite tandem_gc_maps_end[1]
+    __attribute__((weak, alias("tandem_gc_maps_none")));
 static const TandemGcSite *stack_sites = NULL;
 static size_t nstack_sites = 0;
 
@@ -640,11 +671,12 @@ static void gc_collect(void) {
     mark_len = 0;
 
     // Prefer a linked section over a table installed by a test.
-    if (!stack_sites && &__start_tandem_gc_maps != NULL && &__stop_tandem_gc_maps != NULL) {
-        size_t bytes = (size_t)((const char *)__stop_tandem_gc_maps -
-                                (const char *)__start_tandem_gc_maps);
+    const char *map_lo = (const char *)tandem_gc_maps_begin;
+    const char *map_hi = (const char *)tandem_gc_maps_end;
+    if (!stack_sites && map_hi > map_lo) {
+        size_t bytes = (size_t)(map_hi - map_lo);
         if (bytes >= sizeof(TandemGcSite))
-            tandem_gc_set_stack_maps(__start_tandem_gc_maps, bytes);
+            tandem_gc_set_stack_maps(map_lo, bytes);
     }
     // Maps cover the main C stack only; a coroutine stack stays conservative.
     bool precise_stack = false;

@@ -308,7 +308,6 @@ static char *try_candidate(const char *dir, const char *name, const char *mid) {
 // found when the program is started from another directory.
 static bool exe_dir(char *buf, size_t cap) {
 #ifdef __APPLE__
-    extern bool tandem_exe_path(char *buf, size_t cap);
     return tandem_exe_path(buf, cap);
 #else
     ssize_t n = readlink("/proc/self/exe", buf, cap - 1);

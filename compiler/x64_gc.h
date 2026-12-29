@@ -42,4 +42,10 @@ uint32_t x64_gc_live_at(const IrFunc *f, const IrInst *call, IrVal *out, uint32_
 // which case no record is emitted and the frame stays conservatively scanned).
 bool x64_gc_safepoint(X64Ctx *ctx, const IrInst *i);
 
+// Delimits the map section across a module. `begin` resets the per-module
+// state before any function is emitted; `end` defines tandem_gc_maps_end
+// after the last record (a no-op when the module emitted no records).
+void x64_gc_module_begin(void);
+void x64_gc_module_end(X64Ctx *ctx);
+
 #endif // TANDEM_X64_GC_H
