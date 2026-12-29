@@ -1,0 +1,251 @@
+// Tandem source port of runtime/jsonwrite.c (runtime-in-Tandem stage, docs/without-llvm.md).
+//
+// Streaming JSON writer: turn the event sequence JSON.reader emits back into
+// JSON text, one chunk per event.
+//
+// A writer handle is an opaque positive number, distinct from a reader handle.
+// The differential against the C twin (the built-in `JSON.writer` and its
+// push/end/close entries) is tests/runtime-port/jsonwrite.tdm. The C
+// implementation stays the default.
+
+const JW_MAX_HANDLES = 32;
+const JW_MAX_DEPTH = 256;
+const JW_HANDLE_BASE = 32;
+
+let jwriters: any[] = [];
+
+fn jw_fresh(i: f64): any {
+  let kind: string[] = [];
+  let state: f64[] = [];
+  let k = 0;
+  while (k < JW_MAX_DEPTH) {
+    kind.push("");
+    state.push(0);
+    k++;
+  }
+  return {
+    used: true,
+    closed: false,
+    maxdepth: 128,
+    depth: 0,
+    root: 0,
+    haveDoc: false,
+    kind: kind,
+    state: state,
+    out: "",
+  };
+}
+
+export fn jsonwrite_is_handle(v: any): boolean {
+  if (kind v !== "number") return false;
+  return Math.floor(v) === v && v > JW_HANDLE_BASE && v <= JW_HANDLE_BASE + JW_MAX_HANDLES;
+}
+
+fn jw_get(v: any): any {
+  if (!jsonwrite_is_handle(v)) throw new Error("json: unknown writer handle");
+  const idx = Math.floor(v) - JW_HANDLE_BASE - 1;
+  if (idx < 0 || idx >= jwriters.length || !jwriters[idx].used) {
+    throw new Error("json: unknown writer handle");
+  }
+  return jwriters[idx];
+}
+
+fn jw_hex(cp: f64): string {
+  const hex = "0123456789abcdef";
+  return hex.slice(cp >>> 4, (cp >>> 4) + 1) + hex.slice(cp & 15, (cp & 15) + 1);
+}
+
+fn jw_escape(s: string): string {
+  let out = "";
+  let i = 0;
+  while (i < s.length) {
+    const cp = s.codePointAt(i);
+    if (cp === 34) out = out + "\\\"";
+    else if (cp === 92) out = out + "\\\\";
+    else if (cp === 8) out = out + "\\b";
+    else if (cp === 12) out = out + "\\f";
+    else if (cp === 10) out = out + "\\n";
+    else if (cp === 13) out = out + "\\r";
+    else if (cp === 9) out = out + "\\t";
+    else if (cp < 0x20) out = out + "\\u00" + jw_hex(cp);
+    else out = out + s[i];
+    i++;
+  }
+  return out;
+}
+
+fn jw_quoted(s: any): string {
+  if (kind s !== "string") throw new Error("json: a string event needs a string value");
+  return "\"" + jw_escape(s) + "\"";
+}
+
+// Marks the start of one value: emits the comma an enclosing array needs, or
+// the newline between two documents, and checks the slot can hold a value.
+fn jw_begin_value(w: any): void {
+  if (w.depth === 0) {
+    if (w.root === 1) throw new Error("json: push document-end before the next document");
+    if (w.haveDoc) w.out = w.out + "\n";
+    w.root = 0;
+    return;
+  }
+  const i = w.depth - 1;
+  if (w.kind[i] === "a") {
+    if (w.state[i] === 1) w.out = w.out + ",";
+    w.state[i] = 1;
+    return;
+  }
+  if (w.state[i] !== 1) throw new Error("json: expected a key before a value");
+  w.state[i] = 2;
+}
+
+fn jw_finish_value(w: any): void {
+  if (w.depth === 0) {
+    w.root = 1;
+    w.haveDoc = true;
+  }
+}
+
+export fn jsonwrite_writer(opts?: any): f64 {
+  let maxdepth = 128;
+  if (opts !== null && kind opts === "object" && !Array.isArray(opts)) {
+    if ("depth" in opts) {
+      const dv = opts.depth;
+      if (kind dv !== "number") {
+        throw new Error("json: writer depth must be a number from 1 to 256");
+      }
+      const d = dv;
+      if (Math.floor(d) !== d || d < 1 || d > JW_MAX_DEPTH) {
+        throw new Error("json: writer depth must be a number from 1 to 256");
+      }
+      maxdepth = Math.floor(d);
+    }
+  }
+  let i = 0;
+  while (i < JW_MAX_HANDLES) {
+    if (i >= jwriters.length) {
+      const w = jw_fresh(i);
+      w.maxdepth = maxdepth;
+      jwriters.push(w);
+      return JW_HANDLE_BASE + i + 1;
+    }
+    if (jwriters[i] === null) {
+      const w = jw_fresh(i);
+      w.maxdepth = maxdepth;
+      jwriters[i] = w;
+      return JW_HANDLE_BASE + i + 1;
+    }
+    i++;
+  }
+  throw new Error("json: too many open writers");
+}
+
+fn jw_push_event(w: any, ev: any): string {
+  if (w.closed) throw new Error("json: cannot push after JSON.end");
+  if (!(ev !== null && kind ev === "object" && !Array.isArray(ev))) {
+    throw new Error("json: writer event must be an object");
+  }
+  const type = ev.type;
+  const val = ev.value;
+  if (kind type !== "string") throw new Error("json: writer event needs a string type");
+  w.out = "";
+
+  if (type === "begin-object") {
+    if (w.depth >= w.maxdepth) {
+      throw new Error("json: nesting exceeds the writer depth limit of " + String(w.maxdepth));
+    }
+    jw_begin_value(w);
+    const i = w.depth;
+    w.depth++;
+    w.kind[i] = "o";
+    w.state[i] = 0;
+    w.out = w.out + "{";
+  } else if (type === "end-object") {
+    if (w.depth === 0 || w.kind[w.depth - 1] !== "o") {
+      throw new Error("json: end-object without a matching begin-object");
+    }
+    const i = w.depth - 1;
+    if (w.state[i] === 1) throw new Error("json: object has a key without a value");
+    w.depth--;
+    w.out = w.out + "}";
+    jw_finish_value(w);
+  } else if (type === "begin-array") {
+    if (w.depth >= w.maxdepth) {
+      throw new Error("json: nesting exceeds the writer depth limit of " + String(w.maxdepth));
+    }
+    jw_begin_value(w);
+    const i = w.depth;
+    w.depth++;
+    w.kind[i] = "a";
+    w.state[i] = 0;
+    w.out = w.out + "[";
+  } else if (type === "end-array") {
+    if (w.depth === 0 || w.kind[w.depth - 1] !== "a") {
+      throw new Error("json: end-array without a matching begin-array");
+    }
+    w.depth--;
+    w.out = w.out + "]";
+    jw_finish_value(w);
+  } else if (type === "key") {
+    if (w.depth === 0 || w.kind[w.depth - 1] !== "o") {
+      throw new Error("json: key outside an object");
+    }
+    const i = w.depth - 1;
+    if (w.state[i] === 1) throw new Error("json: the previous key has no value");
+    if (w.state[i] === 2) w.out = w.out + ",";
+    w.out = w.out + jw_quoted(val);
+    w.out = w.out + ":";
+    w.state[i] = 1;
+  } else if (type === "string") {
+    if (kind val !== "string") throw new Error("json: a string event needs a string value");
+    jw_begin_value(w);
+    w.out = w.out + jw_quoted(val);
+    jw_finish_value(w);
+  } else if (type === "number") {
+    if (kind val !== "number") throw new Error("json: a number event needs a number value");
+    jw_begin_value(w);
+    const d = val;
+    if (d !== d || d === Infinity || d === -Infinity) {
+      w.out = w.out + "null";
+    } else {
+      w.out = w.out + String(d);
+    }
+    jw_finish_value(w);
+  } else if (type === "boolean") {
+    if (kind val !== "boolean") throw new Error("json: a boolean event needs true or false");
+    jw_begin_value(w);
+    w.out = w.out + (val ? "true" : "false");
+    jw_finish_value(w);
+  } else if (type === "null") {
+    jw_begin_value(w);
+    w.out = w.out + "null";
+    jw_finish_value(w);
+  } else if (type === "document-end") {
+    if (w.depth !== 0) throw new Error("json: document-end inside a container");
+    if (w.root !== 1) throw new Error("json: document-end before a complete document");
+    w.root = 2;
+  } else {
+    throw new Error("json: unknown writer event type");
+  }
+  return w.out;
+}
+
+export fn jsonwrite_push(handle: any, ev: any): string {
+  const w = jw_get(handle);
+  return jw_push_event(w, ev);
+}
+
+export fn jsonwrite_end(handle: any): string {
+  const w = jw_get(handle);
+  if (w.closed) return "";
+  if (w.depth !== 0) throw new Error("json: writer ended inside a container");
+  if (w.root === 1) w.root = 2;
+  w.closed = true;
+  return "";
+}
+
+export fn jsonwrite_close(handle: any): void {
+  const w = jw_get(handle);
+  const idx = Math.floor(handle) - JW_HANDLE_BASE - 1;
+  // Mark the slot unused; the next writer call reuses it.
+  jwriters[idx] = null;
+}

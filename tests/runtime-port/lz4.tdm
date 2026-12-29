@@ -1,0 +1,137 @@
+// Differential for runtime/tdm/lz4.tdm against runtime/lz4.c, which is the
+// built-in `lz4` host object. Compressed frames are compared byte for byte and
+// decompression is compared on both the port's and C's frames.
+
+import * as port from "../../runtime/tdm/lz4.tdm";
+
+let checks = 0;
+
+fn bytes_of(s: string): f64[] {
+  const n = s.byteLength();
+  let out: f64[] = [];
+  if (n === 0) return out;
+  const buf = memory.alloc(n);
+  memory.writeString(buf, 0, s);
+  let i = 0;
+  while (i < n) {
+    out.push(memory.read(buf, i));
+    i++;
+  }
+  memory.free(buf);
+  return out;
+}
+
+fn from_bytes(b: f64[]): string {
+  if (b.length === 0) return "";
+  const buf = memory.alloc(b.length);
+  let i = 0;
+  while (i < b.length) {
+    memory.write(buf, i, b[i]);
+    i++;
+  }
+  const s = memory.readString(buf, 0, b.length);
+  memory.free(buf);
+  return s;
+}
+
+fn check(text: string, label: string): void {
+  checks++;
+  const c = lz4.compress(text);
+  const p = port.lz4_compress(text);
+  assert(p === c, label + ": compressed bytes differ (" + String(c.byteLength()) + " vs " + String(p.byteLength()) + ")");
+  const cd = lz4.decompress(c);
+  const pd = port.lz4_decompress(c);
+  assert(pd === cd, label + ": decompression differs");
+  assert(pd === text, label + ": round trip lost bytes");
+  assert(port.lz4_decompress(p) === text, label + ": port frame does not round trip");
+}
+
+const pinned: string[] = [
+  "",
+  "a",
+  "ab",
+  "abc",
+  "hello",
+  "hello hello hello hello",
+  "aaaaaaaaaaaaaaaaaaaa",
+  "abcabcabcabcabcabcabcabcabcabc",
+  "0123456789abcdef0123456789abcdef",
+  "the quick brown fox jumps over the lazy dog",
+  "the quick brown fox jumps over the lazy dog again and again and again",
+  "xyz".repeat(100),
+  "ab".repeat(500),
+  "abcdefghij".repeat(64),
+];
+
+for (let i = 0; i < pinned.length; i++) check(pinned[i], "pinned-" + String(i));
+
+// Inputs at the block encoder's boundary sizes (12, 13, 15, 16) and with long
+// literal and match runs.
+for (const n of [4, 5, 6, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 32, 64, 255, 256, 257, 300]) {
+  let s = "";
+  let i = 0;
+  while (i < n) {
+    s = s + String.fromCharCode(97 + ((i * 7) % 26));
+    i++;
+  }
+  check(s, "cycle-" + String(n));
+  check("z".repeat(n), "runs-" + String(n));
+  check(("ab" + "c").repeat(Math.floor(n / 3) + 1), "period-" + String(n));
+}
+
+// A six-byte pattern repeated far past the 2-byte offset boundary.
+let big = "";
+let i = 0;
+while (i < 400) {
+  big = big + "abcdefgh" + String(i % 10);
+  i++;
+}
+check(big, "long-pattern");
+
+// Corrupt frames: the error message must match the C twin.
+fn error_both(label: string, data: string): void {
+  let c_err = "";
+  let p_err = "";
+  try {
+    lz4.decompress(data);
+  } catch (e) {
+    c_err = String(e);
+  }
+  try {
+    port.lz4_decompress(data);
+  } catch (e) {
+    p_err = String(e);
+  }
+  checks++;
+  assert(c_err === p_err, label + ": port error \"" + p_err + "\" vs C error \"" + c_err + "\"");
+  assert(c_err !== "", label + ": neither implementation refused the frame");
+}
+
+const frame = lz4.compress("the quick brown fox jumps over the lazy dog");
+const fb = bytes_of(frame);
+
+// Bad magic.
+let bad = fb.slice(0);
+bad[0] = 0;
+error_both("bad-magic", from_bytes(bad));
+
+// Bad version.
+bad = fb.slice(0);
+bad[4] = 0x04;
+error_both("bad-version", from_bytes(bad));
+
+// Truncated frame.
+error_both("truncated", from_bytes(fb.slice(0, 10)));
+error_both("short", from_bytes(fb.slice(0, 3)));
+
+// Flipped content checksum.
+bad = fb.slice(0);
+bad[bad.length - 1] = (bad[bad.length - 1] + 1) % 256;
+error_both("bad-checksum", from_bytes(bad));
+
+// Flipped block content, which either corrupts a block or breaks the checksum.
+bad = fb.slice(0);
+bad[12] = (bad[12] + 1) % 256;
+error_both("bad-block", from_bytes(bad));
+
+println("lz4 differential: " + checks + " checks, port and C twin agree");

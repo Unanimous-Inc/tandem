@@ -1,0 +1,215 @@
+// Differential for runtime/tdm/jsonwrite.tdm against runtime/jsonwrite.c,
+// which is the built-in `JSON` writer. Every event sequence is driven through
+// both writers, comparing each chunk and the end result; error paths compare
+// the thrown message too.
+
+import * as port from "../../runtime/tdm/jsonwrite.tdm";
+
+let checks = 0;
+
+fn eq(label: string, got: string, want: string): void {
+  checks++;
+  assert(got === want, label + ": port \"" + got + "\" vs C \"" + want + "\"");
+}
+
+fn drive_c(events: any[], opts: any): string {
+  let w = 0;
+  if (opts === undefined) w = JSON.writer();
+  else w = JSON.writer(opts);
+  let out = "";
+  let i = 0;
+  while (i < events.length) {
+    out = out + JSON.push(w, events[i]);
+    i++;
+  }
+  out = out + JSON.end(w);
+  JSON.close(w);
+  return out;
+}
+
+fn drive_port(events: any[], opts: any): string {
+  let w = 0;
+  if (opts === undefined) w = port.jsonwrite_writer();
+  else w = port.jsonwrite_writer(opts);
+  let out = "";
+  let i = 0;
+  while (i < events.length) {
+    out = out + port.jsonwrite_push(w, events[i]);
+    i++;
+  }
+  out = out + port.jsonwrite_end(w);
+  port.jsonwrite_close(w);
+  return out;
+}
+
+fn check(label: string, events: any[]): void {
+  eq(label, drive_port(events, undefined), drive_c(events, undefined));
+}
+
+const obj: any[] = [
+  { type: "begin-object" },
+  { type: "key", value: "kind" },
+  { type: "string", value: "object" },
+  { type: "key", value: "n" },
+  { type: "number", value: 1 },
+  { type: "end-object" },
+  { type: "document-end" },
+];
+check("object", obj);
+
+const arr: any[] = [
+  { type: "begin-array" },
+  { type: "number", value: 1 },
+  { type: "number", value: 2.5 },
+  { type: "boolean", value: true },
+  { type: "boolean", value: false },
+  { type: "null" },
+  { type: "string", value: "hi" },
+  { type: "end-array" },
+  { type: "document-end" },
+];
+check("array", arr);
+
+const nested: any[] = [
+  { type: "begin-object" },
+  { type: "key", value: "a" },
+  { type: "begin-array" },
+  { type: "begin-object" },
+  { type: "end-object" },
+  { type: "begin-array" },
+  { type: "end-array" },
+  { type: "end-array" },
+  { type: "key", value: "b" },
+  { type: "string", value: "" },
+  { type: "end-object" },
+  { type: "document-end" },
+];
+check("nested", nested);
+
+// Two documents separated by document-end, and a second document without it.
+check("two-docs", [
+  { type: "number", value: 1 },
+  { type: "document-end" },
+  { type: "number", value: 2 },
+  { type: "document-end" },
+  { type: "string", value: "three" },
+  { type: "document-end" },
+]);
+
+// Strings: every escape, control characters, quotes, backslashes, unicode.
+const texts: string[] = [
+  "plain",
+  "a\"b",
+  "a\\b",
+  "\n\r\t",
+  "line1\nline2",
+  "\u0008\u000c",
+  "null\u0000byte",
+  "\u0001\u001f",
+  "héllo ü",
+  "quote \" and \\ slash",
+  "[a](b)",
+];
+for (const t of texts) {
+  check("string " + t.length, [
+    { type: "string", value: t },
+    { type: "document-end" },
+  ]);
+  check("key " + t.length, [
+    { type: "begin-object" },
+    { type: "key", value: t },
+    { type: "null" },
+    { type: "end-object" },
+    { type: "document-end" },
+  ]);
+}
+
+// Numbers: integers, fractions, exponents, non-finite values.
+const nums: any[] = [
+  0,
+  1,
+  -1,
+  2.5,
+  1e21,
+  1e-7,
+  1234567890,
+  -0.125,
+  NaN,
+  Infinity,
+  -Infinity,
+];
+for (const n of nums) {
+  check("number", [
+    { type: "number", value: n },
+    { type: "document-end" },
+  ]);
+}
+
+// Options: depth limit allows a nested document at the limit and refuses the
+// next level with the same message as the C twin.
+eq(
+  "depth-ok",
+  drive_port([{ type: "begin-array" }, { type: "begin-array" }, { type: "end-array" },
+    { type: "end-array" }, { type: "document-end" }], { depth: 2 }),
+  drive_c([{ type: "begin-array" }, { type: "begin-array" }, { type: "end-array" },
+    { type: "end-array" }, { type: "document-end" }], { depth: 2 }),
+);
+
+fn error_both(label: string, events: any[], opts: any): void {
+  let c_err = "";
+  let p_err = "";
+  try {
+    drive_c(events, opts);
+  } catch (e) {
+    c_err = String(e);
+  }
+  try {
+    drive_port(events, opts);
+  } catch (e) {
+    p_err = String(e);
+  }
+  checks++;
+  assert(c_err === p_err, label + ": port error \"" + p_err + "\" vs C error \"" + c_err + "\"");
+  assert(c_err !== "", label + ": neither implementation refused an invalid stream");
+}
+
+error_both("depth-over", [
+  { type: "begin-array" },
+  { type: "begin-array" },
+  { type: "begin-array" },
+  { type: "end-array" },
+  { type: "end-array" },
+  { type: "end-array" },
+], { depth: 2 });
+error_both("bad-depth", [], { depth: 0 });
+error_both("bad-depth-type", [], { depth: "x" });
+error_both("value-without-key", [
+  { type: "begin-object" },
+  { type: "null" },
+], undefined);
+error_both("key-without-value", [
+  { type: "begin-object" },
+  { type: "key", value: "k" },
+  { type: "end-object" },
+], undefined);
+error_both("end-object-mismatch", [{ type: "end-object" }], undefined);
+error_both("end-array-mismatch", [{ type: "end-array" }], undefined);
+error_both("key-outside", [{ type: "key", value: "k" }], undefined);
+error_both("unknown-event", [{ type: "nope" }], undefined);
+error_both("doc-end-inside", [
+  { type: "begin-object" },
+  { type: "document-end" },
+], undefined);
+error_both("doc-end-before-value", [{ type: "document-end" }], undefined);
+error_both("string-type", [{ type: "string", value: 5 }], undefined);
+error_both("number-type", [{ type: "number", value: "x" }], undefined);
+error_both("boolean-type", [{ type: "boolean", value: 1 }], undefined);
+error_both("key-type", [
+  { type: "begin-object" },
+  { type: "key", value: 7 },
+], undefined);
+error_both("end-inside", [{ type: "begin-array" }], undefined);
+error_both("missing-type", [{ value: 1 }], undefined);
+error_both("event-not-object", [5], undefined);
+
+println("jsonwrite differential: " + checks + " checks, port and C twin agree");

@@ -1,0 +1,95 @@
+// Differential for runtime/tdm/path.tdm against runtime/path.c, which is the
+// built-in `path` host object. Every function is compared on the same inputs:
+// a pinned edge corpus plus every combination of path tokens up to length 3.
+//
+// The C twin is the default; this program proves the Tandem port answers the
+// same string for every input before it may be selected.
+
+import * as port from "../../runtime/tdm/path.tdm";
+
+let checks = 0;
+
+fn eq(label: string, input: string, got: string, want: string): void {
+  checks++;
+  assert(got === want, label + " differs on \"" + input + "\": port \"" + got + "\" vs C \"" + want + "\"");
+}
+
+fn check_one(p: string): void {
+  eq("normalize", p, port.path_normalize(p), path.normalize(p));
+  eq("basename", p, port.path_basename(p), path.basename(p));
+  eq("dirname", p, port.path_dirname(p), path.dirname(p));
+  eq("extname", p, port.path_extname(p), path.extname(p));
+  eq("isAbsolute", p, String(port.path_is_absolute(p)), String(path.isAbsolute(p)));
+}
+
+const pinned: string[] = [
+  "", ".", "..", "...", "/", "//", "///", "/.", "/..", "/../..", "/.",
+  "a", "a/", "a//b", "a/b/", "/a/b/", "/a//b", "a/./b", "a/../b", "a/b/..",
+  "../x", "x/../..", "/a/../../b", "a.tar.gz", ".hidden", ".config/x",
+  "a.", "a.b.", "dir/file.txt", "dir/.bashrc", "a\\b", "a\\b/c", "é/./x",
+  "é/ü.txt", "trailing///", "/a/../b/c", "a/..", "/..", "..",
+];
+for (const p of pinned) check_one(p);
+
+// Every combination of tokens up to length 3 (single tokens, then pairs, then
+// triples) so paths with repeated separators, dots and components cross the
+// splitter in every order it can see them.
+const tokens: string[] = ["", ".", "..", "a", "b", "/", "c/", "x.y", ""];
+for (const a of tokens) {
+  check_one(a);
+  for (const b of tokens) {
+    check_one(a + b);
+    for (const c of tokens) {
+      check_one(a + b + c);
+    }
+  }
+}
+
+// join: 0..4 pieces, including empty strings and absolute pieces in the middle.
+const pieces: string[] = ["", ".", "..", "a", "b", "/x", "y/", "c.d"];
+eq("join", "(none)", port.path_join(), path.join());
+eq("join", "(one)", port.path_join("a"), path.join("a"));
+for (const a of pieces) {
+  eq("join", a, port.path_join(a), path.join(a));
+  eq("join", a + ",a", port.path_join(a, "a"), path.join(a, "a"));
+  for (const b of pieces) {
+    const ab = a + "|" + b;
+    eq("join", ab, port.path_join(a, b), path.join(a, b));
+    for (const c of pieces) {
+      const abc = ab + "|" + c;
+      eq("join", abc, port.path_join(a, b, c), path.join(a, b, c));
+    }
+  }
+}
+// More than six pieces: the variadic host call must carry them all.
+eq(
+  "join-many",
+  "8 parts",
+  port.path_join("a", "b", "c", "d", "e", "f", "g", ".."),
+  path.join("a", "b", "c", "d", "e", "f", "g", ".."),
+);
+
+// resolve: absolute paths are returned normalized; relative ones pick up the
+// working directory, which both implementations read from the same process.
+const resolvable: string[] = ["/a/b", "/a/../b", "/", "a/b", ".", "..", "a/../b", ""];
+for (const r of resolvable) {
+  eq("resolve", r, port.path_resolve(r), path.resolve(r));
+}
+eq("resolve", "/a|b", port.path_resolve("/a", "b"), path.resolve("/a", "b"));
+eq("resolve", "a|b|c", port.path_resolve("a", "b", "c"), path.resolve("a", "b", "c"));
+eq("resolve", "a|/b", port.path_resolve("a", "/b"), path.resolve("a", "/b"));
+
+// relative: every ordered pair from a smaller corpus.
+const relatives: string[] = ["/a/b", "/a/b/c", "/a/d", "/", "/x", "a/b", "a", ".", "../a"];
+for (const from of relatives) {
+  for (const to of relatives) {
+    eq(
+      "relative",
+      from + " -> " + to,
+      port.path_relative(from, to),
+      path.relative(from, to),
+    );
+  }
+}
+
+println("path differential: " + checks + " checks, port and C twin agree");

@@ -3122,6 +3122,18 @@ if wanted own-parity; then
     fi
 fi
 
+# ------------------------------------------------------------ runtime port
+# S6 of docs/without-llvm.md: each Tandem port in runtime/tdm/ is compared with
+# its C twin on the same inputs by its test in tests/runtime-port/. The C file
+# stays the default; the differential is what makes a port selectable.
+if wanted runtime-port; then
+    if out=$("$here/runtime-port.sh" 2>&1); then
+        ok "runtime-port ($(printf '%s' "$out" | tail -n 1))"
+    else
+        bad runtime-port "$(printf '%s' "$out" | tr '\n' '|')"
+    fi
+fi
+
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
 if [ "$skip" -gt 0 ]; then printf ' (%d groups skipped)' "$skip"; fi
 printf '\n'
