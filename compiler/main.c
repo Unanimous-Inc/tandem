@@ -101,8 +101,9 @@ static const char *USAGE =
     "  --lib <x>     link a library: a bare name is -l<name>, a path is the file\n"
     "  --lib-path <d> add a library search directory, recorded in the rpath\n"
     "  --no-std      build without the standard library (the core tier)\n"
-    "  --tiny        (v5.1, build) freestanding single-segment ELF, no linker\n"
-    "                (off by default; core tier and the own backend only)\n"
+    "  --tiny        (v5.1, build) freestanding single-segment ELF; now the\n"
+    "                default for core-tier programs on the own backend (kept for\n"
+    "                compatibility; richer tiers fall back to the full binary)\n"
     "  --tier <t>    runtime tier: core, alloc or std (default: std)\n"
     "  --backend <b> code generator: llvm (default) or own (x86-64 frame slots)\n"
     "                (TANDEM_BACKEND sets the same switch)\n"
@@ -365,12 +366,7 @@ int main(int argc, char **argv) {
         opts.file = pkg_driver(opts.file);
 
     if (opts.tier >= 0) build_set_tier(opts.tier);
-    if (opts.tiny && opts.backend == 0) {
-        fprintf(stderr, "tandem: --tiny uses the own backend and cannot run with --backend llvm\n");
-        return 2;
-    }
     if (opts.tiny) build_set_tiny(true);
-    if (opts.tiny && opts.backend < 0) build_set_backend(1);
     if (opts.backend >= 0) build_set_backend(opts.backend);
     const char *command = opts.command;
     const char *file = opts.file;

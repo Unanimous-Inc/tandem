@@ -1439,12 +1439,18 @@ static bool tiny_uses_call(const IrModule *m, const char *name) {
     return false;
 }
 
-static int build_own_tiny(const char *out_path, bool keep, Analyzed *analyzed, int tier) {
-    if (tier != TIER_CORE) {
-        fprintf(stderr,
-                "tandem: --tiny supports the core tier only; add #![no_std] or build with --no-std\n");
-        return 1;
-    }
+static bool tiny_platform_supported(void) {
+#if defined(__linux__) && defined(__x86_64__)
+    return true;
+#else
+    return false;
+#endif
+}
+
+static int build_own_tiny(const char *out_path, bool keep, Analyzed *analyzed, int tier,
+                          bool quiet) {
+    (void)quiet;
+    if (tier != TIER_CORE) return 1;
     IrModule *mod = ir_lower_core(analyzed, tier);
     if (!mod) return 1;
     {
@@ -1523,6 +1529,9 @@ static int build_own_tiny(const char *out_path, bool keep, Analyzed *analyzed, i
     if (keep) {
         char *asm_path = str_fmt("%s.s", out_path);
         write_file(asm_path, asm_text.data ? asm_text.data : "", asm_text.len);
+        char *obj_path = str_fmt("%s.o", out_path);
+        char oerr[256] = "";
+        own_assemble_object(asm_text.data ? asm_text.data : "", obj_path, oerr, sizeof oerr);
     }
     bool wrote = tiny_write_executable(out_path, asm_text.data ? asm_text.data : "", terr,
                                        sizeof terr);
@@ -1549,7 +1558,14 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
     int tier = effective_tier(main_module);
-    if (g_tiny) return build_own_tiny(out_path, keep, &analyzed, tier);
+    // The own backend's default for the core tier is the freestanding single
+    // segment ELF; --tiny asks for it even when another backend was selected.
+    // Richer tiers fall through to the full build path.
+    if (tier == TIER_CORE && tiny_platform_supported() &&
+        (g_tiny || build_backend() == 1)) {
+        if (build_own_tiny(out_path, keep, &analyzed, tier, true) == 0) return 0;
+        fprintf(stderr, "tandem: tiny layout unavailable; building the full binary\n");
+    }
     if (build_backend() == 1) {
         if (tier == TIER_ALLOC) {
             compile_error(0, 0, "the own backend supports the core and std tiers");
@@ -2075,7 +2091,8 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
     uint64_t key = 0;
     char *pubdir = NULL;
     char *pub_bin = NULL;
-    if (build_backend() != 1 && !keep && program_cache_key(path, opt, debug, true, &key)) {
+    if (build_backend() != 1 && !g_tiny && !keep &&
+        program_cache_key(path, opt, debug, true, &key)) {
         char *root = cache_root();
         mkdir_p(root);
         pubdir = str_fmt("%s/run-%016" PRIx64, root, key);
@@ -2134,7 +2151,8 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
 // always compiles. Returns the clang status.
 int build_cached(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     uint64_t key = 0;
-    if (build_backend() == 1 || keep || !program_cache_key(path, opt, debug, false, &key))
+    if (build_backend() == 1 || g_tiny || keep ||
+        !program_cache_key(path, opt, debug, false, &key))
         return build(path, out_path, opt, keep, debug);
     char *root = cache_root();
     mkdir_p(root);
