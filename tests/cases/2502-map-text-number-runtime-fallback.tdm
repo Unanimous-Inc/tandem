@@ -1,0 +1,10 @@
+// A statically typed string can still be undefined at run time (a subscript
+// past the end of a string is the language's example), and the fused path must
+// then fall back to the ordinary concatenation instead of reading a Str header.
+
+const s: string = "a";
+const m = new Map();
+m.set(s[1] + 5, "fallback");
+assert(m.get("undefined5") === "fallback");
+assert(m.has(s[1] + 5) === true);
+assert(m.has("undefined" + 5) === true);

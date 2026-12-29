@@ -4906,6 +4906,93 @@ static Val emit_str_charcode(IRGen *g, FnEmitter *f, Node *e, char *recv,
     return v;
 }
 
+// The fused key paths for Map and Set calls whose receiver is not statically a
+// class: `m.has("k" + n)` builds and hashes the key bytes without a temporary
+// Str, `m.set("k" + n, v)` hashes the digits as they are written, and numeric
+// `has`/`add` skip the tag tests inside the runtime hash. A receiver that is
+// not the exact native class takes the ordinary method call inside the helper,
+// so subclasses and same-named user methods keep their semantics.
+static bool emit_fast_collection_call(IRGen *g, FnEmitter *f, Node *e, Val recv_val,
+                                   Val *result) {
+    if (!e->as.call.callee || e->as.call.callee->kind != N_MEMBER) return false;
+    Node *member = e->as.call.callee;
+    if (member->as.member.optional || e->as.call.optional) return false;
+    const char *prop = member->as.member.prop;
+    if (!prop) return false;
+    bool is_has = strcmp(prop, "has") == 0;
+    bool is_set = strcmp(prop, "set") == 0;
+    bool is_add = strcmp(prop, "add") == 0;
+    NodeVec *args = &e->as.call.args;
+    if (is_has && args->len != 1) return false;
+    if (is_set && args->len != 2) return false;
+    if (is_add && args->len != 1) return false;
+    if (!is_has && !is_set && !is_add) return false;
+    Node *arg = args->data[0];
+    Node *l = NULL;
+    Node *r = NULL;
+    bool text_num = false;
+    if (arg->kind == N_BINARY && arg->as.binary.op == OP_ADD) {
+        l = arg->as.binary.left;
+        r = arg->as.binary.right;
+        if (l->t && r->t && l->t->k == TY_STRING && r->t->k == TY_NUMBER)
+            text_num = true;
+    }
+    char *recv = box(f, recv_val);
+    if (text_num && is_has) {
+        Val tv = emit_expr(g, f, l);
+        char *tbox = box(f, tv);
+        Val nv = emit_expr(g, f, r);
+        char *nbox = box(f, nv);
+        declare(g, "tandem_map_has_text_num", "i64 (i64, i64, i64, i32, i32)");
+        char *v = tmp(f);
+        emit_call_here(f, e->line, e->col);
+        emit(f, "%s = call i64 @tandem_map_has_text_num(i64 %s, i64 %s, i64 %s, "
+                "i32 %d, i32 %d)",
+             v, recv, tbox, nbox, e->line, e->col);
+        *result = (Val){v, REP_I64};
+        return true;
+    }
+    if (text_num && is_set) {
+        Val tv = emit_expr(g, f, l);
+        char *tbox = box(f, tv);
+        Val nv = emit_expr(g, f, r);
+        char *nbox = box(f, nv);
+        Val vv = emit_expr(g, f, args->data[1]);
+        char *vbox = box(f, vv);
+        declare(g, "tandem_map_set_text_num", "i64 (i64, i64, i64, i64, i32, i32)");
+        char *v = tmp(f);
+        emit_call_here(f, e->line, e->col);
+        emit(f, "%s = call i64 @tandem_map_set_text_num(i64 %s, i64 %s, i64 %s, "
+                "i64 %s, i32 %d, i32 %d)",
+             v, recv, tbox, nbox, vbox, e->line, e->col);
+        *result = (Val){v, REP_I64};
+        return true;
+    }
+    if (is_has && arg->t && arg->t->k == TY_NUMBER) {
+        Val kv = emit_expr(g, f, arg);
+        char *kbox = box(f, kv);
+        declare(g, "tandem_map_has_num", "i64 (i64, i64, i32, i32)");
+        char *v = tmp(f);
+        emit_call_here(f, e->line, e->col);
+        emit(f, "%s = call i64 @tandem_map_has_num(i64 %s, i64 %s, i32 %d, i32 %d)", v,
+             recv, kbox, e->line, e->col);
+        *result = (Val){v, REP_I64};
+        return true;
+    }
+    if (is_add && arg->t && arg->t->k == TY_NUMBER) {
+        Val kv = emit_expr(g, f, arg);
+        char *kbox = box(f, kv);
+        declare(g, "tandem_set_add_num", "i64 (i64, i64, i32, i32)");
+        char *v = tmp(f);
+        emit_call_here(f, e->line, e->col);
+        emit(f, "%s = call i64 @tandem_set_add_num(i64 %s, i64 %s, i32 %d, i32 %d)", v,
+             recv, kbox, e->line, e->col);
+        *result = (Val){v, REP_I64};
+        return true;
+    }
+    return false;
+}
+
 static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     NodeVec *args = &e->as.call.args;
     // The body of a reserved builder loop: the literal's bytes go straight at
@@ -5160,6 +5247,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
     if (virtual_call) {
         // The receiver's real class decides which implementation runs.
         Val recv = emit_expr(g, f, e->as.call.callee->as.member.object);
+        Val fast_result;
+        if (!has_spread && emit_fast_collection_call(g, f, e, recv, &fast_result))
+            return fast_result;
         if (has_spread) {
             Argv argv = emit_argv(g, f, args);
             declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");
@@ -5196,6 +5286,9 @@ static Val emit_call(IRGen *g, FnEmitter *f, Node *e) {
         Val recv = emit_expr(g, f, member->as.member.object);
         if (member->as.member.optional || e->as.call.optional)
             emit_chain_check(f, box(f, recv));
+        Val fast_result;
+        if (!has_spread && emit_fast_collection_call(g, f, e, recv, &fast_result))
+            return fast_result;
         if (has_spread) {
             Argv argv = emit_argv(g, f, args);
             declare(g, "tandem_obj_call", "i64 (i64, ptr, i32, ptr, i32, i32)");

@@ -1,0 +1,29 @@
+// The fused text-and-number path only handles the exact Map and Set classes.
+// Another receiver with the same method name keeps the ordinary method call,
+// and a Set lookup through the path answers membership.
+
+class Box {
+  last: string = "";
+  has(self: Box, k: string): boolean {
+    self.last = k;
+    return k === "k5";
+  }
+  set(self: Box, k: string, v: f64): Box {
+    self.last = k;
+    return self;
+  }
+}
+
+const b = new Box();
+const back = b.set("k" + 5, 1);
+assert(back === b);
+assert(b.last === "k5");
+assert(b.has("k" + 5) === true);
+assert(b.last === "k5");
+assert(b.has("k" + 6) === false);
+
+const s = new Set();
+s.add("k" + 3);
+assert(s.has("k" + 3) === true);
+assert(s.has("k" + 4) === false);
+assert(s.size === 1);
