@@ -2636,6 +2636,62 @@ TDM
     fi
 fi
 
+# ---------------------------------------------------------------- backend
+#
+# The backend switch: TANDEM_BACKEND and --backend choose the code generator;
+# LLVM stays the default and an unknown name is refused by name instead of
+# falling back to it. Whether the own backend builds and runs programs is the
+# own suites' question (tests/x64-backend.sh, tests/own-suite.sh); this group
+# proves the switch itself reaches the own code generator, which already writes
+# `\t.file "<tandem-own>"` into the assembly it keeps.
+if wanted backend; then
+    printf 'println("backend");\n' >"$work/backend.tdm"
+
+    for form in "--backend bogus" "--backend=bogus"; do
+        # shellcheck disable=SC2086
+        if out=$("$tandem" build $form "$work/backend.tdm" -o "$work/bogus" 2>&1); then
+            bad "backend ($form is refused)" "the build succeeded"
+        elif printf '%s' "$out" | grep -q "unknown backend"; then
+            ok "backend ($form is refused by name)"
+        else
+            bad "backend ($form is refused by name)" "got: $(printf '%s' "$out" | tr '\n' ' ')"
+        fi
+    done
+
+    if out=$(TANDEM_BACKEND=bogus "$tandem" build "$work/backend.tdm" -o "$work/bogus" 2>&1); then
+        bad "backend (TANDEM_BACKEND=bogus is refused)" "the build succeeded"
+    elif printf '%s' "$out" | grep -q "unknown TANDEM_BACKEND"; then
+        ok "backend (TANDEM_BACKEND=bogus is refused by name)"
+    else
+        bad "backend (TANDEM_BACKEND=bogus is refused by name)" "got: $(printf '%s' "$out" | tr '\n' ' ')"
+    fi
+
+    XDG_CACHE_HOME="$work/cache" TANDEM_BACKEND=own "$tandem" build --keep "$work/backend.tdm" \
+        -o "$work/own" >"$work/own-build.log" 2>&1
+    if [ -f "$work/own.s" ] && grep -q '<tandem-own>' "$work/own.s" && [ ! -e "$work/own.ll" ]; then
+        ok "backend (TANDEM_BACKEND=own reaches the own code generator)"
+    else
+        bad "backend (TANDEM_BACKEND=own reaches the own code generator)" \
+            "files: $(ls "$work/own"* 2>/dev/null | tr '\n' ' '); $(tail -2 "$work/own-build.log" | tr '\n' ' ')"
+    fi
+
+    "$tandem" build --backend=own --keep "$work/backend.tdm" -o "$work/own2" >"$work/own2-build.log" 2>&1
+    if [ -f "$work/own2.s" ] && grep -q '<tandem-own>' "$work/own2.s" && [ ! -e "$work/own2.ll" ]; then
+        ok "backend (--backend=own reaches the own code generator)"
+    else
+        bad "backend (--backend=own reaches the own code generator)" \
+            "files: $(ls "$work/own2"* 2>/dev/null | tr '\n' ' '); $(tail -2 "$work/own2-build.log" | tr '\n' ' ')"
+    fi
+
+    "$tandem" build --keep "$work/backend.tdm" -o "$work/def" >"$work/def-build.log" 2>&1
+    if [ -x "$work/def" ] && [ ! -e "$work/def.s" ]; then
+        ok "backend (the default stays LLVM)"
+    else
+        bad "backend (the default stays LLVM)" \
+            "files: $(ls "$work/def"* 2>/dev/null | tr '\n' ' '); $(tail -2 "$work/def-build.log" | tr '\n' ' ')"
+    fi
+fi
+
 # ------------------------------------------------------- conflict markers
 #
 # A conflict marker that reaches a commit is a night of the crew's time: a

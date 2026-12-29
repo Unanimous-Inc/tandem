@@ -15,6 +15,7 @@ are slower or noisier.
 | layout | `tests/layout-tests.sh` | tagged value encoding and struct/tuple/array layouts for the own backend (`make test-layout`) |
 | negative | `tests/negative.sh` | the compiler **refuses** bad programs, at compile time |
 | differential | `tests/differential.sh` | Tandem and a reference language agree, or differ on the record |
+| own backend | `tests/own-suite.sh` | the eight suites under `TANDEM_BACKEND=own`, and the tally of which pass and the named reason for each failure (`docs/without-llvm.md`) |
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
 | pool | `tests/pool-tests.sh` | the worker pool's C interface (`make test-pool`) |
 | site docs | `tests/site-docs.sh` | the website's MDX: the frontmatter contract and every Tandem sample (`make test-site-docs`) |
