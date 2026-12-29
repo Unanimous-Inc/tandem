@@ -1991,7 +1991,7 @@ static void emit_stmt(L *l, Node *n) {
             return;
         }
         case N_TRY: {
-            if (!l->std_tier || !n->as.tryStmt.handler || n->as.tryStmt.finalizer || l->ncatch >= 64) {
+            if (!l->std_tier || l->ncatch >= 64) {
                 compile_error(n->line, n->col, "this statement is not lowered by the own backend yet");
                 return;
             }
@@ -2000,8 +2000,20 @@ static void emit_stmt(L *l, Node *n) {
             IrBlock *catchb = handler ? ir_block_new(l->f, NULL) : NULL;
             IrBlock *finb = fin ? ir_block_new(l->f, NULL) : NULL;
             IrBlock *endb = ir_block_new(l->f, NULL);
+            IrBlock *bodyb = ir_block_new(l->f, NULL);
             IrBlock *after = finb ? finb : endb;
+            if (finb) {
+                IrVal zero = emit_inst(l, ir_const_bool(&l->b, false));
+                ir_condbr(&l->b, zero, finb, bodyb);
+                l->terminated = true;
+            } else {
+                ir_br(&l->b, bodyb);
+                l->terminated = true;
+            }
+            ir_builder_at(&l->b, bodyb);
+            l->terminated = false;
             if (catchb) l->catch_blocks[l->ncatch++] = catchb;
+            if (catchb) exc_check(l);
             emit_stmt(l, n->as.tryStmt.body);
             if (catchb) l->ncatch--;
             if (!cur_block_terminated(l)) ir_br(&l->b, after);
@@ -2050,11 +2062,17 @@ static void emit_stmt(L *l, Node *n) {
                 l->terminated = true;
                 return;
             }
-            IrType pt0[1] = {IR_T_I64};
-            IrSig *sig = ir_sig(l->mod, IR_T_VOID, 0, pt0, false);
-            rt_declare(l, "tandem_uncaught", sig);
-            ir_call(&l->b, "tandem_uncaught", sig, NULL, 0, 0);
-            ir_unreachable(&l->b);
+            if (l->is_entry) {
+                IrType pt0[1] = {IR_T_I64};
+                IrSig *sig = ir_sig(l->mod, IR_T_VOID, 0, pt0, false);
+                rt_declare(l, "tandem_uncaught", sig);
+                ir_call(&l->b, "tandem_uncaught", sig, NULL, 0, 0);
+                ir_unreachable(&l->b);
+            } else if (l->ret == IR_T_VOID) {
+                ir_ret_void(&l->b);
+            } else {
+                ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, IR_T_I64, 0)));
+            }
             l->terminated = true;
             return;
         }
