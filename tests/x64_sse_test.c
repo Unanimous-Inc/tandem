@@ -79,7 +79,6 @@ IrType ir_val_type(const IrFunc *f, IrVal v) { return f->values[v].type; }
 // ---- a tiny fixture around the emitter -----------------------------------
 
 static Buf asm_out;
-static int next_label;
 
 typedef struct Fx {
     IrFunc fn;
@@ -102,10 +101,10 @@ static void fx_begin(Fx *fx, int nvals, const IrType *types) {
     fx->ctx.fn = &fx->fn;
     fx->ctx.slot = fx->slots;
     fx->ctx.nslots = (uint32_t)nvals;
-    fx->ctx.label_seq = next_label;
+    fx->ctx.label_seq = 0; // x64.c resets the counter per function
 }
 
-static void fx_seal_labels(Fx *fx) { next_label = fx->ctx.label_seq; }
+static void fx_seal_labels(Fx *fx) { (void)fx; }
 
 static IrInst inst_zero(IrOp op, IrType type, IrVal id) {
     IrInst i;

@@ -177,20 +177,21 @@ static bool emit_sitofp(X64Ctx *ctx, const IrInst *i) {
 // sign bit is cleared for conversion and the result doubled, rounding once at
 // the conversion like LLVM's own split (x>>1 | x&1, then doubled).
 static void emit_uitofp64(X64Ctx *ctx, IrVal v) {
-    int big = x64_new_label(ctx), done = x64_new_label(ctx);
+    // Numeric local labels: x64.c resets its label counter per function, and
+    // these labels must stay unique across the whole assembly file.
     x64_load_slot(ctx, v, "%rax");
     x64_line(ctx, "\ttestq %%rax, %%rax");
-    x64_line(ctx, "\tjs .Lx86_%d", big);
+    x64_line(ctx, "\tjs 1f");
     x64_line(ctx, "\tcvtsi2sdq %%rax, %%xmm0");
-    x64_line(ctx, "\tjmp .Lx86_%d", done);
-    x64_line(ctx, ".Lx86_%d:", big);
+    x64_line(ctx, "\tjmp 2f");
+    x64_line(ctx, "1:");
     x64_line(ctx, "\tmovq %%rax, %%rcx");
     x64_line(ctx, "\tshrq $1, %%rcx");
     x64_line(ctx, "\tandq $1, %%rax");
     x64_line(ctx, "\torq %%rcx, %%rax");
     x64_line(ctx, "\tcvtsi2sdq %%rax, %%xmm0");
     x64_line(ctx, "\taddsd %%xmm0, %%xmm0");
-    x64_line(ctx, ".Lx86_%d:", done);
+    x64_line(ctx, "2:");
 }
 
 static bool emit_uitofp(X64Ctx *ctx, const IrInst *i) {
@@ -240,20 +241,19 @@ static bool emit_fptosi(X64Ctx *ctx, const IrInst *i) {
 // unsigned f64 -> i64: below 2^63 cvttsd2si is exact; at or above it the value
 // is shifted down by 2^63, converted and the sign bit put back.
 static void emit_fptoui64(X64Ctx *ctx, IrVal v) {
-    int big = x64_new_label(ctx), done = x64_new_label(ctx);
     ld_xmm(ctx, v, "%xmm0");
     x64_line(ctx, "\tmovabsq $0x43E0000000000000, %%rax");
     x64_line(ctx, "\tmovq %%rax, %%xmm1");
     x64_line(ctx, "\tucomisd %%xmm1, %%xmm0");
-    x64_line(ctx, "\tjae .Lx86_%d", big);
+    x64_line(ctx, "\tjae 1f");
     x64_line(ctx, "\tcvttsd2siq %%xmm0, %%rax");
-    x64_line(ctx, "\tjmp .Lx86_%d", done);
-    x64_line(ctx, ".Lx86_%d:", big);
+    x64_line(ctx, "\tjmp 2f");
+    x64_line(ctx, "1:");
     x64_line(ctx, "\tsubsd %%xmm1, %%xmm0");
     x64_line(ctx, "\tcvttsd2siq %%xmm0, %%rax");
     x64_line(ctx, "\tmovabsq $0x8000000000000000, %%rcx");
     x64_line(ctx, "\txorq %%rcx, %%rax");
-    x64_line(ctx, ".Lx86_%d:", done);
+    x64_line(ctx, "2:");
 }
 
 static bool emit_fptoui(X64Ctx *ctx, const IrInst *i) {
