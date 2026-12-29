@@ -36,13 +36,18 @@ is the one requirement.
 | Snippets | 29 snippets: `fn`, `afn`, `fnc`, `main`, `class`, `interface`, `enum`, `type`, `const`, `let`, `if`, `ifelse`, `for`, `forof`, `forin`, `while`, `switch`, `try`, `import`, `export`, `extern`, `externload`, `unsafe`, `defer`, `println`, `assert`, `kind`, `is`, `arrow` |
 | Diagnostics | `tandem check` errors and `tandem lint` warnings through `tdm-lsp` |
 | Quick fixes | rename an unused binding to `_name`, insert a missing `;` at the end of the previous line |
-| Hover and definition | the declaration of the name under the cursor, in the same file or in the file an import names |
+| Hover and definition | the declaration of the name under the cursor, or the member after a `.`, in the same file or in the file an import names |
+| Type definition | the declaration of the type a symbol names: its annotation, the type it is built with `new`, or the class, interface, enum or type itself |
+| Implementation | the classes that implement the interface under the cursor, or each implementing class's member of the same name |
 | References and highlights | every use of the name under the cursor, in the current file and across imports; the declaration is a write and each use a read |
 | Document symbols | top-level functions, classes, interfaces, enums, types, externs, `let`/`const` bindings and function parameters |
+| Workspace symbols | every top-level declaration in the workspace's `.tdm` files, filtered by the query |
 | Signature help and inlay hints | the callee's signature with the active parameter, and parameter names at call sites |
-| Rename | a local binding or parameter in the current file, a named import in both files, an alias or default import only in the current file |
-| Completion | declarations in scope, imported bindings and Tandem keywords, filtered by the prefix before the cursor |
+| Rename and imports on rename | a local binding or parameter in the current file, a named import in both files, an alias or default import only in the current file; renaming or moving a `.tdm` file rewrites import source strings in the workspace |
+| Completion | declarations in scope, imported bindings and Tandem keywords, after a `.` the receiver type's members, and import paths and exported names inside an import |
 | Document links | each import source string links to the imported file, resolving `.tdm` and directory-index imports |
+| Semantic tokens | every identifier classified as the declaration it names, with `declaration` and `readonly` modifiers (off by default; set `semantic_tokens` to `combined` or `full`) |
+| Text objects | Vim mode: `af`/`if` function, `ac`/`ic` class, interface or enum, `gc` comment |
 | Run button | a gutter run button next to `fn main` that runs the task tagged `tandem-run` |
 | Formatting | `tdm-lsp` formats through `tandem fmt`, on save when `format_on_save` is on |
 
