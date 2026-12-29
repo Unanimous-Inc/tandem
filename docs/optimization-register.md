@@ -1055,3 +1055,17 @@ is a backend change across the ABI and is not something a runtime edit reaches.
   **2.00 -> 0.75**; `sort-1m`, `string-concat`, `hashmap` and `array-reduce`
   moved within load noise and do not take the path. Cases 975, 1098 and the
   differential 958 still pass.
+
+- **Fused nested array subscript `d[i][j]`** — 29 December 2026. The emitter
+  (`compiler/irgen.c`, `emit_nested_array_read` / `emit_nested_array_store`)
+  fuses an array-of-arrays read or store into one chain: check the row, load
+  the row's header and data pointer, check the column and access the cell.
+  The row is still an ordinary array; the path only removes the temporary
+  row value, its extra block and its phi. Cases 2548-2551 and
+  `docs/nested-array-index.md`. **Measured** on beasted against clean main
+  `118c806e`, 100 interleaved rounds on `taskset -c 0`, load 3.74-5.18: the
+  five matrix rows read +0.4%, -0.3%, +0.3%, +0.1%, +0.4% (within noise; the
+  hot loop indexes its `prev` and `cur` row bindings, not `d[i][j]`), and the
+  row ratios stay 4.40x, 4.32x, 2.80x, 2.37x, 1.72x against the C twin. The
+  path is kept as a general lowering: a nested numeric subscript avoids the
+  intermediate array-read value.
