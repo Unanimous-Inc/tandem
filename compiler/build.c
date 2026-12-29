@@ -48,9 +48,25 @@ static int g_tier_override = -1;
 static int g_last_compile_tier = TIER_STD;
 void build_set_tier(int tier) { g_tier_override = tier; }
 // Code generator selection: 0 = LLVM IR + clang, 1 = own IR + x86-64.
-static int g_backend = 0;
+// -1: not chosen yet (the environment decides), 0 LLVM, 1 own. --backend
+// sets it through build_set_backend(); TANDEM_BACKEND is read on first use
+// when no flag was given. An unknown name is refused rather than falling back
+// to LLVM, so a suite run under TANDEM_BACKEND=own cannot measure clang.
+static int g_backend = -1;
 void build_set_backend(int backend) { g_backend = backend; }
-int build_backend(void) { return g_backend; }
+int build_backend(void) {
+    if (g_backend < 0) {
+        const char *env = getenv("TANDEM_BACKEND");
+        if (env && *env) {
+            if (strcmp(env, "own") == 0) g_backend = 1;
+            else if (strcmp(env, "llvm") == 0) g_backend = 0;
+            else fatal_error("unknown TANDEM_BACKEND '%s': use llvm (default) or own", env);
+        } else {
+            g_backend = 0;
+        }
+    }
+    return g_backend;
+}
 
 static int effective_tier(const Module *m) {
     int t = m && m->tierAttr >= 0 ? m->tierAttr : TIER_STD;
@@ -835,6 +851,10 @@ static void write_file(const char *path, const char *data, size_t len) {
 // with a manifest, and the runtime left to the host that loads it. Returns the
 // clang status.
 int build_library(const char *path, const char *out_path, const char *opt, bool keep) {
+    if (build_backend() == 1) {
+        fprintf(stderr, "tandem: the own backend does not support --shared yet\n");
+        return 1;
+    }
     build_set_level(opt);
     Program prog;
     memset(&prog, 0, sizeof prog);
@@ -894,6 +914,10 @@ int build_library(const char *path, const char *out_path, const char *opt, bool 
 // Returns the clang status.
 int build_c_library(const char *path, const char *out_path, const char *opt, bool keep,
                     const char *header_path) {
+    if (build_backend() == 1) {
+        fprintf(stderr, "tandem: the own backend does not support --c-shared yet\n");
+        return 1;
+    }
     build_set_level(opt);
     Program prog;
     memset(&prog, 0, sizeof prog);
@@ -1159,7 +1183,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     memset(&analyzed, 0, sizeof analyzed);
     analyze(&prog, &analyzed);
     int tier = effective_tier(main_module);
-    if (g_backend == 1) {
+    if (build_backend() == 1) {
         if (tier == TIER_ALLOC) {
             compile_error(0, 0, "the own backend supports the core and std tiers");
             return 1;
@@ -1401,6 +1425,10 @@ static const char *wasm_resource_dir(void) {
 }
 
 int build_wasm(const char *path, const char *out_path, const char *opt, bool keep) {
+    if (build_backend() == 1) {
+        fprintf(stderr, "tandem: the own backend does not support the wasm target yet\n");
+        return 1;
+    }
     (void)opt;
     const char *sysroot = wasm_sysroot();
     const char *res = wasm_resource_dir();
@@ -1557,6 +1585,10 @@ int build_fast(const char *path, const char *out_path, const char *opt) {
 
 // Print the assembly clang would produce for `path`.
 int emit_assembly(const char *path, const char *opt, Buf *out) {
+    if (build_backend() == 1) {
+        fprintf(stderr, "tandem: the own backend does not support this assembly listing yet\n");
+        return 1;
+    }
     Buf ir;
     buf_init(&ir);
     compile_to_ir(path, &ir);
@@ -1676,7 +1708,7 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
     uint64_t key = 0;
     char *pubdir = NULL;
     char *pub_bin = NULL;
-    if (g_backend != 1 && !keep && program_cache_key(path, opt, debug, true, &key)) {
+    if (build_backend() != 1 && !keep && program_cache_key(path, opt, debug, true, &key)) {
         char *root = cache_root();
         mkdir_p(root);
         pubdir = str_fmt("%s/run-%016" PRIx64, root, key);
@@ -1735,7 +1767,7 @@ int run_source(const char *path, const char *opt, bool keep, bool debug, int pro
 // always compiles. Returns the clang status.
 int build_cached(const char *path, const char *out_path, const char *opt, bool keep, bool debug) {
     uint64_t key = 0;
-    if (g_backend == 1 || keep || !program_cache_key(path, opt, debug, false, &key))
+    if (build_backend() == 1 || keep || !program_cache_key(path, opt, debug, false, &key))
         return build(path, out_path, opt, keep, debug);
     char *root = cache_root();
     mkdir_p(root);
