@@ -26,14 +26,14 @@ Here is the whole idea, running:
 ```tandem
 class Order {
   items: string[] = [];
-  total: number = 0;
+  total: f64 = 0;
 
-  add(self: Order, name: string, price: number): void {
+  add(self: Order, name: string, price: f64): void {
     self.items.push(name);
     self.total += price;
   }
 
-  get count(self: Order): number { return self.items.length; }
+  get count(self: Order): f64 { return self.items.length; }
 }
 
 const order = new Order();
@@ -137,7 +137,7 @@ class, every override, every call site. That knowledge is not wasted:
 - When override makes devirtualisation impossible, the call site gets an
   inline cache: it remembers the class and resolved method it last saw and
   calls the code pointer directly on a match.
-- A value whose static type is `number` stays a raw `double` in registers and
+- A value whose static type is `f64` stays a raw `double` in registers and
   is boxed only when it meets something dynamic.
 - Type checks are deleted when the static type proves the annotation, and
   turned into compile errors when it proves the opposite.
@@ -343,18 +343,19 @@ runtime must keep.
 ### 4.1 Values and declarations
 
 ```tandem
-let count: number = 0;        // annotations are optional
+let count: f64 = 0;        // annotations are optional
 const label: string = "items";
-let id: number | string = 7;  // unions
-let xs: number[] = [1, 2, 3]; // arrays
-let f: (a: number) => number = n => n + 1;
+let id: f64 | string = 7;  // unions
+let xs: f64[] = [1, 2, 3]; // arrays
+let f: (a: f64) => f64 = n => n + 1;
 let g: fn = n => n;           // any function
 let nothing: any = null;      // opt out of checking
 ```
 
-The type vocabulary: `number`, `string`, `boolean` (or `bool`), `void`,
+The type vocabulary: `i8 u8 i16 u16 i32 u32 i64 u64 f64`, `char`, `string`,
+`boolean` (or `bool`), `void`,
 `null`, `undefined`, `any`, `unknown`, `T[]`, unions with `|`, function types
-(`fn`, or `(a: number) => string`), and the name of a class, an interface or an
+(`fn`, or `(a: f64) => string`), and the name of a class, an interface or an
 enum.
 
 A `_` may separate the digits of a numeric literal — `1_000_000`,
@@ -363,7 +364,7 @@ has to sit between two digits.
 
 `type` names an annotation:
 ```tandem
-type Id = string | number;
+type Id = string | f64;
 type Handler = (req: string) => string;
 type Pair<T> = [T, T];
 ```
@@ -378,9 +379,9 @@ const c: Color = Color.Blue;
 println(String(c));                   // "Blue"
 println(Color[5]);                    // "Green"
 ```
-Members number from zero, an explicit value moves the counter and a member
-without a value continues from the one before it. An enum value is a number, so
-it is accepted where a `number` is wanted; a bare `number` is not accepted
+Members count from zero, an explicit value moves the counter and a member
+without a value continues from the one before it. An enum value is numeric, so
+it is accepted where a numeric width is wanted; a bare integer is not accepted
 where the enum is wanted, so a `Color` can only come from the enum. The
 declaration also builds the reverse table: `Color[5]` is the name of the member
 whose value is 5, and `String(c)` on an enum value is the name of its member.
@@ -392,7 +393,7 @@ const cfg = JSON.parse(text) as Config;
 The assertion is trusted for a class or an interface — it only changes what the
 checker believes, and a wrong one fails at the first use (a member that the
 value does not have, or a method it cannot call). A primitive has to change the
-value's representation, so an assertion to `number`, `string` or `boolean` is
+value's representation, so an assertion to a numeric width, `string` or `boolean` is
 enforced where it is written and panics with the type it found instead.
 
 `<<`, `>>` and `>>>` are 32-bit bitwise shifts with C/JS semantics, and `&`,
@@ -414,10 +415,10 @@ Flags are `g`, `i`, `m`, `s`, `u` and `y`.
 ### 4.2 Functions
 
 ```tandem
-fn add(a: number, b: number): number { return a + b; }
-fn double(n: number): number { return n * 2; }
-const mul = (a: number, b: number): number => a * b;
-const describe = (n: number): string => {
+fn add(a: f64, b: f64): f64 { return a + b; }
+fn double(n: f64): f64 { return n * 2; }
+const mul = (a: f64, b: f64): f64 => a * b;
+const describe = (n: f64): string => {
   if (n < 0) { return "negative"; }
   return "not negative";
 };
@@ -425,7 +426,7 @@ const square = n => n * n;                            // one parameter, no paren
 
 fn greet(name: string, greeting: string = "Hello"): string { … }
 fn tag(label: string, suffix?: string): string { … }
-fn total(...values: number[]): number { … }
+fn total(...values: f64[]): f64 { … }
 total(...[1, 2, 3]);
 ```
 
@@ -470,7 +471,7 @@ that lets one escape rejects its promise, and awaiting that promise re-raises
 it.
 
 ```tandem
-fn parse(text: string): number {
+fn parse(text: string): f64 {
   if (text.length === 0) { throw "empty input"; }
   return Number(text);
 }
@@ -523,7 +524,7 @@ strings, plus `` \` `` and `\$`: `\n`, `\t`, `\r`, `\0`, `\e`, `\xNN`,
 `fn*` declares a generator. It suspends at `yield`, and the caller resumes it:
 
 ```tandem
-fn* counter(limit: number) {
+fn* counter(limit: f64) {
   let i = 0;
   while (i < limit) { yield i; i++; }
 }
@@ -543,13 +544,13 @@ yield* other();                     // delegates to another coroutine or array
 is allowed, in the entry file and in imported modules.
 
 ```tandem
-async fn fetchValue(id: number): string {
+async fn fetchValue(id: f64): string {
   await delay(10);
   return "value-" + id;
 }
 
 const both = await Promise.all([fetchValue(1), fetchValue(2)]);
-const tick = async (ms: number) => { await delay(ms); return "done"; };
+const tick = async (ms: f64) => { await delay(ms); return "done"; };
 ```
 
 `async fn*` declares an async generator: its body may both `await` and
@@ -557,7 +558,7 @@ const tick = async (ms: number) => { await delay(ms); return "done"; };
 string works there too, each step awaited):
 
 ```tandem
-async fn* ticker(n: number) {
+async fn* ticker(n: f64) {
   for (let i = 0; i < n; i++) { await delay(1); yield i; }
 }
 for await (const v of ticker(3)) { println(v); }
@@ -570,25 +571,25 @@ abstract class Shape {
   name: string = "shape";
   constructor(self: Shape, name: string) { self.name = name; }
 
-  abstract area(self: Shape): number;
+  abstract area(self: Shape): f64;
   describe(self: Shape): string { return self.name + ": " + self.area(); }
 
   get label(self: Shape): string { return "[" + self.name + "]"; }
   set label(self: Shape, v: string) { self.name = v; }
 
-  static count: number = 0;
+  static count: f64 = 0;
   static of(name: string): Shape { … }
 }
 
 class Rect extends Shape implements Sized {
-  w: number;
-  h: number;
-  constructor(self: Rect, w: number, h: number) {
+  w: f64;
+  h: f64;
+  constructor(self: Rect, w: f64, h: f64) {
     super("rect");          // must be the first statement
     self.w = w;
     self.h = h;
   }
-  area(self: Rect): number { return self.w * self.h; }
+  area(self: Rect): f64 { return self.w * self.h; }
   describe(self: Rect): string { return super.describe() + "!"; }
 }
 
@@ -632,7 +633,7 @@ The class rules are part of the language, not implementation trivia:
 
 ```tandem
 interface Sized {
-  size(): number;
+  size(): f64;
   name: string;
 }
 
@@ -657,7 +658,7 @@ dynamic value.
 ```tandem
 fn id<T>(x: T): T { return x; }
 fn first<T>(xs: T[]): T { return xs[0]; }
-fn biggest<T extends number>(a: T, b: T): T { return a > b ? a : b; }
+fn biggest<T extends f64>(a: T, b: T): T { return a > b ? a : b; }
 
 class Box<T> {
   value: T;
@@ -668,17 +669,17 @@ class Box<T> {
 
 interface Pair<A, B> { first: A; second: B; }
 
-const b: Box<number> = new Box<number>(1);  // explicit type argument
+const b: Box<f64> = new Box<f64>(1);  // explicit type argument
 const c = new Box("hi");                    // inferred from the constructor
-const n: number = b.get();                  // members are instantiated
+const n: f64 = b.get();                  // members are instantiated
 ```
 
 Type arguments are inferred from arguments at call sites (and joined when a
-parameter appears more than once), or given explicitly (`id<number>(3)`,
-`new Box<number>(1)`); they are checked against `extends` constraints, and
+parameter appears more than once), or given explicitly (`id<f64>(3)`,
+`new Box<f64>(1)`); they are checked against `extends` constraints, and
 members of a generic class are typed through the receiver's arguments.
 Generic arrow functions work too: `<T>(x: T): T => x`. Base clauses carry
-type arguments as well: `class Sub extends Base<number>` and
+type arguments as well: `class Sub extends Base<f64>` and
 `implements Has<string>` are instantiated along the hierarchy.
 
 ### 4.11 Object literals
@@ -690,7 +691,7 @@ const info = { name, nested: { ok: true } };
 point["x"];                  // string indexing
 ```
 
-An object literal has an exact structural type (`{x: number, y: number}`), so
+An object literal has an exact structural type (`{x: f64, y: f64}`), so
 property reads are typed and assigning a wrong type to a property is a
 compile error. Adding a property to a typed object is rejected; use `any` for
 a dynamic bag. At run time objects are ordinary maps: `JSON.stringify` writes
@@ -703,8 +704,8 @@ and imports name what they want:
 
 ```tandem
 // lib/geometry.tdm
-export const PI: number = 3.14159;
-export fn area(r: number): number { return PI * r * r; }
+export const PI: f64 = 3.14159;
+export fn area(r: f64): f64 { return PI * r * r; }
 export class Vec { … }
 export let made = 0;
 export default fn version(): string { return "1.0"; }
@@ -771,7 +772,7 @@ gzip.compress(text)      // gzip bytes; gzip.decompress reverses it
 crypto.sha256("abc")     // hex digest; also md5, sha1, sha512, hash(algo, data)
 crypto.hmac("sha256", key, data)                   // hex
 crypto.pbkdf2("sha256", password, salt, iterations, keyLength)   // hex
-crypto.randomBytes(16)   // number[]; also randomHex(n), randomInt(min, max), uuid()
+crypto.randomBytes(16)   // i64[]; also randomHex(n), randomInt(min, max), uuid()
 crypto.aesEncrypt(key, iv, plaintext, aad?)        // base64 of ciphertext + tag
 crypto.aesDecrypt(key, iv, data, aad?)             // plaintext; fails if tampered
 crypto.equal(a, b)      // constant-time comparison
@@ -788,7 +789,7 @@ await os.exec("sleep 1; echo done") // promise form runs on the worker pool
 os.getenv("HOME")                    // also os.setenv, os.env, os.environ()
 os.pid                              // os.ppid, os.platform, os.arch, os.argv
 os.cpus().length                    // os.totalmem(), os.userInfo(), os.uname()
-os.onSignal(os.SIGINT, (sig: number): void => { println("caught"); })
+os.onSignal(os.SIGINT, (sig: i64): void => { println("caught"); })
 const pid = os.fork()               // 0 in the child; also execv, waitpid, pipe
 ```
 
@@ -1207,7 +1208,7 @@ What the compiler promises to do, why it can, and what it buys:
 
 | Optimisation | Mechanism | Payoff |
 |---|---|---|
-| Unboxed numbers | Static type `number` kept as raw `double` in registers; boxed only at a dynamic boundary | Arithmetic without allocation |
+| Unboxed numbers | Static type `f64` kept as raw `double` in registers; boxed only at a dynamic boundary | Arithmetic without allocation |
 | Check elimination | A check is dropped when the static type satisfies the annotation; a compile error when it cannot | No run-time cost for what was proven |
 | Direct calls | Callee visible in the program: direct call, arguments in registers | No trampoline on the common path |
 | Devirtualisation | No class in the program overrides the method | Direct method call |
