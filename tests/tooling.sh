@@ -1289,6 +1289,9 @@ if wanted x64-rt; then
     cc=${CC:-cc}
     if out=$($cc -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter \
         -I "$root/compiler" -I "$root" \
+        -fsyntax-only "$root/tests/x64_rt_signatures.c" 2>&1) &&
+        out=$($cc -O2 -std=c11 -Wall -Wextra -Wno-unused-parameter \
+        -I "$root/compiler" -I "$root" \
         -o "$work/x64_rt_test" "$root/tests/x64_rt_test.c" \
         "$root/compiler/x64_rt.c" "$root/compiler/ir.c" 2>&1); then
         if out=$("$work/x64_rt_test" 2>&1); then
