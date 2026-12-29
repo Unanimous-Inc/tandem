@@ -512,6 +512,7 @@ bool x64_emit_func(X64Ctx *ctx, const IrFunc *fn) {
                     break;
                 case IR_TRUNC: case IR_ZEXT: case IR_SEXT:
                 case IR_SITOFP: case IR_UITOFP: case IR_FPTOSI: case IR_FPTOUI:
+                case IR_INTOP: case IR_PTRTOI:
                     emit_conv(ctx, i);
                     break;
                 case IR_ALLOCA:

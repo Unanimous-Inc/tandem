@@ -171,7 +171,8 @@ int ir_pred_from_name(const char *s); // -1 when unknown
 enum {
     IR_CALL_PURE = 1u << 0,      // no side effects; may be reordered or removed
     IR_CALL_SAFEPOINT = 1u << 1, // collector safepoint: may move or collect
-    IR_CALL_TAIL = 1u << 2       // tail position (emitter may jump)
+    IR_CALL_TAIL = 1u << 2,      // tail position (emitter may jump)
+    IR_CALL_NO_FAST = 1u << 3    // call the runtime directly; no inline fast path
 };
 
 // ---- signatures and globals ---------------------------------------------
