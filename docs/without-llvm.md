@@ -418,27 +418,27 @@ average. Geomean is 2.076x and is not a target: every row is.
 
 | workload | size | tandem ms | C ms | tandem/C | gap to close | at 1.00x | owner stage |
 | --- | --- | ---: | ---: | ---: | ---: | :--: | --- |
-| levenshtein-matrix | 8 4000 | 10.667 | 1.586 | 6.73x | 85.1% | fail | S3, S5 |
-| levenshtein-matrix | 32 300 | 4.660 | 0.691 | 6.74x | 85.2% | fail | S3, S5 |
-| levenshtein-matrix | 128 20 | 2.654 | 0.763 | 3.48x | 71.3% | fail | S3, S5 |
-| levenshtein-matrix | 512 1 | 2.695 | 1.037 | 2.60x | 61.5% | fail | S3, S5 |
-| levenshtein-matrix | 2048 1 | 60.846 | 15.668 | 3.88x | 74.2% | fail | S3, S5 |
-| levenshtein-rows | 8 4000 | 3.092 | 1.203 | 2.57x | 61.1% | fail | S3, S5 |
-| levenshtein-rows | 32 300 | 2.379 | 0.906 | 2.63x | 62.0% | fail | S3, S5 |
-| levenshtein-rows | 128 20 | 2.263 | 0.928 | 2.44x | 59.0% | fail | S3, S5 |
-| levenshtein-rows | 512 1 | 1.781 | 0.753 | 2.36x | 57.6% | fail | S3, S5 |
-| levenshtein-rows | 2048 1 | 28.964 | 12.541 | 2.31x | 56.7% | fail | S3, S5 |
-| levenshtein-batch | one run | 5.310 | 2.049 | 2.59x | 61.4% | fail | S3, S5 |
-| nbody | 200000 | 53.397 | 44.061 | 1.21x | 17.4% | fail | S3, S5 |
-| nbody | 1000000 | 204.196 | 160.673 | 1.27x | 21.3% | fail | S3, S5 |
+| levenshtein-matrix | 8 4000 | 10.667 | 1.586 | 6.73x | 85.1% | fail | S3, S9 |
+| levenshtein-matrix | 32 300 | 4.660 | 0.691 | 6.74x | 85.2% | fail | S3, S9 |
+| levenshtein-matrix | 128 20 | 2.654 | 0.763 | 3.48x | 71.3% | fail | S3, S9 |
+| levenshtein-matrix | 512 1 | 2.695 | 1.037 | 2.60x | 61.5% | fail | S3, S9 |
+| levenshtein-matrix | 2048 1 | 60.846 | 15.668 | 3.88x | 74.2% | fail | S3, S9 |
+| levenshtein-rows | 8 4000 | 3.092 | 1.203 | 2.57x | 61.1% | fail | S3, S9 |
+| levenshtein-rows | 32 300 | 2.379 | 0.906 | 2.63x | 62.0% | fail | S3, S9 |
+| levenshtein-rows | 128 20 | 2.263 | 0.928 | 2.44x | 59.0% | fail | S3, S9 |
+| levenshtein-rows | 512 1 | 1.781 | 0.753 | 2.36x | 57.6% | fail | S3, S9 |
+| levenshtein-rows | 2048 1 | 28.964 | 12.541 | 2.31x | 56.7% | fail | S3, S9 |
+| levenshtein-batch | one run | 5.310 | 2.049 | 2.59x | 61.4% | fail | S3, S9 |
+| nbody | 200000 | 53.397 | 44.061 | 1.21x | 17.4% | fail | S3, S9 |
+| nbody | 1000000 | 204.196 | 160.673 | 1.27x | 21.3% | fail | S3, S9 |
 | bintree | 14 2 | 5.403 | 7.978 | 0.68x | pass (32% under) | pass | keep |
 | bintree | 16 4 | 40.873 | 66.438 | 0.62x | pass (38% under) | pass | keep |
-| collection | 20000 | 0.539 | 0.466 | 1.16x | 13.8% | fail | S3, S5 |
-| collection | 50000 | 1.792 | 1.422 | 1.26x | 20.6% | fail | S3, S5 |
-| collection | 100000 | 6.022 | 3.879 | 1.55x | 35.5% | fail | S3, S5 |
-| collection | 200000 | 13.824 | 8.972 | 1.54x | 35.1% | fail | S3, S5 |
-| collection | 1000000 | 56.808 | 28.102 | 2.02x | 50.5% | fail | S3, S5 |
-| string-parts | one run | 0.156 | 0.048 | 3.26x | 69.3% | fail | S3, S5 |
+| collection | 20000 | 0.539 | 0.466 | 1.16x | 13.8% | fail | S3, S9 |
+| collection | 50000 | 1.792 | 1.422 | 1.26x | 20.6% | fail | S3, S9 |
+| collection | 100000 | 6.022 | 3.879 | 1.55x | 35.5% | fail | S3, S9 |
+| collection | 200000 | 13.824 | 8.972 | 1.54x | 35.1% | fail | S3, S9 |
+| collection | 1000000 | 56.808 | 28.102 | 2.02x | 50.5% | fail | S3, S9 |
+| string-parts | one run | 0.156 | 0.048 | 3.26x | 69.3% | fail | S3, S9 |
 | map-set | one run | 1329.702 | 766.387 | 1.74x | 42.5% | fail | not codegen |
 
 What each group's gap is, and which stage owns it:
