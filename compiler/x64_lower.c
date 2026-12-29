@@ -286,7 +286,7 @@ static bool const_str(L *l, Node *n, const char **out, size_t *len) {
     }
     if (n->kind == N_NAME) {
         Sym *s = n->as.name.sym;
-        if (!s) return false;
+        if (!s || !s->isConst || s->mutable_) return false;
         Node *init = init_of(l, s->id);
         if (!init) return false;
         return const_str(l, init, out, len);
