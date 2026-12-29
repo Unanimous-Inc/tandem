@@ -1,0 +1,8 @@
+// Non-ASCII string literals carry no ASCII capacity word, so code-point
+// indexing and lastIndexOf stay on the decoding path.
+assert("😀".length === 1);
+assert("😀a".length === 2);
+assert("a😀a".lastIndexOf("a") === 2);
+assert("😀a".indexOf("a") === 1);
+assert("😀a"[0] === "😀");
+println("unicode literals ok");
