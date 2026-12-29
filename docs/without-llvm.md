@@ -1,9 +1,10 @@
 # Without LLVM: Tandem's own backend
 
-**Status: this is the v5 plan, and its first four stages are under way.** The
+**Status: this is the v5 plan, and its first five stages are under way.** The
 document landed as a design on 29 December 2026 with the calendar that none of
 its code stages start before v4.14 ships; Shahzain ordered S1 to S4 done the
-same day, so that calendar no longer holds. Section 9 carries a status beside
+same day, and then brought runtime-in-Tandem forward as S5, which also started
+that day, so that calendar no longer holds. Section 9 carries a status beside
 every stage, and a stage reads `landed` there only when its own gate has passed
 in this tree. Everything described under "Where the compiler is today" is what
 actually compiles on `main` until then.
