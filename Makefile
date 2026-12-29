@@ -160,6 +160,12 @@ test-guard:
 test-gc:
 	./tests/gc-tests.sh
 
+# Exception lowering for the own backend: the throw site, the check after a
+# call, the catch landing pad, finally dispatch and the unwind epilogue, as
+# compiler/x64_eh.c lowers them into the own IR.
+test-eh:
+	./tests/eh-unit.sh
+
 test-pool-tsan:
 	TSAN=1 ./tests/pool-tests.sh
 
@@ -190,4 +196,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-x64-abi test-pool test-pool-tsan test-guard test-gc examples bench bench-legacy bench-suite clean
+.PHONY: all test test-tools test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-x64-abi test-pool test-pool-tsan test-guard test-gc test-eh examples bench bench-legacy bench-suite clean
