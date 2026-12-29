@@ -1,0 +1,24 @@
+// Inherited methods, super method calls and forwarding constructors.
+class Shape {
+  name: string = "shape";
+  area(self: Shape): f64 { return 0; }
+  describe(self: Shape): string { return self.name + ":" + String(self.area()); }
+}
+class Rect extends Shape {
+  w: f64;
+  h: f64;
+  constructor(self: Rect, w: f64, h: f64) { super(); self.w = w; self.h = h; self.name = "rect"; }
+  area(self: Rect): f64 { return self.w * self.h; }
+}
+class Square extends Rect {
+  constructor(self: Square, side: f64) { super(side, side); self.name = "square"; }
+  describe(self: Square): string { return "square(" + super.describe() + ")"; }
+}
+class Wide extends Rect {}
+const r = new Rect(2, 3);
+assert(r.describe() === "rect:6");
+const s = new Square(4);
+assert(s.describe() === "square(square:16)");
+const w = new Wide(5, 6);
+assert(w.area() === 30 && w.w === 5 && w.h === 6);
+println("super methods ok");

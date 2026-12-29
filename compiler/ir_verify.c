@@ -386,7 +386,7 @@ static bool build_cfg(VCtx *c) {
             bool first = true;
             for (uint32_t k = 0; k < c->npreds[bi]; k++) {
                 int pi = block_index(c, c->pred_list[bi][k]);
-                if (pi < 0) continue;
+                if (pi < 0 || !c->reach[pi]) continue;
                 for (uint32_t w = 0; w < c->words; w++) {
                     uint64_t d = c->dom[(uint32_t)pi * c->words + w];
                     tmp[w] = first ? d : (tmp[w] & d);
