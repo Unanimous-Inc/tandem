@@ -94,17 +94,32 @@ def main():
     ap.add_argument("--size", type=int, default=32 * 1024 * 1024)
     ap.add_argument("--range", type=int, default=4096)
     ap.add_argument("--dir", default=None)
+    ap.add_argument("--bin-dir", default=None, help="keep built programs here")
+    ap.add_argument("--build-only", action="store_true", help="build the three programs and exit")
     ap.add_argument("--keep", action="store_true")
     args = ap.parse_args()
 
     tmp = args.dir or tempfile.mkdtemp(prefix="tandem-crush-range-memory-")
     os.makedirs(tmp, exist_ok=True)
+    bindir = args.bin_dir or tmp
+    os.makedirs(bindir, exist_ok=True)
+
+    def prog(name, source):
+        path = os.path.join(bindir, name)
+        if args.bin_dir and os.path.exists(path):
+            return path
+        return build(args.tandem, name, source, bindir)
+
+    write = prog("write", WRITE_SRC)
+    extract = prog("extract", EXTRACT_SRC)
+    ranged = prog("range", RANGE_SRC)
+    if args.build_only:
+        print("built", write, extract, ranged)
+        return
+
     src = os.path.join(tmp, "input.bin")
     size = make_input(src, args.size)
     arc = os.path.join(tmp, "input.cr")
-    write = build(args.tandem, "write", WRITE_SRC, tmp)
-    extract = build(args.tandem, "extract", EXTRACT_SRC, tmp)
-    ranged = build(args.tandem, "range", RANGE_SRC, tmp)
 
     subprocess.run([write, src, arc], check=True)
     arch = os.path.getsize(arc)
