@@ -1,7 +1,8 @@
 // Closures returned from a call keep the iteration's value when created in a
 // loop, and function values stored in an array keep their cells.
-fn makeAdders(n: f64): fn[] {
-  const fs: fn[] = [];
+type NumFn = (x: f64) => f64;
+fn makeAdders(n: f64): NumFn[] {
+  const fs: NumFn[] = [];
   for (let i = 0; i < n; i++) fs.push((x: f64) => x + i);
   return fs;
 }

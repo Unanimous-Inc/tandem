@@ -22,5 +22,4 @@ fn rest(...xs: f64[]): f64 {
   for (const x of xs) t += x;
   return t;
 }
-const sum = rest;
-assert(sum(1, 2, 3, 4, 5, 6, 7) === 28);
+assert(rest(1, 2, 3, 4, 5, 6, 7) === 28);
