@@ -181,9 +181,9 @@ bin/tandem check src/main.tdm    # exit 1 on any diagnostic, nothing written
 ```
 
 The message is the one `build` would print, character for character, because it
-comes from the same code. What differs is the cost: a build serialises the
-module to LLVM IR and runs clang over it (the runtime cache makes the second
-part cheap but not free), and `check` does neither. On this machine a
+comes from the same code. What differs is the cost: a build lowers the module
+to IR, runs the code generator and links a binary (the runtime cache makes the
+second part cheap but not free), and `check` does neither. On this machine a
 ~300-line program typechecks in a few milliseconds against a few hundred for a
 `build`.
 
