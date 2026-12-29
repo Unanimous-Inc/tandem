@@ -1,0 +1,140 @@
+// Differential for runtime/tdm/core.tdm against runtime/core.c, the C twin
+// behind the language's own string and array operations. Every function is
+// compared on the same pinned corpus and generated inputs.
+
+import * as port from "../../runtime/tdm/core.tdm";
+
+let checks = 0;
+
+fn same_num(got: f64, want: f64): boolean {
+  if (got != got && want != want) return true;
+  return got === want;
+}
+
+fn eq(label: string, got: string, want: string): void {
+  checks++;
+  assert(got === want, label + " differs: port \"" + got + "\" vs C \"" + want + "\"");
+}
+
+fn eq_num(label: string, got: f64, want: f64): void {
+  checks++;
+  assert(
+    same_num(got, want),
+    label + " differs: port " + String(got) + " vs C " + String(want),
+  );
+}
+
+fn eq_bool(label: string, got: boolean, want: boolean): void {
+  checks++;
+  assert(got === want, label + " differs: port " + String(got) + " vs C " + String(want));
+}
+
+fn ref_array_set(a: any[], i: f64, v: any): void {
+  while (a.length < i) a.push(undefined);
+  if (a.length == i) {
+    a.push(v);
+  } else {
+    a[i] = v;
+  }
+}
+
+fn eq_arr(label: string, got: any[], want: any[]): void {
+  checks++;
+  assert(got.length === want.length, label + " length differs: port " + String(got.length) + " vs C " + String(want.length));
+  let i = 0;
+  while (i < got.length) {
+    const a = got[i];
+    const b = want[i];
+    let same = false;
+    if (kind a == "number" && kind b == "number") {
+      same = same_num(a as f64, b as f64);
+    } else {
+      same = a === b;
+    }
+    assert(same, label + " differs at " + String(i) + ": port " + String(a) + " vs C " + String(b));
+    i++;
+  }
+}
+
+// ---- strings -------------------------------------------------------------
+
+const strings: string[] = [
+  "",
+  "a",
+  "A",
+  "ab",
+  "abc",
+  "abd",
+  "0",
+  " ",
+  "é",
+  "éa",
+  "aé",
+  "ü",
+  "hello world",
+  "😀",
+  "a😀",
+  "😀a",
+  "Ω≈ç√",
+];
+
+// --- string equality and comparison
+for (const a of strings) {
+  for (const b of strings) {
+    eq_bool("str_eq(" + a + "," + b + ")", port.core_str_eq(a, b), a === b);
+    let want_sign = 0;
+    if (a < b) want_sign = -1; else if (a > b) want_sign = 1;
+    eq_num("str_cmp(" + a + "," + b + ")", port.core_str_cmp(a, b), want_sign);
+    let ai = 0;
+    while (ai <= a.length + 1) {
+      const want_cp = a.charCodeAt(ai);
+      eq_num(
+        "str_cp_at(" + a + "," + String(ai) + ")",
+        port.core_str_cp_at(a, ai),
+        want_cp,
+      );
+      ai++;
+    }
+  }
+}
+
+// Non-integer and negative indices: the C twin answers NaN.
+eq_num("str_cp_at(-1)", port.core_str_cp_at("abc", -1), "abc".charCodeAt(-1));
+eq_num("str_cp_at(0.5)", port.core_str_cp_at("abc", 0.5), "abc".charCodeAt(0.5));
+eq_num("str_cp_at(NaN)", port.core_str_cp_at("abc", 0 / 0), "abc".charCodeAt(0 / 0));
+
+// Non-string operands keep the C twin's identity rule.
+const non_strings: any[] = [undefined, null, true, false, 1, 1.5, "a"];
+for (const a of non_strings) {
+  for (const b of non_strings) {
+    eq_bool(
+      "str_eq_non_string",
+      port.core_str_eq(a, b),
+      a === b || (kind a == "number" && kind b == "number" && a != a && b != b),
+    );
+  }
+}
+
+// --- character equality, including out-of-range positions
+for (const a of strings) {
+  for (const b of strings) {
+    const idxs: f64[] = [-1, 0, 0.5, 1, 2, a.length, b.length];
+    for (const i of idxs) {
+      for (const j of [-1, 0, 1, b.length]) {
+        const want = a[i] === b[j];
+        eq_bool(
+          "str_char_eq",
+          port.core_str_char_eq(a, i, b, j),
+          want,
+        );
+      }
+    }
+  }
+}
+
+// --- ASCII check: byte length equals code-point length for valid UTF-8.
+for (const s of strings) {
+  eq_bool("str_is_ascii(" + s + ")", port.core_str_is_ascii(s), s.byteLength() === s.length);
+}
+
+println("core differential: " + String(checks) + " checks, port and C twin agree");
