@@ -2836,6 +2836,22 @@ if wanted darwin-link; then
         fi
         rm -rf "$tmplink"
 
+        # The Darwin branches must select the platform API, and the link-time
+        # boundary names must be the emitter's explicit labels, not GNU-ld-only
+        # section bounds.
+        if grep -q "_NSGetExecutablePath" "$root/runtime/core.c" && \
+           grep -q "tandem_gc_maps_begin" "$root/compiler/x64_gc.c" && \
+           grep -q "tandem_gc_maps_end" "$root/compiler/x64_gc.c"; then
+            ok "darwin-link (Darwin executable path and map boundary labels are emitted)"
+        else
+            bad darwin-link "Darwin branch or map boundary labels missing from the source"
+        fi
+        if grep -q "__start_tandem_gc_maps\|__stop_tandem_gc_maps\|extern bool tandem_exe_path" \
+                "$root/runtime/core.c" "$root/runtime/dyn.c" "$root/runtime/cabi.c"; then
+            bad darwin-link "GNU-ld section bounds or local tandem_exe_path extern remain in the runtime"
+        else
+            ok "darwin-link (no GNU-ld map bounds or local tandem_exe_path extern in the runtime)"
+        fi
     else
         skip_group darwin-link "no nm here"
     fi
