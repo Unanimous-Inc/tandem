@@ -1,0 +1,8 @@
+// Native runtime classes (Error, Date) load their class objects from the
+// runtime's globals and construct through tandem_new in the own backend.
+const e = new Error("boom");
+assert(e.message === "boom");
+assert(String(e) === "Error: boom");
+const d = new Date(0);
+assert(d.getTime() === 0);
+println("native ok");

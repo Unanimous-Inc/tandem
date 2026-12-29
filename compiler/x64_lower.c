@@ -1208,6 +1208,42 @@ static IrVal emit_expr(L *l, Node *n) {
             }
             return acc == IR_NOVAL ? emit_string_literal(l, "", 0) : acc;
         }
+        case N_NEW: {
+            if (!l->std_tier) {
+                compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
+                return IR_NOVAL;
+            }
+            if (n->as.newExpr.builtinId) {
+                IrVal vals[8];
+                NodeVec *args = &n->as.newExpr.args;
+                IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+                vals[0] = undef;
+                vals[1] = i32_const(l, args->len);
+                for (int k = 0; k < 6; k++) {
+                    if (k < args->len) {
+                        Node *a = args->data[k];
+                        vals[2 + k] = as_type(l, emit_expr(l, a), ast_type(a), IR_T_I64);
+                    } else {
+                        vals[2 + k] = undef;
+                    }
+                }
+                const char *nm = builtin_fn_name(n->as.newExpr.builtinId);
+                if (!nm) return IR_NOVAL;
+                char fnname[64];
+                snprintf(fnname, sizeof fnname, "tandem_b_%s", nm);
+                IrType pt[8] = {IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64,
+                                IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64};
+                return rt_call(l, fnname, IR_T_I64, pt, vals, 8);
+            }
+            Node *callee = n->as.newExpr.callee;
+            IrVal cv = as_type(l, emit_expr(l, callee), ast_type(callee), IR_T_I64);
+            uint32_t argc = 0;
+            IrVal argv = emit_argv_ptr(l, &n->as.newExpr.args, &argc);
+            IrVal args[5] = {cv, i32_const(l, (int)argc), argv,
+                             i32_const(l, n->line), i32_const(l, n->col)};
+            IrType pt[5] = {IR_T_I64, IR_T_I32, IR_T_PTR, IR_T_I32, IR_T_I32};
+            return rt_call(l, "tandem_new", IR_T_I64, pt, args, 5);
+        }
         case N_FN: {
             if (!l->std_tier) {
                 compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
