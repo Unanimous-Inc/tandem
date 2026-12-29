@@ -46,7 +46,9 @@ empty matrix, which is what the loop would have left.
 ## Limits
 
 The idiom is a construction fast path, not a matrix type: reads and writes
-still go through the row arrays and their bounds checks. A program that builds
+still go through the row arrays and their bounds checks. A nested subscript
+`d[i][j]` fuses the row and column subscripts in the emitter; see
+`docs/nested-array-index.md`. A program that builds
 its matrix one row at a time with a different shape, keeps a row after the
 loop, or fills rows with something other than zero keeps the general path.
 Cases 2544-2547 pin the recognised shape, an escaped row, a ragged row, and a
