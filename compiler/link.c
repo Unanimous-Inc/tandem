@@ -43,7 +43,7 @@ const char *lld_link_tool(void) {
 int lld_link(const LldLink *spec, char *err, size_t errcap) {
 #ifdef __APPLE__
     (void)spec;
-    if (err && errcap) snprintf(err, errcap, "the own link is ELF/ld.lld; Mach-O lands with S7");
+    if (err && errcap) snprintf(err, errcap, "the own link is ELF/ld.lld; Mach-O lands with S6");
     return -1;
 #else
 #define FAIL(...)                                                             \
