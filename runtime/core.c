@@ -25,6 +25,9 @@ double tandem_char_cost[256] = {[1 ... 255] = 1.0};
 #if !defined(__wasm__)
 #include <sys/mman.h>
 #endif
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 
 // ---- arena allocator and garbage collector ------------------------------
 //
@@ -249,6 +252,29 @@ static int nroot_ranges = 0, cap_root_ranges = 0;
 static RootFn *root_fns = NULL;
 static int nroot_fns = 0, cap_root_fns = 0;
 static char *stack_high = NULL; // approximate top of the main C stack
+
+// Absolute path of the running executable, or false when it cannot be read.
+// Linux exposes it through /proc; Darwin through _NSGetExecutablePath. The
+// runtime owns this so a produced program carries its own definition: the
+// compiler's copy lives in tandem itself, never in the program it builds.
+bool tandem_exe_path(char *buf, size_t cap) {
+    if (!buf || cap == 0) return false;
+#ifdef __APPLE__
+    uint32_t size = (uint32_t)cap;
+    if (_NSGetExecutablePath(buf, &size) != 0) return false;
+    buf[cap - 1] = 0;
+    return true;
+#elif defined(__wasm__)
+    (void)buf;
+    (void)cap;
+    return false;
+#else
+    ssize_t n = readlink("/proc/self/exe", buf, cap - 1);
+    if (n <= 0) return false;
+    buf[n] = 0;
+    return true;
+#endif
+}
 
 // ---- precise stack maps --------------------------------------------------
 
