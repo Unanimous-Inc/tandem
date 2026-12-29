@@ -366,12 +366,7 @@ int main(int argc, char **argv) {
         opts.file = pkg_driver(opts.file);
 
     if (opts.tier >= 0) build_set_tier(opts.tier);
-    if (opts.tiny && opts.backend == 0) {
-        fprintf(stderr, "tandem: --tiny uses the own backend and cannot run with --backend llvm\n");
-        return 2;
-    }
     if (opts.tiny) build_set_tiny(true);
-    if (opts.tiny && opts.backend < 0) build_set_backend(1);
     if (opts.backend >= 0) build_set_backend(opts.backend);
     const char *command = opts.command;
     const char *file = opts.file;
