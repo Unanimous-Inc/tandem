@@ -820,6 +820,45 @@ static IrVal emit_std_binary(L *l, Node *n, BinOp op, IrVal a, IrVal b) {
     return IR_NOVAL;
 }
 
+static IrFunc *ensure_fn_closure_code(L *l, FnNode *fn) {
+    FnMap *fm = fn_find(l, fn);
+    if (!fm) return ensure_closure_fn(l, fn);
+    if (fm->irf && x64_closure_is_code_sig(fm->irf->sig)) return fm->irf;
+    char nm[96];
+    snprintf(nm, sizeof nm, "%s_cv", fm->name);
+    if (ir_module_find_func(l->mod, nm)) return ir_module_find_func(l->mod, nm);
+    IrSig *csig = x64_closure_code_sig(l->mod);
+    IrFunc *cv = ir_module_func(l->mod, ir_strdup(l->mod, nm), csig, false);
+    IrFunc *sav_f = l->f;
+    IrBuilder sav_b = l->b;
+    bool sav_term = l->terminated;
+    IrType sav_ret = l->ret;
+    l->f = cv;
+    ir_builder_init(&l->b, l->mod, cv);
+    IrBlock *entry = ir_func_entry(cv);
+    ir_builder_at(&l->b, entry);
+    l->terminated = false;
+    l->ret = IR_T_I64;
+    uint32_t np = fm->irf->sig ? fm->irf->sig->nparams : 0;
+    IrVal args[32];
+    for (uint32_t k = 0; k < np && k < 32; k++)
+        args[k] = k < 6 ? (IrVal)(2 + k) : IR_NOVAL;
+    IrVal retv = IR_NOVAL;
+    if (np <= 6) retv = emit_inst(l, ir_call(&l->b, fm->name, fm->irf->sig, args, np, 0));
+    if (fm->irf->sig->ret == IR_T_VOID)
+        ir_ret_void(&l->b);
+    else if (np <= 6)
+        ir_ret(&l->b, retv);
+    else
+        ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V)));
+    l->terminated = true;
+    l->f = sav_f;
+    l->b = sav_b;
+    l->terminated = sav_term;
+    l->ret = sav_ret;
+    return cv;
+}
+
 static IrVal emit_closure_value(L *l, FnNode *fn) {
     if (!fn) return IR_NOVAL;
     IrFunc *irf = ensure_closure_fn(l, fn);
