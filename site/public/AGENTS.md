@@ -2,7 +2,7 @@
 
 One file: install Tandem, know its CLI, and write correct Tandem. Source of record: <https://github.com/Unanimous-Inc/tandem> (public, MIT). This file is plain Markdown and stands alone.
 
-Tandem is a small TypeScript-flavoured language compiled ahead of time to native code: source → LLVM IR → `clang -O3` → one native binary, with a C runtime (GC, strings, arrays, classes, coroutines, promises, event loop, sockets, HTTP, crypto) linked in. No VM. One file is one module. Annotations are enforced statically where provable and at run time where not.
+Tandem is a small TypeScript-flavoured language compiled ahead of time to native code: source → the compiler → one native binary, with a C runtime (GC, strings, arrays, classes, coroutines, promises, event loop, sockets, HTTP, crypto) linked in. No VM. One file is one module. Annotations are enforced statically where provable and at run time where not.
 
 **Docs status:** describes `main` — the tree after the Tandem 4.13.0 release, not the 4.13.0 tag. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are **unreleased**: the installed 4.13.0 release accepts only `number`. Every `tandem` block in this file uses the widths, so it needs a compiler built from `main`. Verified against the compiler built at `main` `d2f9356`: all 39 fenced blocks (`tandem` and `tandem-refused`) were run through `tandem check` — 35 compiled, 4 refused with the diagnostic shown — and the worked examples were built and run with their printed output as the comment beside them. A `tandem-refused` block is one the compiler must reject with the diagnostic shown.
 
@@ -142,7 +142,7 @@ Tandem is rolling release like Arch: there is no LTS, and the latest release is 
 
 To turn generated code into a binary on Linux from a release archive, nothing needs installing: the archive carries its own `clang`, `ld.lld` and the LLVM libraries they load in `toolchain/`, every link goes through that `ld.lld`, and the only system requirement is the C library's development files (`libc6-dev` and `libgcc-13-dev` on Debian and Ubuntu). From a source checkout, or on macOS:
 
-- `clang` (LLVM) to turn generated IR into a binary. On Arch: `sudo pacman -S --needed llvm clang`.
+- `clang` (LLVM) to turn generated IR into a binary today. The v5 own backend is in flight and removes that requirement (`docs/without-llvm.md`); until it replaces the default, a source checkout needs clang. On Arch: `sudo pacman -S --needed llvm clang`.
 - `lld` (`ld.lld` on Linux, `ld64.lld` on macOS) if you want the faster link; Tandem asks clang for it when installed and falls back to the system linker otherwise. `TANDEM_LD` overrides the choice.
 - Nothing else to run programs: no Bun, no Node, no package manager. HTTPS requests use the system OpenSSL when it is installed, loaded at runtime; plain HTTP and TCP sockets need nothing. On macOS, `brew install openssl@3` provides the OpenSSL that `https://` and `wss://` load.
 
@@ -157,17 +157,21 @@ tandem <command> [options] <file.tdm>
 | Command | One line |
 | --- | --- |
 | `tandem run file.tdm [-- args]` | compile to a native binary and run it; everything after the file goes to the program as `argv` |
-| `tandem build file.tdm [-o out]` | compile to a native binary (default name: the input without `.tdm`); `--shared` writes a loadable library instead |
-| `tandem ir file.tdm` | print the LLVM IR |
+| `tandem build file.tdm [-o out]` | compile to a native binary (default name: the input without `.tdm`); `--shared` writes a loadable library instead, `--c-shared` writes a C ABI module |
+| `tandem ir file.tdm` | print the own IR for a core-tier program (LLVM IR otherwise) |
 | `tandem wasm file.tdm [-o out.wasm]` | compile to a `wasm32-wasip1` module (default: the input without `.tdm` plus `.wasm`) |
-| `tandem asm file.tdm` | print the assembly |
+| `tandem asm file.tdm` | print the assembly; `--assemble file.s` or `--disassemble file.bin` handle raw x86-64 |
 | `tandem fmt [--check] [--strict] [paths]` | rewrite sources into the canonical layout; `--check` writes nothing and exits 1 if any file would change; `--strict` makes an unparseable file an error, not a skip |
 | `tandem lint [paths]` | warnings for unused bindings, unreachable code, self-assignment, empty `catch`, shadowed parameter/module names; exit 0 unless `--deny` is given |
 | `tandem check file.tdm` | typecheck only: report the diagnostic a build would print, write nothing, link nothing |
 | `tandem repl` | a line at a time: each line is compiled with the session in front of it and the value printed; `:quit` leaves |
 | `tandem pkg <dir>` | resolve a local package directory (`package.tdm`) into its load order |
 | `tandem test [--watch]` | run the case files |
-| `tandem exports lib.so` | print the surface a compiled library offers, read from the file without loading it |
+| `tandem exports [--json] lib.so` | print the surface a compiled library offers, read from the file without loading it |
+| `tandem web dev` | build and live-reload a web app on 127.0.0.1 |
+| `tandem web build` | emit a deployable out dir with fingerprinted assets |
+| `tandem new webapp <dir>` | create a project from a template |
+| `tandem objdump file.o` | print an object file's header, sections, symbols and relocations |
 | `tandem update [--check]` | install the latest release over this release install; `--check` reports installed vs latest and exits 1 when they differ |
 | `tandem version` | print the version (`--version` does the same) |
 
@@ -187,8 +191,12 @@ tandem <command> [options] <file.tdm>
 | `--lib <x>` | link a library: a bare name is `-l<name>`, a path is the file |
 | `--lib-path <d>` | add a library search directory, recorded in the rpath |
 | `--shared` | `build` writes a loadable library instead of an executable |
+| `--c-shared` | `build` writes a C ABI module: plain C exports, a `TDMCAB1` manifest and a self-contained runtime |
+| `--c-header <p>` | with `--c-shared`, write the C header to `p` |
 | `--no-std` | build without the standard library (the core tier) |
+| `--verify` | run the IR verifier on the emitted module and report the first failure |
 | `--tier <t>` | runtime tier: `core`, `alloc` or `std` (default: `std`) |
+| `--backend <b>` | code generator: `llvm` (default) or `own` (x86-64, in flight); `TANDEM_BACKEND` sets the same switch |
 | `-h`, `--help` | the help message |
 
 Run flags are the driver's own: options after the source path belong to the program (`tandem run app.tdm --verbose in.txt` gives `argv = ["--verbose", "in.txt"]`; `--` separates explicitly).
