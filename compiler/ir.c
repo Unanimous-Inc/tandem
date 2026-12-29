@@ -1143,7 +1143,7 @@ static void format_call(Pbuf *b, const IrInst *i) {
     pb_str(b, "(");
     for (uint32_t k = 0; k < i->u.call.nargs; k++) {
         if (variadic && k == nfixed)
-            pb_str(b, "| ");
+            pb_str(b, k ? " | " : "| ");
         else if (k)
             pb_str(b, ", ");
         IrType at = (k < nfixed && sig)
@@ -1153,8 +1153,7 @@ static void format_call(Pbuf *b, const IrInst *i) {
         print_val(b, i->u.call.args[k]);
     }
     if (variadic && nfixed == i->u.call.nargs) {
-        if (i->u.call.nargs) pb_str(b, ", ");
-        pb_str(b, "|");
+        pb_str(b, i->u.call.nargs ? " |" : "|");
     }
     pb_str(b, ")");
     if (sig) pb_printf(b, " -> %s", ir_type_name(sig->ret));
