@@ -1,7 +1,8 @@
 //! stdout: ^extra work ok$
 //
-// A build loop that does more than make rows is left alone; so is one whose
-// fill value is not zero. Both must answer exactly as written.
+// A build loop that does more than make rows is left alone, and a loop that
+// fills with a constant other than zero takes the recognised path with that
+// value. Both must answer exactly as written.
 fn sums(m: f64, n: f64): f64 {
   const d: f64[][] = [];
   let count = 0;

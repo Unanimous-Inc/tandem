@@ -2531,7 +2531,7 @@ static bool try_matrix_build_loop(IRGen *g, FnEmitter *f, Node *st) {
     Node *frecv, *farg;
     if (!push_stmt_parts(fs, &frecv, &farg)) return false;
     if (frecv->as.name.sym != row) return false;
-    if (farg->kind != N_NUM || farg->as.num.value != 0.0) return false;
+    if (farg->kind != N_NUM) return false;
     Node *mrecv, *marg;
     if (!push_stmt_parts(push, &mrecv, &marg)) return false;
     if (marg->kind != N_NAME || marg->as.name.sym != row) return false;
@@ -2547,7 +2547,7 @@ static bool try_matrix_build_loop(IRGen *g, FnEmitter *f, Node *st) {
 
     int headers_before = f->nheaders, wholes_before = f->nwholes;
     int unchecked_before = f->nunchecked;
-    declare(g, "tandem_matrix_new", "i64 (double, double)");
+    declare(g, "tandem_matrix_new", "i64 (double, double, double)");
     char *rows_d = unbox(g, f, emit_expr(g, f, rowsb), T_f64, st->line, st->col);
     if (op == OP_LE) {
         char *t = tmp(f);
@@ -2560,9 +2560,10 @@ static bool try_matrix_build_loop(IRGen *g, FnEmitter *f, Node *st) {
         emit(f, "%s = fadd double %s, %s", t, cols_d, double_lit(1.0));
         cols_d = t;
     }
+    char *fill_d = double_lit(farg->as.num.value);
     char *rv = tmp(f);
-    emit(f, "%s = call i64 @tandem_matrix_new(double %s, double %s)", rv, rows_d,
-         cols_d);
+    emit(f, "%s = call i64 @tandem_matrix_new(double %s, double %s, double %s)",
+         rv, rows_d, cols_d, fill_d);
     char *failed = tmp(f);
     emit(f, "%s = icmp eq i64 %s, 0", failed, rv);
     char *fast = label(f, "matbuildfast");

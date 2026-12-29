@@ -2670,7 +2670,7 @@ Value tandem_array_new_numbers(size_t cap) {
 // arena when it has room. Returns 0 when the counts are not whole and
 // non-negative, or when the slab does not fit, and the emitter then runs the
 // general loop it recognised.
-Value tandem_matrix_new(double rows_d, double cols_d) {
+Value tandem_matrix_new(double rows_d, double cols_d, double fill_d) {
     if (!(rows_d >= 0.0) || !(cols_d >= 0.0)) return 0;
     if (rows_d != (double)(long long)rows_d ||
         cols_d != (double)(long long)cols_d)
@@ -2732,7 +2732,13 @@ Value tandem_matrix_new(double rows_d, double cols_d) {
             ra = as_arr(rv);
             ra->len = (uint32_t)cols;
         }
-        memset(ra->data, 0, cols * sizeof(Value));
+        if (fill_d == 0.0) {
+            memset(ra->data, 0, cols * sizeof(Value));
+        } else {
+            Value fv;
+            memcpy(&fv, &fill_d, sizeof fv);
+            for (size_t j = 0; j < cols; j++) ra->data[j] = fv;
+        }
         o->data[i] = ptr_value(ra);
     }
     return outer;

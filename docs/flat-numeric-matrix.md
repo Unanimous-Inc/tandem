@@ -16,9 +16,9 @@ for (let i = 0; i <= m; i++) {
 
 The emitter recognises that loop (`try_matrix_build_loop` in
 `compiler/irgen.c`) and replaces it with one call to
-`tandem_matrix_new(rows, cols)`. The runtime carves every row in a single
+`tandem_matrix_new(rows, cols, fill)`. The runtime carves every row in a single
 arena advance: a packed numeric array (header and payload in one block) for a
-row of at most 16 cells, two blocks per row above that, zeroed as it goes.
+row of at most 16 cells, two blocks per row above that, filled as it goes.
 Each row is still an ordinary numeric array and `d` is still an ordinary array
 of those rows, so every later read, write, length and alias behaves as before.
 
@@ -36,7 +36,7 @@ The recogniser takes the loop only when all of these are true:
   counter is mentioned nowhere else in the function (an escape, a return, a
   closure, a later assignment all fall back);
 - the row's width does not mention the outer counter (a ragged row falls back)
-  and the fill value is the literal zero (any other fill falls back).
+  and the fill value is a numeric literal (a computed fill falls back).
 
 The runtime returns 0 when `rows` or `cols` is fractional, negative or larger
 than 2^22, and when the arena has no room for the slab; the emitter's slow arm
