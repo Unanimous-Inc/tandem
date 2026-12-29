@@ -1,0 +1,8 @@
+//! expect: 2549-nested-index-fractional-column-panics\.tdm:7:[0-9]+: Range error: array index 0\.5 is not an integer \(length 2\)
+// A fractional column index is refused by the fused path's own guard with the
+// outer access's location and the row's length, not read as its neighbour.
+const d: f64[][] = [[1, 2], [3]];
+let i = 0;
+let j = 0.5;
+const v = d[i][j];
+println(v);
