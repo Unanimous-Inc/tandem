@@ -1,0 +1,21 @@
+// Named functions and arrows as first-class values, with local captures.
+fn add(a: f64, b: f64): f64 { return a + b; }
+const f: (a: f64, b: f64) => f64 = add;
+assert(f(1, 2) === 3);
+const g: fn = add;
+assert(g(2, 2) === 4);
+
+const one = (x: f64): f64 => x + 1;
+const two = (x: f64): f64 => x + 100;
+const same = one;
+assert(same === one);
+assert(same(1) === 2);
+let slot = one;
+slot = two;
+assert(slot(1) === 101);
+
+fn makeAdder(base: f64): (x: f64) => f64 {
+  return (x: f64): f64 => base + x;
+}
+assert(makeAdder(10)(5) === 15);
+println("function values ok");

@@ -820,9 +820,48 @@ static IrVal emit_std_binary(L *l, Node *n, BinOp op, IrVal a, IrVal b) {
     return IR_NOVAL;
 }
 
+static IrFunc *ensure_fn_closure_code(L *l, FnNode *fn) {
+    FnMap *fm = fn_find(l, fn);
+    if (!fm) return ensure_closure_fn(l, fn);
+    if (fm->irf && x64_closure_is_code_sig(fm->irf->sig)) return fm->irf;
+    char nm[96];
+    snprintf(nm, sizeof nm, "%s_cv", fm->name);
+    if (ir_module_find_func(l->mod, nm)) return ir_module_find_func(l->mod, nm);
+    IrSig *csig = x64_closure_code_sig(l->mod);
+    IrFunc *cv = ir_module_func(l->mod, ir_strdup(l->mod, nm), csig, false);
+    IrFunc *sav_f = l->f;
+    IrBuilder sav_b = l->b;
+    bool sav_term = l->terminated;
+    IrType sav_ret = l->ret;
+    l->f = cv;
+    ir_builder_init(&l->b, l->mod, cv);
+    IrBlock *entry = ir_func_entry(cv);
+    ir_builder_at(&l->b, entry);
+    l->terminated = false;
+    l->ret = IR_T_I64;
+    uint32_t np = fm->irf->sig ? fm->irf->sig->nparams : 0;
+    IrVal args[32];
+    for (uint32_t k = 0; k < np && k < 32; k++)
+        args[k] = k < 6 ? (IrVal)(2 + k) : IR_NOVAL;
+    IrVal retv = IR_NOVAL;
+    if (np <= 6) retv = emit_inst(l, ir_call(&l->b, fm->name, fm->irf->sig, args, np, 0));
+    if (fm->irf->sig->ret == IR_T_VOID)
+        ir_ret_void(&l->b);
+    else if (np <= 6)
+        ir_ret(&l->b, retv);
+    else
+        ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V)));
+    l->terminated = true;
+    l->f = sav_f;
+    l->b = sav_b;
+    l->terminated = sav_term;
+    l->ret = sav_ret;
+    return cv;
+}
+
 static IrVal emit_closure_value(L *l, FnNode *fn) {
     if (!fn) return IR_NOVAL;
-    IrFunc *irf = ensure_closure_fn(l, fn);
+    IrFunc *irf = ensure_fn_closure_code(l, fn);
     if (!irf) return IR_NOVAL;
     uint32_t ncap = (uint32_t)fn->captures.len;
     uint32_t flags = 0;
@@ -841,6 +880,9 @@ static IrVal emit_closure_value(L *l, FnNode *fn) {
     for (uint32_t k = 0; k < ncap; k++) {
         Sym *cs = fn->captures.data[k];
         Var *v = cs ? var_find(l, cs->id) : NULL;
+        if (v && v->is_global) continue;
+        if (cs && (cs->kind == SYM_FN || cs->constFn || cs->kind == SYM_CLASS))
+            continue;
         if (!v || !v->is_cell) {
             compile_error(fn->line, fn->col, "cannot capture '%s' in the own backend",
                           cs && cs->name ? cs->name : "?");
@@ -1016,6 +1058,10 @@ static IrVal emit_expr(L *l, Node *n) {
                 return extern_global_load(l, s->cls->nativeGlobal);
             Var *v = var_find(l, s->id);
             if (!v) {
+                if (l->std_tier && (s->kind == SYM_FN || s->constFn)) {
+                    FnNode *vf = s->constFn ? s->constFn : s->fn;
+                    if (vf) return emit_closure_value(l, vf);
+                }
                 if (l->std_tier && init_of(l, s->id)) {
                     // A name with no storage yet: fold its initialiser.
                     const char *cs;
@@ -2190,6 +2236,10 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
 
     for (int i = 0; i < fn->captures.len; i++) {
         Sym *cs = fn->captures.data[i];
+        Var *gv = cs ? var_find(l, cs->id) : NULL;
+        if (gv && gv->is_global) continue;
+        if (cs && (cs->kind == SYM_FN || cs->constFn || cs->kind == SYM_CLASS))
+            continue;
         IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
         IrVal cell = x64_closure_get_cell(&l->b, 0, (uint32_t)i);
         ir_store(&l->b, slot, cell, 8);
@@ -2207,11 +2257,15 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
             ir_store(&l->b, slot, 0, 8);
         }
     }
+    int nfixed = 0;
+    for (int i = 0; i < (int)fn->params.len; i++)
+        if (!fn->params.data[i]->isReceiver) nfixed++;
+    bool memcall = fn->info && fn->info->isMem && nfixed > 6;
     bool has_rest = false;
     for (int i = 0; i < (int)fn->params.len; i++)
         if (fn->params.data[i]->rest) has_rest = true;
     IrVal restbuf = IR_NOVAL;
-    if (has_rest) {
+    if (has_rest && !memcall) {
         restbuf = entry_alloca(l, 48, 8);
         for (int k = 0; k < 6; k++) {
             IrVal slot = emit_inst(l, ir_gep_const(&l->b, restbuf, (int64_t)(k * 8)));
@@ -2224,6 +2278,17 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
         IrVal arg;
         if (p->isReceiver) {
             arg = 0;
+        } else if (memcall) {
+            IrVal argvp = emit_inst(l, ir_inttoptr(&l->b, (IrVal)2));
+            if (p->rest) {
+                IrVal rargs[3] = {argvp, i32_const(l, argi), (IrVal)1};
+                IrType rpt[3] = {IR_T_PTR, IR_T_I32, IR_T_I32};
+                arg = rt_call(l, "tandem_array_from_range", IR_T_I64, rpt, rargs, 3);
+            } else {
+                IrVal slot = emit_inst(l, ir_gep_const(&l->b, argvp, (int64_t)(argi * 8)));
+                arg = emit_inst(l, ir_load(&l->b, slot, IR_T_I64, 8));
+            }
+            argi++;
         } else if (p->rest && restbuf != IR_NOVAL) {
             IrVal rargs[3] = {restbuf, i32_const(l, argi), (IrVal)1};
             IrType rpt[3] = {IR_T_PTR, IR_T_I32, IR_T_I32};
