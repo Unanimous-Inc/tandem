@@ -2236,6 +2236,10 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
 
     for (int i = 0; i < fn->captures.len; i++) {
         Sym *cs = fn->captures.data[i];
+        Var *gv = cs ? var_find(l, cs->id) : NULL;
+        if (gv && gv->is_global) continue;
+        if (cs && (cs->kind == SYM_FN || cs->constFn || cs->kind == SYM_CLASS))
+            continue;
         IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
         IrVal cell = x64_closure_get_cell(&l->b, 0, (uint32_t)i);
         ir_store(&l->b, slot, cell, 8);
