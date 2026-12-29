@@ -1,0 +1,38 @@
+// try/catch/finally ordering and throw through a called function.
+let order = "";
+fn risky(): void {
+  try {
+    throw new Error("boom");
+  } catch (e) {
+    order = order + "catch:" + String(e.message) + ";";
+  } finally {
+    order = order + "finally;";
+  }
+}
+risky();
+assert(order === "catch:boom;finally;");
+
+fn cleanup(): void {
+  try {
+    order = order + "quiet;";
+  } finally {
+    order = order + "clean;";
+  }
+}
+cleanup();
+assert(order === "catch:boom;finally;quiet;clean;");
+
+fn deep(n: f64): f64 {
+  if (n > 1) throw new Error("too big: " + String(n));
+  return n;
+}
+let kept = "";
+try {
+  deep(5);
+  kept = "not reached";
+} catch (e) {
+  kept = String(e.message);
+}
+assert(kept === "too big: 5");
+assert(deep(1) === 1);
+println("finally ok");
