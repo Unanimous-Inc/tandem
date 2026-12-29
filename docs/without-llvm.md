@@ -188,3 +188,40 @@ reference interpreter, `tests/negative.sh`, `tests/cabi.sh`, `tests/no-std.sh`,
 `tests/gc-tests.sh` and `tests/guard-tests.sh`, then `tests/docs.sh`. Until the
 switch, `--backend=llvm|own` selects the path; after it, the LLVM path is
 deleted rather than kept as a fallback, per the decision above.
+
+## 3. Object files: ELF64 first, then Mach-O
+
+**ELF64 (x86-64).** `compiler/elf.c` writes relocatable objects directly from
+the emitter's sections and symbols. Sections: `.text`, `.rodata`, `.data`,
+`.bss`, `.symtab`, `.strtab`, `.shstrtab`, `.rela.text`, `.rela.data`,
+`.rela.rodata`, `.note.GNU-stack` (non-executable stack), and the optional
+`.debug_*` sections behind `-g`. Symbols: local and global, with
+`STT_FUNC`/`STT_OBJECT`/`STT_SECTION`, sizes and `STB_WEAK` for the few weak
+runtime hooks. Relocations emitted: `R_X86_64_64` for data pointers,
+`R_X86_64_PC32` / `R_X86_64_PLT32` for PC-relative references and calls,
+`R_X86_64_32` and `R_X86_64_32S` for absolute 32-bit operands, and the GOT
+forms (`R_X86_64_GOTPCREL` / `R_X86_64_REX_GOTPCRELX`) when `-fPIC` shared
+objects need them. Sections are aligned to 16 bytes (functions) and 8 bytes
+(data); symbol offsets and the rela addends are computed from the same layout
+the emitter used, so a mismatch is caught by the verifier.
+
+**Tested by its own reader.** `compiler/objdump.c` (the `tandem objdump`
+command, or `tandem objects --dump`) is a small ELF64/Mach-O reader that
+prints the header, sections, symbols and relocations in a stable text form.
+The object writer's test compiles a fixture with the own emitter, dumps the
+object with `tandem objdump`, compares sections/symbols/relocations against
+the same fixture assembled by the C toolchain (`readelf -S -s -r` is the
+cross-check in the test script, not used by the compiler), links the own object
+with `ld.lld`, runs the result and compares its output with the same program
+built through the old path. That is the only proof that the ELF is real: a
+reader that only agrees with its writer proves nothing.
+
+**Mach-O arm64 later.** The same section/symbol/relocation model with the
+Mach-O 64-bit layout (`__TEXT,__text`, `__DATA,__data`, `__LINKEDIT`,
+`LC_SYMTAB`, `LC_DYSYMTAB`, classic non-lazy pointer bindings for the first
+slice), relocations `ARM64_RELOC_BRANCH26`, `ARM64_RELOC_PAGE21`,
+`ARM64_RELOC_PAGEOFF12`, `ARM64_RELOC_POINTER_TO_GOT` and
+`ARM64_RELOC_UNSIGNED`, linked by `ld64.lld` (the bundled LLD already handles
+Mach-O). This stage comes after the x86-64 ELF path passes the suite, and
+macOS CI (`macos-15-intel`, then an arm64 runner) runs the same cases with the
+own writer.
