@@ -2265,7 +2265,7 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     for (int i = 0; i < (int)fn->params.len; i++)
         if (fn->params.data[i]->rest) has_rest = true;
     IrVal restbuf = IR_NOVAL;
-    if (has_rest) {
+    if (has_rest && !memcall) {
         restbuf = entry_alloca(l, 48, 8);
         for (int k = 0; k < 6; k++) {
             IrVal slot = emit_inst(l, ir_gep_const(&l->b, restbuf, (int64_t)(k * 8)));
