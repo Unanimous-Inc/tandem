@@ -61,8 +61,8 @@ fn readWhole(path: string): string {
     fseek(fp, 0, 2);
     const size = ftell(fp);
     fseek(fp, 0, 0);
-    const buf = calloc(size + 1, 1);
-    fread(buf, 1, size, fp);
+    const buf = calloc((size + 1) as u64, 1);
+    fread(buf, 1, size as u64, fp);
     fclose(fp);
     const text = cstrText(buf);
     free(buf);
@@ -76,7 +76,7 @@ fn writeWhole(path: string, data: string, append: boolean): void {
     if (tandem_tdm_ptr_null(fp) !== 0) { fsFail("open", path); return; }
     const bytes = cstr(data);
     const want = data.byteLength();
-    const n = fwrite(bytes, 1, want, fp);
+    const n = fwrite(bytes, 1, want as u64, fp);
     cstrFree(bytes);
     if (n < want) {
       const e = tandem_tdm_errno();
@@ -134,6 +134,12 @@ export fn dispatch(args: any[]): any[] {
   const a0 = args[2];
   const a1 = args[3];
   const a2 = args[4];
+  // A path holding a NUL byte is refused by the C twin with a catchable error;
+  // a `cstr` would panic instead, so those calls stay on the C twin.
+  if ((kind a0 === "string" && a0.includes("\0")) ||
+      (kind a1 === "string" && a1.includes("\0"))) {
+    return [false, undefined];
+  }
 
   // readFile / readFileSync: text only; a byte-array request stays on the C twin.
   if (id === 164 && argc >= 1 && kind a0 === "string") {
@@ -218,6 +224,22 @@ export fn dispatch(args: any[]): any[] {
   }
   // copyFile: text contents, destination overwritten like the C twin.
   if (id === 179 && argc >= 2 && kind a0 === "string" && kind a1 === "string" && (argc < 3 || a2 === undefined || a2 === null || a2 === 0)) {
+    // Copying a file onto itself is refused by the C twin with EINVAL without
+    // truncating it, and a directory is refused there too: leave both to it.
+    if (a0 === a1 || isDir(a0) || isDir(a1)) { return [false, undefined]; }
+    let same = false;
+    unsafe {
+      const b1 = calloc(4097, 1);
+      const b2 = calloc(4097, 1);
+      const r1 = realpath(cstr(a0), b1);
+      const r2 = realpath(cstr(a1), b2);
+      if (tandem_tdm_cstr_null(r1) === 0 && tandem_tdm_cstr_null(r2) === 0) {
+        same = cstrText(b1) === cstrText(b2);
+      }
+      free(b1);
+      free(b2);
+    }
+    if (same) { return [false, undefined]; }
     const text = readWhole(a0);
     writeWhole(a1, text, false);
     return [true, undefined];
@@ -254,14 +276,14 @@ export fn dispatch(args: any[]): any[] {
   // chmod: numeric mode only.
   if (id === 185 && argc >= 2 && kind a0 === "string" && kind a1 === "number") {
     unsafe {
-      if (chmod(cstr(a0), a1) !== 0) { fsFail("chmod", a0); return [true, undefined]; }
+      if (chmod(cstr(a0), a1 as i32) !== 0) { fsFail("chmod", a0); return [true, undefined]; }
     }
     return [true, undefined];
   }
   // truncate
   if (id === 190 && argc >= 2 && kind a0 === "string" && kind a1 === "number") {
     unsafe {
-      if (truncate(cstr(a0), a1) !== 0) { fsFail("truncate", a0); return [true, undefined]; }
+      if (truncate(cstr(a0), a1 as i64) !== 0) { fsFail("truncate", a0); return [true, undefined]; }
     }
     return [true, undefined];
   }
