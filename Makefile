@@ -80,6 +80,7 @@ test-tools: bin/tandem
 	./tests/tooling.sh
 	./tests/ir-tests.sh
 	./tests/opt-promote.sh
+	./tests/ir-dce.sh
 	./tests/own-elf.sh
 	./tests/tiny.sh
 	./tests/elf.sh
