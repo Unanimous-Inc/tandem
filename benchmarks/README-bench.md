@@ -17,6 +17,18 @@ both `-O2` — interleaved, five rounds, medians, and publishes the ratio with t
 command that produced it. `make bench` runs that one; `make bench-legacy` runs
 the `-O3` table in this directory and `make bench-suite` runs `bench-suite.sh`.
 
+The twenty-two rows quoted in [`docs/benchmark-results.md`](../docs/benchmark-results.md)
+are produced by `bench-22.sh` (`make bench-22`): it builds the same twenty-two
+workloads in a head Tandem tree and, when one is named, in a base (clean main)
+tree and in their C twins (`clang -O2 -lm`), interleaves the arms every round,
+keeps each passing row at 50 ms of Tandem work or more with the repeat count
+printed, records the 1-minute load before and after every run, and prints the
+median per row beside the per-row delta against base. It exits 3 when a passing
+row is more than 2% slower, which is the S9 merge bar. `--compile-time` times
+`tandem check`, `tandem ir`, `tandem build` and `clang -O3 -c` on the merged
+runtime+program bitcode, with the own backend's build time beside them when it
+can build the program.
+
 ## What is measured
 
 Every workload is a separate process. The program takes its size from `argv`, so
