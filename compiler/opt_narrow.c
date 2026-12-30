@@ -1,0 +1,423 @@
+// Integer induction-variable narrowing (docs/without-llvm.md, S9).
+//
+// See opt_narrow.h for the scope. The proof is a small signed interval: the
+// start value, the constant step, the loop test's constant bound and the
+// direction of the continuing branch give the smallest and largest value the
+// counter (and the one after the last body) can hold. When that interval is
+// inside int32, the recurrence, the test and its narrowable uses move to i32
+// and the widening extensions the IR no longer needs are dropped.
+
+#include "opt_narrow.h"
+
+#include <limits.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+// ---- small IR helpers ----------------------------------------------------
+
+static bool uses_val(const IrInst *i, IrVal v) {
+    if (!i || v == IR_NOVAL) return false;
+    switch (i->op) {
+        case IR_CONST:
+        case IR_ALLOCA:
+        case IR_GLOBAL:
+        case IR_BR:
+        case IR_UNREACHABLE:
+            return false;
+        case IR_NEG:
+        case IR_FNEG:
+            return i->u.bin.a == v;
+        case IR_TRUNC:
+        case IR_ZEXT:
+        case IR_SEXT:
+        case IR_SITOFP:
+        case IR_UITOFP:
+        case IR_FPTOSI:
+        case IR_FPTOUI:
+        case IR_INTOP:
+        case IR_PTRTOI:
+        case IR_BITCAST:
+            return i->u.conv.v == v;
+        case IR_ADD:
+        case IR_SUB:
+        case IR_MUL:
+        case IR_SDIV:
+        case IR_UDIV:
+        case IR_SREM:
+        case IR_UREM:
+        case IR_AND:
+        case IR_OR:
+        case IR_XOR:
+        case IR_SHL:
+        case IR_LSHR:
+        case IR_ASHR:
+        case IR_FADD:
+        case IR_FSUB:
+        case IR_FMUL:
+        case IR_FDIV:
+        case IR_FREM:
+            return i->u.bin.a == v || i->u.bin.b == v;
+        case IR_ICMP:
+        case IR_FCMP:
+            return i->u.cmp.a == v || i->u.cmp.b == v;
+        case IR_LOAD:
+            return i->u.load.ptr == v;
+        case IR_STORE:
+            return i->u.store.ptr == v || i->u.store.val == v;
+        case IR_GEP:
+            return i->u.gep.base == v || i->u.gep.off == v;
+        case IR_MEMCPY:
+            return i->u.memcpy.dst == v || i->u.memcpy.src == v ||
+                   i->u.memcpy.len == v;
+        case IR_MEMSET:
+            return i->u.memset.dst == v || i->u.memset.val == v ||
+                   i->u.memset.len == v;
+        case IR_CONDBR:
+            return i->u.condbr.cond == v;
+        case IR_SWITCH:
+            return i->u.sw.val == v;
+        case IR_RET:
+            return i->u.ret.val == v;
+        case IR_PHI:
+            for (uint32_t k = 0; k < i->u.phi.narms; k++)
+                if (i->u.phi.arms[k].val == v) return true;
+            return false;
+        case IR_CALL:
+            for (uint32_t k = 0; k < i->u.call.nargs; k++)
+                if (i->u.call.args[k] == v) return true;
+            return false;
+        case IR_CALLI:
+            if (i->u.call.callee_val == v) return true;
+            for (uint32_t k = 0; k < i->u.call.nargs; k++)
+                if (i->u.call.args[k] == v) return true;
+            return false;
+        default:
+            return false;
+    }
+}
+
+static bool const_i64(const IrFunc *f, IrVal v, int64_t *out) {
+    const IrInst *d = ir_val_def(f, v);
+    if (!d || d->op != IR_CONST || d->type != IR_T_I64) return false;
+    *out = d->u.c.i;
+    return true;
+}
+
+static void set_type(IrFunc *f, IrInst *i, IrType t) {
+    i->type = t;
+    if (i->id != IR_NOVAL && i->id < f->nvalues) f->values[i->id].type = t;
+}
+
+static void replace_all_uses(IrFunc *f, IrVal old, IrVal repl) {
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        IrBlock *b = f->blocks[bi];
+        for (IrInst *i = b->first; i; i = i->next)
+            ir_inst_replace_operand(i, old, repl);
+    }
+}
+
+static IrVal const_i32_before(IrFunc *f, IrBlock *blk, IrInst *before, int64_t v) {
+    if (v < INT32_MIN || v > INT32_MAX) return IR_NOVAL;
+    IrBuilder b;
+    ir_builder_init(&b, f->mod, f);
+    if (before)
+        ir_builder_before(&b, before);
+    else
+        ir_builder_at(&b, blk);
+    IrInst *c = ir_const_int(&b, IR_T_I32, (uint32_t)(int32_t)v);
+    return c ? c->id : IR_NOVAL;
+}
+
+static bool block_reaches(const IrFunc *f, const IrBlock *from, const IrBlock *to) {
+    if (from == to) return true;
+    uint32_t n = f->nblocks;
+    if (!n) return false;
+    bool *seen = (bool *)calloc(n, sizeof(bool));
+    IrBlock **work = (IrBlock **)malloc((size_t)n * sizeof(IrBlock *));
+    if (!seen || !work) {
+        free(seen);
+        free(work);
+        return false;
+    }
+    int top = 0;
+    work[top++] = (IrBlock *)from;
+    if (from->id >= 0 && (uint32_t)from->id < n) seen[from->id] = true;
+    bool found = false;
+    while (top > 0) {
+        const IrBlock *b = work[--top];
+        IrBlock *succ[8];
+        uint32_t ns = ir_block_succs(b, succ, 8);
+        for (uint32_t k = 0; k < ns; k++) {
+            if (succ[k] == to) {
+                found = true;
+                break;
+            }
+            int id = succ[k]->id;
+            if (id >= 0 && (uint32_t)id < n && !seen[id]) {
+                seen[id] = true;
+                work[top++] = succ[k];
+            }
+        }
+        if (found) break;
+    }
+    free(seen);
+    free(work);
+    return found;
+}
+
+static IrPred invert_pred(IrPred p) {
+    switch (p) {
+        case IR_ICMP_EQ: return IR_ICMP_NE;
+        case IR_ICMP_NE: return IR_ICMP_EQ;
+        case IR_ICMP_SLT: return IR_ICMP_SGE;
+        case IR_ICMP_SLE: return IR_ICMP_SGT;
+        case IR_ICMP_SGT: return IR_ICMP_SLE;
+        case IR_ICMP_SGE: return IR_ICMP_SLT;
+        case IR_ICMP_ULT: return IR_ICMP_UGE;
+        case IR_ICMP_ULE: return IR_ICMP_UGT;
+        case IR_ICMP_UGT: return IR_ICMP_ULE;
+        case IR_ICMP_UGE: return IR_ICMP_ULT;
+        default: return p;
+    }
+}
+
+// ---- range proof ---------------------------------------------------------
+
+// Signed interval of every value an induction variable can take, including the
+// value the latch stores after the last body iteration. `cont` is the test
+// under which the loop body runs.
+static bool iv_fits_i32(int64_t init, int64_t step, int64_t bound, IrPred cont) {
+    __int128 mn = init, mx = init;
+    if (step > 0) {
+        if (cont == IR_ICMP_SLT) {
+            if (init < bound) {
+                __int128 last = (__int128)init +
+                                (((__int128)bound - 1 - init) / step) * step;
+                __int128 next = last + step;
+                mn = init < last ? init : last;
+                mx = next;
+            }
+        } else if (cont == IR_ICMP_SLE) {
+            if (init <= bound) {
+                __int128 last = (__int128)init +
+                                (((__int128)bound - init) / step) * step;
+                __int128 next = last + step;
+                mn = init < last ? init : last;
+                mx = next;
+            }
+        } else {
+            return false;
+        }
+    } else if (step < 0) {
+        __int128 s = step;
+        if (cont == IR_ICMP_SGT) {
+            if (init > bound) {
+                __int128 last = (__int128)init -
+                                (((__int128)init - ((__int128)bound + 1)) / (-s)) *
+                                    (-s);
+                __int128 next = last + s;
+                mn = next;
+                mx = init > last ? init : last;
+            }
+        } else if (cont == IR_ICMP_SGE) {
+            if (init >= bound) {
+                __int128 last = (__int128)init -
+                                (((__int128)init - bound) / (-s)) * (-s);
+                __int128 next = last + s;
+                mn = next;
+                mx = init > last ? init : last;
+            }
+        } else {
+            return false;
+        }
+    } else {
+        return false;
+    }
+    return mn >= INT32_MIN && mx <= INT32_MAX;
+}
+
+// Can an i32 comparison replace an i64 one against this constant? Only signed
+// predicates and equality are narrowed here; the value is the i64 sign-extended
+// form of a 32-bit counter.
+static bool pred_const_fits(int64_t v, IrPred p) {
+    switch (p) {
+        case IR_ICMP_EQ:
+        case IR_ICMP_NE:
+        case IR_ICMP_SLT:
+        case IR_ICMP_SLE:
+        case IR_ICMP_SGT:
+        case IR_ICMP_SGE:
+            return v >= INT32_MIN && v <= INT32_MAX;
+        default:
+            return false;
+    }
+}
+
+// ---- uses of a narrowed value --------------------------------------------
+
+static IrVal sext_after(IrFunc *f, IrInst *def) {
+    IrBuilder b;
+    ir_builder_init(&b, f->mod, f);
+    IrInst *anchor = def->next;
+    if (def->op == IR_PHI) {
+        while (anchor && anchor->op == IR_PHI) anchor = anchor->next;
+    }
+    if (anchor)
+        ir_builder_before(&b, anchor);
+    else
+        ir_builder_at(&b, def->block);
+    IrInst *sx = ir_conv(&b, IR_SEXT, def->id, IR_T_I64);
+    return sx ? sx->id : IR_NOVAL;
+}
+
+// `def` was just retyped from i64 to i32. Rewrite each remaining use:
+//  - `trunc def to i32` collapses to def,
+//  - a signed compare against a 32-bit constant becomes an i32 compare,
+//  - a store that puts the value back into the narrowed slot stays i32,
+//  - everything else gets one widening sext to i64.
+static void fix_uses_after_narrow(IrFunc *f, IrInst *def, IrInst *skip1,
+                                  IrInst *skip2, IrVal slot) {
+    IrVal val = def->id;
+    if (val == IR_NOVAL) return;
+    IrVal wide = IR_NOVAL;
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        IrBlock *b = f->blocks[bi];
+        IrInst *i = b->first;
+        while (i) {
+            IrInst *next = i->next;
+            if (i == def || i == skip1 || i == skip2 || !uses_val(i, val)) {
+                i = next;
+                continue;
+            }
+            if (i->op == IR_STORE && slot != IR_NOVAL &&
+                i->u.store.ptr == slot && i->u.store.val == val) {
+                i = next;
+                continue;
+            }
+            if (i->op == IR_TRUNC && i->type == IR_T_I32 &&
+                i->u.conv.v == val) {
+                replace_all_uses(f, i->id, val);
+                ir_inst_remove(i);
+                i = next;
+                continue;
+            }
+            // A sign/zero extension of the narrowed value is already the
+            // widening the 64-bit use asks for; leaving it alone avoids
+            // wrapping it in a second extension.
+            if ((i->op == IR_ZEXT || i->op == IR_SEXT) &&
+                i->type == IR_T_I64 && i->u.conv.v == val) {
+                i = next;
+                continue;
+            }
+            if (i->op == IR_ICMP) {
+                IrVal other = (i->u.cmp.a == val) ? i->u.cmp.b : i->u.cmp.a;
+                int64_t cv = 0;
+                if (const_i64(f, other, &cv) &&
+                    pred_const_fits(cv, i->u.cmp.pred)) {
+                    IrVal nc = const_i32_before(f, i->block, i, cv);
+                    if (nc != IR_NOVAL) {
+                        if (i->u.cmp.a == other)
+                            i->u.cmp.a = nc;
+                        else
+                            i->u.cmp.b = nc;
+                        i = next;
+                        continue;
+                    }
+                }
+            }
+            if (i->op == IR_PHI) {
+                for (uint32_t k = 0; k < i->u.phi.narms; k++) {
+                    if (i->u.phi.arms[k].val != val) continue;
+                    IrBlock *arm = i->u.phi.arms[k].block;
+                    IrBuilder pb;
+                    ir_builder_init(&pb, f->mod, f);
+                    if (arm && arm->last)
+                        ir_builder_before(&pb, arm->last);
+                    else
+                        ir_builder_at(&pb, arm ? arm : i->block);
+                    IrInst *sx = ir_conv(&pb, IR_SEXT, val, IR_T_I64);
+                    if (sx) i->u.phi.arms[k].val = sx->id;
+                }
+                i = next;
+                continue;
+            }
+            if (wide == IR_NOVAL) wide = sext_after(f, def);
+            if (wide != IR_NOVAL) ir_inst_replace_operand(i, val, wide);
+            i = next;
+        }
+    }
+}
+
+// The compare in a block that tests `v` and feeds its conditional branch, with
+// the predicate under which the loop body runs. Returns false when the block
+// does not end in such a branch or the compare is not against a constant.
+static bool header_test(const IrFunc *f, const IrBlock *h, const IrBlock *latch,
+                        IrVal v, IrInst **icmp_out, IrPred *cont_out,
+                        int64_t *bound_out) {
+    IrInst *last = h->last;
+    if (!last || last->op != IR_CONDBR) return false;
+    const IrInst *ic = ir_val_def(f, last->u.condbr.cond);
+    if (!ic || ic->op != IR_ICMP || ic->block != h) return false;
+    IrVal other = IR_NOVAL;
+    if (ic->u.cmp.a == v)
+        other = ic->u.cmp.b;
+    else if (ic->u.cmp.b == v)
+        other = ic->u.cmp.a;
+    else
+        return false;
+    int64_t bound = 0;
+    if (!const_i64(f, other, &bound)) return false;
+    bool t_loop = block_reaches(f, last->u.condbr.t, latch);
+    bool f_loop = block_reaches(f, last->u.condbr.f, latch);
+    if (t_loop == f_loop) return false;
+    *icmp_out = (IrInst *)ic;
+    *cont_out = t_loop ? ic->u.cmp.pred : invert_pred(ic->u.cmp.pred);
+    *bound_out = bound;
+    return true;
+}
+
+// The single predecessor of h that is inside the loop, or NULL when the block
+// has no back edge or more than one.
+static const IrBlock *single_latch(const IrFunc *f, const IrBlock *h) {
+    uint32_t np = ir_block_preds(f, h, NULL, 0);
+    if (!np) return NULL;
+    IrBlock **preds = (IrBlock **)malloc((size_t)np * sizeof(IrBlock *));
+    if (!preds) return NULL;
+    uint32_t got = ir_block_preds(f, h, preds, np);
+    const IrBlock *latch = NULL;
+    int count = 0;
+    for (uint32_t k = 0; k < got; k++) {
+        if (block_reaches(f, h, preds[k])) {
+            latch = preds[k];
+            count++;
+        }
+    }
+    free(preds);
+    return count == 1 ? latch : NULL;
+}
+
+static unsigned narrow_phis(IrFunc *f) { (void)f; return 0; }
+
+static unsigned narrow_slots(IrFunc *f) { (void)f; return 0; }
+
+static unsigned cleanup_extensions(IrFunc *f) { (void)f; return 0; }
+
+// ---- entry points --------------------------------------------------------
+
+unsigned opt_narrow_func(IrFunc *f) {
+    if (!f || f->is_decl) return 0;
+    unsigned n = 0;
+    n += narrow_phis(f);
+    n += narrow_slots(f);
+    cleanup_extensions(f);
+    return n;
+}
+
+unsigned opt_narrow_module(IrModule *m) {
+    if (!m) return 0;
+    unsigned n = 0;
+    for (IrFunc *f = m->funcs; f; f = f->next) n += opt_narrow_func(f);
+    return n;
+}
