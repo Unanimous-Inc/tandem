@@ -1,0 +1,4 @@
+// The positive twin: the number is written as a word.
+const tag = 0x7FF9000000000000w;
+const lit = tag + 1w;
+println(lit);

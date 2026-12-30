@@ -170,6 +170,7 @@ enum {
     T_FOREIGN = 19, // a C address: a `cstring` or a `ptr` (runtime/ffi.c)
     T_LIB = 20, // a dynamically loaded library: `dyn.open`'s handle
     T_BUILDER = 21, // the storage behind a Builder instance (runtime/builder.c)
+    T_WORD = 22, // an exact 64-bit word (runtime/core.c)
 };
 
 // ---- Arr ------------------------------------------------------------------

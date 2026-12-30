@@ -80,6 +80,10 @@ typedef enum {
     // where a `cstring` is expected without saying so.
     TY_CSTRING,
     TY_PTR,
+    // An exact unsigned 64-bit machine word, outside the numeric width
+    // promotion rules, and a checked raw byte buffer or view.
+    TY_WORD,
+    TY_BUFFER,
 } TyKind;
 
 struct Ty {
@@ -138,6 +142,7 @@ extern Ty *T_unknown;
 extern Ty *T_never;
 // The numeric types the language names: `i8`..`u64`, `f64`, and `char`.
 extern Ty *T_i8, *T_u8, *T_i16, *T_u16, *T_i32, *T_u32, *T_i64, *T_u64;
+extern Ty *T_word, *T_buffer;
 extern Ty *T_f64;
 extern Ty *T_char;
 extern Ty *T_string;
@@ -233,6 +238,8 @@ typedef enum {
     PRIM_UNKNOWN,
     PRIM_CSTRING,
     PRIM_PTR,
+    PRIM_WORD,
+    PRIM_BUFFER,
 } PrimName;
 
 struct TypeAnn {
@@ -337,6 +344,8 @@ enum {
     A_CHAR,
     A_CSTRING,
     A_PTR,
+    A_WORD,
+    A_BUFFER,
 };
 
 // ---- constants -----------------------------------------------------------
@@ -393,6 +402,10 @@ struct Sym {
     int builtinId;
     char *hostName;
     ConstValue *constValue;
+    // A `const` bound to an exact word, kept for compile-time exactness checks
+    // on `w as <numeric>`.
+    bool hasWordConst;
+    uint64_t wordConst;
     bool dynamicCall;
     // Amortised string appending. `strAppend` is the final decision: this
     // symbol may hold a buffer tandem_str_append owns, so every other read of
@@ -896,6 +909,10 @@ struct Node {
             // Written with a `.` or an exponent: the literal is the double's.
             // An integral literal is the default integer width (`i64`).
             bool frac;
+            // Written with a trailing `w`: an exact 64-bit word literal, whose
+            // value is `uval` and not the rounded double.
+            bool isWord;
+            uint64_t uval;
             // The literal as it was written, so a refusal can print the text
             // rather than a rounded double.
             char *text;
@@ -1203,6 +1220,8 @@ typedef enum {
 typedef struct {
     TokType type;
     double num;
+    uint64_t uval;
+    bool isWord;
     char *text;
     size_t len;
     int line;

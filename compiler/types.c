@@ -30,6 +30,8 @@ static Ty ty_coroutine_v = {.k = TY_COROUTINE};
 static Ty ty_object_v = {.k = TY_OBJECT};
 static Ty ty_cstring_v = {.k = TY_CSTRING};
 static Ty ty_ptr_v = {.k = TY_PTR};
+static Ty ty_word_v = {.k = TY_WORD};
+static Ty ty_buffer_v = {.k = TY_BUFFER};
 
 Ty *T_unknown = &ty_unknown_v;
 Ty *T_never = &ty_never_v;
@@ -51,6 +53,8 @@ Ty *T_coroutine = &ty_coroutine_v;
 Ty *T_object = &ty_object_v;
 Ty *T_cstring = &ty_cstring_v;
 Ty *T_ptr = &ty_ptr_v;
+Ty *T_word = &ty_word_v;
+Ty *T_buffer = &ty_buffer_v;
 
 void types_init(void) {}
 
@@ -657,6 +661,8 @@ const char *ty_name(Ty *t) {
         case TY_COROUTINE: return "coroutine";
         case TY_CSTRING: return "cstring";
         case TY_PTR: return "ptr";
+        case TY_WORD: return "word";
+        case TY_BUFFER: return "buffer";
         case TY_PROMISE: return "promise";
         case TY_OBJECT: {
             if (t->nobj == 0 && !t->index) return "object";
@@ -771,6 +777,8 @@ Ty *ann_to_ty(TypeAnn *ann) {
                 case PRIM_NULL: return T_null;
                 case PRIM_CSTRING: return T_cstring;
                 case PRIM_PTR: return T_ptr;
+                case PRIM_WORD: return T_word;
+                case PRIM_BUFFER: return T_buffer;
                 default: return T_unknown;
             }
         case ANN_ENUM:
@@ -853,6 +861,8 @@ static const char *prim_name(PrimName name) {
         case PRIM_UNKNOWN: return "unknown";
         case PRIM_CSTRING: return "cstring";
         case PRIM_PTR: return "ptr";
+        case PRIM_WORD: return "word";
+        case PRIM_BUFFER: return "buffer";
     }
     return "unknown";
 }
@@ -990,6 +1000,8 @@ static int prim_matches(Ty *ty, PrimName name) {
         case PRIM_UNDEFINED: want = TY_UNDEFINED; break;
         case PRIM_CSTRING: want = TY_CSTRING; break;
         case PRIM_PTR: want = TY_PTR; break;
+        case PRIM_WORD: want = TY_WORD; break;
+        case PRIM_BUFFER: want = TY_BUFFER; break;
         default: return MATCH_YES;
     }
     return ty->k == want ? MATCH_YES : MATCH_NO;
@@ -1308,6 +1320,10 @@ static int prim_code(PrimName name) {
         case PRIM_VOID: return A_VOID;
         case PRIM_NULL: return A_NULL;
         case PRIM_UNDEFINED: return A_UNDEFINED;
+        case PRIM_CSTRING: return A_CSTRING;
+        case PRIM_PTR: return A_PTR;
+        case PRIM_WORD: return A_WORD;
+        case PRIM_BUFFER: return A_BUFFER;
         default: return A_ANY;
     }
 }

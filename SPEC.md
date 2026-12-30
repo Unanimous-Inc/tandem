@@ -1,6 +1,6 @@
 # Tandem specification
 
-**Docs status:** documents `main` — the tree after the Tandem 4.13.0 release, not the 4.13.0 tag — checked against the compiler built at `f0b211a`. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring` and `ptr` are unreleased: the 4.13.0 binary accepts only `number`. `make test-docs` compiles every `tandem` block below (a `tandem-refused` block must fail) and compares the keyword, primitive-type and flag lists with the binary.
+**Docs status:** documents `main` — the tree after the Tandem 4.13.0 release, not the 4.13.0 tag — checked against the compiler built at `f0b211a`. The numeric width names (`i8`..`u64`, `f64`), `char`, `cstring`, `ptr`, `word` and `buffer` are unreleased: the 4.13.0 binary accepts only `number`. `make test-docs` compiles every `tandem` block below (a `tandem-refused` block must fail) and compares the keyword, primitive-type and flag lists with the binary.
 
 Tandem is a TypeScript-flavoured language compiled ahead of time to native code — one binary, no VM — with a C runtime (GC, strings, arrays, classes, coroutines, promises, event loop, sockets, HTTP, crypto) linked in. One file is one module. Annotations are enforced statically where provable and at run time where not.
 
@@ -9,13 +9,15 @@ Tandem is a TypeScript-flavoured language compiled ahead of time to native code 
 | Area | Tandem |
 | --- | --- |
 | Numeric types | Ten widths: `i8 u8 i16 u16 i32 u32 i64 u64 f64` plus `char` (one Unicode scalar, written as a one-code-point string literal). No `number`, no `f32`. |
+| Exact words | `word` is a separate unsigned 64-bit value for tagged pointers and headers, written `0x7FF9000000000000w`; it never mixes with a numeric width. |
+| Byte buffers | `buffer` is a bounded, typed view of manual memory: little-endian `getByte`/`setByte`, `getU16`/`setU16`, `getU32`/`setU32`, `getWord`/`setWord`, and `.length`. |
 | Literals | An integer literal is `i64` (exact up to 2^53; larger is a compile error). A fraction or exponent makes it `f64`. `_` may separate digits. |
 | Division | `/` always answers `f64`: `7 / 2` is `3.5` and cannot be bound to an integer. |
 | Promotion | Binary arithmetic on two widths answers their common width (see §2). Widening is implicit; narrowing is a compile error. `Math.*` answers `f64`. |
 | Overflow | Checked where a value crosses a typed boundary — binding, argument, return, field, element — with an `out of range` error. Arithmetic itself neither checks nor wraps. |
 | Receiver | No `this`. The receiver is an explicit first parameter typed as the class: `area(self: Rect): f64`. Calls omit it. `super.m()` calls the parent method. |
 | `instanceof` | None. `x is C` tests a class and narrows. |
-| `typeof` | None. `kind x` answers `"number"` (every numeric width), `"string"`, `"boolean"`, `"object"` (null), `"undefined"`. |
+| `typeof` | None. `kind x` answers `"number"` (every numeric width), `"word"`, `"string"`, `"boolean"`, `"object"` (null), `"undefined"`. |
 | Iteration | No `Symbol`. The protocol is a method `iterate(): any` returning any walkable value. |
 | Generics | `new Box<f64>(1)`, `<T>(x: T) => x`; erased at run time. |
 | Names | 31 reserved keywords only. Modifiers (`abstract interface enum type defer delete mut as from default static get set private protected public extends implements`) and operator words (`kind`, `is`) are contextual and usable as names. |
@@ -44,14 +46,17 @@ switch          throw    true     try      undefined while    yield
 ### Primitive types
 
 ```
-any        bool      boolean    char    cstring   f64     fn
-i8         i16       i32        i64     null      ptr     string
-u8         u16       u32        u64     undefined unknown void
+any        bool      boolean    buffer  char      cstring   f64
+fn         i8        i16        i32     i64       null      ptr
+string     u8        u16        u32     u64       undefined unknown
+void       word
 ```
 
 | Type | Meaning |
 | --- | --- |
 | `i8 u8 i16 u16 i32 u32 i64 u64 f64` | fixed-width numbers; `f64` is the only float. |
+| `word` | exact unsigned 64-bit machine word; literals end in `w` and never mix with a numeric width (§2). |
+| `buffer` | bounded typed view of manual memory; owned from `memory.alloc`, non-owning from `memory.view` (§10). |
 | `char` | one Unicode scalar; a subtype of `string`. |
 | `string` | UTF-8 text counted in code points. |
 | `bool`, `boolean` | the same type, two spellings. |
@@ -133,6 +138,45 @@ let x: i64 = 7 / 2;   // Type error: 'x' expects i64 but the value 3.5 is out of
 ```tandem-refused
 let c: char = "ab";   // Type error: 'c' expects char but the text is 2 code points; write a single code point, or declare it as string
 ```
+
+### Exact 64-bit words
+
+`word` is a separate unsigned 64-bit type, not a numeric width: it carries the
+tagged-value constants in `runtime/layout.h` (`TAG_IMM` is
+`0x7FF9000000000000`, past the 2^53 window of a double). A literal written with
+a trailing `w` holds all 64 bits, `+ - *` wrap modulo 2^64, `/` and `%` are
+unsigned integer operations (division by zero is a range error), bitwise
+operators and shifts work on 64 bits (`>>` is logical, a shift of 64 or more
+answers 0), and comparisons are unsigned. Unary `-` is refused; write `0w - w`.
+A word never mixes implicitly with any numeric width, and `kind w` is `"word"`.
+
+Conversions are explicit and exact. `number as word` accepts a whole value in
+`0..2^64-1`; `w as f64` (or any numeric width) succeeds only when the target
+holds the word exactly and otherwise is a compile error. `String(w)` and
+`println(w)` print the full unsigned decimal value.
+
+```tandem
+const TAG_IMM = 0x7FF9000000000000w;
+const MASK48 = 0x0000FFFFFFFFFFFFw;
+assert(TAG_IMM + 1w == 0x7FF9000000000001w);
+assert(((TAG_IMM | 0x1234w) & MASK48) == 0x1234w);
+assert(0w - 1w == 0xFFFFFFFFFFFFFFFFw);
+assert(String(TAG_IMM) == "9221401712017801216");
+println("words ok");
+```
+
+```tandem-refused
+const mixed = 1w + 2;   // Type error: cannot apply '+' to word and i64; a word never mixes with a numeric width, convert one side first
+```
+
+```tandem-refused
+const big = 0x20000000000001w;
+const d = big as f64;   // Type error: the word 9007199254740993 cannot be held exactly by f64
+```
+
+The existing numeric rules are unchanged: the ten widths keep their promotion
+and 2^53 literal window, and `word` is an additional primitive rather than a
+new width, so no existing program changes meaning.
 
 `f32` is not added now. That is the current ruling (Theo, 25 December 2026): a second float width comes in when a real consumer needs it — unboxed numeric arrays for graphics or ML, or an FFI boundary that takes `float` — and until then the float surface stays `f64` alone. Every fractional literal is an `f64`, `/` answers `f64`, and `Math` takes and answers `f64`.
 
@@ -478,6 +522,31 @@ memory.writeString(buf, 0, "hello");
 println(memory.readString(buf, 0, 5), memory.size(buf));   // hello 64
 memory.free(buf);
 ```
+
+### Typed buffers
+
+`memory.alloc(size)` produces an owned `buffer` — a bounded view over manual
+memory with a `.length` in bytes — and `memory.free` consumes it as before. A
+buffer reads and writes its bytes at explicit widths: `getByte`/`setByte`,
+`getU16`/`setU16`, `getU32`/`setU32` and `getWord`/`setWord`. The `get*` calls
+answer `f64` for 8/16/32-bit widths and `word` for 64 bits; the `set*` calls
+take the corresponding value. Every offset is a whole number and every access
+is bounds-checked before reading or writing; the encoding is little-endian and
+unaligned offsets are allowed.
+
+```tandem
+const buf = memory.alloc(16);
+buf.setU16(0, 0xABCD);
+buf.setWord(8, 0x0123456789ABCDEFw);
+println(buf.length, buf.getByte(0), buf.getU16(0), buf.getWord(8));
+memory.free(buf);
+```
+
+`buf.ptr()` hands the storage to C as an opaque `ptr`, and
+`memory.view(address, length)` wraps a C address as a non-owning buffer; both
+require an `unsafe { }` block because they cross the memory-safety boundary.
+A view still checks its own length on every access and cannot be freed with
+`memory.free`.
 
 ### Memory safety
 

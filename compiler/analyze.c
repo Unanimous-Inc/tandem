@@ -2937,6 +2937,43 @@ static StmtsResult analyze_stmts(Analyzer *A, NodeVec *body) {
     return r;
 }
 
+static bool word_const_of(Node *e, uint64_t *out) {
+    if (!e) return false;
+    if (e->kind == N_NUM && e->as.num.isWord) {
+        *out = e->as.num.uval;
+        return true;
+    }
+    if (e->kind == N_NAME && e->as.name.sym && e->as.name.sym->hasWordConst) {
+        *out = e->as.name.sym->wordConst;
+        return true;
+    }
+    if (e->kind == N_BINARY) {
+        uint64_t a = 0, b = 0;
+        if (!word_const_of(e->as.binary.left, &a) ||
+            !word_const_of(e->as.binary.right, &b))
+            return false;
+        switch (e->as.binary.op) {
+            case OP_ADD: *out = a + b; return true;
+            case OP_SUB: *out = a - b; return true;
+            case OP_MUL: *out = a * b; return true;
+            case OP_BAND: *out = a & b; return true;
+            case OP_BOR: *out = a | b; return true;
+            case OP_BXOR: *out = a ^ b; return true;
+            case OP_SHL: *out = b >= 64 ? 0 : a << b; return true;
+            case OP_SHR:
+            case OP_USHR: *out = b >= 64 ? 0 : a >> b; return true;
+            default: return false;
+        }
+    }
+    if (e->kind == N_UNARY && e->as.unary.op == OP_BNOT) {
+        uint64_t a = 0;
+        if (!word_const_of(e->as.unary.arg, &a)) return false;
+        *out = ~a;
+        return true;
+    }
+    return false;
+}
+
 static Node *analyze_decl(Analyzer *A, Node *st) {
     Sym *sym = st->as.decl.sym;
     if (st->as.decl.init) {
@@ -2964,9 +3001,21 @@ static Node *analyze_decl(Analyzer *A, Node *st) {
             sym->constFn = init->as.fnExpr.fn;
         vec_push(sym->writes, init->t ? init->t : T_unknown);
         if (!sym->seedTy && init->t) sym->seedTy = init->t;
+        // A word or buffer binding is visible to the statements that follow it
+        // within the same pass; without this a use earlier in the pass would
+        // infer the double fallback for its operator.
+        if (init->t && A->pass == 0 &&
+            (init->t->k == TY_WORD || init->t->k == TY_BUFFER) &&
+            sym->ty->k == TY_UNKNOWN)
+            sym->ty = init->t;
         if (sym->kind == SYM_CONST) {
             ConstValue *value = const_of(init);
             if (value) sym->constValue = value;
+            uint64_t wv = 0;
+            if (init->t && init->t->k == TY_WORD && word_const_of(init, &wv)) {
+                sym->hasWordConst = true;
+                sym->wordConst = wv;
+            }
         }
     } else {
         if (st->as.decl.isConst)
@@ -3033,6 +3082,7 @@ static ConstValue *const_value(ConstKind k) {
 static ConstValue *const_of(Node *e) {
     switch (e->kind) {
         case N_NUM: {
+            if (e->as.num.isWord) return NULL;
             ConstValue *c = const_value(CV_NUM);
             c->num = e->as.num.value;
             return c;
@@ -3295,13 +3345,17 @@ static Ty *num_widen(Ty *l, Ty *r) {
 // numeric type (any, unknown, a union) keeps the answer the language always
 // gave, the double. Division always answers the double.
 static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
+    bool words = l->k == TY_WORD && r->k == TY_WORD;
+    bool any_word = l->k == TY_WORD || r->k == TY_WORD;
     switch (op) {
         case OP_ADD:
+            if (words) return T_word;
             if (l->k == TY_STRING || r->k == TY_STRING) return T_string;
             if (l->k == TY_NUMBER && r->k == TY_NUMBER) return num_widen(l, r);
             return T_unknown;
         case OP_DIV:
-            return T_f64;
+            if (words) return T_word;
+            return any_word ? T_unknown : T_f64;
         case OP_SUB:
         case OP_MUL:
         case OP_MOD:
@@ -3311,6 +3365,8 @@ static Ty *binary_type(BinOp op, Ty *l, Ty *r) {
         case OP_SHL:
         case OP_SHR:
         case OP_USHR:
+            if (words) return T_word;
+            if (any_word) return T_unknown;
             if (l->k == TY_NUMBER && r->k == TY_NUMBER) return num_widen(l, r);
             return T_f64;
         case OP_IN:
@@ -3443,6 +3499,7 @@ static bool check_literal_fits(Node *v, TypeAnn *ann, const char *what, int line
     if (ann->kind != ANN_PRIM) return false;
     Ty *want = ann_to_ty(ann);
     if (want->k == TY_NUMBER && v->kind == N_NUM) {
+        if (v->as.num.isWord) return false;
         // An integer literal widens into an f64 slot when a double holds it
         // exactly; past 2^53 it is refused, and so is any width it does not fit.
         if (!v->as.num.frac && !int_literal_within_window(v))
@@ -3526,14 +3583,38 @@ static Node *check(Analyzer *A, Node *value, TypeAnn *ann, const char *what, int
     return n;
 }
 
-static void check_operands(BinOp op, Node *left, Node *right, int line, int col) {
+static void check_operands(Analyzer *A, BinOp op, Node *left, Node *right, int line, int col) {
     Ty *lt = left->t ? left->t : T_unknown;
     Ty *rt = right->t ? right->t : T_unknown;
     TypeAnn *number_ann = ann_prim(PRIM_F64);
     TypeAnn *string_ann = ann_prim(PRIM_STRING);
-    if (op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD ||
-        op == OP_BAND || op == OP_BOR || op == OP_BXOR || op == OP_SHL ||
-        op == OP_SHR || op == OP_USHR) {
+    bool arithmetic = op == OP_SUB || op == OP_MUL || op == OP_DIV || op == OP_MOD ||
+                      op == OP_BAND || op == OP_BOR || op == OP_BXOR ||
+                      op == OP_SHL || op == OP_SHR || op == OP_USHR;
+    bool compare = op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE;
+    bool equality = op == OP_EQ || op == OP_NE || op == OP_SEQ || op == OP_SNE;
+    // A word has its own operators and never mixes with a numeric width or an
+    // f64: the conversion has to be written, because an implicit one would have
+    // to choose between wrapping and refusing.
+    if (lt->k == TY_WORD || rt->k == TY_WORD) {
+        bool both = lt->k == TY_WORD && rt->k == TY_WORD;
+        bool any_unknown = lt->k == TY_UNKNOWN || rt->k == TY_UNKNOWN ||
+                           lt->k == TY_PARAM || rt->k == TY_PARAM ||
+                           lt->k == TY_NEVER || rt->k == TY_NEVER;
+        if (A->pass > 0 && op == OP_ADD &&
+            (lt->k == TY_STRING || rt->k == TY_STRING))
+            compile_error(line, col,
+                          "Type error: cannot apply '+' to %s and %s; convert the "
+                          "word with `as f64` or the text with String(...)",
+                          ty_name(lt), ty_name(rt));
+        if (A->pass > 0 && !both && !any_unknown)
+            compile_error(line, col,
+                          "Type error: cannot apply '%s' to %s and %s; a word never "
+                          "mixes with a numeric width, convert one side first",
+                          op_text(op), ty_name(lt), ty_name(rt));
+        return;
+    }
+    if (arithmetic) {
         Node *nodes[2] = {left, right};
         Ty *types[2] = {lt, rt};
         for (int i = 0; i < 2; i++) {
@@ -3545,7 +3626,7 @@ static void check_operands(BinOp op, Node *left, Node *right, int line, int col)
         }
         return;
     }
-    if (op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE) {
+    if (compare) {
         bool numbers = !ann_is_disjoint(lt, number_ann) &&
                        !ann_is_disjoint(rt, number_ann);
         bool strings = (!ann_is_disjoint(lt, string_ann) && !ann_is_disjoint(rt, string_ann)) ||
@@ -3556,6 +3637,7 @@ static void check_operands(BinOp op, Node *left, Node *right, int line, int col)
                           "or String(...)",
                           ty_name(lt), ty_name(rt));
     }
+    (void)equality;
 }
 
 // The class a member access is resolved against, or NULL.
@@ -4052,9 +4134,12 @@ static Node *analyze_member(Analyzer *A, Node *e) {
     }
 
     if (strcmp(prop, "length") == 0 &&
-        (ot->k == TY_STRING || ot->k == TY_ARRAY || ot->k == TY_TUPLE)) {
+        (ot->k == TY_STRING || ot->k == TY_ARRAY || ot->k == TY_TUPLE ||
+         ot->k == TY_BUFFER)) {
         e->as.member.memberKind = MK_LENGTH;
-        e->as.member.lengthOf = ot->k == TY_STRING ? 1 : 2;
+        e->as.member.lengthOf = ot->k == TY_STRING   ? 1
+                                : ot->k == TY_BUFFER ? 3
+                                                     : 2;
         e->t = T_f64;
         return e;
     }
@@ -4401,6 +4486,8 @@ static bool sig_accepts(Ty *t, char kind) {
         case 'f': return t->k == TY_FN;
         case 'd': return t->k == TY_STRING || t->k == TY_ARRAY || t->k == TY_TUPLE;
         case 'p': return t->k == TY_STRING || t->k == TY_NUMBER;
+        case 'w': return t->k == TY_WORD;
+        case 'q': return t->k == TY_PTR;
         default: return true;
     }
 }
@@ -4415,6 +4502,8 @@ static const char *sig_expects(char kind) {
         case 'f': return "a function";
         case 'd': return "a string or an array of bytes";
         case 'p': return "a path or a descriptor";
+        case 'w': return "a word";
+        case 'q': return "a pointer";
         default: return "a value";
     }
 }
@@ -4702,6 +4791,11 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             // Element-preserving mutations are checked against the array's
             // element type: push, unshift and fill all store values into it.
             int mid = e->as.call.methodId;
+            if ((mid == CG_M_BUF_PTR || mid == CG_M_MEM_VIEW) && !A->unsafeDepth)
+                compile_error(e->line, e->col,
+                              "'%s' hands a machine address between memory and C: it is "
+                              "only allowed inside an `unsafe { }` block",
+                              callee->as.member.prop);
             Ty *ot = object->t ? object->t : T_unknown;
             Ty *elem = ot->k == TY_ARRAY
                            ? ot->elem
@@ -5281,8 +5375,9 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
     switch (e->kind) {
         case N_NUM:
             // An integral literal is the default integer width; one written
-            // with a fraction or an exponent is the double.
-            e->t = e->as.num.frac ? T_f64 : T_i64;
+            // with a fraction or an exponent is the double, and one written
+            // with a trailing `w` is an exact 64-bit word.
+            e->t = e->as.num.isWord ? T_word : e->as.num.frac ? T_f64 : T_i64;
             return e;
         case N_STR:
             e->t = T_string;
@@ -5491,12 +5586,68 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             Node *inner = analyze_expr(A, e->as.asExpr.expr);
             e->as.asExpr.expr = inner;
             Ty *want = ann_to_ty(e->as.asExpr.ann);
+            Ty *have = inner->t ? inner->t : T_unknown;
+            // A word conversion is explicit and exact in both directions: a
+            // number becomes a word when it is a whole value in range, and a
+            // word becomes a number only when that representation holds it.
+            if (want->k == TY_WORD) {
+                if (have->k != TY_WORD && have->k != TY_NUMBER &&
+                    have->k != TY_UNKNOWN && have->k != TY_PARAM &&
+                    have->k != TY_UNKNOWN)
+                    compile_error(e->line, e->col,
+                                  "Type error: cannot convert %s to word; convert a "
+                                  "number with `as word`",
+                                  ty_name(have));
+                e->t = T_word;
+                return e;
+            }
+            if (have->k == TY_WORD && want->k == TY_NUMBER) {
+                uint64_t wv = 0;
+                if (word_const_of(inner, &wv)) {
+                    double d = (double)wv;
+                    bool exact =
+                        d < 18446744073709551616.0 && (uint64_t)d == wv;
+                    const char *tname =
+                        want->bits == 0 ? "f64"
+                        : want->bits == 8 ? (want->signedInt ? "i8" : "u8")
+                        : want->bits == 16 ? (want->signedInt ? "i16" : "u16")
+                        : want->bits == 32 ? (want->signedInt ? "i32" : "u32")
+                                           : (want->signedInt ? "i64" : "u64");
+                    if (!exact)
+                        compile_error(e->line, e->col,
+                                      "Type error: the word %llu cannot be held "
+                                      "exactly by %s",
+                                      (unsigned long long)wv, tname);
+                    bool in_range = true;
+                    if (want->bits != 0) {
+                        if (want->signedInt) {
+                            double hi = want->bits == 8 ? 127.0
+                                      : want->bits == 16 ? 32767.0
+                                      : want->bits == 32 ? 2147483647.0
+                                                         : 9223372036854775807.0;
+                            in_range = d <= hi;
+                        } else {
+                            double hi = want->bits == 8 ? 255.0
+                                      : want->bits == 16 ? 65535.0
+                                      : want->bits == 32 ? 4294967295.0
+                                                         : 18446744073709551615.0;
+                            in_range = d <= hi;
+                        }
+                    }
+                    if (!in_range)
+                        compile_error(e->line, e->col,
+                                      "Type error: the word %llu is out of range "
+                                      "for %s",
+                                      (unsigned long long)wv, tname);
+                }
+                e->t = want;
+                return e;
+            }
             // An assertion is trusted: for a class or an interface it only
             // changes what the checker believes. A primitive has to change
             // representation, so that one is enforced there and then.
             if (want->k == TY_NUMBER || want->k == TY_STRING ||
                 want->k == TY_BOOLEAN) {
-                Ty *have = inner->t ? inner->t : T_unknown;
                 // Only a value the checker already knows has that
                 // representation can skip the check: `any` is exactly where an
                 // assertion earns its keep.
@@ -5533,6 +5684,10 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             if (folded) return folded;
             e->as.unary.arg = arg;
             Ty *at = arg->t ? arg->t : T_unknown;
+            if (at->k == TY_WORD && e->as.unary.op == OP_NEG)
+                compile_error(e->line, e->col,
+                              "Type error: cannot negate a word; a word is unsigned, "
+                              "write `0w - w` or a two's-complement literal");
             if (e->as.unary.op == OP_NOT) {
                 e->t = T_boolean;
             } else if (e->as.unary.op == OP_TYPEOF) {
@@ -5544,6 +5699,11 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
                 else if (at->bits == 16) e->t = T_i32;
                 else if (at->bits == 32) e->t = T_i64;
                 else e->t = T_f64;
+            } else if (e->as.unary.op == OP_BNOT && at->k == TY_WORD) {
+                e->t = T_word;
+            } else if (e->as.unary.op == OP_BNOT &&
+                       (at->k == TY_UNKNOWN || at->k == TY_PARAM)) {
+                e->t = T_unknown;
             } else if (e->as.unary.op == OP_BNOT && at->k == TY_NUMBER &&
                        at->bits != 0) {
                 e->t = T_i64;
@@ -5577,7 +5737,7 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
                 }
                 return folded;
             }
-            check_operands(e->as.binary.op, left, right, e->line, e->col);
+            check_operands(A, e->as.binary.op, left, right, e->line, e->col);
             e->as.binary.left = left;
             e->as.binary.right = right;
             e->t = binary_type(e->as.binary.op, left->t ? left->t : T_unknown,

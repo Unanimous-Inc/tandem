@@ -601,10 +601,14 @@ Value tandem_delete_index(Value obj, Value index, int line, int col);
 // header is kept after the release so that a second free or a use after free
 // is reported instead of corrupting memory.
 typedef struct {
-    Obj h;         // 0
-    uint32_t size; // 8
+    Obj h;          // 0
+    uint32_t size;  // 8
     uint32_t state; // 12: 1 alive, 0 freed
-    uint8_t *data; // 16
+    uint8_t *data;  // 16
+    // 1 when memory.alloc owns the bytes and memory.free releases them; 0 for
+    // a view over memory a C function (or another buffer) owns.
+    uint32_t owned; // 24
+    uint32_t pad;   // 28
 } Manual;
 
 #define MANUAL_ALIVE 1u
@@ -618,6 +622,48 @@ void tandem_manual_write(Value buf, double offset, double byte, int line, int co
 Value tandem_manual_read_string(Value buf, double offset, double len, int line, int col);
 void tandem_manual_write_string(Value buf, double offset, Value text, int line, int col);
 bool is_manual(Value v);
+
+// The typed buffer surface: bounds-checked little-endian reads and writes at
+// 8, 16, 32 and 64 bits, the length as a Tandem value, and the non-owning view
+// over a pointer. The 64-bit width answers and takes an exact `word`.
+Value tandem_buffer_length(Value buf, int line, int col);
+Value tandem_buffer_get(Value buf, int width, double offset, int line, int col);
+void tandem_buffer_set(Value buf, int width, double offset, Value value, int line,
+                       int col);
+Value tandem_manual_view(Value address, double size, int line, int col);
+Value tandem_buffer_ptr(Value buf, int line, int col);
+
+// ---- exact 64-bit words --------------------------------------------------
+//
+// A word is a heap box of one uint64_t, so it travels in every container like
+// any other value while staying exact: the tagged encoding of a number only
+// carries 48 bits and a double only 53. Arithmetic wraps modulo 2^64, shifts
+// are logical and a count of 64 or more answers zero, and `/` and `%` are
+// unsigned integer operations.
+typedef struct {
+    Obj h;
+    uint64_t bits;
+} WordBox;
+
+bool is_word_value(Value v);
+Value tandem_word_from_u64(uint64_t bits);
+uint64_t tandem_word_bits(Value v);
+Value tandem_word_from_number(Value v, int line, int col);
+double tandem_word_to_number(Value w, int bits, int is_signed, int line, int col);
+Value tandem_word_to_value(Value w, int bits, int is_signed, int line, int col);
+Value tandem_word_add(Value a, Value b);
+Value tandem_word_sub(Value a, Value b);
+Value tandem_word_mul(Value a, Value b);
+Value tandem_word_div(Value a, Value b, int line, int col);
+Value tandem_word_mod(Value a, Value b, int line, int col);
+Value tandem_word_and(Value a, Value b);
+Value tandem_word_or(Value a, Value b);
+Value tandem_word_xor(Value a, Value b);
+Value tandem_word_not(Value a);
+Value tandem_word_shl(Value a, Value b);
+Value tandem_word_shr(Value a, Value b);
+int32_t tandem_word_cmp(Value a, Value b);
+bool tandem_word_eq(Value a, Value b);
 
 // ---- dynamically loaded libraries ---------------------------------------
 //
@@ -735,6 +781,10 @@ enum {
     A_I64,
     A_U64,
     A_CHAR,
+    A_CSTRING,
+    A_PTR,
+    A_WORD,
+    A_BUFFER,
 };
 
 typedef struct {
@@ -1276,6 +1326,7 @@ static inline bool method_is_host(int id) {
            (id >= M_HTTP2_MIN && id <= M_HTTP2_MAX) ||
            (id >= M_WS_MIN && id <= M_WS_MAX) ||
            (id >= M_WS2_MIN && id <= M_WS2_MAX) ||
+           (id >= M_RAW_MIN && id <= M_RAW_MAX) ||
            (id >= M_H2_MIN && id <= M_H2_MAX) ||
            (id >= M_FS_MIN && id <= M_FS_MAX) ||
            (id >= M_FS2_MIN && id <= M_FS2_MAX) ||

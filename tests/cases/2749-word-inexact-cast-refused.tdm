@@ -1,0 +1,4 @@
+//! expect: Type error: the word 9007199254740993 cannot be held exactly by f64
+const w = 0x20000000000001w;
+const d = w as f64;
+println(d);
