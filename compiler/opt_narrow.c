@@ -465,7 +465,223 @@ static unsigned narrow_phis(IrFunc *f) {
     return narrowed;
 }
 
-static unsigned narrow_slots(IrFunc *f) { (void)f; return 0; }
+// ---- frame-slot induction variables (an alloca the latch increments) -----
+
+typedef struct SlotInfo {
+    IrInst *slot;
+    bool ok;
+    IrInst *load_cond;
+    IrInst *icmp;
+    IrPred cont;
+    int64_t bound;
+    IrBlock *header;
+    IrBlock *latch;
+    IrInst *rec_load;
+    IrInst *rec_op;
+    IrVal rec_step_val;
+    int64_t rec_step_const;
+    IrInst *rec_store;
+    IrInst *init_store;
+    int64_t init_value;
+} SlotInfo;
+
+static bool slot_only_load_store(const IrFunc *f, IrVal slot) {
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        for (IrInst *i = f->blocks[bi]->first; i; i = i->next) {
+            if (!uses_val(i, slot)) continue;
+            if (i->op == IR_LOAD && i->u.load.ptr == slot && i->type == IR_T_I64)
+                continue;
+            if (i->op == IR_STORE && i->u.store.ptr == slot)
+                continue;
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool analyze_slot(IrFunc *f, IrInst *slot, SlotInfo *si) {
+    memset(si, 0, sizeof *si);
+    si->slot = slot;
+    if (!slot_only_load_store(f, slot->id)) return false;
+    // Every load must be i64 and every store value i64.
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        for (IrInst *i = f->blocks[bi]->first; i; i = i->next) {
+            if (i->op == IR_LOAD && i->u.load.ptr == slot->id &&
+                i->type != IR_T_I64)
+                return false;
+            if (i->op == IR_STORE && i->u.store.ptr == slot->id) {
+                IrVal vt = ir_val_type(f, i->u.store.val);
+                if (vt != IR_T_I64) return false;
+            }
+        }
+    }
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        IrBlock *h = f->blocks[bi];
+        IrInst *last = h->last;
+        if (!last || last->op != IR_CONDBR) continue;
+        const IrInst *ic = ir_val_def(f, last->u.condbr.cond);
+        if (!ic || ic->op != IR_ICMP || ic->block != h) continue;
+        // One operand is a load of the slot, the other an i64 constant.
+        IrInst *lc = NULL;
+        IrVal other = IR_NOVAL;
+        for (int side = 0; side < 2; side++) {
+            IrVal op = side == 0 ? ic->u.cmp.a : ic->u.cmp.b;
+            const IrInst *d = ir_val_def(f, op);
+            if (d && d->op == IR_LOAD && d->u.load.ptr == slot->id) {
+                lc = (IrInst *)d;
+                other = side == 0 ? ic->u.cmp.b : ic->u.cmp.a;
+                break;
+            }
+        }
+        if (!lc) continue;
+        int64_t bound = 0;
+        if (!const_i64(f, other, &bound)) continue;
+        const IrBlock *latch = single_latch(f, h);
+        if (!latch) continue;
+        bool t_loop = block_reaches(f, last->u.condbr.t, latch);
+        bool f_loop = block_reaches(f, last->u.condbr.f, latch);
+        if (t_loop == f_loop) continue;
+        IrPred cont = t_loop ? ic->u.cmp.pred : invert_pred(ic->u.cmp.pred);
+
+        // The latch has must have exactly one store to the slot: the
+        // recurrence `v = load; c = const; add/sub; store`.
+        IrInst *rec_store = NULL, *rec_load = NULL, *rec_op = NULL;
+        IrVal rec_stepv = IR_NOVAL;
+        int64_t rec_stepc = 0;
+        for (IrInst *i = latch->first; i; i = i->next) {
+            if (i->op != IR_STORE || i->u.store.ptr != slot->id) continue;
+            if (rec_store) return false;
+            rec_store = i;
+            IrInst *val = (IrInst *)ir_val_def(f, i->u.store.val);
+            if (!val || val->block != latch ||
+                (val->op != IR_ADD && val->op != IR_SUB))
+                return false;
+            IrInst *ld = NULL;
+            IrVal sv = IR_NOVAL;
+            for (int side = 0; side < 2; side++) {
+                IrVal op = side == 0 ? val->u.bin.a : val->u.bin.b;
+                const IrInst *d = ir_val_def(f, op);
+                if (d && d->op == IR_LOAD && d->u.load.ptr == slot->id &&
+                    d->block == latch) {
+                    ld = (IrInst *)d;
+                    sv = side == 0 ? val->u.bin.b : val->u.bin.a;
+                    break;
+                }
+            }
+            if (!ld) return false;
+            if (!const_i64(f, sv, &rec_stepc)) return false;
+            rec_load = ld;
+            rec_op = val;
+            rec_stepv = sv;
+        }
+        if (!rec_store || !rec_load || !rec_op) continue;
+
+        // Every other store must be a single constant initializer outside the
+        // loop; a store inside the body would change the counter's range.
+        IrInst *init_store = NULL;
+        int64_t initv = 0;
+        bool bad = false;
+        for (uint32_t bj = 0; bj < f->nblocks && !bad; bj++) {
+            IrBlock *b = f->blocks[bj];
+            for (IrInst *i = b->first; i; i = i->next) {
+                if (i->op != IR_STORE || i->u.store.ptr != slot->id) continue;
+                if (i == rec_store) continue;
+                if (block_reaches(f, h, b)) {
+                    bad = true;
+                    break;
+                }
+                int64_t cv = 0;
+                if (init_store || !const_i64(f, i->u.store.val, &cv)) {
+                    bad = true;
+                    break;
+                }
+                init_store = i;
+                initv = cv;
+            }
+        }
+        if (bad || !init_store) continue;
+        int64_t step = rec_op->op == IR_ADD ? rec_stepc : -rec_stepc;
+        if (rec_op->op == IR_SUB && rec_stepc == INT64_MIN) continue;
+        if (!iv_fits_i32(initv, step, bound, cont)) continue;
+
+        si->ok = true;
+        si->load_cond = lc;
+        si->icmp = (IrInst *)ic;
+        si->cont = cont;
+        si->bound = bound;
+        si->header = h;
+        si->latch = (IrBlock *)latch;
+        si->rec_load = rec_load;
+        si->rec_op = rec_op;
+        si->rec_step_val = rec_stepv;
+        si->rec_step_const = rec_stepc;
+        si->rec_store = rec_store;
+        si->init_store = init_store;
+        si->init_value = initv;
+        return true;
+    }
+    return false;
+}
+
+static unsigned narrow_slots(IrFunc *f) {
+    unsigned narrowed = 0;
+    IrBlock *entry = ir_func_entry(f);
+    if (!entry) return 0;
+    // Collect first: the rewrite inserts instructions into the list.
+    IrInst **slots = NULL;
+    uint32_t nslots = 0;
+    for (IrInst *i = entry->first; i; i = i->next) {
+        if (i->op != IR_ALLOCA || i->u.alloca.bytes < 4) continue;
+        slots = (IrInst **)realloc(slots, (size_t)(nslots + 1) * sizeof(*slots));
+        slots[nslots++] = i;
+    }
+    for (uint32_t si = 0; si < nslots; si++) {
+        IrInst *slot = slots[si];
+        SlotInfo info;
+        if (!analyze_slot(f, slot, &info)) continue;
+        // Retype the loads and the increment, then fix each load's uses.
+        for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+            for (IrInst *i = f->blocks[bi]->first; i; i = i->next) {
+                if (i->op == IR_LOAD && i->u.load.ptr == slot->id) {
+                    set_type(f, i, IR_T_I32);
+                    if (i->u.load.align > 4) i->u.load.align = 4;
+                }
+            }
+        }
+        IrVal nb = const_i32_before(f, info.header, info.icmp, info.bound);
+        IrVal ns = const_i32_before(f, info.latch, info.rec_op,
+                                    info.rec_step_const);
+        IrVal ni = const_i32_before(f, info.init_store->block, info.init_store,
+                                    info.init_value);
+        if (nb == IR_NOVAL || ns == IR_NOVAL || ni == IR_NOVAL) continue;
+        IrVal bound_operand =
+            (info.icmp->u.cmp.a == info.load_cond->id) ? info.icmp->u.cmp.b
+                                                       : info.icmp->u.cmp.a;
+        ir_inst_replace_operand(info.icmp, bound_operand, nb);
+        set_type(f, info.rec_op, IR_T_I32);
+        ir_inst_replace_operand(info.rec_op, info.rec_step_val, ns);
+        ir_inst_replace_operand(info.init_store, info.init_store->u.store.val,
+                                ni);
+        if (info.rec_store->u.store.align > 4) info.rec_store->u.store.align = 4;
+        if (info.init_store->u.store.align > 4)
+            info.init_store->u.store.align = 4;
+        // Reload the slot's loads now that their types changed and rewire the
+        // uses that still need a 64-bit value.
+        for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+            IrBlock *b = f->blocks[bi];
+            for (IrInst *i = b->first; i; i = i->next) {
+                if (i->op != IR_LOAD || i->u.load.ptr != slot->id) continue;
+                IrInst *skip1 = NULL, *skip2 = NULL;
+                if (i == info.load_cond) skip1 = info.icmp;
+                if (i == info.rec_load) skip2 = info.rec_op;
+                fix_uses_after_narrow(f, i, skip1, skip2, slot->id);
+            }
+        }
+        narrowed++;
+    }
+    free(slots);
+    return narrowed;
+}
 
 static unsigned cleanup_extensions(IrFunc *f) { (void)f; return 0; }
 
