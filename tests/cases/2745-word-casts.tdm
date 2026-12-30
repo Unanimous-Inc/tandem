@@ -1,0 +1,12 @@
+// Conversions between a word and the numeric widths are explicit and exact:
+// a number converts when it is a whole value in the word's range, and a word
+// converts back only when the numeric representation can hold it exactly.
+const two53 = 0x20000000000000w;
+assert(two53 as f64 == 9007199254740992);
+assert(9007199254740992 as word == two53);
+assert(0w as f64 == 0);
+assert(255 as word == 0xFFw);
+assert((255 as word) as i64 == 255);
+assert((0xFFFFFFFFFFFFF800w as f64) == 18446744073709549568);
+assert((18446744073709549568 as word) == 0xFFFFFFFFFFFFF800w);
+println("casts ok");

@@ -1,0 +1,26 @@
+// A buffer's storage can be handed to C as an opaque pointer inside an unsafe
+// block, and a C pointer can be wrapped as a bounded, non-owning buffer view.
+// Neither exposes address arithmetic: every access still checks the view's
+// length.
+extern "c" fn memset(p: ptr, c: i32, n: u64): ptr;
+extern "c" fn malloc(n: u64): ptr;
+extern "c" fn free(p: ptr): void;
+
+const buf = memory.alloc(16);
+unsafe {
+  memset(buf.ptr(), 0x5A, 16);
+}
+assert(buf.getByte(0) == 0x5A);
+assert(buf.getWord(0) == 0x5A5A5A5A5A5A5A5Aw);
+
+unsafe {
+  const raw = malloc(24);
+  const view: buffer = memory.view(raw, 24);
+  assert(view.length == 24);
+  view.setWord(0, 0x1122334455667788w);
+  assert(view.getByte(0) == 0x88);
+  assert(view.getWord(0) == 0x1122334455667788w);
+  free(raw);
+}
+memory.free(buf);
+println("pointer ok");

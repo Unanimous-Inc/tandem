@@ -1,0 +1,28 @@
+// A buffer is indexed at the width the tagged-value layout needs: bytes for
+// flags, 16- and 32-bit words for headers, and exact 64-bit words for tagged
+// Values. Little-endian on both supported targets; unaligned offsets allowed.
+const buf = memory.alloc(32);
+assert(buf.length == 32);
+buf.setByte(0, 0xAB);
+buf.setU16(1, 0xBEEF);
+buf.setU32(3, 0xDEADBEEF);
+buf.setWord(8, 0x0123456789ABCDEFw);
+assert(buf.getByte(0) == 0xAB);
+assert(buf.getU16(1) == 0xBEEF);
+assert(buf.getU32(3) == 0xDEADBEEF);
+assert(buf.getWord(8) == 0x0123456789ABCDEFw);
+assert(buf.getByte(1) == 0xEF);
+assert(buf.getByte(2) == 0xBE);
+assert(buf.getU16(1) == 0xBEEF);
+assert(buf.getU32(3) == 0xDEADBEEF);
+assert(buf.getByte(8) == 0xEF);
+assert(buf.getByte(15) == 0x01);
+buf.setWord(0, 1w);
+assert(buf.getByte(0) == 1 && buf.getByte(7) == 0);
+// The older byte calls and the typed surface name the same bytes.
+memory.write(buf, 24, 65);
+assert(buf.getByte(24) == 65);
+assert(memory.read(buf, 24) == 65);
+assert(memory.size(buf) == 32);
+memory.free(buf);
+println("buffer ok");

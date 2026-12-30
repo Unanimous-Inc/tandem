@@ -1,0 +1,3 @@
+//! expect: Range error: buffer access is out of bounds
+const buf = memory.alloc(8);
+buf.setWord(4, 1w);
