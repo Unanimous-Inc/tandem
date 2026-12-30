@@ -3267,6 +3267,12 @@ if wanted runtime-cache; then
     mkdir -p "$rcache/src"
     printf 'println("ok");\n' >"$rcache/src/p.tdm"
     for backend in llvm own; do
+        # The own backend links through ld.lld; a runner without one cannot
+        # build there at all, so that half is skipped rather than failed.
+        if [ "$backend" = own ] && ! command -v ld.lld >/dev/null 2>&1 &&
+            [ ! -x "$root/toolchain/bin/ld.lld" ]; then
+            continue
+        fi
         pids=""
         for i in 1 2 3 4; do
             XDG_CACHE_HOME="$rcache/cache-$backend" TANDEM_BACKEND=$backend \
