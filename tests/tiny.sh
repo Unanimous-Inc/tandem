@@ -37,6 +37,12 @@ cat > "$work/exit.tdm" <<'TDM'
 fn main(): i64 { return 42; }
 TDM
 
+cat > "$work/answer.tdm" <<'TDM'
+#![no_std]
+fn answer(): i64 { return 42; }
+fn main(): i64 { return answer(); }
+TDM
+
 cat > "$work/hello.tdm" <<'TDM'
 #![no_std]
 fn main(): i64 {
@@ -84,6 +90,25 @@ if "$tandem" build --tiny "$work/exit.tdm" -o "$work/exit" >"$work/exit.out" 2>&
     fi
 else
     bad "constant exit tiny build" "$(tr '\n' ' ' <"$work/exit.out")"
+fi
+
+# 1b. Optimisation inlining must not push a constant exit off the floor.
+if "$tandem" build --tiny "$work/answer.tdm" -o "$work/answer" >"$work/answer.out" 2>&1; then
+    n=$(stat -c '%s' "$work/answer")
+    if [ "$n" -le 80 ]; then
+        ok "a constant exit through a helper stays at the 80-byte floor ($n bytes)"
+    else
+        bad "a constant exit through a helper stays at the 80-byte floor" "$n bytes"
+    fi
+    "$work/answer"
+    rc=$?
+    if [ "$rc" -eq 42 ]; then
+        ok "the helper constant exit binary returns 42"
+    else
+        bad "the helper constant exit binary returns 42" "exit status $rc"
+    fi
+else
+    bad "helper constant exit tiny build" "$(tr '\n' ' ' <"$work/answer.out")"
 fi
 
 # 2. A write+exit hello: a few hundred bytes, the right output.

@@ -1672,6 +1672,23 @@ static int build_own_tiny(const char *out_path, const char *opt, bool keep,
             ir_module_free(mod);
             return 1;
         }
+    }
+    // A constant exit needs no code at all: the ELF header and program header
+    // overlap into the 80-byte floor. Check before the optimisation passes,
+    // because inlining turns the entry into a multi-block phi form that the
+    // constant-exit evaluator deliberately does not walk.
+    int exit_status = 0;
+    char terr[256] = "";
+    if (tiny_const_exit(mod, &exit_status)) {
+        ir_module_free(mod);
+        if (!tiny_write_exit_only(out_path, exit_status, terr, sizeof terr)) {
+            fprintf(stderr, "tandem: tiny writer: %s\n", terr);
+            return 1;
+        }
+        return 0;
+    }
+    {
+        IrVerifyError verr;
         if (strcmp(runtime_level, "-O0") != 0) opt_inline_module(mod);
         if (!ir_verify(mod, &verr)) {
             ir_verify_report(stderr, &verr);
@@ -1689,18 +1706,6 @@ static int build_own_tiny(const char *out_path, const char *opt, bool keep,
             ir_module_free(mod);
             return 1;
         }
-    }
-    int exit_status = 0;
-    char terr[256] = "";
-    if (tiny_const_exit(mod, &exit_status)) {
-        // A constant exit needs no code at all: the ELF header and program
-        // header overlap into the 80-byte floor.
-        ir_module_free(mod);
-        if (!tiny_write_exit_only(out_path, exit_status, terr, sizeof terr)) {
-            fprintf(stderr, "tandem: tiny writer: %s\n", terr);
-            return 1;
-        }
-        return 0;
     }
     bool uses_w = tiny_uses_call(mod, "t_core_write_byte");
     bool uses_r = tiny_uses_call(mod, "t_core_read_byte");
