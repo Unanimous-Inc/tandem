@@ -24,6 +24,20 @@ compiler in this tree, and every `tandem-refused` fence must be refused;
 test-docs` runs it after the repository docs, and the CI docs job runs it too.
 See `tests/README.md` for the checker and its self-test.
 
+## Playground
+
+`/playground` runs Tandem in the visitor's browser: a Web Worker evaluates the
+language core with the interpreter in `src/lib/tandem/` and the page shows
+stdout, stderr and the exit status. Running a program makes no network request.
+The examples live in `src/lib/tandem/examples.js`.
+
+    bun scripts/test-playground.mjs
+
+checks the examples and two differential fixtures against output recorded from
+the native compiler; set `TANDEM_BIN` to also run the fixtures through it. The
+browser QA audit below visits `/playground` and asserts that pressing Run sends
+no request.
+
 ## Browser QA audit
 
 `scripts/qa-audit.mjs` walks the built site in headless Chromium. It loads the

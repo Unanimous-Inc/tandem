@@ -119,11 +119,12 @@ for the life of the page and a reload starts clean; memory is capped at 4 GiB.
 The compiler itself does not run in the browser. `compiler/build.c` forks
 `clang`, reads `/proc/self/exe` and uses processes and a filesystem, and
 backend and sysroot would have to be compiled to wasm (tens of megabytes).
-The playground therefore uses a hosted compile endpoint: the page sends the
-source to a small Node server, the server runs the native compiler with the
-wasm target, and the page receives the module bytes and runs them with the
-WASI shim. The server only parses and compiles, never runs the program
-server-side.
+The standalone `playground/` therefore uses a hosted compile endpoint: the page
+sends the source to a small Node server, the server runs the native compiler
+with the wasm target, and the page receives the module bytes and runs them with
+the WASI shim. The server only parses and compiles, never runs the program
+server-side. The website's `/playground` page does not use that endpoint: it
+runs the browser interpreter described below.
 
 ## The fetch bridge
 
@@ -150,7 +151,37 @@ The wasm group in `tests/tooling.sh` compiles and runs the TOON, async,
 fetch (buffered and streaming), GC, args and tier fixtures through
 `playground/run-wasm.mjs`.
 
-## The browser playground
+## The website playground
+
+The site's `/playground` page runs Tandem on the visitor's own machine: a Web
+Worker holds an interpreter for the language core (`site/src/lib/tandem/`) and
+the page only shows its stdout, stderr and exit status. Pressing Run makes no
+network request to execute the program; there is no compile endpoint and no
+serverless function behind the page. Because the C compiler needs clang and
+the wasm sysroot to emit a module, the browser runner is an interpreter rather
+than the native compiler.
+
+| File | Role |
+| --- | --- |
+| `site/src/pages/playground.astro` | editor, example picker, output pane and exit status |
+| `site/src/scripts/playground.ts` | creates the worker and prints its output |
+| `site/src/workers/playground.worker.js` | runs `runTandem` off the main thread |
+| `site/src/lib/tandem/` | lexer, parser, interpreter, TOON codec and examples |
+| `site/scripts/test-playground.mjs` | unit checks against output recorded from the native compiler |
+
+The browser runner covers numbers, strings, arrays, objects, `Map` and `Set`,
+classes, closures, control flow, errors, `JSON`, `Math` and `TOON`. Files,
+sockets, processes, module imports, generators and async are not available and
+raise a plain message when reached. An uncaught error writes its message to
+stderr and sets the exit status to 1. With JavaScript disabled the page still
+shows every example.
+
+## The standalone wasm playground
+
+`playground/` beside the compiler is the earlier CLI playground: it compiles a
+Tandem program to a `wasm32-wasip1` module with the native compiler and runs
+that module in the page through the WASI shim. Its compile step is hosted by a
+small Node server; the program itself still never runs server-side.
 
 | File | Role |
 | --- | --- |
@@ -175,7 +206,7 @@ node playground/run-wasm.mjs /tmp/hello.wasm
 ```
 
 The language core program below runs natively with `bin/tandem run` and prints
-one line; it is the kind of program the playground examples cover.
+one line; the playground examples cover the same shape.
 
 ```tandem
 const nums = [1, 2, 3, 4];

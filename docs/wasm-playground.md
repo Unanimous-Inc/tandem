@@ -141,7 +141,7 @@ Cost: compiler process APIs and filesystem have to be virtualised; clang+LLVM
 payload is tens of MB; long first-load and slow compile in the page; every
 compiler test would need a wasm build. Benefit: a static page with no server.
 
-**B. Hosted compile endpoint (chosen).** The page POSTs the Tandem source to a
+**B. Hosted compile endpoint (chosen for the standalone `playground/`).** The page POSTs the Tandem source to a
 small Node server (`playground/server.mjs`). The server runs the ordinary
 native compiler with a new target, `tandem wasm file.tdm -o program.wasm`:
 it emits the same LLVM IR as the native build, retargets the triple to
@@ -272,3 +272,19 @@ node playground/server.mjs 8787
 directory has no `lib/wasm32-unknown-wasip1/libclang_rt.builtins.a` (Debian's
 clang 23 does not). Run a module without a browser through the same shim in
 Node with a loader if needed, or simply open the page.
+
+
+## The website playground
+
+The site carries its own `/playground` page (`site/src/pages/playground.astro`)
+which does not use the hosted compile endpoint at all. It runs a browser
+interpreter for the language core in a Web Worker
+(`site/src/lib/tandem/`): the visitor's source is parsed and evaluated in the
+page, stdout/stderr and the exit status are shown beside the editor, and
+pressing Run makes no network request. The interpreter covers the same core
+surface listed under "Scope of v1" (without coroutines, async or fetch, which
+need the wasm runtime); anything else raises a plain message. With JavaScript
+disabled the page still lists every example. `site/scripts/test-playground.mjs`
+compares the runner against output recorded from `bin/tandem run`, and the site
+QA audit walks the page in a real browser and asserts that no request leaves
+the page when a program runs.
