@@ -1672,8 +1672,17 @@ static int build_own_tiny(const char *out_path, const char *opt, bool keep,
             return 1;
         }
     }
-    if (opt && opt[0] == '-' && opt[1] == 'O' && opt[2] != '0' && opt[2])
+    if (opt && opt[0] == '-' && opt[1] == 'O' && opt[2] != '0' && opt[2]) {
         ir_promote_allocas(mod);
+        opt_narrow_module(mod);
+        IrVerifyError verr;
+        if (!ir_verify(mod, &verr)) {
+            fprintf(stderr, "tandem: IR broke after counter narrowing\n");
+            ir_verify_report(stderr, &verr);
+            ir_module_free(mod);
+            return 1;
+        }
+    }
     int exit_status = 0;
     char terr[256] = "";
     if (tiny_const_exit(mod, &exit_status)) {
