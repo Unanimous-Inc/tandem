@@ -632,6 +632,10 @@ void tandem_buffer_set(Value buf, int width, double offset, Value value, int lin
                        int col);
 Value tandem_manual_view(Value address, double size, int line, int col);
 Value tandem_buffer_ptr(Value buf, int line, int col);
+Value tandem_buffer_get_ptr(Value buf, double offset, int line, int col);
+void tandem_buffer_set_ptr(Value buf, double offset, Value p, int line, int col);
+Value tandem_ptr_to_word(Value p, int line, int col);
+Value tandem_word_to_ptr(Value w, int line, int col);
 
 // ---- exact 64-bit words --------------------------------------------------
 //
