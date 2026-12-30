@@ -384,3 +384,138 @@ export fn core_buf_arr_push(buf: buffer, v: word): boolean {
   buf.setU32(8, len + 1);
   return true;
 }
+
+// ---- arena chunk, block and free-list headers (pointer-word structs) ------
+//
+// These are the allocator's own structs from core.c. Their link and table
+// fields are raw pointers, stored and read through the exact pointer slot
+// accessors so the Tandem port keeps the same offsets and widths as C.
+
+fn core_ptr_word(buf: buffer, offset: i64): word {
+  unsafe {
+    return buf.getPtr(offset) as word;
+  }
+}
+
+fn core_set_ptr_word(buf: buffer, offset: i64, v: word): void {
+  unsafe {
+    buf.setPtr(offset, v as ptr);
+  }
+}
+
+fn core_raw_ptr_word(base: word, offset: i64): word {
+  if (base == 0w) return 0w;
+  unsafe {
+    const b = memory.view(base as ptr, offset + 8);
+    return b.getPtr(offset) as word;
+  }
+}
+
+fn core_raw_ptr_word_set(base: word, offset: i64, v: word): void {
+  if (base == 0w) return;
+  unsafe {
+    const b = memory.view(base as ptr, offset + 8);
+    b.setPtr(offset, v as ptr);
+  }
+}
+
+export fn core_chunk_init(
+  buf: buffer,
+  next: word,
+  base: word,
+  size: i64,
+  used: i64,
+  starts: word,
+  start_words: i64,
+  live: i64,
+): void {
+  core_set_ptr_word(buf, 0, next);
+  core_set_ptr_word(buf, 8, base);
+  buf.setWord(16, size as word);
+  buf.setWord(24, used as word);
+  core_set_ptr_word(buf, 32, starts);
+  buf.setWord(40, start_words as word);
+  buf.setWord(48, live as word);
+}
+
+export fn core_chunk_next(buf: buffer): word {
+  return core_ptr_word(buf, 0);
+}
+
+export fn core_chunk_set_next(buf: buffer, next: word): void {
+  core_set_ptr_word(buf, 0, next);
+}
+
+export fn core_chunk_base(buf: buffer): word {
+  return core_ptr_word(buf, 8);
+}
+
+export fn core_chunk_set_base(buf: buffer, base: word): void {
+  core_set_ptr_word(buf, 8, base);
+}
+
+export fn core_chunk_size(buf: buffer): i64 {
+  return buf.getWord(16) as i64;
+}
+
+export fn core_chunk_set_size(buf: buffer, size: i64): void {
+  buf.setWord(16, size as word);
+}
+
+export fn core_chunk_used(buf: buffer): i64 {
+  return buf.getWord(24) as i64;
+}
+
+export fn core_chunk_set_used(buf: buffer, used: i64): void {
+  buf.setWord(24, used as word);
+}
+
+export fn core_chunk_starts(buf: buffer): word {
+  return core_ptr_word(buf, 32);
+}
+
+export fn core_chunk_set_starts(buf: buffer, starts: word): void {
+  core_set_ptr_word(buf, 32, starts);
+}
+
+export fn core_chunk_start_words(buf: buffer): i64 {
+  return buf.getWord(40) as i64;
+}
+
+export fn core_chunk_set_start_words(buf: buffer, n: i64): void {
+  buf.setWord(40, n as word);
+}
+
+export fn core_chunk_live(buf: buffer): i64 {
+  return buf.getWord(48) as i64;
+}
+
+export fn core_chunk_set_live(buf: buffer, live: i64): void {
+  buf.setWord(48, live as word);
+}
+
+export fn core_chunk_start_is_set(buf: buffer, slot: i64): boolean {
+  const starts = core_chunk_starts(buf);
+  if (starts == 0w || slot < 0 || slot >= core_chunk_start_words(buf)) return false;
+  const at = Math.floor(slot / 64) as i64;
+  const bit = (slot - at * 64) as i64;
+  unsafe {
+    const wordview = memory.view(starts as ptr, (at + 1) * 8);
+    const w = wordview.getWord(at * 8);
+    return ((w >> (bit as word)) & 1w) != 0w;
+  }
+}
+
+export fn core_chunk_mark_start(buf: buffer, slot: i64): boolean {
+  const starts = core_chunk_starts(buf);
+  if (starts == 0w || slot < 0 || slot >= core_chunk_start_words(buf)) return false;
+  const at = Math.floor(slot / 64) as i64;
+  const bit = (slot - at * 64) as i64;
+  unsafe {
+    const wordview = memory.view(starts as ptr, (at + 1) * 8);
+    const w = wordview.getWord(at * 8) | (1w << (bit as word));
+    wordview.setWord(at * 8, w);
+  }
+  return true;
+}
+
