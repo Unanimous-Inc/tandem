@@ -22,6 +22,7 @@ fi
 
 work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT
+export XDG_CACHE_HOME="$work/cache"
 
 pass=0
 fail=0
@@ -138,6 +139,9 @@ fi
 
 # Std tier with the runtime cached: the program compile must not reach clang.
 rm -f "$work/invoked.log"
+# Drop the compiled Tandem port objects so this build must build them itself;
+# only the C runtime objects stay cached.
+rm -rf "$XDG_CACHE_HOME"/tandem/tdm-runtime-*
 if [ -z "$lld" ]; then
     skip_group "own std build with a clang stub does not invoke clang for the program" \
         "no ld.lld for the own link"
