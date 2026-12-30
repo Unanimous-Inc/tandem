@@ -234,9 +234,14 @@ bench-legacy: bin/tandem
 bench-suite: bin/tandem
 	./benchmarks/bench-suite.sh
 
+# The twenty-two rows quoted in docs/benchmark-results.md, with a per-row delta
+# against a base tree (BENCH_22_BASE=dir) and the load beside every number.
+bench-22: bin/tandem
+	./benchmarks/bench-22.sh --head . $(if $(BENCH_22_BASE),--base $(BENCH_22_BASE))
+
 clean:
 	rm -rf bin $(COMPILER_OBJS) $(DEPS) compiler/version.h runtime/version.h
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-no-toolchain test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-x64-abi test-pool test-pool-tsan test-guard test-gc test-eh examples bench bench-legacy bench-suite clean
+.PHONY: all test test-tools test-no-toolchain test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-x64-abi test-pool test-pool-tsan test-guard test-gc test-eh examples bench bench-legacy bench-suite bench-22 clean

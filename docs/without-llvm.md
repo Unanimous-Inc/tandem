@@ -489,7 +489,11 @@ Every stage that touches the code generator runs this table against clean main
 on `beasted`, carries machine, flags, reps, load and the C baseline per row,
 and does not land if a passing row is more than 2% slower. The first pass is
 the own backend at its default `-O3` plus the frame-slot `-O0` column, so the
-optimizer's contribution is visible as a number rather than claimed.
+optimizer's contribution is visible as a number rather than claimed. The driver
+is `benchmarks/bench-22.sh` (`make bench-22`); the baseline pass it took at
+`a066b5ce` — own backend against clean main, all 22 deltas named, plus the
+compile-time half against clang `-O3` — is recorded at the top of
+`docs/benchmark-results.md`.
 
 ## 9. Stages, order, and what "lands green" means
 
