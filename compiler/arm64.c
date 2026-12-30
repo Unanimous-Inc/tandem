@@ -75,3 +75,61 @@ int arm64_mov_imm(uint32_t out[4], Arm64Reg rd, uint64_t imm, bool is64) {
     for (int i = 0; i < n; i++) out[i] = w[i];
     return n;
 }
+
+bool arm64_add_imm(uint32_t *out, Arm64Reg rd, Arm64Reg rn, uint32_t imm12,
+                   bool shift12, bool is64) {
+    if (!reg_ok(rd, true) || !reg_ok(rn, true)) return false;
+    if (imm12 > 4095u) return false;
+    *out = (is64 ? 0x91000000u : 0x11000000u) |
+           ((shift12 ? 1u : 0u) << 22) | (imm12 << 10) |
+           (reg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
+
+bool arm64_add_reg(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    if (!reg_ok(rd, false) || !reg_ok(rn, false) || !reg_ok(rm, false)) return false;
+    *out = (is64 ? 0x8B000000u : 0x0B000000u) |
+           (reg_field(rm) << 16) | (reg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
+
+bool arm64_sub_imm(uint32_t *out, Arm64Reg rd, Arm64Reg rn, uint32_t imm12,
+                   bool shift12, bool is64) {
+    if (!reg_ok(rd, true) || !reg_ok(rn, true)) return false;
+    if (imm12 > 4095u) return false;
+    *out = (is64 ? 0xD1000000u : 0x51000000u) |
+           ((shift12 ? 1u : 0u) << 22) | (imm12 << 10) |
+           (reg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
+
+bool arm64_sub_reg(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    if (!reg_ok(rd, false) || !reg_ok(rn, false) || !reg_ok(rm, false)) return false;
+    *out = (is64 ? 0xCB000000u : 0x4B000000u) |
+           (reg_field(rm) << 16) | (reg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
+
+bool arm64_mul(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    if (!reg_ok(rd, false) || !reg_ok(rn, false) || !reg_ok(rm, false)) return false;
+    *out = (is64 ? 0x9B000000u : 0x1B000000u) |
+           (reg_field(rm) << 16) | (31u << 10) |
+           (reg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
+
+static bool dp2src(uint32_t *out, uint32_t base64, uint32_t base32,
+                   Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    if (!reg_ok(rd, false) || !reg_ok(rn, false) || !reg_ok(rm, false)) return false;
+    *out = (is64 ? base64 : base32) |
+           (reg_field(rm) << 16) | (reg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
+
+bool arm64_sdiv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    return dp2src(out, 0x9AC00C00u, 0x1AC00C00u, rd, rn, rm, is64);
+}
+
+bool arm64_udiv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    return dp2src(out, 0x9AC00800u, 0x1AC00800u, rd, rn, rm, is64);
+}
