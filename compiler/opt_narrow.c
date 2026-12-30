@@ -8,6 +8,7 @@
 // and the widening extensions the IR no longer needs are dropped.
 
 #include "opt_narrow.h"
+#include "opt.h"
 
 #include <limits.h>
 #include <stdbool.h>
@@ -802,4 +803,14 @@ unsigned opt_narrow_module(IrModule *m) {
     unsigned n = 0;
     for (IrFunc *f = m->funcs; f; f = f->next) n += opt_narrow_func(f);
     return n;
+}
+
+// Pipeline hook (compiler/opt.h): the pass reports how many recurrence edits
+// it made, which is the count the driver's pass record carries.
+OptPassResult opt_narrow(IrModule *m) {
+    OptPassResult r = {false, 0};
+    unsigned edited = opt_narrow_module(m);
+    r.changed = edited > 0;
+    r.edits = edited;
+    return r;
 }
