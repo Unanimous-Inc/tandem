@@ -1060,7 +1060,8 @@ static char *runtime_tdm_objects(void) {
         hash_bytes(&h, text, len);
         free(text);
     }
-    hash_bytes(&h, "tdm-runtime-v1", 14);
+    const char *tdm_backend_key = build_backend() == 1 ? "tdm-runtime-own-v1" : "tdm-runtime-v1";
+    hash_bytes(&h, tdm_backend_key, strlen(tdm_backend_key));
     char *root = cache_root();
     mkdir_p(root);
     char *out_dir = str_fmt("%s/tdm-runtime-%016" PRIx64, root, h);
