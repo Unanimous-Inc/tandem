@@ -144,6 +144,26 @@ static bool removable_when_unused(const IrInst *i) {
     }
 }
 
+typedef struct {
+    IrInst **items;
+    uint32_t n, cap;
+} InstStack;
+
+static void stack_push(InstStack *s, IrInst *i) {
+    if (s->n == s->cap) {
+        uint32_t nc = s->cap ? s->cap * 2 : 32;
+        IrInst **ni = (IrInst **)realloc(s->items, (size_t)nc * sizeof(*ni));
+        if (!ni) return;
+        s->items = ni;
+        s->cap = nc;
+    }
+    s->items[s->n++] = i;
+}
+
+static IrInst *stack_pop(InstStack *s) {
+    return s->n ? s->items[--s->n] : NULL;
+}
+
 static uint32_t max_operand_count(const IrFunc *f) {
     uint32_t max = 0;
     for (uint32_t bi = 0; bi < f->nblocks; bi++) {
@@ -175,21 +195,38 @@ static uint32_t eliminate_dead_instructions(IrFunc *f) {
         }
     }
 
-    uint32_t removed = 0;
+    InstStack work = {0};
     for (uint32_t bi = 0; bi < f->nblocks; bi++) {
-        IrInst *in = f->blocks[bi]->first;
-        while (in) {
-            IrInst *next = in->next;
-            if (removable_when_unused(in) &&
-                (in->id == IR_NOVAL ||
-                 (in->id < f->nvalues && uses[in->id] == 0))) {
-                ir_inst_remove(in);
-                removed++;
-            }
-            in = next;
+        for (IrInst *in = f->blocks[bi]->first; in; in = in->next) {
+            if (!removable_when_unused(in)) continue;
+            if (in->id == IR_NOVAL ||
+                (in->id < f->nvalues && uses[in->id] == 0))
+                stack_push(&work, in);
         }
     }
 
+    uint32_t removed = 0;
+    IrInst *in;
+    while ((in = stack_pop(&work)) != NULL) {
+        if (!in->block || !removable_when_unused(in)) continue;
+        if (in->id != IR_NOVAL && in->id < f->nvalues &&
+            uses[in->id] != 0)
+            continue;
+        uint32_t n = ir_inst_operands(in, ops, maxops);
+        ir_inst_remove(in);
+        removed++;
+        for (uint32_t k = 0; k < n; k++) {
+            IrVal v = ops[k];
+            if (v >= f->nvalues || uses[v] == 0) continue;
+            uses[v]--;
+            if (uses[v] != 0) continue;
+            IrInst *def = (IrInst *)ir_val_def(f, v);
+            if (def && def->block && removable_when_unused(def))
+                stack_push(&work, def);
+        }
+    }
+
+    free(work.items);
     free(ops);
     free(uses);
     return removed;
