@@ -81,6 +81,7 @@ test-tools: bin/tandem
 	./tests/ir-tests.sh
 	./tests/opt-promote.sh
 	./tests/ir-dce.sh
+	./tests/opt-bounds-tests.sh
 	./tests/own-elf.sh
 	./tests/tiny.sh
 	./tests/elf.sh
@@ -91,6 +92,11 @@ test-tools: bin/tandem
 test-ir:
 	./tests/ir-tests.sh
 	./tests/ir-dce.sh
+	./tests/opt-bounds-tests.sh
+
+# Bounds-check elision end to end through the own backend.
+test-opt-bounds: bin/tandem
+	./tests/opt-bounds.sh
 
 # The IR verifier refusal suite (tests/ir, cases 2500-2519).
 test-ir-verify: bin/tandem

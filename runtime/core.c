@@ -3835,6 +3835,26 @@ Value tandem_index_get(Value obj, Value index, int line, int col) {
     return V_UNDEF;
 }
 
+// Bounds-check elision entry points for the own backend: the compiler proved
+// the index a whole number inside the length before emitting the call. The
+// checked paths remain the fallback for any receiver shape they do not own.
+Value tandem_index_get_inbounds(Value obj, Value index, int line, int col) {
+    if (is_arr(obj)) {
+        double i = to_double(index);
+        return as_arr(obj)->data[(size_t)i];
+    }
+    return tandem_index_get(obj, index, line, col);
+}
+
+void tandem_index_set_inbounds(Value obj, Value index, Value v, int line, int col) {
+    if (is_arr(obj)) {
+        double i = to_double(index);
+        tandem_array_set(obj, i, v);
+        return;
+    }
+    tandem_index_set(obj, index, v, line, col);
+}
+
 // `delete obj[index]`. Array slots become undefined but keep the length, like
 // a hole in JavaScript; object-map keys are removed entirely.
 Value tandem_delete_index(Value obj, Value index, int line, int col) {
