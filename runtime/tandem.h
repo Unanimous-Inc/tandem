@@ -1055,6 +1055,9 @@ Value tandem_call(Value fn, int argc, Value *argv, int line, int col);
 Value tandem_invoke(Value self, Value fn, int argc, Value *argv, int line, int col);
 
 bool tandem_is(Value v, int32_t ann);
+bool tandem_is_rt(Value v, int32_t ann, const AnnNode *anns, const int32_t *params);
+void tandem_type_error_rt(const char *what, Value v, int32_t ann,
+                          const AnnNode *anns, const int32_t *params, int line, int col);
 void tandem_type_error(const char *what, Value v, int32_t ann, int line,
                        int col);
 void tandem_panic(const char *msg, int line, int col);
