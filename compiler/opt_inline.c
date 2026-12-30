@@ -357,13 +357,20 @@ static bool inline_call(IrModule *m, IrFunc *caller, IrInst *call, IrFunc *calle
         }
     }
 
-    // Move the remainder of the split block into the continuation.
+    // Move the remainder of the split block into the continuation. An alloca
+    // in that tail (the lowering can place one after the call in the entry
+    // block) has to stay in the entry block, so it moves there instead.
     IrInst *cur = call->next;
     while (cur) {
         IrInst *next = cur->next;
         ir_inst_remove(cur);
-        ir_inst_append(cont, cur);
-        if (cur->id != IR_NOVAL) caller->values[cur->id].block = cont;
+        if (cur->op == IR_ALLOCA) {
+            cur->block = entry;
+            place_entry_alloca(entry, cur);
+        } else {
+            ir_inst_append(cont, cur);
+            if (cur->id != IR_NOVAL) caller->values[cur->id].block = cont;
+        }
         cur = next;
     }
     ir_inst_remove(call);
