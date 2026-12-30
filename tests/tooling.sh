@@ -2634,6 +2634,26 @@ TDM
     else
         bad "own-ir (a std-tier program still prints LLVM IR until S4)" "$(tr '\n' '|' < "$irwork/std.err")"
     fi
+
+    cat > "$irwork/inline.tdm" <<'TDM'
+#![no_std]
+fn inc(x: i64): i64 { return x + 1; }
+fn main(): i64 { return inc(41); }
+TDM
+    if "$tandem" ir "$irwork/inline.tdm" > "$irwork/inline.ir" 2> "$irwork/inline.err" &&
+        ! grep -q 'call @t_fn_1' "$irwork/inline.ir" &&
+        grep -q 'inl_cont' "$irwork/inline.ir" &&
+        grep -q 'add i64' "$irwork/inline.ir"; then
+        ok "own-ir (leaf inline removes the call from the caller)"
+    else
+        bad "own-ir (leaf inline removes the call from the caller)" "$(tr '\n' '|' < "$irwork/inline.err")"
+    fi
+    if TANDEM_OPT_INLINE=0 "$tandem" ir "$irwork/inline.tdm" > "$irwork/inline-off.ir" 2> "$irwork/inline-off.err" &&
+        grep -q 'call @t_fn_1' "$irwork/inline-off.ir"; then
+        ok "own-ir (TANDEM_OPT_INLINE=0 leaves the call)"
+    else
+        bad "own-ir (TANDEM_OPT_INLINE=0 leaves the call)" "$(tr '\n' '|' < "$irwork/inline-off.err")"
+    fi
 fi
 
 # ---------------------------------------------------------------- backend
