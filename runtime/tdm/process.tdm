@@ -82,7 +82,7 @@ export fn dispatch(args: any[]): any[] {
     let sig = 15;
     if (argc > 1 && a1 !== undefined && a1 !== null) { sig = signalNumber(a1, "process.kill signal"); }
     unsafe {
-      if (kill(a0, sig) !== 0) { procFailCode("kill"); return [true, undefined]; }
+      if (kill(a0 as i32, sig) !== 0) { procFailCode("kill"); return [true, undefined]; }
     }
     return [true, true];
   }
