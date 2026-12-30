@@ -64,6 +64,32 @@ verified and what happened. "Done" means code + test + docs in this tree.
 
 ## Shipped and measured
 
+- **Leaf-function inlining at the own-IR level** — 30 December 2026.
+  `compiler/opt_inline.c` clones a small leaf function (no `IR_CALL` or
+  `IR_CALLI` in its body, non-variadic, body at most `OPT_INLINE_MAX_COST`
+  instruction slots, default 24) into every direct call site. Each clone maps
+  its parameters to the call's arguments, hoists its allocas to the caller's
+  entry block, remaps branch targets and joins multiple returns through a phi
+  in a continuation block; the verifier runs again after the rewrite. The knob
+  is `TANDEM_OPT_INLINE`: unset keeps the default threshold, `0` turns the pass
+  off (the `-O0` column), and `N > 0` sets that threshold. Unit tests are in
+  `tests/opt_inline_test.c` (24 checks), the IR-level fixture is
+  `tests/cases/2753-leaf-inline-calls.tdm`, and `tests/tooling.sh own-ir`
+  checks the `tandem ir` text with the pass on and off.
+
+  **Measured on beasted** (i7-7600U, load 1.36-4.79, own backend, clang-23):
+  a runtime-call-heavy probe that calls a 9-instruction leaf `id(acc)` plus the
+  runtime `+` three million times measures **1,213,183,549 -> 1,192,184,852
+  instructions (-20,998,697; 7.0 per iteration, -1.73%)** across five
+  interleaved reps (`perf stat -e instructions:u`), with identical output.
+  Ten interleaved wall reps on `taskset -c 0` gave a median **329.5 -> 284.5
+  ms** under load 2.10, noisy. The five call-heavy benchmark rows built on this
+  tree (`collection`, `string-parts`, `levenshtein-rows`, `map-set`; `nbody`
+  fails to build on the own backend at this main for an unrelated assembler
+  `$` issue) are **byte-identical with the pass on and off**, because their
+  hot functions contain runtime calls and are not leaf: no row changes and no
+  row regresses.
+
 - **A fused text-and-number key path for Map and Set** — 28 December 2026.
   `irgen.c` now emits a direct call for `m.has("k" + n)`, `m.set("k" + n, v)`
   and numeric `has`/`add` when the static shape is known. The runtime helper
