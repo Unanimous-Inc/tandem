@@ -3198,21 +3198,24 @@ if wanted runtime-cache; then
     rcache=$work/rcache
     mkdir -p "$rcache/src"
     printf 'println("ok");\n' >"$rcache/src/p.tdm"
-    pids=""
-    for i in 1 2 3 4; do
-        XDG_CACHE_HOME="$rcache/cache" "$tandem" build "$rcache/src/p.tdm" \
-            -o "$rcache/p$i" >"$rcache/$i.err" 2>&1 &
-        pids="$pids $!"
+    for backend in llvm own; do
+        pids=""
+        for i in 1 2 3 4; do
+            XDG_CACHE_HOME="$rcache/cache-$backend" TANDEM_BACKEND=$backend \
+                "$tandem" build "$rcache/src/p.tdm" \
+                -o "$rcache/p$backend-$i" >"$rcache/$backend-$i.err" 2>&1 &
+            pids="$pids $!"
+        done
+        rcfail=0
+        for p in $pids; do
+            wait "$p" || rcfail=$((rcfail + 1))
+        done
+        if [ "$rcfail" -ne 0 ]; then
+            bad runtime-cache "parallel $backend first builds failed: $(tr '\n' '|' <"$rcache/$backend-1.err")"
+        else
+            ok "runtime-cache ($backend: four parallel first builds share one cache)"
+        fi
     done
-    rcfail=0
-    for p in $pids; do
-        wait "$p" || rcfail=$((rcfail + 1))
-    done
-    if [ "$rcfail" -ne 0 ]; then
-        bad runtime-cache "parallel first builds failed: $(tr '\n' '|' <"$rcache/1.err")"
-    else
-        ok "runtime-cache (four parallel first builds share one cache)"
-    fi
 fi
 
 printf '\n%d/%d passed' "$pass" "$((pass + fail))"
