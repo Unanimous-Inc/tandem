@@ -44,7 +44,7 @@ export fn jsonwrite_is_handle(v: any): boolean {
 fn jw_get(v: any): any {
   if (!jsonwrite_is_handle(v)) throw new Error("json: unknown writer handle");
   const idx = Math.floor(v) - JW_HANDLE_BASE - 1;
-  if (idx < 0 || idx >= jwriters.length || !jwriters[idx].used) {
+  if (idx < 0 || idx >= jwriters.length || jwriters[idx] === null || !jwriters[idx].used) {
     throw new Error("json: unknown writer handle");
   }
   return jwriters[idx];
