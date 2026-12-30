@@ -4,6 +4,7 @@
 #include "opt_fold.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 static uint64_t mask_bits(int bits, uint64_t v) {
@@ -359,6 +360,99 @@ static bool fold_inst(IrFunc *f, IrInst *i) {
     }
 }
 
+
+// A folded branch can make a whole arm unreachable. The verifier still checks
+// dominance in unreachable blocks, so drop them and the phi arms that named
+// them; a reachable phi keeps only its reachable predecessors.
+static void remove_unreachable_blocks(IrFunc *f) {
+    uint32_t n = f->nblocks;
+    if (n <= 1) return;
+    bool *reach = (bool *)calloc(n, sizeof(bool));
+    uint32_t *stack = (uint32_t *)malloc((size_t)n * sizeof(uint32_t));
+    if (!reach || !stack) {
+        free(reach);
+        free(stack);
+        return;
+    }
+    uint32_t sp = 0;
+    reach[0] = true;
+    stack[sp++] = 0;
+    while (sp) {
+        uint32_t bi = stack[--sp];
+        IrBlock *b = f->blocks[bi];
+        IrInst *t = b->last;
+        if (!t) continue;
+        IrBlock *succ[2] = {NULL, NULL};
+        uint32_t ns = 0;
+        if (t->op == IR_BR) {
+            succ[ns++] = t->u.br.dest;
+        } else if (t->op == IR_CONDBR) {
+            succ[ns++] = t->u.condbr.t;
+            succ[ns++] = t->u.condbr.f;
+        } else if (t->op == IR_SWITCH) {
+            succ[ns++] = t->u.sw.def;
+            for (uint32_t k = 0; k < t->u.sw.ncases; k++)
+                succ[ns++] = t->u.sw.cases[k].dest;
+        }
+        for (uint32_t k = 0; k < ns; k++) {
+            IrBlock *d = succ[k];
+            if (!d) continue;
+            if (d->id < 0 || (uint32_t)d->id >= n) continue;
+            if (!reach[d->id]) {
+                reach[d->id] = true;
+                stack[sp++] = (uint32_t)d->id;
+            }
+        }
+    }
+    bool any_gone = false;
+    for (uint32_t i = 0; i < n; i++)
+        if (!reach[i]) any_gone = true;
+    if (!any_gone) {
+        free(reach);
+        free(stack);
+        return;
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        if (!reach[i]) continue;
+        IrBlock *b = f->blocks[i];
+        bool *dead = NULL;
+        for (IrInst *in = b->first; in; in = in->next) {
+            if (in->op != IR_PHI) continue;
+            if (!dead) dead = (bool *)calloc(n, sizeof(bool));
+            if (dead) {
+                uint32_t m = 0;
+                for (uint32_t k = 0; k < in->u.phi.narms; k++) {
+                    IrBlock *pb = in->u.phi.arms[k].block;
+                    bool keep = pb && pb->id >= 0 && (uint32_t)pb->id < n &&
+                                reach[pb->id];
+                    if (keep) in->u.phi.arms[m++] = in->u.phi.arms[k];
+                }
+                in->u.phi.narms = m;
+                if (m == 0) {
+                    IrType t = in->type;
+                    if (t == IR_T_F64)
+                        set_const_f64(in, 0.0);
+                    else if (t == IR_T_PTR)
+                        set_const_ptr_null(in);
+                    else
+                        set_const_int(in, 0);
+                }
+            }
+        }
+        free(dead);
+    }
+    uint32_t w = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!reach[i]) continue;
+        f->blocks[w] = f->blocks[i];
+        f->blocks[w]->id = (int)w;
+        w++;
+    }
+    f->nblocks = w;
+    free(reach);
+    free(stack);
+}
+
 bool opt_fold_func(IrFunc *f) {
     if (!f || f->is_decl) return false;
     bool any = false;
@@ -381,6 +475,7 @@ bool opt_fold_func(IrFunc *f) {
         if (!changed) break;
         any = true;
     }
+    if (any) remove_unreachable_blocks(f);
     return any;
 }
 

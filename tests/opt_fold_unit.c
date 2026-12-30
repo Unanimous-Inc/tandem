@@ -326,6 +326,28 @@ static void test_branch(void) {
     CHECK(!has(t, "condbr"));
     CHECK(has(t, "br live"));
     free(t);
+
+    // A block made unreachable by the fold is removed, so its uses of entry
+    // values no longer fail the dominance check.
+    const char *src3 =
+        "module {\n"
+        "  func @f() -> i64 {\n"
+        "  entry:\n"
+        "    %0 = const i64 1\n"
+        "    %1 = const i1 1\n"
+        "    condbr %1, keep, gone\n"
+        "  keep:\n"
+        "    ret i64 %0\n"
+        "  gone:\n"
+        "    %2 = add i64 %0, %0\n"
+        "    ret i64 %2\n"
+        "  }\n"
+        "}\n";
+    t = fold(src3, &changed);
+    CHECK(changed);
+    CHECK(!has(t, "gone"));
+    CHECK(has(t, "ret i64 %0"));
+    free(t);
 }
 
 int main(void) {
