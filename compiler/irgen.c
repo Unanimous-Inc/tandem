@@ -8716,10 +8716,9 @@ static bool int_expr_range(FnEmitter *f, Node *e, long long *lo, long long *hi) 
     if (!e) return false;
     if (e->kind == N_NUM) {
         double v = e->as.num.value;
+        if (!(v >= -(double)INT_LOOP_SAFE && v <= (double)INT_LOOP_SAFE)) return false;
         if (v != (double)(long long)v) return false;
-        long long n = (long long)v;
-        if (n < -INT_LOOP_SAFE || n > INT_LOOP_SAFE) return false;
-        *lo = *hi = n;
+        *lo = *hi = (long long)v;
         return true;
     }
     if (e->kind == N_NAME) {
