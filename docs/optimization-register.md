@@ -74,7 +74,7 @@ verified and what happened. "Done" means code + test + docs in this tree.
   is `TANDEM_OPT_INLINE`: unset keeps the default threshold, `0` turns the pass
   off (the `-O0` column), and `N > 0` sets that threshold. Unit tests are in
   `tests/opt_inline_test.c` (24 checks), the IR-level fixture is
-  `tests/cases/2753-leaf-inline-calls.tdm`, and `tests/tooling.sh own-ir`
+  `tests/cases/2762-leaf-inline-calls.tdm`, and `tests/tooling.sh own-ir`
   checks the `tandem ir` text with the pass on and off.
 
   **Measured on beasted** (i7-7600U, load 1.36-4.79, own backend, clang-23):
