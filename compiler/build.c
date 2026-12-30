@@ -13,6 +13,7 @@
 #include "x64.h"
 #include "ir_verify.h"
 #include "tiny.h"
+#include "opt_fold.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -1111,6 +1112,10 @@ int compile_ir_command(const char *path, Buf *out) {
     if (tier == TIER_CORE) {
         IrModule *m = ir_lower_core(&analyzed, tier);
         if (!m) return 1;
+        {
+            const char *fold = getenv("TANDEM_OPT_FOLD");
+            if (fold && *fold && strcmp(fold, "0") != 0) opt_fold_module(m);
+        }
         IrVerifyError verr;
         if (!ir_verify(m, &verr)) {
             ir_verify_report(stderr, &verr);
@@ -1474,6 +1479,10 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     IrModule *mod = tier == TIER_CORE ? ir_lower_core(analyzed, tier)
                                       : x64_lower_program(analyzed, tier);
     if (!mod) return 1;
+    {
+        const char *fold = getenv("TANDEM_OPT_FOLD");
+        if (fold && *fold && strcmp(fold, "0") != 0) opt_fold_module(mod);
+    }
     {
         IrVerifyError verr;
         if (!ir_verify(mod, &verr)) {
