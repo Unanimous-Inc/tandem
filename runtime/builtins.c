@@ -6876,6 +6876,37 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return from_double(tandem_gc_live_bytes());
         case M_MEM_STATS:
             return tandem_mem_stats();
+        case M_MEM_VIEW:
+            return tandem_manual_view(
+                a0, tandem_to_number(a1, "memory.view", 0, 0), 0, 0);
+
+        // typed buffer access
+        case M_BUF_GET_BYTE:
+            return tandem_buffer_get(self, 1,
+                                     tandem_to_number(a0, "getByte", 0, 0), 0, 0);
+        case M_BUF_SET_BYTE:
+            tandem_buffer_set(self, 1, tandem_to_number(a0, "setByte", 0, 0), a1, 0, 0);
+            return V_UNDEF;
+        case M_BUF_GET_U16:
+            return tandem_buffer_get(self, 2,
+                                     tandem_to_number(a0, "getU16", 0, 0), 0, 0);
+        case M_BUF_SET_U16:
+            tandem_buffer_set(self, 2, tandem_to_number(a0, "setU16", 0, 0), a1, 0, 0);
+            return V_UNDEF;
+        case M_BUF_GET_U32:
+            return tandem_buffer_get(self, 4,
+                                     tandem_to_number(a0, "getU32", 0, 0), 0, 0);
+        case M_BUF_SET_U32:
+            tandem_buffer_set(self, 4, tandem_to_number(a0, "setU32", 0, 0), a1, 0, 0);
+            return V_UNDEF;
+        case M_BUF_GET_WORD:
+            return tandem_buffer_get(self, 8,
+                                     tandem_to_number(a0, "getWord", 0, 0), 0, 0);
+        case M_BUF_SET_WORD:
+            tandem_buffer_set(self, 8, tandem_to_number(a0, "setWord", 0, 0), a1, 0, 0);
+            return V_UNDEF;
+        case M_BUF_PTR:
+            return tandem_buffer_ptr(self, 0, 0);
 
         default:
             if ((id >= M_NET_MIN && id <= M_NET_MAX) ||
