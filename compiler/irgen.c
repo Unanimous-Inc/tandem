@@ -3747,6 +3747,14 @@ static void emit_stmt(IRGen *g, FnEmitter *f, Node *st) {
 
 static void type_error(IRGen *g, FnEmitter *f, Node *e, const char *boxed) {
     int index = ann_table_intern(&g->a->anns, e->as.check.ann);
+    if (g->shared) {
+        declare(g, "tandem_type_error_rt",
+                "void (ptr, i64, i32, ptr, ptr, i32, i32)");
+        emit(f, "call void @tandem_type_error_rt(ptr @%s, i64 %s, i32 %d, "
+                "ptr @tandem_anns, ptr @tandem_annparams, i32 %d, i32 %d)",
+             msg_const(g, e->as.check.what), boxed, index, e->line, e->col);
+        return;
+    }
     declare(g, "tandem_type_error", "void (ptr, i64, i32, i32, i32)");
     emit(f, "call void @tandem_type_error(ptr @%s, i64 %s, i32 %d, i32 %d, i32 %d)",
          msg_const(g, e->as.check.what), boxed, index, e->line, e->col);
@@ -3765,11 +3773,6 @@ static void intern_union_members(AnnTable *t, TypeAnn *ann) {
 }
 
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
-    // A runtime module carries its own annotation table, while tandem_type_error
-    // reads the host program's; an index from the module would name the wrong
-    // type there. The ported runtime is trusted code whose callers already
-    // checked the argument, so no dynamic check is emitted inside it.
-    if (g->runtimeModule) return boxed;
     TypeAnn *ann = e->as.check.ann;
     if (ann->kind == ANN_PRIM && ann->as.prim == PRIM_F64) {
         char *ok = label(f, "numok");
@@ -3792,9 +3795,16 @@ static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
     int index = ann_table_intern(&g->a->anns, ann);
     char *ok = label(f, "chkok");
     char *bad = label(f, "chkbad");
-    declare(g, "tandem_is", "i1 (i64, i32)");
     char *pass = tmp(f);
-    emit(f, "%s = call i1 @tandem_is(i64 %s, i32 %d)", pass, boxed, index);
+    if (g->shared) {
+        declare(g, "tandem_is_rt", "i1 (i64, i32, ptr, ptr)");
+        emit(f, "%s = call i1 @tandem_is_rt(i64 %s, i32 %d, ptr @tandem_anns, "
+                "ptr @tandem_annparams)",
+             pass, boxed, index);
+    } else {
+        declare(g, "tandem_is", "i1 (i64, i32)");
+        emit(f, "%s = call i1 @tandem_is(i64 %s, i32 %d)", pass, boxed, index);
+    }
     cond_br(f, pass, ok, bad);
     label_line(f, bad);
     type_error(g, f, e, boxed);
