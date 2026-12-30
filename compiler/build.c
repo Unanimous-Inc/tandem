@@ -23,6 +23,9 @@ static const char *const RUNTIME_SOURCES[] = {
     "image.c", "png.c", "jpeg.c", "gif.c", "resize.c", "canvas.c", "font.c",
     "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", "builder.c", "cabi.c", NULL,
 };
+static const char *const RUNTIME_TDM_MODULES[] = {
+    "fs", "os", "process", "csv", "md", "lz4", "jsonwrite", "path", NULL};
+
 // One slot per runtime file: the source list, object paths, IR paths, and
 // the linker argv built from them all live in arrays of this length.
 #define RUNTIME_MAX_FILES 96
@@ -176,6 +179,10 @@ static const char *cc_name(void) {
     const char *clang = toolchain_prog("clang");
     return clang ? clang : "clang";
 }
+
+static void write_file(const char *path, const char *data, size_t len);
+static void compile_runtime_tdm_module(const char *name, const char *src, const char *obj,
+                                       char *const extra[], int nextra);
 
 // Run a program and wait for it. Returns its exit status.
 static int run(char *const argv[]);
@@ -534,6 +541,17 @@ static uint64_t prebuilt_key(bool alloc, bool debug) {
         hash_bytes(&h, files[i], strlen(files[i]));
         hash_bytes(&h, text, len);
         free(text);
+    }
+    if (!alloc) {
+        for (int i = 0; RUNTIME_TDM_MODULES[i]; i++) {
+            const char *name = RUNTIME_TDM_MODULES[i];
+            size_t len = 0;
+            char *text = read_whole(str_fmt("%s/tdm/%s.tdm", dir, name), &len);
+            if (!text) fatal_error("cannot read runtime/tdm/%s.tdm", name);
+            hash_bytes(&h, name, strlen(name));
+            hash_bytes(&h, text, len);
+            free(text);
+        }
     }
     const char *tag = alloc ? "alloc-runtime-prebuilt-v1" : "runtime-prebuilt-v1";
     hash_bytes(&h, tag, strlen(tag));
@@ -908,6 +926,11 @@ int runtime_prebuilt_command(int argc, char **argv) {
             return 1;
         }
     }
+    for (int i = 0; RUNTIME_TDM_MODULES[i]; i++) {
+        const char *name = RUNTIME_TDM_MODULES[i];
+        compile_runtime_tdm_module(name, str_fmt("%s/tdm/%s.tdm", runtime_dir(), name),
+                                   str_fmt("%s/tdm_%s.o", std_dir, name), extra, nextra);
+    }
     uint64_t alloc_key = prebuilt_key(true, false);
     char *alloc_dir = str_fmt("%s/%016" PRIx64, out, alloc_key);
     mkdir_p(alloc_dir);
@@ -921,6 +944,105 @@ int runtime_prebuilt_command(int argc, char **argv) {
     }
     printf("%s\n", out);
     return 0;
+}
+
+// ---- Tandem runtime port modules -----------------------------------------
+//
+// runtime/tdm/<name>.tdm is a Tandem source port of the C file with the same
+// name. Where the port covers the C file's functions, the program's link uses
+// the module object instead: the C twin keeps the host-method wrapper and
+// calls the exported Tandem function. Modules are compiled into local-symbol
+// objects (see generate_runtime_module_ir) and cached by their source.
+
+static void compile_runtime_tdm_module(const char *name, const char *src, const char *obj,
+                                       char *const extra[], int nextra) {
+    Program prog;
+    memset(&prog, 0, sizeof prog);
+    g_err_file = src;
+    Module *main_module = module_load(&prog, src, NULL, 0, 0);
+    prog.mainModule = main_module;
+    if (g_parse_errors > 0) fatal_error("cannot parse runtime/tdm/%s.tdm", name);
+    validate_module_tiers(&prog, effective_tier(main_module));
+    Analyzed analyzed;
+    memset(&analyzed, 0, sizeof analyzed);
+    analyze(&prog, &analyzed);
+    DynSurface *surface = dyn_surface(&analyzed);
+    Buf ir;
+    buf_init(&ir);
+    generate_runtime_module_ir(&analyzed, surface, name, &ir);
+    char *ir_path = str_fmt("%s.ll", obj);
+    write_file(ir_path, ir.data ? ir.data : "", ir.len);
+    free(ir.data);
+    char *argv[16];
+    int n = 0;
+    argv[n++] = (char *)cc_name();
+    argv[n++] = (char *)runtime_level;
+    argv[n++] = (char *)"-c";
+    argv[n++] = ir_path;
+    argv[n++] = (char *)"-o";
+    argv[n++] = (char *)obj;
+    for (int i = 0; i < nextra && n < 14; i++) argv[n++] = extra[i];
+    argv[n] = NULL;
+    if (run(argv) != 0) {
+        unlink(ir_path);
+        fatal_error("failed to compile runtime/tdm/%s.tdm", name);
+    }
+    unlink(ir_path);
+}
+
+// The object paths of the Tandem runtime port modules, joined by spaces.
+static char *runtime_tdm_objects(void) {
+    const char *dir = runtime_dir();
+    // A prebuilt set in the release archive carries the Tandem module objects
+    // beside the C runtime objects; use it instead of invoking clang.
+    {
+        uint64_t pk = prebuilt_key(false, false);
+        char *pdir = str_fmt("%s/prebuilt/%016" PRIx64, dir, pk);
+        Buf pre;
+        buf_init(&pre);
+        bool all = true;
+        for (int i = 0; RUNTIME_TDM_MODULES[i]; i++) {
+            char *obj = str_fmt("%s/tdm_%s.o", pdir, RUNTIME_TDM_MODULES[i]);
+            if (access(obj, R_OK) != 0) { all = false; break; }
+            if (i) buf_char(&pre, ' ');
+            buf_str(&pre, obj);
+        }
+        if (all) {
+            char *joined = arena_strdup(pre.data ? pre.data : "");
+            free(pre.data);
+            return joined;
+        }
+        free(pre.data);
+    }
+    uint64_t h = 1469598103934665603ULL;
+    for (int i = 0; RUNTIME_TDM_MODULES[i]; i++) {
+        const char *name = RUNTIME_TDM_MODULES[i];
+        size_t len = 0;
+        char *text = read_whole(str_fmt("%s/tdm/%s.tdm", dir, name), &len);
+        if (!text) fatal_error("cannot read runtime/tdm/%s.tdm", name);
+        hash_bytes(&h, name, strlen(name));
+        hash_bytes(&h, text, len);
+        free(text);
+    }
+    hash_bytes(&h, "tdm-runtime-v1", 14);
+    char *root = cache_root();
+    mkdir_p(root);
+    char *out_dir = str_fmt("%s/tdm-runtime-%016" PRIx64, root, h);
+    mkdir(out_dir, 0755);
+    Buf paths;
+    buf_init(&paths);
+    for (int i = 0; RUNTIME_TDM_MODULES[i]; i++) {
+        const char *name = RUNTIME_TDM_MODULES[i];
+        char *obj = str_fmt("%s/%s.o", out_dir, name);
+        if (access(obj, F_OK) != 0)
+            compile_runtime_tdm_module(name, str_fmt("%s/tdm/%s.tdm", dir, name), obj, NULL,
+                                       0);
+        if (i) buf_char(&paths, ' ');
+        buf_str(&paths, obj);
+    }
+    char *joined = arena_strdup(paths.data ? paths.data : "");
+    free(paths.data);
+    return joined;
 }
 
 static void split_paths(char *joined, char **out, int max) {
@@ -1211,12 +1333,18 @@ int build_c_library(const char *path, const char *out_path, const char *opt, boo
         if (run(argv) != 0) status = 1;
     }
     if (status == 0) {
-        char *argv[32];
+        char *argv[64];
         int n = 0;
         argv[n++] = (char *)cc_name();
         const char *ld = ld_flag();
         if (ld) argv[n++] = (char *)ld;
         argv[n++] = obj_path;
+        // The runtime hooks call the Tandem port objects, so a self-contained
+        // C ABI module carries them too.
+        char *tdm_joined = runtime_tdm_objects();
+        char *tdm_objs[RUNTIME_MAX_FILES];
+        split_paths(tdm_joined, tdm_objs, RUNTIME_MAX_FILES - 1);
+        for (int i = 0; tdm_objs[i] && n < 48; i++) argv[n++] = tdm_objs[i];
         argv[n++] = (char *)"-shared";
         argv[n++] = (char *)"-o";
         argv[n++] = (char *)out_path;
@@ -1377,6 +1505,11 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
         char *rt[RUNTIME_MAX_FILES];
         split_paths(joined, rt, RUNTIME_MAX_FILES - 2);
         for (int i = 0; rt[i] && nobjects < RUNTIME_MAX_FILES - 1; i++) objects[nobjects++] = rt[i];
+        char *tdm_joined = runtime_tdm_objects();
+        char *tdm_objs[RUNTIME_MAX_FILES];
+        split_paths(tdm_joined, tdm_objs, RUNTIME_MAX_FILES - 1);
+        for (int i = 0; tdm_objs[i] && nobjects < RUNTIME_MAX_FILES - 1; i++)
+            objects[nobjects++] = tdm_objs[i];
     }
     const char *libs[160];
     int nlibs = 0;
@@ -1678,6 +1811,12 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         // are only linked when the merge did not happen.
         if (!rt_ir)
             for (int i = 0; objs[i] && n < 62; i++) argv[n++] = objs[i];
+        // The Tandem runtime port objects are linked on every path: some C
+        // runtime functions call their exported Tandem implementations.
+        char *tdm_joined = runtime_tdm_objects();
+        char *tdm_objs[RUNTIME_MAX_FILES];
+        split_paths(tdm_joined, tdm_objs, RUNTIME_MAX_FILES - 1);
+        for (int i = 0; tdm_objs[i] && n < 72; i++) argv[n++] = tdm_objs[i];
         argv[n++] = (char *)"-o";
         argv[n++] = (char *)out_path;
         // The objects already carry the DWARF; -g is repeated here so the
@@ -2051,6 +2190,16 @@ static bool program_cache_key(const char *path, const char *opt, bool debug, boo
         hash_bytes(&h, RUNTIME_HEADERS[i], strlen(RUNTIME_HEADERS[i]));
         hash_bytes(&h, text, len);
         free(text);
+    }
+    for (int i = 0; RUNTIME_TDM_MODULES[i]; i++) {
+        size_t len = 0;
+        char *text = read_whole(
+            str_fmt("%s/tdm/%s.tdm", runtime_dir(), RUNTIME_TDM_MODULES[i]), &len);
+        if (text) {
+            hash_bytes(&h, RUNTIME_TDM_MODULES[i], strlen(RUNTIME_TDM_MODULES[i]));
+            hash_bytes(&h, text, len);
+            free(text);
+        }
     }
     for (int i = 0; i < cli_libs.len; i++) {
         hash_bytes(&h, "lib:", 4);
