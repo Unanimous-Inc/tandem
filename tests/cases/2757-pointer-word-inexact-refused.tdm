@@ -1,0 +1,5 @@
+//! expect: only an exact word converts to ptr
+// A count is not an address: the program has to state the word it means.
+const n: i64 = 1;
+const bad = n as ptr;
+println(bad);

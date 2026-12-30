@@ -1,0 +1,5 @@
+//! expect: unsafe
+// Reading or writing a pointer slot crosses the memory-safety boundary.
+const buf = memory.alloc(8);
+const p = buf.getPtr(0);
+memory.free(buf);

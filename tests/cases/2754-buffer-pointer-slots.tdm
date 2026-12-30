@@ -1,0 +1,16 @@
+// A pointer slot is eight bytes in a buffer at a whole byte offset, using the
+// same little-endian layout as getWord/setWord.
+const buf = memory.alloc(24);
+unsafe {
+  const p = buf.ptr();
+  buf.setPtr(4, p);
+  assert((buf.getPtr(4) as word) == (p as word));
+  assert(buf.getWord(4) == (p as word));
+  buf.setWord(12, p as word);
+  assert((buf.getPtr(12) as word) == (p as word));
+  buf.setPtr(0, 0w as ptr);
+  assert(buf.getWord(0) == 0w);
+  assert((buf.getPtr(0) as word) == 0w);
+}
+memory.free(buf);
+println("pointer slots ok");

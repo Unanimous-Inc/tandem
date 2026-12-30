@@ -1,0 +1,7 @@
+//! expect: unsafe
+// A pointer does not become a word outside the unsafe boundary.
+fn addr(p: ptr): word {
+  return p as word;
+}
+const buf = memory.alloc(8);
+memory.free(buf);
