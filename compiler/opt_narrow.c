@@ -683,7 +683,108 @@ static unsigned narrow_slots(IrFunc *f) {
     return narrowed;
 }
 
-static unsigned cleanup_extensions(IrFunc *f) { (void)f; return 0; }
+// ---- redundant extension cleanup -----------------------------------------
+
+static bool zext_pred_fits(int64_t v, IrPred p) {
+    switch (p) {
+        case IR_ICMP_EQ:
+        case IR_ICMP_NE:
+            return v >= 0 && v <= (int64_t)UINT32_MAX;
+        case IR_ICMP_ULT:
+        case IR_ICMP_ULE:
+        case IR_ICMP_UGT:
+        case IR_ICMP_UGE:
+            return v >= 0 && v <= (int64_t)UINT32_MAX;
+        default:
+            return false;
+    }
+}
+
+static bool all_uses_narrowable_icmp(const IrFunc *f, IrInst *w) {
+    bool any = false;
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        for (IrInst *i = f->blocks[bi]->first; i; i = i->next) {
+            if (!uses_val(i, w->id)) continue;
+            any = true;
+            if (i->op != IR_ICMP) return false;
+            IrVal other = (i->u.cmp.a == w->id) ? i->u.cmp.b : i->u.cmp.a;
+            int64_t cv = 0;
+            if (!const_i64(f, other, &cv)) return false;
+            if (w->op == IR_SEXT) {
+                if (!pred_const_fits(cv, i->u.cmp.pred)) return false;
+            } else {
+                if (!zext_pred_fits(cv, i->u.cmp.pred)) return false;
+            }
+        }
+    }
+    return any;
+}
+
+static void rewrite_narrowable_icmps(IrFunc *f, IrInst *w) {
+    IrVal src = w->u.conv.v;
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        IrBlock *b = f->blocks[bi];
+        for (IrInst *i = b->first; i; i = i->next) {
+            if (i->op != IR_ICMP || !uses_val(i, w->id)) continue;
+            IrVal other = (i->u.cmp.a == w->id) ? i->u.cmp.b : i->u.cmp.a;
+            int64_t cv = 0;
+            if (!const_i64(f, other, &cv)) continue;
+            IrVal nc = const_i32_before(f, b, i, cv);
+            if (nc == IR_NOVAL) continue;
+            if (i->u.cmp.a == w->id)
+                i->u.cmp.a = src;
+            else
+                i->u.cmp.b = src;
+            if (i->u.cmp.a == other)
+                i->u.cmp.a = nc;
+            else
+                i->u.cmp.b = nc;
+        }
+    }
+    replace_all_uses(f, w->id, src);
+}
+
+static unsigned cleanup_extensions(IrFunc *f) {
+    unsigned removed = 0;
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+            IrBlock *b = f->blocks[bi];
+            IrInst *i = b->first;
+            while (i) {
+                IrInst *next = i->next;
+                if (i->op == IR_TRUNC && i->type == IR_T_I32) {
+                    const IrInst *x = ir_val_def(f, i->u.conv.v);
+                    if (x && (x->op == IR_ZEXT || x->op == IR_SEXT) &&
+                        ir_val_type(f, x->u.conv.v) == IR_T_I32) {
+                        replace_all_uses(f, i->id, x->u.conv.v);
+                        ir_inst_remove(i);
+                        removed++;
+                        changed = true;
+                        i = next;
+                        continue;
+                    }
+                }
+                if ((i->op == IR_ZEXT || i->op == IR_SEXT) &&
+                    i->type == IR_T_I64 &&
+                    ir_val_type(f, i->u.conv.v) == IR_T_I32 &&
+                    all_uses_narrowable_icmp(f, i)) {
+                    IrVal w = i->id;
+                    rewrite_narrowable_icmps(f, i);
+                    ir_inst_remove(i);
+                    (void)w;
+                    removed++;
+                    changed = true;
+                    i = next;
+                    continue;
+                }
+                i = next;
+            }
+        }
+    }
+    return removed;
+}
 
 // ---- entry points --------------------------------------------------------
 
