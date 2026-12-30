@@ -5,6 +5,7 @@
 //   < shift < additive < multiplicative < unary < postfix < primary
 
 #include "ast.h"
+#include <ctype.h>
 
 typedef struct {
     const Token *toks;
@@ -48,8 +49,41 @@ static const struct {
     {"bool", PRIM_BOOLEAN}, {"any", PRIM_ANY},    {"void", PRIM_VOID},
     {"null", PRIM_NULL},   {"undefined", PRIM_UNDEFINED},
     {"unknown", PRIM_UNKNOWN}, {"cstring", PRIM_CSTRING}, {"ptr", PRIM_PTR},
+    {"word", PRIM_WORD}, {"buffer", PRIM_BUFFER},
     {NULL, PRIM_ANY},
 };
+
+// Reads a word literal's exact value. The lexer has already stripped the
+// digits' underscores and kept the trailing `w`; nothing here rounds through a
+// double, and anything below zero or past 2^64-1 is refused.
+static bool parse_word_literal(const char *text, uint64_t *out) {
+    size_t len = text ? strlen(text) : 0;
+    if (len && (text[len - 1] == 'w' || text[len - 1] == 'W')) len--;
+    int base = 10;
+    size_t i = 0;
+    if (len > 2 && text[0] == '0' &&
+        (text[1] == 'x' || text[1] == 'X' || text[1] == 'b' || text[1] == 'B' ||
+         text[1] == 'o' || text[1] == 'O')) {
+        char k = (char)tolower((unsigned char)text[1]);
+        base = k == 'x' ? 16 : k == 'b' ? 2 : 8;
+        i = 2;
+    }
+    if (i >= len) return false;
+    uint64_t v = 0;
+    for (; i < len; i++) {
+        unsigned char c = (unsigned char)text[i];
+        int d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else return false;
+        if (d >= base) return false;
+        if (v > (UINT64_MAX - (uint64_t)d) / (uint64_t)base) return false;
+        v = v * (uint64_t)base + (uint64_t)d;
+    }
+    *out = v;
+    return true;
+}
 
 // ---- token helpers -------------------------------------------------------
 
@@ -2391,6 +2425,20 @@ static Node *parse_primary(Parser *p) {
     if (t->type == TOK_NUM) {
         p->i++;
         Node *n = node(p, N_NUM, t);
+        if (t->isWord) {
+            uint64_t uv = 0;
+            if (!parse_word_literal(t->text, &uv))
+                parse_error(t,
+                            "the word literal %s does not fit in 64 bits; write a "
+                            "value from 0 to 18446744073709551615w",
+                            t->text);
+            n->as.num.isWord = true;
+            n->as.num.uval = uv;
+            n->as.num.value = (double)uv;
+            n->as.num.frac = false;
+            n->as.num.text = arena_strndup(t->text, t->len);
+            return n;
+        }
         n->as.num.value = t->num;
         n->as.num.frac = memchr(t->text, '.', t->len) != NULL ||
                          memchr(t->text, 'e', t->len) != NULL ||

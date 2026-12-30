@@ -81,6 +81,8 @@ static void push(TokenVec *out, TokType type, char *text, size_t len, double num
     Token t;
     t.type = type;
     t.num = num;
+    t.uval = 0;
+    t.isWord = false;
     t.text = text;
     t.len = len;
     t.line = line;
@@ -450,9 +452,15 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
                 if (digits == 0)
                     compile_error(start_line, start_col,
                                   "Expected digits after the base prefix; write at least one digit after the prefix, as in 0xFF");
+                bool is_word = false;
+                if (peek(lx, 0) == 'w' || peek(lx, 0) == 'W') {
+                    advance(lx, 1);
+                    is_word = true;
+                }
                 char *text = number_text(lx->src + start, lx->pos - start);
                 push(out, TOK_NUM, text, strlen(text), (double)v, start_line,
                      start_col);
+                if (is_word) out->data[out->len - 1].isWord = true;
                 continue;
             }
             while (lx->pos < lx->len &&
@@ -461,6 +469,13 @@ static void lex_code(Lexer *lx, TokenVec *out, int brace_depth) {
                     lex_separator(lx, 1, 10);
                 else
                     advance(lx, 1);
+            }
+            if (peek(lx, 0) == 'w' || peek(lx, 0) == 'W') {
+                advance(lx, 1);
+                char *text = number_text(lx->src + start, lx->pos - start);
+                push(out, TOK_NUM, text, strlen(text), 0, start_line, start_col);
+                out->data[out->len - 1].isWord = true;
+                continue;
             }
             if (peek(lx, 0) == '.' && is_digit(peek(lx, 1))) {
                 advance(lx, 1);
