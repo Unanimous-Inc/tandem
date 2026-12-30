@@ -139,6 +139,18 @@ optional and separately measured, in this order:
 6. later, as the table asks for it: range-based bounds-check elision,
    integer loop-counter width narrowing, and strength reduction.
 
+**The pipeline.** `compiler/opt.h` and `compiler/opt.c` run the passes in that
+order as six separately owned units (`compiler/opt_promote.c`, `opt_fold.c`,
+`opt_inline.c`, `opt_dce.c`, `opt_bounds.c`, `opt_narrow.c`), each behind a
+weak hook so it compiles and lands on its own. `-O0` runs none, `-O1` runs
+promote, fold and dce, and `-O2`/`-O3` run all six. Every pass is switchable:
+`TANDEM_OPT_PASSES=fold` replaces the level's set for one run (`all` keeps it,
+`none` clears it), and `TANDEM_OPT_TRACE=1` writes one line per pass plus a
+summary to stderr naming which passes ran and which changed the module, so a
+measurement can attribute a delta to one pass. The pipeline is defined ahead
+of its pass units: a pass whose unit is not linked in is recorded as not
+implemented and skipped.
+
 **The verifier.** `verify()` runs after emission and before any pass or code
 generator, and `tandem ir --verify` runs it on text input. It refuses with a
 named diagnostic when: a value is used before its definition or outside its
