@@ -232,6 +232,86 @@ emit_header() {
     echo "  reps: $reps  timeout: ${timeout_s}s  load (1m) now: $(load1)"
 }
 
+if [ "$compile_time" = 1 ]; then
+    if [ ! -f "$head/$compile_file" ]; then
+        echo "bench-22: no such program $head/$compile_file" >&2
+        exit 2
+    fi
+    tfile=$head/$compile_file
+    out=$work/compile-out
+    echo "bench-22: compile time of $compile_file on $(hostname) ($cpu_model, $cores threads), $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    echo "  head: $head ($(tree_id "$head"))   base: ${base:-none}"
+    echo "  cc: $cc_id"
+
+    time_median() {
+        local label=$1; shift
+        local envir=$1; shift
+        local n=$compile_reps f=$work/times vals lo hi l0 l1
+        case $label in *"clang"*) n=3 ;; esac
+        : >"$f"
+        l0=$(load1)
+        local i=0
+        while [ "$i" -lt "$n" ]; do
+            local t0 t1
+            t0=$(date +%s.%N)
+            if ! run_cmd "$envir" "$@" >"$work/ct.err" 2>&1; then
+                echo "| $label | failed | $(head -n 1 "$work/ct.err") |" 
+                return
+            fi
+            t1=$(date +%s.%N)
+            awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f\n", (b - a) * 1000 }' >>"$f"
+            i=$((i + 1))
+        done
+        l1=$(load1)
+        vals=$(sort -n "$f" | awk '{a[NR]=$1} END {printf "%.1f-%.1f", a[1], a[NR]}')
+        local med
+        if [ "$n" -ge 2 ]; then
+            med=$(sort -n "$f" | awk '{a[NR]=$1} END {if (NR%2) printf "%.1f", a[(NR+1)/2]; else printf "%.1f", (a[NR/2]+a[NR/2+1])/2}')
+        else
+            med=$(awk '{printf "%.1f", $1}' "$f")
+        fi
+        printf '| %s | %s ms | %s ms | %s | %s reps | %s |\n' "$label" "$med" "$vals" "" "$n" "$l0-$l1"
+    }
+
+    echo
+    echo "| step | median | min-max | note | reps | load |"
+    echo "| --- | ---: | ---: | --- | ---: | --- |"
+    time_median "tandem check" "" "$head_tandem" check "$tfile"
+    time_median "tandem ir" "" "$head_tandem" ir "$tfile"
+    # warm the runtime cache once, then time the warm build with --keep:
+    # --keep bypasses the program cache, so the rep actually compiles
+    locked env $head_env "$head_tandem" build "$tfile" -o "$out" --keep >/dev/null 2>&1 || echo "warm-up build failed" >&2
+    rm -f "$out" "$out.ll" "$out.merged.bc"
+    time_median "tandem build (warm runtime)" "$head_env" "$head_tandem" build "$tfile" -o "$out" --keep
+
+    # the clang -O3 step on the merged runtime+program bitcode
+    keep=$work/keep-out
+    rm -f "$keep" "$keep.ll" "$keep.merged.bc"
+    if locked env $head_env "$head_tandem" build "$tfile" -o "$keep" --keep >/dev/null 2>&1; then
+        merged=$keep.merged.bc
+        if [ ! -f "$merged" ]; then
+            merged=$(ls "$keep"*.ll 2>/dev/null | head -n 1)
+        fi
+        if [ -n "$merged" ] && [ -f "$merged" ]; then
+            time_median "clang -O3 -c (merged bitcode)" "" "$cc" -O3 -c "$merged" -o "$work/keep.o"
+        else
+            echo "| clang -O3 -c (merged bitcode) | failed | no merged IR left by --keep |" 
+        fi
+    else
+        echo "| clang -O3 -c (merged bitcode) | failed | tandem build --keep failed |"
+    fi
+
+    if [ "$compile_own" = 1 ] || [ "$head_env" = "TANDEM_BACKEND=own" ]; then
+        if locked env TANDEM_BACKEND=own "$head_tandem" build "$tfile" -o "$work/own-out" >"$work/own.err" 2>&1; then
+            time_median "own backend -O3 (default)" "TANDEM_BACKEND=own" "$head_tandem" build "$tfile" -o "$work/own-out"
+            time_median "own backend -O0" "TANDEM_BACKEND=own" "$head_tandem" build -O0 "$tfile" -o "$work/own-out"
+        else
+            printf '| own backend | failed | %s |\n' "$(head -n 1 "$work/own.err" | tr '|' '/')"
+        fi
+    fi
+    exit 0
+fi
+
 emit_header
 echo "  rows: $(printf '%s\n' "${ROWS[@]}" | wc -l | tr -d ' ')"
 
