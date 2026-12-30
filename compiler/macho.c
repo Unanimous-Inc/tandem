@@ -88,10 +88,15 @@ bool macho_write(const char *path, const MachObject *obj, char *err, size_t errc
     OutSec *out = calloc((size_t)(nsec ? nsec : 1), sizeof(OutSec));
     SymRow *rows = calloc((size_t)(nsym ? nsym : 1), sizeof(SymRow));
     int *symidx = calloc((size_t)(nsym ? nsym : 1), sizeof(int));
-    Buf symtab, strtab, cmds;
+    Buf symtab, strtab, cmds, relbuf;
     buf_init(&symtab);
     buf_init(&strtab);
     buf_init(&cmds);
+    buf_init(&relbuf);
+    uint32_t *name_off = NULL;
+    uint32_t *reloff = NULL;
+    uint32_t *nreloc = NULL;
+    MachReloc *rr = NULL;
     if (!segs || !out || !rows || !symidx) FAIL("out of memory");
 
     // Validate sections and group them into segments in first-seen order.
@@ -158,17 +163,24 @@ bool macho_write(const char *path, const MachObject *obj, char *err, size_t errc
             row++;
         }
     }
+    uint32_t nlocal = 0, nextdef = 0, nundef = 0;
+    for (int i = 0; i < nsym; i++) {
+        const MachSymbol *y = &obj->symbols.data[rows[i].user];
+        if (y->bind == TMACH_BIND_LOCAL) nlocal++;
+        else if (y->section >= 0) nextdef++;
+        else nundef++;
+    }
 
-    // Load command sizes: one segment command per segment, then SYMTAB and
-    // BUILD_VERSION.
+    // Load command sizes: one segment command per segment, then SYMTAB,
+    // BUILD_VERSION and DYSYMTAB.
     size_t sizeofcmds = 0;
     for (int k = 0; k < nseg; k++) sizeofcmds += 72 + 80 * (size_t)segs[k].nsects;
-    sizeofcmds += 24 + 24;
+    sizeofcmds += 24 + 24 + 80;
     if (sizeofcmds > 0xffffffffu) FAIL("load commands are too large");
 
     // The string table: a leading NUL so no symbol has offset 0.
     put_u8(&strtab, 0);
-    uint32_t *name_off = calloc((size_t)(nsym ? nsym : 1), sizeof(uint32_t));
+    name_off = calloc((size_t)(nsym ? nsym : 1), sizeof(uint32_t));
     if (!name_off) FAIL("out of memory");
     for (int i = 0; i < nsym; i++) {
         const MachSymbol *y = &obj->symbols.data[i];
@@ -205,7 +217,123 @@ bool macho_write(const char *path, const MachObject *obj, char *err, size_t errc
         if (segs[k].nsects == 0) segs[k].fileoff = 0;
     }
 
-    // Symbol table and string table after the section bytes.
+    // Relocations: each section's entries are sorted by address (stable, so a
+    // subtractor stays before the unsigned entry it pairs with) and laid out
+    // after the section data, before the symbol table.
+    reloff = calloc((size_t)(nsec ? nsec : 1), sizeof(uint32_t));
+    nreloc = calloc((size_t)(nsec ? nsec : 1), sizeof(uint32_t));
+    int maxrel = 0;
+    for (int i = 0; i < nsec; i++)
+        if (obj->sections.data[i].relocs.len > maxrel) maxrel = obj->sections.data[i].relocs.len;
+    rr = calloc((size_t)(maxrel ? maxrel : 1), sizeof *rr);
+    if (!reloff || !nreloc || !rr) FAIL("out of memory");
+    uint64_t relstart = align_up(off, 8);
+    off = relstart;
+    for (int i = 0; i < nsec; i++) {
+        const MachSection *s = &obj->sections.data[i];
+        int nr = s->relocs.len;
+        if (nr == 0) continue;
+        memcpy(rr, s->relocs.data, (size_t)nr * sizeof *rr);
+        for (int a = 1; a < nr; a++) {
+            MachReloc key = rr[a];
+            int b = a - 1;
+            while (b >= 0 && rr[b].offset > key.offset) {
+                rr[b + 1] = rr[b];
+                b--;
+            }
+            rr[b + 1] = key;
+        }
+        uint64_t secsize =
+            (s->flags & 0xff) == TMACH_S_ZEROFILL ? s->size : (uint64_t)s->data.len;
+        for (int j = 0; j < nr; j++) {
+            const MachReloc *r = &rr[j];
+            if (r->type > TMACH_RELOC_PAGEOFF12)
+                FAIL("relocation in section %s has unknown type %u", s->sectname, r->type);
+            if (r->length > 3)
+                FAIL("relocation at offset %" PRIu64 " in section %s has length %u",
+                     r->offset, s->sectname, r->length);
+            uint64_t width = (uint64_t)1 << r->length;
+            if (r->offset > 0xffffffffu || r->offset % width != 0 || r->offset > secsize ||
+                secsize - r->offset < width)
+                FAIL("relocation at offset %" PRIu64 " in section %s is outside its %" PRIu64
+                     "-byte field",
+                     r->offset, s->sectname, width);
+            switch (r->type) {
+            case TMACH_RELOC_BRANCH26:
+            case TMACH_RELOC_PAGE21:
+                if (!r->pcrel || r->length != 2)
+                    FAIL("relocation %u at offset %" PRIu64 " in section %s must be a 4-byte "
+                         "PC-relative field",
+                         r->type, r->offset, s->sectname);
+                break;
+            case TMACH_RELOC_PAGEOFF12:
+                if (r->pcrel || r->length != 2)
+                    FAIL("PAGEOFF12 at offset %" PRIu64 " in section %s must be a 4-byte "
+                         "non-PC-relative field",
+                         r->offset, s->sectname);
+                break;
+            case TMACH_RELOC_UNSIGNED:
+                if (r->pcrel || (r->length != 2 && r->length != 3))
+                    FAIL("UNSIGNED at offset %" PRIu64 " in section %s must be a 4- or 8-byte "
+                         "absolute field",
+                         r->offset, s->sectname);
+                break;
+            case TMACH_RELOC_SUBTRACTOR:
+                if (r->pcrel || (r->length != 2 && r->length != 3))
+                    FAIL("SUBTRACTOR at offset %" PRIu64 " in section %s must be a 4- or 8-byte "
+                         "absolute field",
+                         r->offset, s->sectname);
+                if (j + 1 >= nr || rr[j + 1].type != TMACH_RELOC_UNSIGNED ||
+                    rr[j + 1].offset != r->offset)
+                    FAIL("SUBTRACTOR at offset %" PRIu64 " in section %s is not followed by an "
+                         "UNSIGNED entry at the same address",
+                         r->offset, s->sectname);
+                if (rr[j + 1].length != r->length || rr[j + 1].pcrel)
+                    FAIL("SUBTRACTOR at offset %" PRIu64 " in section %s pairs with an UNSIGNED "
+                         "of a different width",
+                         r->offset, s->sectname);
+                break;
+            }
+            if (r->scattered) {
+                if (r->symbol >= 0)
+                    FAIL("scattered relocation in section %s names a symbol", s->sectname);
+                if (r->offset > 0xffffffu)
+                    FAIL("scattered relocation offset %" PRIu64 " in section %s exceeds 24 bits",
+                         r->offset, s->sectname);
+                if (r->value > 0xffffffffu)
+                    FAIL("scattered relocation value 0x%" PRIx64 " in section %s exceeds 32 bits",
+                         r->value, s->sectname);
+                put_u32(&relbuf, (uint32_t)r->offset | (r->type << 24) |
+                                     ((uint32_t)r->length << 28) |
+                                     ((uint32_t)(r->pcrel ? 1 : 0) << 30) | (1u << 31));
+                put_u32(&relbuf, (uint32_t)r->value);
+            } else {
+                uint32_t symnum, ext;
+                if (r->symbol >= 0) {
+                    if (r->symbol >= nsym)
+                        FAIL("relocation in section %s names symbol %d, out of range",
+                             s->sectname, r->symbol);
+                    symnum = (uint32_t)symidx[r->symbol];
+                    ext = 1;
+                } else {
+                    if (r->target_section < 1 || r->target_section > (uint32_t)nsec)
+                        FAIL("relocation in section %s names section %u, out of range",
+                             s->sectname, r->target_section);
+                    symnum = r->target_section;
+                    ext = 0;
+                }
+                put_u32(&relbuf, (uint32_t)r->offset);
+                put_u32(&relbuf, symnum | ((uint32_t)(r->pcrel ? 1 : 0) << 24) |
+                                      ((uint32_t)r->length << 25) | (ext << 27) |
+                                      (r->type << 28));
+            }
+        }
+        reloff[i] = (uint32_t)off;
+        nreloc[i] = (uint32_t)nr;
+        off += (uint64_t)nr * 8;
+    }
+
+    // Symbol table and string table after the relocation entries.
     uint64_t symoff = align_up(off, 8);
     for (int i = 0; i < nsym; i++) {
         const MachSymbol *y = &obj->symbols.data[i];
@@ -248,8 +376,8 @@ bool macho_write(const char *path, const MachObject *obj, char *err, size_t errc
             put_u64(&cmds, zerofill ? s->size : (uint64_t)s->data.len);
             put_u32(&cmds, (uint32_t)out[i].offset);
             put_u32(&cmds, align_exp(s->align ? s->align : 1));
-            put_u32(&cmds, 0); // reloff
-            put_u32(&cmds, 0); // nreloc
+            put_u32(&cmds, reloff[i]);
+            put_u32(&cmds, nreloc[i]);
             put_u32(&cmds, s->flags);
             put_u32(&cmds, 0); // reserved1
             put_u32(&cmds, 0); // reserved2
@@ -268,6 +396,15 @@ bool macho_write(const char *path, const MachObject *obj, char *err, size_t errc
     put_u32(&cmds, obj->minos ? obj->minos : (14u << 16));
     put_u32(&cmds, obj->sdk ? obj->sdk : (14u << 16));
     put_u32(&cmds, 0); // ntools
+    put_u32(&cmds, TMACH_LC_DYSYMTAB);
+    put_u32(&cmds, 80);
+    put_u32(&cmds, 0); // ilocalsym
+    put_u32(&cmds, nlocal);
+    put_u32(&cmds, nlocal); // iextdefsym
+    put_u32(&cmds, nextdef);
+    put_u32(&cmds, nlocal + nextdef); // iundefsym
+    put_u32(&cmds, nundef);
+    for (int i = 0; i < 12; i++) put_u32(&cmds, 0); // table offsets and counts
 
     // The file.
     Buf file;
@@ -276,7 +413,7 @@ bool macho_write(const char *path, const MachObject *obj, char *err, size_t errc
     put_u32(&file, TMACH_CPU_TYPE_ARM64);
     put_u32(&file, TMACH_CPU_SUBTYPE_ARM64_ALL);
     put_u32(&file, TMACH_MH_OBJECT);
-    put_u32(&file, (uint32_t)(nseg + 2));
+    put_u32(&file, (uint32_t)(nseg + 3));
     put_u32(&file, (uint32_t)sizeofcmds);
     put_u32(&file, 0); // flags
     put_u32(&file, 0); // reserved
@@ -286,6 +423,10 @@ bool macho_write(const char *path, const MachObject *obj, char *err, size_t errc
         if ((s->flags & 0xff) == TMACH_S_ZEROFILL) continue;
         while ((uint64_t)file.len < out[i].offset) put_u8(&file, 0);
         if (s->data.len) buf_add(&file, s->data.data, s->data.len);
+    }
+    if (relbuf.len) {
+        while ((uint64_t)file.len < relstart) put_u8(&file, 0);
+        buf_add(&file, relbuf.data, relbuf.len);
     }
     while ((uint64_t)file.len < symoff) put_u8(&file, 0);
     if (symtab.len) buf_add(&file, symtab.data, symtab.len);
@@ -302,6 +443,10 @@ bool macho_write(const char *path, const MachObject *obj, char *err, size_t errc
     free(rows);
     free(symidx);
     free(name_off);
+    free(reloff);
+    free(nreloc);
+    free(rr);
+    free(relbuf.data);
     free(symtab.data);
     free(strtab.data);
     free(cmds.data);
@@ -313,6 +458,11 @@ fail:
     free(out);
     free(rows);
     free(symidx);
+    free(name_off);
+    free(reloff);
+    free(nreloc);
+    free(rr);
+    free(relbuf.data);
     free(symtab.data);
     free(strtab.data);
     free(cmds.data);
@@ -326,12 +476,13 @@ fail:
 void macho_fixture(MachObject *obj) {
     memset(obj, 0, sizeof(*obj));
     static const unsigned char TEXT[] = {
-        0x40, 0x05, 0x80, 0x52, // mov w0, #42
-        0xd6, 0x5f, 0x03, 0xc0, // ret
-        0xd6, 0x5f, 0x03, 0xc0, // ret (fixture_helper)
+        0x00, 0x00, 0x00, 0x94, // bl _fixture_external
+        0x00, 0x00, 0x00, 0x90, // adrp x0, _fixture_msg@PAGE
+        0x00, 0x00, 0x00, 0x91, // add x0, x0, _fixture_msg@PAGEOFF
+        0x00, 0x00, 0x00, 0x94, // bl __TEXT,__text (a local section target)
     };
     static const char CONST[] = "mach object\n";
-    static const unsigned char DATA[8] = {0};
+    static const unsigned char DATA[24] = {0};
 
     MachSection s;
     memset(&s, 0, sizeof s);
@@ -361,11 +512,52 @@ void macho_fixture(MachObject *obj) {
     buf_add(&s.data, (const char *)DATA, sizeof DATA);
     vec_push(obj->sections, s);
 
+    MachReloc r;
+    memset(&r, 0, sizeof r);
+    r.type = TMACH_RELOC_BRANCH26;
+    r.symbol = 5; // _fixture_external
+    r.pcrel = 1;
+    r.length = 2;
+    vec_push(obj->sections.data[0].relocs, r);
+    r.offset = 4;
+    r.type = TMACH_RELOC_PAGE21;
+    r.symbol = 1; // _fixture_msg
+    vec_push(obj->sections.data[0].relocs, r);
+    r.offset = 8;
+    r.type = TMACH_RELOC_PAGEOFF12;
+    r.pcrel = 0;
+    vec_push(obj->sections.data[0].relocs, r);
+    r.offset = 12;
+    r.type = TMACH_RELOC_BRANCH26;
+    r.symbol = -1;
+    r.target_section = 1; // __TEXT,__text
+    r.pcrel = 1;
+    vec_push(obj->sections.data[0].relocs, r);
+
+    memset(&r, 0, sizeof r);
+    r.offset = 0;
+    r.type = TMACH_RELOC_UNSIGNED;
+    r.symbol = 1; // _fixture_msg
+    r.length = 3;
+    vec_push(obj->sections.data[2].relocs, r);
+    r.offset = 8;
+    r.type = TMACH_RELOC_SUBTRACTOR;
+    r.symbol = 1; // _fixture_msg is subtracted
+    vec_push(obj->sections.data[2].relocs, r);
+    r.type = TMACH_RELOC_UNSIGNED;
+    r.symbol = 3; // _fixture_table is added
+    vec_push(obj->sections.data[2].relocs, r);
+    r.offset = 16;
+    r.type = TMACH_RELOC_UNSIGNED;
+    r.symbol = -1;
+    r.target_section = 2; // __DATA,__const
+    vec_push(obj->sections.data[2].relocs, r);
+
     MachSymbol y;
     memset(&y, 0, sizeof y);
     y.name = "_fixture_helper";
     y.section = 0;
-    y.value = 8;
+    y.value = 12;
     y.size = 4;
     y.bind = TMACH_BIND_LOCAL;
     vec_push(obj->symbols, y);
@@ -382,7 +574,7 @@ void macho_fixture(MachObject *obj) {
     y.name = "_fixture_entry";
     y.section = 0;
     y.value = 0;
-    y.size = 8;
+    y.size = 12;
     y.bind = TMACH_BIND_GLOBAL;
     vec_push(obj->symbols, y);
 
@@ -397,7 +589,7 @@ void macho_fixture(MachObject *obj) {
     memset(&y, 0, sizeof y);
     y.name = "_fixture_weak";
     y.section = 0;
-    y.value = 8;
+    y.value = 12;
     y.size = 4;
     y.bind = TMACH_BIND_WEAK;
     vec_push(obj->symbols, y);

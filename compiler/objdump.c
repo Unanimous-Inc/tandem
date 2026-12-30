@@ -420,6 +420,7 @@ typedef struct {
     char sectname[17];
     uint64_t addr, size;
     uint32_t offset, align, flags;
+    uint32_t reloff, nreloc;
 } MachViewSec;
 
 static void macho_name16(const unsigned char *p, char out[17]) {
@@ -443,8 +444,20 @@ static const char *macho_cmd_name(uint32_t c) {
     switch (c) {
     case TMACH_LC_SEGMENT_64: return "LC_SEGMENT_64";
     case TMACH_LC_SYMTAB: return "LC_SYMTAB";
+    case TMACH_LC_DYSYMTAB: return "LC_DYSYMTAB";
     case TMACH_LC_BUILD_VERSION: return "LC_BUILD_VERSION";
     default: return "LC_UNKNOWN";
+    }
+}
+
+static const char *macho_reloc_name(uint32_t t) {
+    switch (t) {
+    case TMACH_RELOC_UNSIGNED: return "UNSIGNED";
+    case TMACH_RELOC_SUBTRACTOR: return "SUBTRACTOR";
+    case TMACH_RELOC_BRANCH26: return "BRANCH26";
+    case TMACH_RELOC_PAGE21: return "PAGE21";
+    case TMACH_RELOC_PAGEOFF12: return "PAGEOFF12";
+    default: return "UNKNOWN";
     }
 }
 
@@ -542,6 +555,8 @@ static int macho_dump_object(const char *path, const unsigned char *buf, size_t 
                 rd_u64(&f, sa + 40, &s->size);
                 rd_u32(&f, sa + 48, &s->offset);
                 rd_u32(&f, sa + 52, &s->align);
+                rd_u32(&f, sa + 56, &s->reloff);
+                rd_u32(&f, sa + 60, &s->nreloc);
                 rd_u32(&f, sa + 64, &s->flags);
                 printf("    section=%s,%s addr=0x%" PRIx64 " size=0x%" PRIx64
                        " offset=0x%x align=%u flags=0x%x\n",
@@ -561,6 +576,22 @@ static int macho_dump_object(const char *path, const unsigned char *buf, size_t 
             haveSymtab = true;
             printf("  %s symoff=0x%x nsyms=%u stroff=0x%x strsize=%u\n",
                    macho_cmd_name(cmd), symoff, nsyms, stroff, strsize);
+        } else if (cmd == TMACH_LC_DYSYMTAB) {
+            if (cmdsize < 80) {
+                fprintf(stderr, "tandem objdump: %s: short LC_DYSYMTAB\n", path);
+                free(secs);
+                return 1;
+            }
+            uint32_t ilocal, nlocal, iextdef, nextdef, iundef, nundef;
+            rd_u32(&f, at + 8, &ilocal);
+            rd_u32(&f, at + 12, &nlocal);
+            rd_u32(&f, at + 16, &iextdef);
+            rd_u32(&f, at + 20, &nextdef);
+            rd_u32(&f, at + 24, &iundef);
+            rd_u32(&f, at + 28, &nundef);
+            printf("  %s ilocalsym=%u nlocalsym=%u iextdefsym=%u nextdefsym=%u iundefsym=%u"
+                   " nundefsym=%u\n",
+                   macho_cmd_name(cmd), ilocal, nlocal, iextdef, nextdef, iundef, nundef);
         } else if (cmd == TMACH_LC_BUILD_VERSION) {
             if (cmdsize < 24) {
                 fprintf(stderr, "tandem objdump: %s: short LC_BUILD_VERSION\n", path);
@@ -608,7 +639,7 @@ static int macho_dump_object(const char *path, const unsigned char *buf, size_t 
             rd_u32(&f, sa, &n_strx);
             uint8_t n_type = buf[sa + 4];
             uint8_t n_sect = buf[sa + 5];
-            uint16_t n_desc;
+            uint16_t n_desc = 0;
             rd_u16(&f, sa + 6, &n_desc);
             uint64_t n_value;
             rd_u64(&f, sa + 8, &n_value);
@@ -620,6 +651,55 @@ static int macho_dump_object(const char *path, const unsigned char *buf, size_t 
         }
     } else {
         printf("symbols: 0\n");
+    }
+
+    uint64_t nrel = 0;
+    for (int i = 0; i < nsec; i++) nrel += secs[i].nreloc;
+    printf("relocations: %" PRIu64 "\n", nrel);
+    for (int i = 0; i < nsec; i++) {
+        const MachViewSec *s = &secs[i];
+        if (s->nreloc == 0) continue;
+        if (s->reloff > len || (uint64_t)s->nreloc * 8 > len - s->reloff) {
+            fprintf(stderr, "tandem objdump: %s: relocations of %s,%s run past the file\n", path,
+                    s->segname, s->sectname);
+            free(secs);
+            return 1;
+        }
+        printf("  section [%d] %s,%s: %u\n", i, s->segname, s->sectname, s->nreloc);
+        for (uint32_t j = 0; j < s->nreloc; j++) {
+            uint64_t ra = (uint64_t)s->reloff + (uint64_t)j * 8;
+            uint32_t w0, w1;
+            rd_u32(&f, ra, &w0);
+            rd_u32(&f, ra + 4, &w1);
+            if (w0 & 0x80000000u) {
+                uint32_t addr = w0 & 0xffffffu;
+                uint32_t type = (w0 >> 24) & 0xf;
+                uint32_t length = (w0 >> 28) & 3;
+                uint32_t pcrel = (w0 >> 30) & 1;
+                printf("    [%u] addr=0x%x type=%s pcrel=%u length=%u scattered=1 value=0x%x\n",
+                       j, addr, macho_reloc_name(type), pcrel, length, w1);
+            } else {
+                uint32_t symbolnum = w1 & 0xffffffu;
+                uint32_t pcrel = (w1 >> 24) & 1;
+                uint32_t length = (w1 >> 25) & 3;
+                uint32_t ext = (w1 >> 27) & 1;
+                uint32_t type = (w1 >> 28) & 0xf;
+                if (ext) {
+                    const char *name = NULL;
+                    if (haveSymtab && symbolnum < nsyms) {
+                        uint32_t n_strx;
+                        rd_u32(&f, (uint64_t)symoff + (uint64_t)symbolnum * 16, &n_strx);
+                        name = n_strx ? str_at(buf + stroff, strsize, n_strx) : NULL;
+                    }
+                    printf("    [%u] addr=0x%x type=%s pcrel=%u length=%u extern=1 symbol=%u:%s\n",
+                           j, w0, macho_reloc_name(type), pcrel, length, symbolnum,
+                           name ? name : "<bad-name>");
+                } else {
+                    printf("    [%u] addr=0x%x type=%s pcrel=%u length=%u extern=0 section=%u\n", j,
+                           w0, macho_reloc_name(type), pcrel, length, symbolnum);
+                }
+            }
+        }
     }
     free(secs);
     return 0;

@@ -231,20 +231,30 @@ reader that only agrees with its writer proves nothing.
 
 **Mach-O 64.** `compiler/macho.c` is the counterpart of `compiler/elf.c` for a
 64-bit arm64 relocatable object: the `mach_header_64`, one `LC_SEGMENT_64` per
-segment with its `section_64` entries, `LC_SYMTAB` and `LC_BUILD_VERSION`
+segment with its `section_64` entries, `LC_SYMTAB`, `LC_DYSYMTAB` (the local,
+external-defined and undefined symbol ranges) and `LC_BUILD_VERSION`
 (`minos`/`sdk` 14.0, macOS), `nlist_64` symbols ordered locals first and the
 string table, with the section data aligned to each section's alignment. It
 takes a section/symbol set directly, so it does not depend on the arm64
 encoder; `tandem objdump <file.o>` reads the result back with the same dump the
 ELF path uses (`tandem objdump --write-macho-fixture <path>` writes the
 built-in fixture), and `tests/macho-writer.sh` checks every header field,
-command, section and symbol of that object byte for byte. The fixture uses
-`__TEXT,__text`, `__DATA,__const` and `__DATA,__data` with local, global, weak
-and undefined symbols.
+command, section, symbol and relocation of that object byte for byte. The
+fixture uses `__TEXT,__text`, `__DATA,__const` and `__DATA,__data` with local,
+global, weak and undefined symbols.
 
-**Relocations and arm64 codegen later.** Relocations
-`ARM64_RELOC_BRANCH26`, `ARM64_RELOC_PAGE21`, `ARM64_RELOC_PAGEOFF12`,
-`ARM64_RELOC_POINTER_TO_GOT` and `ARM64_RELOC_UNSIGNED`, `LC_DYSYMTAB` and
+**Mach-O relocations.** Each section carries its own relocation entries at
+`reloff`, sorted by address (stable, so a `SUBTRACTOR` keeps its place before
+the `UNSIGNED` it pairs with) and counted by `nreloc`. The arm64 forms are
+`ARM64_RELOC_BRANCH26` for calls and `b`, `ARM64_RELOC_PAGE21` and
+`ARM64_RELOC_PAGEOFF12` for `adrp` and the `add`/`ldr` page offset,
+`ARM64_RELOC_UNSIGNED` for pointer slots and `ARM64_RELOC_SUBTRACTOR` for a
+difference of two symbols. A non-scattered entry names a symbol index
+(`r_extern` 1) or a 1-based section ordinal (`r_extern` 0); the scattered form
+(`r_scattered` 1, `r_value`) is written when asked but ld64 refuses it on
+arm64, so the emitted objects use the non-scattered form.
+
+**Relocations, codegen and linking later.** `ARM64_RELOC_POINTER_TO_GOT`,
 classic non-lazy pointer bindings for the first slice, then linking through
 `ld64.lld` (the bundled LLD already handles Mach-O). This stage comes after the
 x86-64 ELF path passes the suite, and macOS CI (`macos-15-intel`, then an arm64
