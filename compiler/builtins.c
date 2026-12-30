@@ -913,6 +913,8 @@ static const MethodInfo BUF_METHODS[] = {
     {"getWord", M_BUF_GET_WORD, FAM_HOST, ret_word, false},
     {"setWord", M_BUF_SET_WORD, FAM_HOST, ret_undefined, false},
     {"ptr", M_BUF_PTR, FAM_HOST, ret_ptr, false},
+    {"getPtr", M_BUF_GET_PTR, FAM_HOST, ret_ptr, false},
+    {"setPtr", M_BUF_SET_PTR, FAM_HOST, ret_undefined, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -1663,6 +1665,8 @@ static const MethodArity METHOD_ARITIES[] = {
     {M_BUF_SET_WORD, 2, 2, "nw"},
     {M_BUF_PTR, 0, 0, NULL},
     {M_MEM_VIEW, 2, 2, "qn"},
+    {M_BUF_GET_PTR, 1, 1, "n"},
+    {M_BUF_SET_PTR, 2, 2, "nq"},
 
     // ---- the fs read/write paths ----------------------------------------
     //
