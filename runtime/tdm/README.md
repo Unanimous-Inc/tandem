@@ -63,4 +63,6 @@ in `docs/without-llvm.md`). The dispatch modules above select through
 
 Ported so far: `fs`, `os`, `process` (dispatch modules), and `path`, `md`,
 `csv`, `jsonwrite`, `lz4`, `cbor`, `jsonstream`, `core`, `objects` (full-file
-differentials).
+differentials). The `core` and `objects` ports include the pointer-bearing
+allocator, class, method-table, ObjMap and TMap headers through `buf.getPtr`
+and `buf.setPtr`.
