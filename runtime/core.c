@@ -5974,6 +5974,60 @@ void tandem_buffer_set(Value buf, int width, double offset, Value value, int lin
     buffer_store_le(m->data + at, width, v);
 }
 
+Value tandem_buffer_get_ptr(Value buf, double offset, int line, int col) {
+#ifndef TANDEM_ALLOC_TIER
+    Manual *m = manual_alive(buf, line, col);
+    size_t at = buffer_offset(m, offset, 8, line, col);
+    uint64_t v = buffer_load_le(m->data + at, 8);
+    return tandem_ffi_ptr_view((void *)(uintptr_t)v);
+#else
+    (void)buf; (void)offset; (void)line; (void)col;
+    tandem_panic("Type error: a pointer is not available in the alloc tier", line, col);
+    return V_UNDEF;
+#endif
+}
+
+void tandem_buffer_set_ptr(Value buf, double offset, Value p, int line, int col) {
+#ifndef TANDEM_ALLOC_TIER
+    Manual *m = manual_alive(buf, line, col);
+    if (!is_ptr(p) || ((Obj *)to_ptr(p))->tag != T_FOREIGN)
+        tandem_panic_value("Type error: setPtr expects a pointer but got ", p, "",
+                           line, col);
+    size_t at = buffer_offset(m, offset, 8, line, col);
+    uint64_t v = (uint64_t)(uintptr_t)tandem_ffi_ptr_value(p);
+    buffer_store_le(m->data + at, 8, v);
+#else
+    (void)buf; (void)offset; (void)p; (void)line; (void)col;
+    tandem_panic("Type error: a pointer is not available in the alloc tier", line, col);
+#endif
+}
+
+Value tandem_ptr_to_word(Value p, int line, int col) {
+#ifndef TANDEM_ALLOC_TIER
+    if (!is_ptr(p) || ((Obj *)to_ptr(p))->tag != T_FOREIGN)
+        tandem_panic_value("Type error: a word can only hold a pointer but got ", p,
+                           "", line, col);
+    return tandem_word_from_u64((uint64_t)(uintptr_t)tandem_ffi_ptr_value(p));
+#else
+    (void)p; (void)line; (void)col;
+    tandem_panic("Type error: a pointer is not available in the alloc tier", line, col);
+    return V_UNDEF;
+#endif
+}
+
+Value tandem_word_to_ptr(Value w, int line, int col) {
+#ifndef TANDEM_ALLOC_TIER
+    if (!is_word_value(w))
+        tandem_panic_value("Type error: a pointer can only come from a word but got ",
+                           w, "", line, col);
+    return tandem_ffi_ptr_view((void *)(uintptr_t)tandem_word_bits(w));
+#else
+    (void)w; (void)line; (void)col;
+    tandem_panic("Type error: a pointer is not available in the alloc tier", line, col);
+    return V_UNDEF;
+#endif
+}
+
 Value tandem_manual_view(Value address, double size, int line, int col) {
     if (!(size >= 0) || size != size || size != (double)(size_t)size || size > 1e9)
         tandem_panic("Range error: invalid buffer size", line, col);
