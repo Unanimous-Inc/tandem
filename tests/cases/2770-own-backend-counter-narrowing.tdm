@@ -1,0 +1,25 @@
+// i64 loop counters with a constant bound under 2^31 run narrowed to i32 in
+// the own backend; the sums must not change. Both step directions are covered.
+#![no_std]
+
+fn main(): i64 {
+  let up: i64 = 0;
+  for (let i: i64 = 0; i < 100; i++) {
+    up = up + i;
+  }
+  if (up != 4950) return 1;
+
+  let down: i64 = 0;
+  for (let j: i64 = 100; j > 0; j--) {
+    down = down + j;
+  }
+  if (down != 5050) return 2;
+
+  let neg: i64 = 0;
+  for (let k: i64 = -50; k < 50; k++) {
+    neg = neg + k;
+  }
+  if (neg != -50) return 3;
+
+  return 0;
+}
