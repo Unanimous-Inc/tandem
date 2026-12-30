@@ -1261,6 +1261,20 @@ static Value html_wrap(uint32_t id, Value self, int argc, Value a0) {
     return out;
 }
 
+// The own backend's bounds-check elision pass rewrites a `charCodeAt` call
+// whose index a loop, constant or dominating length check already proved in
+// range to this entry. The receiver and index are known good, so it skips the
+// method dispatch and the range tests and reads the character directly.
+Value tandem_str_charcode_inbounds(Value self, Value idx) {
+    StrScratch sst;
+    Str *s = str_scratch(self, &sst);
+    double d = arg_number(idx, 0);
+    double i = (d != d) ? 0 : trunc(d);
+    if ((s->cap & STR_ASCII) || s->cplen == s->len)
+        return from_double((double)(unsigned char)s->data[(size_t)i]);
+    return from_double(tandem_str_cp_at(self, i));
+}
+
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5) {
     // A string method called on something that is not a string: `s[5]` past the

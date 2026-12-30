@@ -1084,6 +1084,8 @@ Value tandem_ge(Value a, Value b, int line, int col);
 double tandem_to_number(Value v, const char *what, int line, int col);
 
 Value tandem_index_get(Value obj, Value index, int line, int col);
+Value tandem_index_get_inbounds(Value obj, Value index, int line, int col);
+void tandem_index_set_inbounds(Value obj, Value index, Value v, int line, int col);
 // A destructuring slot's read: the next element, or undefined when the source
 // has none left. A pattern may name more slots than its source holds.
 Value tandem_iter_slot(Value iter);
@@ -1607,6 +1609,7 @@ Value tandem_method_call(uint32_t method, Value recv, int argc, Value *argv,
 int tandem_method_id(Value recv, const char *name);
 
 // method families, called with the receiver in `self`
+Value tandem_str_charcode_inbounds(Value self, Value idx);
 Value tandem_str_method(uint32_t id, Value self, int argc, Value a0, Value a1,
                         Value a2, Value a3, Value a4, Value a5);
 Value tandem_arr_method(uint32_t id, Value self, int argc, Value a0, Value a1,
