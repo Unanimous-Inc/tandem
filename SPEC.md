@@ -548,6 +548,41 @@ require an `unsafe { }` block because they cross the memory-safety boundary.
 A view still checks its own length on every access and cannot be freed with
 `memory.free`.
 
+A `ptr` and a `word` are the same 64-bit address: inside `unsafe { }`,
+`p as word` holds a pointer exactly as a word and `w as ptr` turns an exact
+word back into a pointer. Outside an `unsafe { }` block both conversions are
+refused, and a number or string never converts to `ptr` directly. A buffer
+also reads and writes a pointer-sized slot with `getPtr(offset)` and
+`setPtr(offset, p)`: eight bytes, little-endian, whole-offset bounds checked
+and unsafe-only like `buf.ptr()`. A word address can be wrapped with
+`memory.view(w as ptr, length)` when a bounded view is needed. This is the
+struct-view surface — pointer fields share `getWord`/`setWord` and the
+pointer slots use `getPtr`/`setPtr`; no address arithmetic or unchecked
+dereference is added.
+
+```tandem
+const buf = memory.alloc(16);
+buf.setWord(8, 0xDEADBEEFw);
+unsafe {
+  const p = buf.ptr();
+  const w = p as word;
+  assert((w as ptr) as word == w);
+  buf.setPtr(0, p);
+  assert((buf.getPtr(0) as word) == w);
+}
+memory.free(buf);
+```
+
+```tandem-refused
+fn addressOf(p: ptr): word {
+  return p as word;   // Type error: converting a pointer to a word is only allowed inside an `unsafe { }` block
+}
+```
+
+```tandem-refused
+const bad = 1 as ptr;   // Type error: only an exact word converts to ptr, a pointer-sized address must be written as a word
+```
+
 ### Memory safety
 
 **Safe Tandem code cannot corrupt memory.** A program written without `unsafe`
