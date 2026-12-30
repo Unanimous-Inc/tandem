@@ -26,8 +26,8 @@ Measured on beasted (Linux x86-64), 30 December 2026:
 | program | before: `--backend own` normal | after: own-backend default | LLVM default (unchanged) |
 | --- | ---: | ---: | ---: |
 | `#![no_std] fn main(): i64 { return 42; }` | 6,568 | **80** | 15,808 |
-| `writeByte` hello (`hello\n`, six calls) | failed (`t_core_write_byte` unresolved) | **392** | 15,896 |
-| `gcd(1071, 462)` core program | 7,384 | **536** | 15,840 |
+| `writeByte` hello (`hello\n`, six calls) | failed (`t_core_write_byte` unresolved) | **384** | 15,896 |
+| `gcd(1071, 462)` core program | 7,384 | **600** | 15,840 |
 | std `println("hello")` | 2,230,808 | **2,230,808** (rich fallback) | 2,230,808 |
 
 Running outputs: the 80-byte exit binary returns 42; the 392-byte hello prints
@@ -67,6 +67,10 @@ layout and starts `.text` immediately at offset 120 when no `.rodata` precedes
 it; its `p_filesz`/`p_memsz` are the real end of the data, with no 4 KiB
 padding.
 
+The constant-exit test runs before the optimisation passes, so inlining a
+helper into `main` cannot turn the entry into a multi-block form and push the
+binary off the 80-byte floor.
+
 For a constant-exit program the writer (`tiny_write_exit_only` in
 `compiler/tiny.c`) overlaps the program header with the ELF header at offset
 `0x18`. The shared 40 bytes bring the file to the known **80-byte ET_EXEC
@@ -77,7 +81,7 @@ start of the file and needs an extra jump past the headers; ET_EXEC is used
 here because it needs no relocations and is the smallest form the writer can
 produce for arbitrary exit statuses.
 
-The hello program is 392 bytes because every `writeByte` call is ordinary
+The hello program is 384 bytes because every `writeByte` call is ordinary
 core-tier code plus the shared syscall stub in `.text`; it cannot drop into
 the 80-byte header-overlap layout because its instructions and message do not
 fit there. Its floor is the 120-byte header plus its code, and the remaining
