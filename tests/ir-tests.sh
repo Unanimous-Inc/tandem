@@ -49,3 +49,13 @@ $cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
     -o "$tmp/arm64_test" "$here/arm64_test.c" "$root/compiler/arm64.c" || exit 1
 
 "$tmp/arm64_test"
+
+# The arm64 IR lowering: expected words for frames, arithmetic, branches and
+# symbolic calls.
+# shellcheck disable=SC2086
+$cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
+    -o "$tmp/arm64_gen_test" "$here/arm64_gen_test.c" \
+    "$root/compiler/arm64_gen.c" "$root/compiler/arm64.c" \
+    "$root/compiler/ir.c" "$root/compiler/util.c" || exit 1
+
+"$tmp/arm64_gen_test"

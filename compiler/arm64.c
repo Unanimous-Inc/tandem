@@ -134,6 +134,16 @@ bool arm64_udiv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64)
     return dp2src(out, 0x9AC00800u, 0x1AC00800u, rd, rn, rm, is64);
 }
 
+bool arm64_msub(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm,
+                Arm64Reg ra, bool is64) {
+    if (!reg_ok(rd, false) || !reg_ok(rn, false) || !reg_ok(rm, false) ||
+        !reg_ok(ra, false)) return false;
+    *out = (is64 ? 0x9B008000u : 0x1B008000u) |
+           (reg_field(rm) << 16) | (reg_field(ra) << 10) |
+           (reg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
+
 bool arm64_lslv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
     return dp2src(out, 0x9AC02000u, 0x1AC02000u, rd, rn, rm, is64);
 }
