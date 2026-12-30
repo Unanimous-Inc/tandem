@@ -51,6 +51,22 @@ static bool *find_reachable(const IrFunc *f) {
     return reach;
 }
 
+// Drops phi arms that name a block no longer in the function.
+static void prune_phi_arms(IrFunc *f) {
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        IrBlock *b = f->blocks[bi];
+        for (IrInst *in = b->first; in && in->op == IR_PHI; in = in->next) {
+            uint32_t w = 0;
+            for (uint32_t k = 0; k < in->u.phi.narms; k++) {
+                IrBlock *from = in->u.phi.arms[k].block;
+                if (from && from->func == f && from->id >= 0)
+                    in->u.phi.arms[w++] = in->u.phi.arms[k];
+            }
+            in->u.phi.narms = w;
+        }
+    }
+}
+
 // Drops blocks unreachable from the entry block, which is what remains after
 // branch folding turns a conditional join into a direct branch.
 static uint32_t remove_unreachable_blocks(IrFunc *f) {
@@ -73,6 +89,7 @@ static uint32_t remove_unreachable_blocks(IrFunc *f) {
     }
     f->nblocks = w;
     for (uint32_t i = 0; i < w; i++) f->blocks[i]->id = (int)i;
+    prune_phi_arms(f);
     free(reach);
     return removed;
 }
