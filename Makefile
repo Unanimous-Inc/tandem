@@ -80,6 +80,7 @@ test-tools: bin/tandem
 	./tests/tooling.sh
 	./tests/ir-tests.sh
 	./tests/opt-promote.sh
+	./tests/ir-dce.sh
 	./tests/own-elf.sh
 	./tests/tiny.sh
 	./tests/elf.sh
@@ -89,6 +90,7 @@ test-tools: bin/tandem
 # The own-IR unit tests on their own.
 test-ir:
 	./tests/ir-tests.sh
+	./tests/ir-dce.sh
 
 # The IR verifier refusal suite (tests/ir, cases 2500-2519).
 test-ir-verify: bin/tandem
