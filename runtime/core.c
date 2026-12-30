@@ -1780,6 +1780,12 @@ Value tandem_str_from_value(Value v) {
                 format_path_pop();
                 return tandem_str_new(buf, at);
             }
+            case T_WORD: {
+                char buf[32];
+                int n = snprintf(buf, sizeof buf, "%llu",
+                                 (unsigned long long)((WordBox *)o)->bits);
+                return tandem_str_new(buf, (size_t)n);
+            }
             case T_FN:
             case T_BOUND:
             case T_MBOUND:
@@ -3100,6 +3106,7 @@ const char *tandem_value_type_name(Value v) {
         case T_CLASS: return "class";
         case T_INST: return tandem_class_name_of(v);
         case T_MANUAL: return "buffer";
+        case T_WORD: return "word";
         case T_RESULT: return "object";
         case T_CELL: return "object";
         default: return "object";
@@ -3265,6 +3272,8 @@ static void type_to_string(int32_t index, char *buf, size_t cap) {
         case A_U32: snprintf(buf, cap, "u32"); break;
         case A_I64: snprintf(buf, cap, "i64"); break;
         case A_U64: snprintf(buf, cap, "u64"); break;
+        case A_WORD: snprintf(buf, cap, "word"); break;
+        case A_BUFFER: snprintf(buf, cap, "buffer"); break;
         case A_CHAR: snprintf(buf, cap, "char"); break;
         case A_STRING: snprintf(buf, cap, "string"); break;
         case A_BOOLEAN: snprintf(buf, cap, "boolean"); break;
@@ -3430,6 +3439,10 @@ bool tandem_is(Value v, int32_t index) {
             return is_integer_ann(v, 64, true);
         case A_U64:
             return is_integer_ann(v, 64, false);
+        case A_WORD:
+            return is_word_value(v);
+        case A_BUFFER:
+            return is_manual(v);
         case A_CHAR:
             return is_char_value(v);
         case A_STRING:
@@ -3523,6 +3536,7 @@ bool tandem_truthy(Value v) {
     if (is_sstr(v)) return sstr_byte_len(v) != 0;
     Obj *o = (Obj *)to_ptr(v);
     if (o->tag == T_STR) return ((Str *)o)->len != 0;
+    if (o->tag == T_WORD) return ((WordBox *)o)->bits != 0;
     return true;
 }
 
@@ -3550,6 +3564,7 @@ double tandem_to_number(Value v, const char *what, int line, int col) {
     }
 
 Value tandem_add(Value a, Value b, int line, int col) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_add(a, b);
     if (is_num(a) && is_num(b)) return from_double(to_double(a) + to_double(b));
     if (is_str(a) || is_str(b)) return tandem_str_concat(a, b);
     NEED_NUM("+", a, b)
@@ -3557,21 +3572,25 @@ Value tandem_add(Value a, Value b, int line, int col) {
 }
 
 Value tandem_sub(Value a, Value b, int line, int col) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_sub(a, b);
     NEED_NUM("-", a, b)
     return from_double(to_double(a) - to_double(b));
 }
 
 Value tandem_mul(Value a, Value b, int line, int col) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_mul(a, b);
     NEED_NUM("*", a, b)
     return from_double(to_double(a) * to_double(b));
 }
 
 Value tandem_div(Value a, Value b, int line, int col) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_div(a, b, line, col);
     NEED_NUM("/", a, b)
     return from_double(to_double(a) / to_double(b));
 }
 
 Value tandem_mod(Value a, Value b, int line, int col) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_mod(a, b, line, col);
     NEED_NUM("%", a, b)
     return from_double(fmod(to_double(a), to_double(b)));
 }
@@ -3589,24 +3608,31 @@ static uint32_t bit_uint32(Value v) {
 }
 
 Value tandem_band(Value a, Value b) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_and(a, b);
     return from_double((double)(int32_t)(bit_uint32(a) & bit_uint32(b)));
 }
 Value tandem_bor(Value a, Value b) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_or(a, b);
     return from_double((double)(int32_t)(bit_uint32(a) | bit_uint32(b)));
 }
 Value tandem_bxor(Value a, Value b) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_xor(a, b);
     return from_double((double)(int32_t)(bit_uint32(a) ^ bit_uint32(b)));
 }
 Value tandem_shl(Value a, Value b) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_shl(a, b);
     return from_double((double)(int32_t)(bit_uint32(a) << (bit_uint32(b) & 31)));
 }
 Value tandem_shr(Value a, Value b) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_shr(a, b);
     return from_double((double)((int32_t)bit_uint32(a) >> (bit_uint32(b) & 31)));
 }
 Value tandem_ushr(Value a, Value b) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_shr(a, b);
     return from_double((double)(bit_uint32(a) >> (bit_uint32(b) & 31)));
 }
 Value tandem_bnot(Value a) {
+    if (is_word_value(a)) return tandem_word_not(a);
     return from_double((double)(~(int32_t)bit_uint32(a)));
 }
 
@@ -3664,6 +3690,15 @@ Value tandem_in(Value key, Value obj, int line, int col) {
 
 static Value compare(const char *op, Value a, Value b, int line, int col,
                      double (*fn)(double, double)) {
+    if (is_word_value(a) && is_word_value(b)) {
+        int32_t c = tandem_word_cmp(a, b);
+        if (op[0] == '<') {
+            if (op[1] == '=') return c <= 0 ? V_TRUE : V_FALSE;
+            return c < 0 ? V_TRUE : V_FALSE;
+        }
+        if (op[1] == '=') return c >= 0 ? V_TRUE : V_FALSE;
+        return c > 0 ? V_TRUE : V_FALSE;
+    }
     if (is_num(a) && is_num(b)) return fn(to_double(a), to_double(b)) ? V_TRUE : V_FALSE;
     if (is_str(a) && is_str(b)) {
         int c = tandem_str_cmp(a, b);
@@ -5317,6 +5352,13 @@ static void format_value(Value v, char **out, size_t *len, size_t *cap,
             tandem_buf_str(out, len, cap, " }");
             return;
         }
+        case T_WORD: {
+            char buf[32];
+            int n = snprintf(buf, sizeof buf, "%llu",
+                             (unsigned long long)((WordBox *)o)->bits);
+            tandem_buf_add(out, len, cap, buf, (size_t)n);
+            return;
+        }
         case T_MANUAL: {
             char buf[64];
             snprintf(buf, sizeof buf, "<buffer %u>", ((Manual *)o)->size);
@@ -5365,6 +5407,10 @@ Value tandem_typeof(Value v) {
         if (!cache[4]) cache[4] = tandem_str_new("string", 6);
         return cache[4];
     }
+    if (o->tag == T_WORD) {
+        if (!cache[6]) cache[6] = tandem_str_new("word", 4);
+        return cache[6];
+    }
     if (o->tag == T_FN || o->tag == T_BOUND || o->tag == T_MBOUND ||
         o->tag == T_CLASS || o->tag == T_PARTIAL) {
         if (!cache[5]) cache[5] = tandem_str_new("function", 8);
@@ -5388,6 +5434,7 @@ Value tandem_array_from_range(Value *argv, int from, int argc) {
 
 // ---- equality -----------------------------------------------------------
 bool tandem_strict_eq(Value a, Value b) {
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_eq(a, b);
     if (is_num(a) && is_num(b)) {
         double x = to_double(a), y = to_double(b);
         return x == y;
@@ -5418,6 +5465,7 @@ static double number_of(Value v) {
 
 bool tandem_loose_eq(Value a, Value b) {
     if (a == b) return true;
+    if (is_word_value(a) && is_word_value(b)) return tandem_word_eq(a, b);
     if (is_num(a) && is_num(b)) return to_double(a) == to_double(b);
     if (is_str(a) && is_str(b)) return tandem_str_eq(a, b);
     if (a == V_NULL || a == V_UNDEF) return b == V_NULL || b == V_UNDEF;
@@ -5798,6 +5846,8 @@ Value tandem_manual_alloc(double size, int line, int col) {
     m->state = MANUAL_ALIVE;
     m->data = (uint8_t *)calloc(n ? n : 1, 1);
     if (!m->data) tandem_panic("Out of memory", line, col);
+    m->owned = 1;
+    m->pad = 0;
     return ptr_value(m);
 }
 
@@ -5805,6 +5855,10 @@ void tandem_manual_free(Value buf, int line, int col) {
     Manual *m = as_manual(buf, line, col);
     if (m->state != MANUAL_ALIVE)
         tandem_panic("Double free: this buffer has already been freed", line, col);
+    if (!m->owned)
+        tandem_panic("Type error: cannot free a buffer view; only memory.alloc owns "
+                     "its bytes",
+                     line, col);
     free(m->data);
     m->data = NULL;
     m->state = MANUAL_FREED;
@@ -5814,6 +5868,10 @@ double tandem_manual_size(Value buf, int line, int col) {
     return (double)manual_alive(buf, line, col)->size;
 }
 
+Value tandem_buffer_length(Value buf, int line, int col) {
+    return from_double(tandem_manual_size(buf, line, col));
+}
+
 static size_t manual_offset(Manual *m, double offset, size_t width, int line, int col) {
     if (!(offset >= 0) || offset != offset || offset > 1e9)
         tandem_panic("Range error: invalid buffer offset", line, col);
@@ -5821,6 +5879,15 @@ static size_t manual_offset(Manual *m, double offset, size_t width, int line, in
     if (width > m->size || at > m->size - width)
         tandem_panic("Range error: buffer access is out of bounds", line, col);
     return at;
+}
+
+// The typed surface requires a whole offset; the older byte calls keep their
+// truncating behaviour so no existing program changes meaning.
+static size_t buffer_offset(Manual *m, double offset, size_t width, int line,
+                            int col) {
+    if (!(offset >= 0) || offset != offset || offset != (double)(size_t)offset)
+        tandem_panic("Range error: buffer offset must be a whole number", line, col);
+    return manual_offset(m, offset, width, line, col);
 }
 
 double tandem_manual_read(Value buf, double offset, int line, int col) {
@@ -5851,6 +5918,235 @@ void tandem_manual_write_string(Value buf, double offset, Value text, int line,
     Str *s = str_view(tandem_str_from_value(text));
     size_t at = manual_offset(m, offset, s->len, line, col);
     memcpy(m->data + at, s->data, s->len);
+}
+
+// Reads a little-endian integer of `width` bytes at `offset`. The typed method
+// checks the width and the whole-offset rule before reaching this.
+static uint64_t buffer_load_le(const uint8_t *p, int width) {
+    uint64_t v = 0;
+    for (int i = 0; i < width; i++) v |= (uint64_t)p[i] << (8 * i);
+    return v;
+}
+
+static void buffer_store_le(uint8_t *p, int width, uint64_t v) {
+    for (int i = 0; i < width; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static bool buffer_width(int width) {
+    return width == 1 || width == 2 || width == 4 || width == 8;
+}
+
+Value tandem_buffer_get(Value buf, int width, double offset, int line, int col) {
+    Manual *m = manual_alive(buf, line, col);
+    if (!buffer_width(width))
+        tandem_panic("Range error: the buffer slot width must be 1, 2, 4 or 8 bytes",
+                     line, col);
+    size_t at = buffer_offset(m, offset, (size_t)width, line, col);
+    uint64_t v = buffer_load_le(m->data + at, width);
+    if (width == 8) return tandem_word_from_u64(v);
+    return from_double((double)v);
+}
+
+void tandem_buffer_set(Value buf, int width, double offset, Value value, int line,
+                       int col) {
+    Manual *m = manual_alive(buf, line, col);
+    if (!buffer_width(width))
+        tandem_panic("Range error: the buffer slot width must be 1, 2, 4 or 8 bytes",
+                     line, col);
+    size_t at = buffer_offset(m, offset, (size_t)width, line, col);
+    uint64_t v = 0;
+    if (width == 8) {
+        if (!is_word_value(value))
+            tandem_panic_value("Type error: a 64-bit buffer slot expects a word but got ",
+                               value, "", line, col);
+        v = ((WordBox *)to_ptr(value))->bits;
+    } else {
+        if (!is_num(value))
+            tandem_panic_value("Type error: a buffer slot expects a number but got ",
+                               value, "", line, col);
+        double d = to_double(value);
+        double hi = width == 1 ? 255.0 : width == 2 ? 65535.0 : 4294967295.0;
+        if (!(d >= 0) || d != d || d != floor(d) || d > hi)
+            tandem_panic("Range error: the buffer value is out of range for this slot",
+                         line, col);
+        v = (uint64_t)d;
+    }
+    buffer_store_le(m->data + at, width, v);
+}
+
+Value tandem_manual_view(Value address, double size, int line, int col) {
+    if (!(size >= 0) || size != size || size != (double)(size_t)size || size > 1e9)
+        tandem_panic("Range error: invalid buffer size", line, col);
+#ifndef TANDEM_ALLOC_TIER
+    if (!is_ptr(address) || ((Obj *)to_ptr(address))->tag != T_FOREIGN)
+        tandem_panic_value("Type error: memory.view expects a pointer but got ",
+                           address, "", line, col);
+    void *p = tandem_ffi_ptr_value(address);
+#else
+    (void)address;
+    tandem_panic("Type error: a pointer is not available in the alloc tier", line, col);
+    void *p = NULL;
+#endif
+    if (!p && size > 0)
+        tandem_panic("Range error: memory.view got a null pointer with a non-zero length",
+                     line, col);
+    Manual *m = (Manual *)malloc(sizeof(Manual));
+    if (!m) tandem_panic("Out of memory", line, col);
+    m->h.tag = T_MANUAL;
+    m->h.size = (uint32_t)sizeof(Manual);
+    m->size = (uint32_t)size;
+    m->state = MANUAL_ALIVE;
+    m->data = (uint8_t *)p;
+    m->owned = 0;
+    m->pad = 0;
+    return ptr_value(m);
+}
+
+Value tandem_buffer_ptr(Value buf, int line, int col) {
+    Manual *m = manual_alive(buf, line, col);
+#ifndef TANDEM_ALLOC_TIER
+    return tandem_ffi_ptr_view(m->data);
+#else
+    tandem_panic("Type error: a pointer is not available in the alloc tier", line, col);
+    return V_UNDEF;
+#endif
+}
+
+// ---- exact 64-bit words --------------------------------------------------
+
+bool is_word_value(Value v) {
+    return is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_WORD;
+}
+
+static WordBox *word_box(Value v) {
+    return (WordBox *)to_ptr(v);
+}
+
+Value tandem_word_from_u64(uint64_t bits) {
+    WordBox *w = (WordBox *)tandem_alloc(sizeof(WordBox));
+    w->h.tag = T_WORD;
+    w->h.size = (uint32_t)sizeof(WordBox);
+    w->bits = bits;
+    return ptr_value(w);
+}
+
+uint64_t tandem_word_bits(Value v) { return is_word_value(v) ? word_box(v)->bits : 0; }
+
+static uint64_t word_arg(Value v, const char *op, int line, int col) {
+    if (!is_word_value(v))
+        tandem_panic_value("Type error: expected a word for the operand but got ", v, "",
+                           line, col);
+    return word_box(v)->bits;
+}
+
+Value tandem_word_from_number(Value v, int line, int col) {
+    if (!is_num(v))
+        tandem_panic_value("Type error: a word can only be made from a number, got ", v,
+                           "", line, col);
+    double d = to_double(v);
+    if (!(d >= 0) || d != d || d != floor(d) || d >= 18446744073709551616.0) {
+        char msg[160];
+        snprintf(msg, sizeof msg,
+                 "Type error: %g cannot be converted to a word; a word holds whole "
+                 "numbers from 0 to 2^64-1",
+                 d);
+        tandem_panic(msg, line, col);
+    }
+    return tandem_word_from_u64((uint64_t)d);
+}
+
+double tandem_word_to_number(Value w, int bits, int is_signed, int line, int col) {
+    uint64_t u = word_arg(w, "conversion", line, col);
+    double d = (double)u;
+    bool exact = d < 18446744073709551616.0 && (uint64_t)d == u;
+    const char *tname = bits == 0 ? "f64"
+                         : bits == 8 ? (is_signed ? "i8" : "u8")
+                         : bits == 16 ? (is_signed ? "i16" : "u16")
+                         : bits == 32 ? (is_signed ? "i32" : "u32")
+                                      : (is_signed ? "i64" : "u64");
+    if (!exact) {
+        char msg[192];
+        snprintf(msg, sizeof msg,
+                 "Type error: the word %llu cannot be held exactly by %s",
+                 (unsigned long long)u, tname);
+        tandem_panic(msg, line, col);
+    }
+    bool in_range = true;
+    if (bits != 0) {
+        if (is_signed) {
+            double hi = bits == 8 ? 127.0 : bits == 16 ? 32767.0
+                       : bits == 32 ? 2147483647.0
+                                    : 9223372036854775807.0;
+            in_range = d <= hi;
+        } else {
+            double hi = bits == 8 ? 255.0 : bits == 16 ? 65535.0
+                       : bits == 32 ? 4294967295.0
+                                    : 18446744073709551615.0;
+            in_range = d <= hi;
+        }
+    }
+    if (!in_range) {
+        char msg[192];
+        snprintf(msg, sizeof msg,
+                 "Type error: the word %llu is out of range for %s",
+                 (unsigned long long)u, tname);
+        tandem_panic(msg, line, col);
+    }
+    return d;
+}
+
+// The own backend's std tier keeps every value boxed, so the word-to-number
+// conversion needs a Value answer beside the raw double one.
+Value tandem_word_to_value(Value w, int bits, int is_signed, int line, int col) {
+    return from_double(tandem_word_to_number(w, bits, is_signed, line, col));
+}
+
+Value tandem_word_add(Value a, Value b) {
+    uint64_t x = word_arg(a, "+", 0, 0), y = word_arg(b, "+", 0, 0);
+    return tandem_word_from_u64(x + y);
+}
+Value tandem_word_sub(Value a, Value b) {
+    uint64_t x = word_arg(a, "-", 0, 0), y = word_arg(b, "-", 0, 0);
+    return tandem_word_from_u64(x - y);
+}
+Value tandem_word_mul(Value a, Value b) {
+    uint64_t x = word_arg(a, "*", 0, 0), y = word_arg(b, "*", 0, 0);
+    return tandem_word_from_u64(x * y);
+}
+Value tandem_word_div(Value a, Value b, int line, int col) {
+    uint64_t x = word_arg(a, "/", line, col), y = word_arg(b, "/", line, col);
+    if (y == 0) tandem_panic("Range error: word division by zero", line, col);
+    return tandem_word_from_u64(x / y);
+}
+Value tandem_word_mod(Value a, Value b, int line, int col) {
+    uint64_t x = word_arg(a, "%", line, col), y = word_arg(b, "%", line, col);
+    if (y == 0) tandem_panic("Range error: word division by zero", line, col);
+    return tandem_word_from_u64(x % y);
+}
+Value tandem_word_and(Value a, Value b) {
+    return tandem_word_from_u64(word_arg(a, "&", 0, 0) & word_arg(b, "&", 0, 0));
+}
+Value tandem_word_or(Value a, Value b) {
+    return tandem_word_from_u64(word_arg(a, "|", 0, 0) | word_arg(b, "|", 0, 0));
+}
+Value tandem_word_xor(Value a, Value b) {
+    return tandem_word_from_u64(word_arg(a, "^", 0, 0) ^ word_arg(b, "^", 0, 0));
+}
+Value tandem_word_not(Value a) { return tandem_word_from_u64(~word_arg(a, "~", 0, 0)); }
+Value tandem_word_shl(Value a, Value b) {
+    uint64_t x = word_arg(a, "<<", 0, 0), n = word_arg(b, "<<", 0, 0);
+    return tandem_word_from_u64(n >= 64 ? 0 : x << n);
+}
+Value tandem_word_shr(Value a, Value b) {
+    uint64_t x = word_arg(a, ">>", 0, 0), n = word_arg(b, ">>", 0, 0);
+    return tandem_word_from_u64(n >= 64 ? 0 : x >> n);
+}
+int32_t tandem_word_cmp(Value a, Value b) {
+    uint64_t x = word_arg(a, "compare", 0, 0), y = word_arg(b, "compare", 0, 0);
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+bool tandem_word_eq(Value a, Value b) {
+    return word_arg(a, "==", 0, 0) == word_arg(b, "==", 0, 0);
 }
 
 // ---- dynamic import ------------------------------------------------------

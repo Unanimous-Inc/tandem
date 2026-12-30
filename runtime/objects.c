@@ -1082,6 +1082,15 @@ static uint64_t tmap_hash(Value v) {
         Str *s = (Str *)to_ptr(v);
         return tmap_hash_bytes(s->data, s->len);
     }
+    // Two equal words are equal keys, so they hash by their bits rather than
+    // by which WordBox happens to carry them.
+    if (t == 0x7FFA && ((Obj *)to_ptr(v))->tag == T_WORD) {
+        uint64_t bits = ((WordBox *)to_ptr(v))->bits;
+        bits ^= bits >> 33;
+        bits *= 0xff51afd7ed558ccdULL;
+        bits ^= bits >> 33;
+        return bits;
+    }
     uint64_t h = (uint64_t)v;
     h ^= h >> 33;
     h *= 0xff51afd7ed558ccdULL;
