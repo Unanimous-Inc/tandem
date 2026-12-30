@@ -1,0 +1,175 @@
+// Differential for runtime/tdm/cbor.tdm against runtime/cbor.c, which is the
+// built-in `cbor` host object. Encoded bytes are compared byte for byte,
+// decoded values structurally, and refusal messages on both sides.
+
+import * as port from "../../runtime/tdm/cbor.tdm";
+
+let checks = 0;
+
+fn from_bytes(b: f64[]): string {
+  if (b.length === 0) return "";
+  const buf = memory.alloc(b.length);
+  let i = 0;
+  while (i < b.length) {
+    memory.write(buf, i, b[i]);
+    i++;
+  }
+  const s = memory.readString(buf, 0, b.length);
+  memory.free(buf);
+  return s;
+}
+
+fn deep_eq(a: any, b: any): boolean {
+  const ka = kind a;
+  const kb = kind b;
+  if (ka !== kb) return false;
+  if (ka === "number") {
+    if (a !== a && b !== b) return true;
+    return a === b;
+  }
+  if (ka === "string" || ka === "boolean" || ka === "undefined") return a === b;
+  if (a === null || b === null) return a === b;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a)) {
+    if (a.length !== b.length) return false;
+    let i = 0;
+    while (i < a.length) {
+      if (!deep_eq(a[i], b[i])) return false;
+      i++;
+    }
+    return true;
+  }
+  const keys = Object.keys(a);
+  const bkeys = Object.keys(b);
+  if (keys.length !== bkeys.length) return false;
+  let k = 0;
+  while (k < keys.length) {
+    if (keys[k] !== bkeys[k]) return false;
+    if (!deep_eq(a[keys[k]], b[keys[k]])) return false;
+    k++;
+  }
+  return true;
+}
+
+fn check_encode(v: any, label: string): void {
+  checks++;
+  const c = cbor.encode(v);
+  const p = port.cbor_encode(v);
+  assert(p === c, label + ": encoded bytes differ (" + String(c.byteLength()) + " vs " + String(p.byteLength()) + ")");
+  const back = port.cbor_decode(c);
+  checks++;
+  assert(deep_eq(back, cbor.decode(c)), label + ": decode differs after round trip");
+}
+
+const values: any[] = [
+  0, 1, 23, 24, 255, 256, 65535, 65536, 1000000, 4294967295, 4294967296,
+  1000000000000, 9007199254740992, -1, -24, -25, -256, -65536, -4294967296,
+  -1000000000000,
+  1.5, 0.5, 3.141592653589793, -0.125, 1e-7, 1e21, -0.0, 1e-310,
+  true, false, null, undefined,
+  "", "a", "hello world", "a\u0000b", "héllo", "line\nbreak", "quote\"slash\\",
+  [], [1, 2, 3], ["a", "b"], [[1], [2, 3]], [true, null, "x"],
+  {},
+];
+for (let i = 0; i < values.length; i++) check_encode(values[i], "value-" + String(i));
+
+const objs: any[] = [
+  { a: 1 },
+  { a: "x", b: 2 },
+  { x: [1, 2], y: { z: true } },
+  { "k with space": null, "": 1 },
+];
+for (let i = 0; i < objs.length; i++) check_encode(objs[i], "object-" + String(i));
+
+// Handcrafted CBOR items, all RFC 8949 shapes including half/single/double.
+const vectors: f64[][] = [
+  [0x00],
+  [0x17],
+  [0x18, 0x64],
+  [0x19, 0x03, 0xE8],
+  [0x1A, 0x00, 0x0F, 0x42, 0x40],
+  [0x20],
+  [0x37],
+  [0x38, 0x18],
+  [0x43, 0x01, 0x02, 0x03],
+  [0x63, 0x61, 0x62, 0x63],
+  [0x42, 0x00, 0x01],
+  [0x80],
+  [0x83, 0x01, 0x02, 0x03],
+  [0x82, 0x01, 0x81, 0x02],
+  [0xA0],
+  [0xA2, 0x61, 0x61, 0x01, 0x61, 0x62, 0x02],
+  [0xA1, 0x01, 0x61, 0x61],
+  [0xA1, 0x63, 0x61, 0x62, 0x63, 0x82, 0x01, 0x02],
+  [0xF4],
+  [0xF5],
+  [0xF6],
+  [0xF7],
+  [0xF9, 0x3C, 0x00],
+  [0xF9, 0x00, 0x00],
+  [0xF9, 0x7B, 0xFF],
+  [0xF9, 0x00, 0x01],
+  [0xF9, 0xC4, 0x00],
+  [0xF9, 0x7C, 0x00],
+  [0xF9, 0x7E, 0x00],
+  [0xFA, 0x3F, 0x80, 0x00, 0x00],
+  [0xFA, 0x40, 0x49, 0x0F, 0xDB],
+  [0xFA, 0x00, 0x00, 0x00, 0x01],
+  [0xFA, 0x7F, 0x80, 0x00, 0x00],
+  [0xFA, 0x7F, 0xC0, 0x00, 0x00],
+  [0xFA, 0xBF, 0x80, 0x00, 0x00],
+  [0xFB, 0x3F, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+  [0xFB, 0x40, 0x09, 0x21, 0xFB, 0x54, 0x44, 0x2D, 0x18],
+  [0xFB, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+  [0xFB, 0x7F, 0xF0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+  [0xFB, 0x7F, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00],
+  [0xFB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01],
+  [0xFB, 0x7F, 0xEF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF],
+];
+
+for (let i = 0; i < vectors.length; i++) {
+  const s = from_bytes(vectors[i]);
+  checks++;
+  const c = cbor.decode(s);
+  const p = port.cbor_decode(s);
+  assert(deep_eq(p, c), "vector-" + String(i) + ": decoded values differ");
+  checks++;
+  assert(port.cbor_encode(c) === cbor.encode(c), "vector-" + String(i) + ": re-encoding differs");
+}
+
+// Refusals: the error message must match the C twin.
+fn error_both(label: string, bytes: f64[]): void {
+  const s = from_bytes(bytes);
+  let c_err = "";
+  let p_err = "";
+  try {
+    cbor.decode(s);
+  } catch (e) {
+    c_err = String(e);
+  }
+  try {
+    port.cbor_decode(s);
+  } catch (e) {
+    p_err = String(e);
+  }
+  checks++;
+  assert(c_err === p_err, label + ": port error \"" + p_err + "\" vs C error \"" + c_err + "\"");
+  assert(c_err !== "", label + ": neither implementation refused the bytes");
+}
+
+error_both("empty", []);
+error_both("trailing", [0x00, 0x00]);
+error_both("arg-truncated", [0x18]);
+error_both("arg-truncated-8", [0x1B, 0x00, 0x01]);
+error_both("string-truncated", [0x63, 0x61]);
+error_both("float-truncated", [0xF9, 0x00]);
+error_both("unknown-simple", [0xF8, 0x20]);
+error_both("unknown-major", [0xE0]);
+error_both("unknown-ai", [0x1C]);
+error_both("nested-too-deep", [0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81,
+  0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81,
+  0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81,
+  0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81,
+  0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0x00]);
+
+println("cbor differential: " + checks + " checks, port and C twin agree");

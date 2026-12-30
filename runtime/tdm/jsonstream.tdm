@@ -1,0 +1,579 @@
+// Tandem source port of runtime/jsonstream.c (runtime-in-Tandem stage, docs/without-llvm.md).
+//
+// Streaming JSON reader: incrementally parse JSON text pushed in chunks.
+//
+// JSON.parse reads one whole document into a value. This reader is fed text
+// with jsonstream_push and pulled one event at a time with jsonstream_next, so
+// a caller can consume a large document or a JSON Lines sequence without
+// building the whole tree. Only the unconsumed tail of the input and the
+// nesting stack are held between calls.
+//
+// A reader handle is an opaque positive number, like a stream handle.
+//
+// The differential against the C twin (the built-in `JSON.reader` and its
+// push/next/end/done/position/close entries) is
+// tests/runtime-port/jsonstream.tdm. The C implementation stays the default.
+
+const JS_MAX_HANDLES = 32;
+const JS_MAX_DEPTH = 256;
+
+let jstreams: any[] = [];
+
+fn js_get(v: any): any {
+  if (kind v !== "number") throw new Error("json: reader handle must be a number");
+  const d = v;
+  if (Math.floor(d) !== d || d < 1 || d > JS_MAX_HANDLES) {
+    throw new Error("json: unknown reader handle");
+  }
+  const idx = Math.floor(d) - 1;
+  if (idx >= jstreams.length || jstreams[idx] === null) {
+    throw new Error("json: unknown reader handle");
+  }
+  return jstreams[idx];
+}
+
+fn js_error(j: any, msg: string): void {
+  throw new Error("json: line " + String(j.line) + " column " + String(j.col) + ": " + msg);
+}
+
+fn js_freshReader(maxdepth: f64): any {
+  let stack: string[] = [];
+  let state: f64[] = [];
+  let k = 0;
+  while (k < JS_MAX_DEPTH) {
+    stack.push("");
+    state.push(0);
+    k++;
+  }
+  return {
+    used: true,
+    buf: "",
+    pos: 0,
+    offset: 0,
+    line: 1,
+    col: 1,
+    maxdepth: maxdepth,
+    closed_input: false,
+    done: false,
+    root_state: 0,
+    depth: 0,
+    stack: stack,
+    state: state,
+  };
+}
+
+fn js_compact(j: any): void {
+  if (j.pos === 0) return;
+  if (j.pos === j.buf.length) {
+    j.pos = 0;
+    j.buf = "";
+    return;
+  }
+  if (j.pos >= 4096) {
+    j.buf = j.buf.slice(j.pos);
+    j.pos = 0;
+  }
+}
+
+fn js_advance(j: any, to: f64): void {
+  while (j.pos < to) {
+    const c = j.buf[j.pos];
+    j.pos++;
+    if (c === "\n") {
+      j.offset += 1;
+      j.line += 1;
+      j.col = 1;
+    } else {
+      const w = c.byteLength();
+      j.offset += w;
+      j.col += w;
+    }
+  }
+  js_compact(j);
+}
+
+export fn jsonstream_reader(opts?: any): f64 {
+  let maxdepth = 128;
+  if (opts !== null && opts !== undefined && kind opts === "object" && !Array.isArray(opts)) {
+    if ("depth" in opts) {
+      const dv = opts.depth;
+      if (kind dv !== "number") {
+        throw new Error("json: reader depth must be a number from 1 to 256");
+      }
+      const d = dv;
+      if (Math.floor(d) !== d || d < 1 || d > JS_MAX_DEPTH) {
+        throw new Error("json: reader depth must be a number from 1 to 256");
+      }
+      maxdepth = Math.floor(d);
+    }
+  }
+  let i = 0;
+  while (i < JS_MAX_HANDLES) {
+    if (i >= jstreams.length) {
+      jstreams.push(js_freshReader(maxdepth));
+      return i + 1;
+    }
+    if (jstreams[i] === null) {
+      jstreams[i] = js_freshReader(maxdepth);
+      return i + 1;
+    }
+    i++;
+  }
+  throw new Error("json: too many open readers");
+}
+
+export fn jsonstream_push(handle: any, chunk: any): f64 {
+  const j = js_get(handle);
+  if (kind chunk !== "string") throw new Error("Type error: JSON.push expects a string");
+  if (j.closed_input) throw new Error("json: cannot push after JSON.end");
+  if (j.done) throw new Error("json: the reader is done");
+  j.buf = j.buf + chunk;
+  return j.buf.slice(j.pos).byteLength();
+}
+
+export fn jsonstream_position(handle: any): any {
+  const j = js_get(handle);
+  return { offset: j.offset, line: j.line, column: j.col };
+}
+
+fn js_event(type: string, has_value: boolean, v: any): any {
+  const o: any = { type: type };
+  if (has_value) o.value = v;
+  return o;
+}
+
+// ---- tokens ---------------------------------------------------------------
+
+fn js_is_ws(c: string): boolean {
+  return c === " " || c === "\t" || c === "\n" || c === "\r";
+}
+
+fn js_skip_ws(j: any): void {
+  let i = j.pos;
+  while (i < j.buf.length && js_is_ws(j.buf[i])) i++;
+  if (i > j.pos) js_advance(j, i);
+}
+
+fn js_hex(c: string): f64 {
+  const cp = c.codePointAt(0);
+  if (cp >= 48 && cp <= 57) return cp - 48;
+  if (cp >= 97 && cp <= 102) return cp - 97 + 10;
+  if (cp >= 65 && cp <= 70) return cp - 65 + 10;
+  return -1;
+}
+
+// Reads a complete JSON string starting at `start` (the opening quote).
+// Answers [1, text, after] on success, [0] when the buffer ends inside the
+// string and more input may complete it; throws on malformed input.
+fn js_string(j: any, start: f64): any[] {
+  const b = j.buf;
+  let i = start + 1;
+  let close = -1;
+  while (i < b.length) {
+    const c = b[i];
+    if (c === "\"") {
+      close = i;
+      break;
+    }
+    if (c === "\\") {
+      if (i + 1 >= b.length) break;
+      const e = b[i + 1];
+      if (e === "u") {
+        if (i + 5 >= b.length) break;
+        let k = 0;
+        while (k < 4) {
+          if (js_hex(b[i + 2 + k]) < 0) {
+            js_error(j, "invalid \\u escape in string");
+            return [-1];
+          }
+          k++;
+        }
+        i += 6;
+        continue;
+      }
+      if ("\"\\/bfnrt".indexOf(e) < 0) {
+        js_error(j, "invalid escape sequence in string");
+        return [-1];
+      }
+      i += 2;
+      continue;
+    }
+    if (c.codePointAt(0) < 0x20) {
+      js_error(j, "unescaped control character in string");
+      return [-1];
+    }
+    i++;
+  }
+  if (close === -1) {
+    if (j.closed_input) {
+      js_error(j, "unterminated string");
+      return [-1];
+    }
+    return [0];
+  }
+  let out = "";
+  let k = start + 1;
+  while (k < close) {
+    const ch = b[k];
+    if (ch !== "\\") {
+      out = out + ch;
+      k++;
+      continue;
+    }
+    k++;
+    const e = b[k];
+    if (e === "\"") out = out + "\"";
+    else if (e === "\\") out = out + "\\";
+    else if (e === "/") out = out + "/";
+    else if (e === "b") out = out + String.fromCharCode(8);
+    else if (e === "f") out = out + String.fromCharCode(12);
+    else if (e === "n") out = out + "\n";
+    else if (e === "r") out = out + "\r";
+    else if (e === "t") out = out + "\t";
+    else if (e === "u") {
+      let cp = 0;
+      let h = 0;
+      while (h < 4) {
+        cp = cp * 16 + js_hex(b[k + 1 + h]);
+        h++;
+      }
+      k += 4;
+      if (cp >= 0xD800 && cp <= 0xDBFF) {
+        if (k + 6 < close && b[k + 1] === "\\" && b[k + 2] === "u") {
+          let lo = 0;
+          let ok = true;
+          let h2 = 0;
+          while (h2 < 4) {
+            const v = js_hex(b[k + 3 + h2]);
+            if (v < 0) ok = false;
+            else lo = lo * 16 + v;
+            h2++;
+          }
+          if (ok && lo >= 0xDC00 && lo <= 0xDFFF) {
+            cp = 0x10000 + (cp - 0xD800) * 1024 + (lo - 0xDC00);
+            k += 6;
+          } else {
+            js_error(j, "unpaired surrogate in string");
+            return [-1];
+          }
+        } else {
+          js_error(j, "unpaired surrogate in string");
+          return [-1];
+        }
+      } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+        js_error(j, "unpaired surrogate in string");
+        return [-1];
+      }
+      out = out + String.fromCodePoint(cp);
+    }
+    k++;
+  }
+  return [1, out, close + 1];
+}
+
+// Validates and parses a JSON number starting at `start`. Answers
+// [1, value, after], 0 for more input, or throws.
+fn js_number(j: any, start: f64): any[] {
+  const b = j.buf;
+  let i = start;
+  while (i < b.length) {
+    const c = b[i];
+    if (js_is_ws(c)) break;
+    if (c === "," || c === "]" || c === "}" || c === ":" || c === "[" || c === "{" || c === "\"") break;
+    i++;
+  }
+  if (i === b.length && !j.closed_input) return [0];
+  let p = start;
+  if (p < i && b[p] === "-") p++;
+  if (p >= i) {
+    js_error(j, "invalid number");
+    return [-1];
+  }
+  if (b[p] === "0") {
+    p++;
+  } else if (b[p] >= "1" && b[p] <= "9") {
+    while (p < i && b[p] >= "0" && b[p] <= "9") p++;
+  } else {
+    js_error(j, "invalid number");
+    return [-1];
+  }
+  if (p < i && b[p] === ".") {
+    p++;
+    if (p >= i || b[p] < "0" || b[p] > "9") {
+      js_error(j, "invalid number");
+      return [-1];
+    }
+    while (p < i && b[p] >= "0" && b[p] <= "9") p++;
+  }
+  if (p < i && (b[p] === "e" || b[p] === "E")) {
+    p++;
+    if (p < i && (b[p] === "+" || b[p] === "-")) p++;
+    if (p >= i || b[p] < "0" || b[p] > "9") {
+      js_error(j, "invalid number");
+      return [-1];
+    }
+    while (p < i && b[p] >= "0" && b[p] <= "9") p++;
+  }
+  if (p !== i) {
+    js_error(j, "invalid number");
+    return [-1];
+  }
+  const token = b.slice(start, i);
+  const d = Number(token);
+  if (d !== d && token !== "NaN") {
+    js_error(j, "invalid number");
+    return [-1];
+  }
+  return [1, d, i];
+}
+
+// Answers [1, type, value, after], 0 for more input, or throws.
+fn js_literal(j: any, start: f64): any[] {
+  const words: string[] = ["true", "false", "null"];
+  const types: string[] = ["boolean", "boolean", "null"];
+  const vals: any[] = [true, false, null];
+  const b = j.buf;
+  const avail = b.length - start;
+  let w = 0;
+  while (w < 3) {
+    const len = words[w].length;
+    const cmp = avail < len ? avail : len;
+    if (b.slice(start, start + cmp) !== words[w].slice(0, cmp)) {
+      w++;
+      continue;
+    }
+    if (avail < len) {
+      if (j.closed_input) break;
+      return [0];
+    }
+    return [1, types[w], vals[w], start + len];
+  }
+  if (avail < 5 && !j.closed_input) {
+    w = 0;
+    while (w < 3) {
+      const len = words[w].length;
+      if (avail < len && b.slice(start, start + avail) === words[w].slice(0, avail)) return [0];
+      w++;
+    }
+  }
+  js_error(j, "invalid literal");
+  return [-1];
+}
+
+// Reads one primitive value at the current position. Answers
+// [1, type, value, after], 0 for more input, or throws.
+fn js_scalar(j: any): any[] {
+  const start = j.pos;
+  if (start >= j.buf.length) {
+    if (j.closed_input) {
+      js_error(j, "unexpected end of input");
+      return [-1];
+    }
+    return [0];
+  }
+  const c = j.buf[start];
+  if (c === "\"") {
+    const r = js_string(j, start);
+    if (r[0] !== 1) return r;
+    return [1, "string", r[1], r[2]];
+  }
+  if (c === "-" || (c >= "0" && c <= "9")) {
+    const r = js_number(j, start);
+    if (r[0] !== 1) return r;
+    return [1, "number", r[1], r[2]];
+  }
+  if (c === "t" || c === "f" || c === "n") return js_literal(j, start);
+  js_error(j, "unexpected character");
+  return [-1];
+}
+
+// Starts a value at the current position (a structural byte or a scalar),
+// emitting its begin event or scalar event. Answers [1, event] or [0] for more
+// input; throws on malformed input.
+fn js_value(j: any): any[] {
+  if (j.pos >= j.buf.length) {
+    if (!j.closed_input) return [0];
+    js_error(j, "unexpected end of input");
+    return [-1];
+  }
+  const c = j.buf[j.pos];
+  if (c === "{" || c === "[") {
+    if (j.depth >= j.maxdepth) {
+      js_error(j, "nesting exceeds the reader depth limit of " + String(j.maxdepth));
+      return [-1];
+    }
+    js_advance(j, j.pos + 1);
+    j.stack[j.depth] = c === "{" ? "o" : "a";
+    j.state[j.depth] = 0;
+    j.depth++;
+    return [1, js_event(c === "{" ? "begin-object" : "begin-array", false, null)];
+  }
+  const r = js_scalar(j);
+  if (r[0] !== 1) return [0];
+  js_advance(j, r[3]);
+  return [1, js_event(r[1], true, r[2])];
+}
+
+// The next event, or null when more input is needed.
+export fn jsonstream_next(handle: any): any {
+  const j = js_get(handle);
+  if (j.done) return null;
+  while (true) {
+    js_skip_ws(j);
+    if (j.root_state === 1) {
+      j.root_state = 2;
+      return js_event("document-end", false, null);
+    }
+    if (j.depth === 0) {
+      if (j.pos >= j.buf.length) {
+        if (!j.closed_input) return null;
+        j.done = true;
+        return null;
+      }
+      const r = js_value(j);
+      if (r[0] !== 1) return null;
+      if (j.depth === 0) j.root_state = 1;
+      return r[1];
+    }
+    const top = j.depth - 1;
+    const frame = j.stack[top];
+    const st = j.state[top];
+    if (frame === "a") {
+      if (st === 0 || st === 2) {
+        if (j.pos >= j.buf.length) {
+          if (!j.closed_input) return null;
+          js_error(j, "unexpected end of input");
+        }
+        const c = j.buf[j.pos];
+        if (c === "]" && st === 0) {
+          js_advance(j, j.pos + 1);
+          j.depth--;
+          if (j.depth === 0) j.root_state = 1;
+          return js_event("end-array", false, null);
+        }
+        if (c === "]" && st === 2) {
+          js_error(j, "trailing comma in array");
+          return null;
+        }
+        if (c === "}" || c === "," || c === ":") {
+          js_error(j, "expected a value");
+          return null;
+        }
+        const r = js_value(j);
+        if (r[0] === 1) j.state[top] = 1;
+        if (r[0] === 1) return r[1];
+        return null;
+      }
+      // st == 1: after a value, expect ',' or ']'
+      if (j.pos >= j.buf.length) {
+        if (!j.closed_input) return null;
+        js_error(j, "unexpected end of input");
+      }
+      const c = j.buf[j.pos];
+      if (c === ",") {
+        js_advance(j, j.pos + 1);
+        j.state[top] = 2;
+        continue;
+      }
+      if (c === "]") {
+        js_advance(j, j.pos + 1);
+        j.depth--;
+        if (j.depth === 0) j.root_state = 1;
+        return js_event("end-array", false, null);
+      }
+      js_error(j, "expected ',' or ']'");
+      return null;
+    }
+    // object frame
+    if (st === 0 || st === 4) {
+      if (j.pos >= j.buf.length) {
+        if (!j.closed_input) return null;
+        js_error(j, "unexpected end of input");
+      }
+      const c = j.buf[j.pos];
+      if (c === "}" && st === 0) {
+        js_advance(j, j.pos + 1);
+        j.depth--;
+        if (j.depth === 0) j.root_state = 1;
+        return js_event("end-object", false, null);
+      }
+      if (c === "}" && st === 4) {
+        js_error(j, "trailing comma in object");
+        return null;
+      }
+      if (c !== "\"") {
+        js_error(j, "expected a string key");
+        return null;
+      }
+      const r = js_string(j, j.pos);
+      if (r[0] !== 1) return null;
+      js_advance(j, r[2]);
+      j.state[top] = 1;
+      return js_event("key", true, r[1]);
+    }
+    if (st === 1) {
+      if (j.pos >= j.buf.length) {
+        if (!j.closed_input) return null;
+        js_error(j, "unexpected end of input");
+      }
+      if (j.buf[j.pos] !== ":") {
+        js_error(j, "expected ':' after an object key");
+        return null;
+      }
+      js_advance(j, j.pos + 1);
+      j.state[top] = 2;
+      continue;
+    }
+    if (st === 2) {
+      if (j.pos >= j.buf.length) {
+        if (!j.closed_input) return null;
+        js_error(j, "unexpected end of input");
+      }
+      const c = j.buf[j.pos];
+      if (c === "}" || c === "," || c === "]") {
+        js_error(j, "expected a value");
+        return null;
+      }
+      const r = js_value(j);
+      if (r[0] === 1) j.state[top] = 3;
+      if (r[0] === 1) return r[1];
+      return null;
+    }
+    // st == 3: after a value, expect ',' or '}'
+    if (j.pos >= j.buf.length) {
+      if (!j.closed_input) return null;
+      js_error(j, "unexpected end of input");
+    }
+    const c = j.buf[j.pos];
+    if (c === ",") {
+      js_advance(j, j.pos + 1);
+      j.state[top] = 4;
+      continue;
+    }
+    if (c === "}") {
+      js_advance(j, j.pos + 1);
+      j.depth--;
+      if (j.depth === 0) j.root_state = 1;
+      return js_event("end-object", false, null);
+    }
+    js_error(j, "expected ',' or '}'");
+    return null;
+  }
+  return null;
+}
+
+export fn jsonstream_end(handle: any): void {
+  const j = js_get(handle);
+  j.closed_input = true;
+}
+
+export fn jsonstream_done(handle: any): boolean {
+  const j = js_get(handle);
+  return j.closed_input && j.pos === j.buf.length;
+}
+
+export fn jsonstream_close(handle: any): void {
+  const j = js_get(handle);
+  const idx = Math.floor(handle) - 1;
+  jstreams[idx] = null;
+}
