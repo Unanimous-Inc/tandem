@@ -12,6 +12,7 @@
 #include "version.h"
 #include "x64.h"
 #include "ir_verify.h"
+#include "opt_inline.h"
 #include "tiny.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -1117,6 +1118,12 @@ int compile_ir_command(const char *path, Buf *out) {
             ir_module_free(m);
             return 1;
         }
+        opt_inline_module(m);
+        if (!ir_verify(m, &verr)) {
+            ir_verify_report(stderr, &verr);
+            ir_module_free(m);
+            return 1;
+        }
         char *text = ir_module_text(m);
         ir_module_free(m);
         if (!text) return 1;
@@ -1481,6 +1488,12 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
             ir_module_free(mod);
             return 1;
         }
+        if (!opt || strcmp(opt, "-O0") != 0) opt_inline_module(mod);
+        if (!ir_verify(mod, &verr)) {
+            ir_verify_report(stderr, &verr);
+            ir_module_free(mod);
+            return 1;
+        }
     }
     // Local promotion is S5's first pass; -O0 keeps the frame-slot oracle.
     if (opt && opt[0] == '-' && opt[1] == 'O' && opt[2] != '0' && opt[2])
@@ -1598,6 +1611,12 @@ static int build_own_tiny(const char *out_path, const char *opt, bool keep,
     if (!mod) return 1;
     {
         IrVerifyError verr;
+        if (!ir_verify(mod, &verr)) {
+            ir_verify_report(stderr, &verr);
+            ir_module_free(mod);
+            return 1;
+        }
+        if (strcmp(runtime_level, "-O0") != 0) opt_inline_module(mod);
         if (!ir_verify(mod, &verr)) {
             ir_verify_report(stderr, &verr);
             ir_module_free(mod);
