@@ -451,6 +451,7 @@ export fn objects_class_add_iface(buf: buffer, id: i64): boolean {
   buf.setU32(96, n + 1);
   return true;
 }
+
 // ObjMap: Obj h(8), len(8), cap(12), keys(16), vals(24), tags(32), slots(40),
 // slot_cap(48). sizeof(ObjMap) = 56.
 
@@ -558,3 +559,97 @@ export fn objects_objmap_set_slot(buf: buffer, index: i64, at: i64): void {
   objects_raw_u32_set(objects_objmap_slots(buf), index * 4, objects_unsigned32(at));
 }
 
+// TMap: Obj h(8), len(8), cap(12), keys(16), vals(24), slots(32), slot_cap(40).
+// sizeof(TMap) = 48; each TMapSlot is { uint32_t tag; int32_t at; } (8 bytes).
+
+export fn objects_tmap_init(buf: buffer): void {
+  buf.setU32(0, 17); // T_MAP
+  buf.setU32(4, 48);
+  buf.setU32(8, 0);
+  buf.setU32(12, 0);
+  objects_set_ptr_word(buf, 16, 0w);
+  objects_set_ptr_word(buf, 24, 0w);
+  objects_set_ptr_word(buf, 32, 0w);
+  buf.setU32(40, 0);
+}
+
+export fn objects_tmap_len(buf: buffer): i64 {
+  return buf.getU32(8) as i64;
+}
+
+export fn objects_tmap_set_len(buf: buffer, n: i64): void {
+  buf.setU32(8, n);
+}
+
+export fn objects_tmap_cap(buf: buffer): i64 {
+  return buf.getU32(12) as i64;
+}
+
+export fn objects_tmap_set_cap(buf: buffer, n: i64): void {
+  buf.setU32(12, n);
+}
+
+export fn objects_tmap_keys(buf: buffer): word {
+  return objects_ptr_word(buf, 16);
+}
+
+export fn objects_tmap_set_keys(buf: buffer, p: word): void {
+  objects_set_ptr_word(buf, 16, p);
+}
+
+export fn objects_tmap_vals(buf: buffer): word {
+  return objects_ptr_word(buf, 24);
+}
+
+export fn objects_tmap_set_vals(buf: buffer, p: word): void {
+  objects_set_ptr_word(buf, 24, p);
+}
+
+export fn objects_tmap_slots(buf: buffer): word {
+  return objects_ptr_word(buf, 32);
+}
+
+export fn objects_tmap_set_slots(buf: buffer, p: word): void {
+  objects_set_ptr_word(buf, 32, p);
+}
+
+export fn objects_tmap_slot_cap(buf: buffer): i64 {
+  return buf.getU32(40) as i64;
+}
+
+export fn objects_tmap_set_slot_cap(buf: buffer, n: i64): void {
+  buf.setU32(40, n);
+}
+
+export fn objects_tmap_key_at(buf: buffer, index: i64): word {
+  if (index < 0 || index >= objects_tmap_len(buf)) return 0w;
+  return objects_raw_word(objects_tmap_keys(buf), index * 8);
+}
+
+export fn objects_tmap_set_key(buf: buffer, index: i64, v: word): void {
+  objects_raw_word_set(objects_tmap_keys(buf), index * 8, v);
+}
+
+export fn objects_tmap_val_at(buf: buffer, index: i64): word {
+  if (index < 0 || index >= objects_tmap_len(buf)) return 0w;
+  return objects_raw_word(objects_tmap_vals(buf), index * 8);
+}
+
+export fn objects_tmap_set_val(buf: buffer, index: i64, v: word): void {
+  objects_raw_word_set(objects_tmap_vals(buf), index * 8, v);
+}
+
+export fn objects_tmap_slot_tag_at(buf: buffer, index: i64): i64 {
+  if (index < 0 || index >= objects_tmap_slot_cap(buf)) return -1;
+  return objects_raw_u32(objects_tmap_slots(buf), index * 8);
+}
+
+export fn objects_tmap_slot_index_at(buf: buffer, index: i64): i64 {
+  if (index < 0 || index >= objects_tmap_slot_cap(buf)) return -1;
+  return objects_signed32(objects_raw_u32(objects_tmap_slots(buf), index * 8 + 4));
+}
+
+export fn objects_tmap_set_slot(buf: buffer, index: i64, tag: i64, at: i64): void {
+  objects_raw_u32_set(objects_tmap_slots(buf), index * 8, objects_unsigned32(tag));
+  objects_raw_u32_set(objects_tmap_slots(buf), index * 8 + 4, objects_unsigned32(at));
+}
