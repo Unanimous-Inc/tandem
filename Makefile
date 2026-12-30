@@ -64,6 +64,7 @@ test: bin/tandem
 	./tests/layout-tests.sh
 	./tests/negative.sh
 	./tests/ir-verify.sh
+	./tests/opt-promote.sh
 	./tests/differential.sh
 	./tests/tdm-runtime.sh
 	./tests/no-toolchain.sh
@@ -78,6 +79,7 @@ test-no-toolchain: bin/tandem
 test-tools: bin/tandem
 	./tests/tooling.sh
 	./tests/ir-tests.sh
+	./tests/opt-promote.sh
 	./tests/own-elf.sh
 	./tests/tiny.sh
 	./tests/elf.sh
