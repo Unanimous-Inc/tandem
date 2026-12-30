@@ -33,3 +33,12 @@ $cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
     "$root/compiler/opt_inline.c" || exit 1
 
 "$tmp/opt_inline_test"
+
+# The counter-narrowing pass: its own unit cases over canonical IR.
+# shellcheck disable=SC2086
+$cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
+    -o "$tmp/opt_narrow_test" "$here/opt_narrow_test.c" \
+    "$root/compiler/ir.c" "$root/compiler/ir_verify.c" \
+    "$root/compiler/opt_narrow.c" || exit 1
+
+"$tmp/opt_narrow_test"
