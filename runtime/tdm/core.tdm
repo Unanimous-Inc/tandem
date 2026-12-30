@@ -139,3 +139,248 @@ export fn core_array_fill_loop(
   }
   return true;
 }
+
+// ---- layout.h tagged-value helpers and layouts (exact word/buffer) -------
+//
+// These use the exact 64-bit `word` type added for the tagged-value model and
+// the typed `buffer` view for the raw object headers.
+
+export fn core_tag16(v: word): word {
+  return v >> 48w;
+}
+
+export fn core_is_imm(v: word): boolean {
+  return (v >> 48w) == 0x7FF9w;
+}
+
+export fn core_is_ptr(v: word): boolean {
+  return (v >> 48w) == 0x7FFAw;
+}
+
+export fn core_is_int(v: word): boolean {
+  return (v >> 48w) == 0x7FFDw;
+}
+
+export fn core_is_sstr(v: word): boolean {
+  const t = v >> 48w;
+  return t == 0x7FFBw || t == 0x7FFCw;
+}
+
+export fn core_is_double(v: word): boolean {
+  const t = v >> 48w;
+  return t < 0x7FF9w || t > 0x7FFDw;
+}
+
+export fn core_is_num(v: word): boolean {
+  return ((v >> 48w) - 0x7FF9w) > 3w;
+}
+
+export fn core_to_int(v: word): i64 {
+  const low = v & 0x0000FFFFFFFFFFFFw;
+  if (low >= 0x0000800000000000w) {
+    const mag = (0x0001000000000000w - low) as i64;
+    return -mag;
+  }
+  return low as i64;
+}
+
+export fn core_from_int(i: i64): word {
+  const mask = 0x0000FFFFFFFFFFFFw;
+  if (i < 0) {
+    const mag = (0 - i) as word;
+    return 0x7FFD000000000000w | ((0w - mag) & mask);
+  }
+  return 0x7FFD000000000000w | ((i as word) & mask);
+}
+
+export fn core_int_fits(i: i64): boolean {
+  return i >= -140737488355328 && i <= 140737488355327;
+}
+
+export fn core_imm_code(v: word): word {
+  return v & 0x0000FFFFFFFFFFFFw;
+}
+
+export fn core_align_up(size: i64, align: i64): i64 {
+  const n = Math.ceil(size / align) * align;
+  return n as i64;
+}
+
+export fn core_field_offset(index: i64): i64 {
+  return 16 + 8 * index;
+}
+
+export fn core_inst_bytes(nfields: i64): i64 {
+  return 16 + 8 * nfields;
+}
+
+export fn core_elem_offset(index: i64): i64 {
+  return 8 * index;
+}
+
+export fn core_tuple_bytes(n: i64): i64 {
+  return core_align_up(8 * n, 8);
+}
+
+export fn core_array_buffer_bytes(cap: i64): i64 {
+  return core_tuple_bytes(cap);
+}
+
+export fn core_array_packed_bytes(cap: i64): i64 {
+  return core_align_up(32 + 8 * cap, 8);
+}
+
+export fn core_str_bytes(len: i64): i64 {
+  return core_align_up(32 + len + 1, 8);
+}
+
+// ---- buffer-backed Str and Arr headers (struct-level core.c port) --------
+
+export fn core_buf_value_get(buf: buffer, offset: i64): word {
+  return buf.getWord(offset);
+}
+
+export fn core_buf_value_set(buf: buffer, offset: i64, v: word): void {
+  buf.setWord(offset, v);
+}
+
+export fn core_buf_str_init(
+  buf: buffer,
+  len: i64,
+  cap: i64,
+  ascii: boolean,
+  cplen: i64,
+): void {
+  buf.setU32(0, 1); // T_STR
+  buf.setU32(4, core_str_bytes(len));
+  buf.setU32(8, len);
+  buf.setU32(12, cap + (ascii ? 0x40000000 : 0));
+  buf.setWord(16, 0w); // seek
+  buf.setU32(24, cplen);
+  buf.setU32(28, 0);
+  buf.setByte(32 + len, 0);
+}
+
+export fn core_buf_str_len(buf: buffer): i64 {
+  return buf.getU32(8) as i64;
+}
+
+export fn core_buf_str_byte_at(buf: buffer, at: i64): i64 {
+  return buf.getByte(32 + at) as i64;
+}
+
+fn core_buf_utf8_len_at(buf: buffer, len: i64, i: i64): i64 {
+  const c = buf.getByte(32 + i);
+  let n = 1;
+  if (c >= 0xC2 && c <= 0xDF) {
+    n = 2;
+  } else if (c >= 0xE0 && c <= 0xEF) {
+    n = 3;
+  } else if (c >= 0xF0 && c <= 0xF4) {
+    n = 4;
+  }
+  if (i + n > len) return 1;
+  let k = 1;
+  while (k < n) {
+    if ((buf.getByte(32 + i + k) & 0xC0) != 0x80) return 1;
+    k++;
+  }
+  return n;
+}
+
+fn core_buf_utf8_decode_at(buf: buffer, len: i64, i: i64): i64 {
+  const n = core_buf_utf8_len_at(buf, len, i);
+  const c = buf.getByte(32 + i) as i64;
+  if (n == 1) return c;
+  let cp = c & (n == 2 ? 0x1F : n == 3 ? 0x0F : 0x07);
+  let k = 1;
+  while (k < n) {
+    cp = (cp << 6) | (buf.getByte(32 + i + k) & 0x3F);
+    k++;
+  }
+  return cp;
+}
+
+export fn core_buf_str_cp_len(buf: buffer): i64 {
+  const len = core_buf_str_len(buf);
+  let i = 0;
+  let n = 0;
+  while (i < len) {
+    i += core_buf_utf8_len_at(buf, len, i);
+    n++;
+  }
+  return n;
+}
+
+export fn core_buf_str_cp_at(buf: buffer, index: i64): f64 {
+  if (index < 0) return 0 / 0;
+  const len = core_buf_str_len(buf);
+  let i = 0;
+  let walk = 0;
+  while (i < len && walk < index) {
+    i += core_buf_utf8_len_at(buf, len, i);
+    walk++;
+  }
+  if (i >= len) return 0 / 0;
+  return core_buf_utf8_decode_at(buf, len, i) as f64;
+}
+
+export fn core_buf_str_is_ascii(buf: buffer): boolean {
+  const len = core_buf_str_len(buf);
+  let i = 0;
+  while (i < len) {
+    if ((buf.getByte(32 + i) & 0x80) != 0) return false;
+    i++;
+  }
+  return true;
+}
+
+export fn core_buf_arr_init(buf: buffer, cap: i64): void {
+  buf.setU32(0, 2); // T_ARR
+  buf.setU32(4, 32); // sizeof(Arr)
+  buf.setU32(8, 0); // len
+  buf.setU32(12, cap);
+  buf.setWord(16, 32w); // packed payload offset (documented model)
+  buf.setU32(24, 1); // ARR_PACKED
+  buf.setU32(28, 0);
+  let i = 0;
+  while (i < cap) {
+    buf.setWord(32 + 8 * i, 0w);
+    i++;
+  }
+}
+
+export fn core_buf_arr_len(buf: buffer): i64 {
+  return buf.getU32(8) as i64;
+}
+
+export fn core_buf_arr_cap(buf: buffer): i64 {
+  return buf.getU32(12) as i64;
+}
+
+export fn core_buf_arr_get(buf: buffer, index: i64): word {
+  const len = core_buf_arr_len(buf);
+  if (index < 0 || index >= len) return 0x7FF9000000000003w;
+  return buf.getWord(32 + 8 * index);
+}
+
+export fn core_buf_arr_set(buf: buffer, index: i64, v: word): boolean {
+  if (index < 0 || index >= core_buf_arr_cap(buf)) return false;
+  const len = core_buf_arr_len(buf);
+  let k = len;
+  while (k < index) {
+    buf.setWord(32 + 8 * k, 0x7FF9000000000003w);
+    k++;
+  }
+  buf.setWord(32 + 8 * index, v);
+  if (index >= len) buf.setU32(8, index + 1);
+  return true;
+}
+
+export fn core_buf_arr_push(buf: buffer, v: word): boolean {
+  const len = core_buf_arr_len(buf);
+  if (len >= core_buf_arr_cap(buf)) return false;
+  buf.setWord(32 + 8 * len, v);
+  buf.setU32(8, len + 1);
+  return true;
+}
