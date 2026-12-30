@@ -11,6 +11,7 @@
 //   0               the pass is off (the -O0 column)
 //   N > 0           the pass runs with N as the cost threshold
 #include "opt_inline.h"
+#include "opt.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -427,4 +428,14 @@ int opt_inline_module(IrModule *m) {
     }
     free(cands);
     return inlined;
+}
+
+// Pipeline hook (compiler/opt.h): the pass reports how many call sites it
+// inlined, which is the count the driver's pass record carries.
+OptPassResult opt_inline(IrModule *m) {
+    OptPassResult r = {false, 0};
+    int inlined = opt_inline_module(m);
+    r.changed = inlined > 0;
+    r.edits = inlined > 0 ? (uint32_t)inlined : 0;
+    return r;
 }

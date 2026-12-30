@@ -2,6 +2,7 @@
 // (docs/without-llvm.md S5). See opt_fold.h.
 
 #include "opt_fold.h"
+#include "opt.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -484,4 +485,13 @@ bool opt_fold_module(IrModule *m) {
     for (IrFunc *f = m ? m->funcs : NULL; f; f = f->next)
         if (opt_fold_func(f)) any = true;
     return any;
+}
+
+// Pipeline hook (compiler/opt.h): runs the pass and reports whether it changed
+// the module. The pass counts no rewrites, so edits stays 0.
+OptPassResult opt_fold(IrModule *m) {
+    OptPassResult r = {false, 0};
+    bool changed = opt_fold_module(m);
+    r.changed = changed;
+    return r;
 }
