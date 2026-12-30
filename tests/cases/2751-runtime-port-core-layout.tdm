@@ -1,0 +1,76 @@
+// The runtime-in-Tandem core port at the struct level: the layout.h tagged
+// word helpers and the buffer-backed Str/Arr headers agree with the language's
+// own string and array values.
+import * as core from "../../runtime/tdm/core.tdm";
+
+const TAG_IMM = 0x7FF9000000000000w;
+const TAG_PTR = 0x7FFA000000000000w;
+const TAG_INT = 0x7FFD000000000000w;
+
+assert(core.core_is_imm(TAG_IMM | 1w));
+assert(!core.core_is_imm(TAG_PTR));
+assert(core.core_is_ptr(TAG_PTR | 0x1234w));
+assert(core.core_is_int(TAG_INT | 5w));
+assert(core.core_is_sstr(0x7FFB000000000001w));
+assert(core.core_is_sstr(0x7FFC000000000001w));
+assert(!core.core_is_sstr(TAG_PTR));
+assert(core.core_is_double(0x3FF0000000000000w));
+assert(core.core_is_num(0x3FF0000000000000w));
+assert(core.core_is_num(TAG_INT));
+assert(!core.core_is_num(TAG_IMM));
+assert(core.core_imm_code(TAG_IMM | 3w) == 3w);
+assert(core.core_tag16(TAG_PTR | 0xABCw) == 0x7FFAw);
+
+for (const iv of [0, 1, -1, 42, -42, 140737488355327, -140737488355328]) {
+  const w = core.core_from_int(iv);
+  assert(core.core_is_int(w));
+  assert(core.core_to_int(w) == iv);
+  assert(core.core_int_fits(iv));
+}
+assert(!core.core_int_fits(140737488355328));
+assert(!core.core_int_fits(-140737488355329));
+
+assert(core.core_align_up(1, 8) == 8);
+assert(core.core_align_up(9, 8) == 16);
+assert(core.core_field_offset(3) == 40);
+assert(core.core_inst_bytes(4) == 48);
+assert(core.core_array_packed_bytes(4) == 64);
+assert(core.core_str_bytes(0) == 40);
+assert(core.core_str_bytes(7) == 40);
+assert(core.core_str_bytes(8) == 48);
+
+const sbuf = memory.alloc(72);
+const ssize = 72;
+unsafe {
+  core.core_buf_str_init(memory.view(sbuf.ptr(), ssize), 7, 7, false, 3);
+}
+sbuf.setByte(32, 0x61);
+sbuf.setByte(33, 0xC3);
+sbuf.setByte(34, 0xA9);
+sbuf.setByte(35, 0xF0);
+sbuf.setByte(36, 0x9F);
+sbuf.setByte(37, 0x98);
+sbuf.setByte(38, 0x80);
+unsafe {
+  assert(core.core_buf_str_len(memory.view(sbuf.ptr(), ssize)) == 7);
+  assert(core.core_buf_str_cp_len(memory.view(sbuf.ptr(), ssize)) == 3);
+  assert(core.core_buf_str_cp_at(memory.view(sbuf.ptr(), ssize), 1) == "aé😀".charCodeAt(1));
+  assert(core.core_buf_str_cp_at(memory.view(sbuf.ptr(), ssize), 2) == "aé😀".charCodeAt(2));
+  assert(!core.core_buf_str_is_ascii(memory.view(sbuf.ptr(), ssize)));
+}
+memory.free(sbuf);
+
+const abuf = memory.alloc(64);
+const asize = 64;
+unsafe {
+  core.core_buf_arr_init(memory.view(abuf.ptr(), asize), 4);
+  assert(core.core_buf_arr_push(memory.view(abuf.ptr(), asize), core.core_from_int(10)));
+  assert(core.core_buf_arr_push(memory.view(abuf.ptr(), asize), core.core_from_int(-2)));
+  assert(core.core_buf_arr_len(memory.view(abuf.ptr(), asize)) == 2);
+  assert(core.core_buf_arr_set(memory.view(abuf.ptr(), asize), 3, core.core_from_int(7)));
+  assert(core.core_buf_arr_len(memory.view(abuf.ptr(), asize)) == 4);
+  assert(core.core_buf_arr_get(memory.view(abuf.ptr(), asize), 2) == 0x7FF9000000000003w);
+  assert(core.core_to_int(core.core_buf_arr_get(memory.view(abuf.ptr(), asize), 3)) == 7);
+}
+memory.free(abuf);
+println("core layout ok");

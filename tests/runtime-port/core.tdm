@@ -213,3 +213,105 @@ eq_bool("fill_loop refuse", port.core_array_fill_loop(big, 1, 0, 20000000, false
 eq_arr("refused fill leaves array", big, ["x"]);
 
 println("core differential: " + String(checks) + " checks, port and C twin agree");
+
+// ---- layout.h helpers and buffer-backed Str/Arr layouts ------------------
+
+const TAG_IMM_W = 0x7FF9000000000000w;
+const TAG_PTR_W = 0x7FFA000000000000w;
+const TAG_INT_W = 0x7FFD000000000000w;
+const CANON_NAN_W = 0x7FF8000000000000w;
+const ONE_DOUBLE_W = 0x3FF0000000000000w;
+const V_UNDEF_W = 0x7FF9000000000003w;
+
+eq_bool("is_imm", port.core_is_imm(TAG_IMM_W | 1w), true);
+eq_bool("is_imm ptr", port.core_is_imm(TAG_PTR_W), false);
+eq_bool("is_ptr", port.core_is_ptr(TAG_PTR_W | 0x1234w), true);
+eq_bool("is_int", port.core_is_int(TAG_INT_W | 5w), true);
+eq_bool("is_sstr5", port.core_is_sstr(0x7FFB000000000005w), true);
+eq_bool("is_sstr6", port.core_is_sstr(0x7FFC000000000001w), true);
+eq_bool("is_sstr ptr", port.core_is_sstr(TAG_PTR_W), false);
+eq_bool("is_double one", port.core_is_double(ONE_DOUBLE_W), true);
+eq_bool("is_double nan", port.core_is_double(CANON_NAN_W), true);
+eq_bool("is_double int", port.core_is_double(TAG_INT_W), false);
+eq_bool("is_num double", port.core_is_num(ONE_DOUBLE_W), true);
+eq_bool("is_num int", port.core_is_num(TAG_INT_W), true);
+eq_bool("is_num imm", port.core_is_num(TAG_IMM_W), false);
+eq_bool("is_num sstr", port.core_is_num(0x7FFB000000000005w), false);
+eq_bool("imm_code", port.core_imm_code(TAG_IMM_W | 3w) == 3w, true);
+eq_num("tag16", port.core_tag16(TAG_PTR_W | 0xABCw) as f64, Number(0x7FFA));
+
+const ints: i64[] = [0, 1, -1, 42, -42, 140737488355327, -140737488355328];
+for (const iv of ints) {
+  const w = port.core_from_int(iv);
+  eq_bool("from_int tag", port.core_is_int(w), true);
+  eq_num("to_int roundtrip", port.core_to_int(w), Number(iv));
+  eq_bool("int_fits", port.core_int_fits(iv), true);
+}
+eq_bool("int_fits over", port.core_int_fits(140737488355328), false);
+eq_bool("int_fits under", port.core_int_fits(-140737488355329), false);
+
+eq_num("align_up 1/8", Number(port.core_align_up(1, 8)), 8);
+eq_num("align_up 8/8", Number(port.core_align_up(8, 8)), 8);
+eq_num("align_up 9/8", Number(port.core_align_up(9, 8)), 16);
+eq_num("field_offset 0", Number(port.core_field_offset(0)), 16);
+eq_num("field_offset 3", Number(port.core_field_offset(3)), 40);
+eq_num("inst_bytes 4", Number(port.core_inst_bytes(4)), 48);
+eq_num("elem_offset 5", Number(port.core_elem_offset(5)), 40);
+eq_num("tuple_bytes 3", Number(port.core_tuple_bytes(3)), 24);
+eq_num("array_buffer_bytes 5", Number(port.core_array_buffer_bytes(5)), 40);
+eq_num("array_packed_bytes 4", Number(port.core_array_packed_bytes(4)), 64);
+eq_num("str_bytes 0", Number(port.core_str_bytes(0)), 40);
+eq_num("str_bytes 7", Number(port.core_str_bytes(7)), 40);
+eq_num("str_bytes 8", Number(port.core_str_bytes(8)), 48);
+
+const sbuf = memory.alloc(port.core_array_packed_bytes(4) + 16);
+const slen_buf = port.core_array_packed_bytes(4) + 16;
+unsafe {
+  port.core_buf_str_init(memory.view(sbuf.ptr(), slen_buf), 7, 7, false, 3);
+}
+sbuf.setByte(32 + 0, 0x61);
+sbuf.setByte(32 + 1, 0xC3);
+sbuf.setByte(32 + 2, 0xA9);
+sbuf.setByte(32 + 3, 0xF0);
+sbuf.setByte(32 + 4, 0x9F);
+sbuf.setByte(32 + 5, 0x98);
+sbuf.setByte(32 + 6, 0x80);
+unsafe {
+  eq_num("buf_str_len", Number(port.core_buf_str_len(memory.view(sbuf.ptr(), slen_buf))), 7);
+  eq_num("buf_str_cp_len", Number(port.core_buf_str_cp_len(memory.view(sbuf.ptr(), slen_buf))), 3);
+  eq_num("buf_str_cp_at 0", port.core_buf_str_cp_at(memory.view(sbuf.ptr(), slen_buf), 0), "aé😀".charCodeAt(0));
+  eq_num("buf_str_cp_at 1", port.core_buf_str_cp_at(memory.view(sbuf.ptr(), slen_buf), 1), "aé😀".charCodeAt(1));
+  eq_num("buf_str_cp_at 2", port.core_buf_str_cp_at(memory.view(sbuf.ptr(), slen_buf), 2), "aé😀".charCodeAt(2));
+  eq_num("buf_str_cp_at oob", port.core_buf_str_cp_at(memory.view(sbuf.ptr(), slen_buf), 3), "aé😀".charCodeAt(3));
+  eq_bool("buf_str_ascii false", port.core_buf_str_is_ascii(memory.view(sbuf.ptr(), slen_buf)), false);
+  port.core_buf_str_init(memory.view(sbuf.ptr(), slen_buf), 3, 3, true, 3);
+}
+sbuf.setByte(32 + 0, 0x61);
+sbuf.setByte(32 + 1, 0x62);
+sbuf.setByte(32 + 2, 0x63);
+unsafe {
+  eq_bool("buf_str_ascii true", port.core_buf_str_is_ascii(memory.view(sbuf.ptr(), slen_buf)), true);
+  eq_num("buf_str_cp_len ascii", Number(port.core_buf_str_cp_len(memory.view(sbuf.ptr(), slen_buf))), 3);
+}
+memory.free(sbuf);
+
+const abuf = memory.alloc(port.core_array_packed_bytes(4));
+const abuf_len = port.core_array_packed_bytes(4);
+unsafe {
+  port.core_buf_arr_init(memory.view(abuf.ptr(), abuf_len), 4);
+  eq_num("buf_arr_len 0", Number(port.core_buf_arr_len(memory.view(abuf.ptr(), abuf_len))), 0);
+  eq_num("buf_arr_cap", Number(port.core_buf_arr_cap(memory.view(abuf.ptr(), abuf_len))), 4);
+  eq_bool("buf_arr_push 1", port.core_buf_arr_push(memory.view(abuf.ptr(), abuf_len), port.core_from_int(10)), true);
+  eq_bool("buf_arr_push 2", port.core_buf_arr_push(memory.view(abuf.ptr(), abuf_len), port.core_from_int(-2)), true);
+  eq_num("buf_arr_len 2", Number(port.core_buf_arr_len(memory.view(abuf.ptr(), abuf_len))), 2);
+  eq_num("buf_arr_get 1", port.core_to_int(port.core_buf_arr_get(memory.view(abuf.ptr(), abuf_len), 1)), -2);
+  eq_bool("buf_arr_set hole", port.core_buf_arr_set(memory.view(abuf.ptr(), abuf_len), 3, port.core_from_int(7)), true);
+  eq_num("buf_arr_len 4", Number(port.core_buf_arr_len(memory.view(abuf.ptr(), abuf_len))), 4);
+  eq_bool("buf_arr_hole undef", port.core_buf_arr_get(memory.view(abuf.ptr(), abuf_len), 2) == V_UNDEF_W, true);
+  eq_num("buf_arr_get 3", port.core_to_int(port.core_buf_arr_get(memory.view(abuf.ptr(), abuf_len), 3)), 7);
+  eq_bool("buf_arr_get oob undef", port.core_buf_arr_get(memory.view(abuf.ptr(), abuf_len), 9) == V_UNDEF_W, true);
+  eq_bool("buf_arr_push full", port.core_buf_arr_push(memory.view(abuf.ptr(), abuf_len), 0w), false);
+}
+memory.free(abuf);
+
+println("core differential: " + String(checks) + " checks, port and C twin agree");
