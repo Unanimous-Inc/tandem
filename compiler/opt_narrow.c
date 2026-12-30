@@ -398,7 +398,72 @@ static const IrBlock *single_latch(const IrFunc *f, const IrBlock *h) {
     return count == 1 ? latch : NULL;
 }
 
-static unsigned narrow_phis(IrFunc *f) { (void)f; return 0; }
+// ---- SSA induction variables (a phi with a constant-step back edge) ------
+
+static unsigned narrow_phis(IrFunc *f) {
+    unsigned narrowed = 0;
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        IrBlock *h = f->blocks[bi];
+        const IrBlock *latch = single_latch(f, h);
+        if (!latch) continue;
+        for (IrInst *phi = h->first; phi && phi->op == IR_PHI; phi = phi->next) {
+            if (phi->type != IR_T_I64 || phi->u.phi.narms != 2) continue;
+            int back_k = -1, init_k = -1;
+            for (uint32_t k = 0; k < 2; k++) {
+                if (phi->u.phi.arms[k].block == latch)
+                    back_k = (int)k;
+                else
+                    init_k = (int)k;
+            }
+            if (back_k < 0 || init_k < 0) continue;
+            IrBlock *init_blk = phi->u.phi.arms[init_k].block;
+            if (!init_blk || block_reaches(f, h, init_blk)) continue;
+            IrInst *next = (IrInst *)ir_val_def(f, phi->u.phi.arms[back_k].val);
+            if (!next || next->block != latch ||
+                (next->op != IR_ADD && next->op != IR_SUB))
+                continue;
+            IrVal stepv = IR_NOVAL;
+            if (next->u.bin.a == phi->id)
+                stepv = next->u.bin.b;
+            else if (next->u.bin.b == phi->id)
+                stepv = next->u.bin.a;
+            else
+                continue;
+            int64_t stepc = 0, initv = 0;
+            if (!const_i64(f, stepv, &stepc) ||
+                !const_i64(f, phi->u.phi.arms[init_k].val, &initv))
+                continue;
+            int64_t step = next->op == IR_ADD ? stepc : -stepc;
+            if (next->op == IR_SUB && stepc == INT64_MIN) continue;
+            IrInst *ic = NULL;
+            IrPred cont = IR_ICMP_EQ;
+            int64_t bound = 0;
+            if (!header_test(f, h, latch, phi->id, &ic, &cont, &bound)) continue;
+            if (!iv_fits_i32(initv, step, bound, cont)) continue;
+
+            // Narrow the phi, its initial value, the recurrence and the test.
+            set_type(f, phi, IR_T_I32);
+            IrVal ni = const_i32_before(f, init_blk, init_blk->last, initv);
+            IrVal ns = const_i32_before(f, (IrBlock *)latch, next, stepc);
+            IrVal nb = const_i32_before(f, h, ic, bound);
+            if (ni == IR_NOVAL || ns == IR_NOVAL || nb == IR_NOVAL) {
+                // The constants are in range: const_i32_before only fails on a
+                // builder with no block, which the callers above prevent.
+                continue;
+            }
+            phi->u.phi.arms[init_k].val = ni;
+            set_type(f, next, IR_T_I32);
+            ir_inst_replace_operand(next, stepv, ns);
+            ir_inst_replace_operand(ic, (ic->u.cmp.a == phi->id)
+                                             ? ic->u.cmp.b
+                                             : ic->u.cmp.a,
+                                    nb);
+            fix_uses_after_narrow(f, phi, next, ic, IR_NOVAL);
+            narrowed++;
+        }
+    }
+    return narrowed;
+}
 
 static unsigned narrow_slots(IrFunc *f) { (void)f; return 0; }
 
