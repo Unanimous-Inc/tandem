@@ -1,0 +1,180 @@
+// Differential for runtime/tdm/jsonstream.tdm against runtime/jsonstream.c,
+// which is the built-in `JSON` reader. Both readers are fed the same chunks
+// and their event sequences, remaining-byte counts, positions, done flags and
+// refusal messages are compared as one transcript.
+
+import * as port from "../../runtime/tdm/jsonstream.tdm";
+
+let checks = 0;
+
+fn drain_c(r: any, out: string): string {
+  let ev = JSON.next(r);
+  while (ev !== null) {
+    out = out + "ev:" + JSON.stringify(ev) + "\n";
+    ev = JSON.next(r);
+  }
+  return out;
+}
+
+fn drain_port(r: any, out: string): string {
+  let ev = port.jsonstream_next(r);
+  while (ev !== null) {
+    out = out + "ev:" + JSON.stringify(ev) + "\n";
+    ev = port.jsonstream_next(r);
+  }
+  return out;
+}
+
+fn drive_c(chunks: string[], opts: any): string {
+  let r = 0;
+  let out = "";
+  try {
+    r = opts === undefined ? JSON.reader() : JSON.reader(opts);
+    let i = 0;
+    while (i < chunks.length) {
+      out = out + "push:" + String(JSON.push(r, chunks[i])) + "\n";
+      out = drain_c(r, out);
+      out = out + "pos:" + JSON.stringify(JSON.position(r)) + "\n";
+      i++;
+    }
+    JSON.end(r);
+    out = drain_c(r, out);
+    out = out + "done:" + String(JSON.done(r)) + "\n";
+    out = out + "pos:" + JSON.stringify(JSON.position(r)) + "\n";
+    JSON.close(r);
+  } catch (e) {
+    out = out + "err:" + String(e) + "\n";
+    try { JSON.close(r); } catch (ignore) {}
+  }
+  return out;
+}
+
+fn drive_port(chunks: string[], opts: any): string {
+  let r = 0;
+  let out = "";
+  try {
+    r = opts === undefined ? port.jsonstream_reader() : port.jsonstream_reader(opts);
+    let i = 0;
+    while (i < chunks.length) {
+      out = out + "push:" + String(port.jsonstream_push(r, chunks[i])) + "\n";
+      out = drain_port(r, out);
+      out = out + "pos:" + JSON.stringify(port.jsonstream_position(r)) + "\n";
+      i++;
+    }
+    port.jsonstream_end(r);
+    out = drain_port(r, out);
+    out = out + "done:" + String(port.jsonstream_done(r)) + "\n";
+    out = out + "pos:" + JSON.stringify(port.jsonstream_position(r)) + "\n";
+    port.jsonstream_close(r);
+  } catch (e) {
+    out = out + "err:" + String(e) + "\n";
+    try { port.jsonstream_close(r); } catch (ignore) {}
+  }
+  return out;
+}
+
+fn check_chunks(label: string, chunks: string[], opts: any): void {
+  checks++;
+  const c = drive_c(chunks, opts);
+  const p = drive_port(chunks, opts);
+  assert(p === c, label + ": transcripts differ\nport:\n" + p + "\nC:\n" + c);
+}
+
+fn check_split(label: string, text: string): void {
+  check_chunks(label + " whole", [text], undefined);
+  check_chunks(label + " first-char", [text.slice(0, 1), text.slice(1)], undefined);
+  const mid = Math.floor(text.length / 2);
+  check_chunks(label + " half", [text.slice(0, mid), text.slice(mid)], undefined);
+  check_chunks(label + " thirds", [text.slice(0, 1), text.slice(1, mid), text.slice(mid)], undefined);
+  // Every one-character chunk: catches buffering at any token boundary.
+  let chars: string[] = [];
+  let i = 0;
+  while (i < text.length) {
+    chars.push(text[i]);
+    i++;
+  }
+  check_chunks(label + " chars", chars, undefined);
+}
+
+const docs: string[] = [
+  "null",
+  "true",
+  "false",
+  "0",
+  "-0",
+  "1.5",
+  "-123.456e-7",
+  "1e2",
+  "1E+2",
+  "\"\"",
+  "\"hello\"",
+  "\"a\\\"b\\\\c\\/d\\b\\f\\n\\r\\t\"",
+  "\"\\u0041\\u00e9\\u20ac\"",
+  "\"\\uD83D\\uDE00\"",
+  "\"héllo ü\"",
+  "[]",
+  "[1,2,3]",
+  "[1, [2, [3, [4]]], {\"a\": []}]",
+  "{}",
+  "{\"a\":1}",
+  "{\"name\":\"Ada\",\"scores\":[3,4.5],\"ok\":true,\"none\":null}",
+  "  [ 1 , 2 ]  ",
+  "1 2 3",
+  "{\"a\":1}\n{\"b\":2}\n",
+  "[[[[[[[[[[1]]]]]]]]]]",
+  "{\"key with space\":\"value\",\"\":[]}",
+  "[true,false,null,\"x\",0]",
+  "\"line\\nbreak\"",
+];
+
+for (let i = 0; i < docs.length; i++) check_split("doc-" + String(i), docs[i]);
+
+// Options: depth limit accepted and refused at the same boundary.
+check_chunks("depth-2-ok", ["[[1]]"], { depth: 2 });
+check_chunks("depth-2-over", ["[[[1]]]"], { depth: 2 });
+check_chunks("depth-1", ["[1]"], { depth: 1 });
+check_chunks("depth-bad-zero", ["1"], { depth: 0 });
+check_chunks("depth-bad-type", ["1"], { depth: "x" });
+
+// Refusals: both sides must produce the same message at the same line/column.
+const bad: string[] = [
+  "",
+  "   ",
+  "{",
+  "[",
+  "[1",
+  "[1,",
+  "[1,]",
+  "[1 2]",
+  "{\"a\"}",
+  "{\"a\":}",
+  "{\"a\":1,}",
+  "{a:1}",
+  "{\"a\" 1}",
+  "\"unterminated",
+  "\"bad\\qescape\"",
+  "\"bad\\u00zz\"",
+  "\"\\uD800\"",
+  "\"\\uDC00\"",
+  "\"\\uD800\\u0041\"",
+  "\"raw\nnewline\"",
+  "tru",
+  "trux",
+  "nul",
+  "fals",
+  "x",
+  "01",
+  "-",
+  "1.",
+  "1e",
+  "1e+",
+  "1e-x",
+  "[1}",
+  "{\"a\":1]",
+  "[,]",
+  "{,}",
+  "true false",
+];
+for (let i = 0; i < bad.length; i++) check_split("bad-" + String(i), bad[i]);
+
+println("jsonstream differential: " + checks + " checks, port and C twin agree");

@@ -42,7 +42,7 @@ struct or byte-buffer FFI the language does not have yet (stat objects,
 directory walks, spawn/wait, async forms). Binary payloads with a NUL byte also
 stay on the C twin, because `cstr` refuses them.
 
-## Full-file ports (`path`, `md`, `csv`, `jsonwrite`, ...)
+## Full-file ports (`path`, `md`, `csv`, `jsonwrite`, `lz4`, `cbor`, `jsonstream`, ...)
 
 The remaining `runtime/tdm/<name>.tdm` files follow the differential-only
 convention:
@@ -62,4 +62,5 @@ in `docs/without-llvm.md`). The dispatch modules above select through
 `TANDEM_RUNTIME_TDM`.
 
 Ported so far: `fs`, `os`, `process` (dispatch modules), and `path`, `md`,
-`csv`, `jsonwrite`, `lz4`, `core`, `objects` (full-file differentials).
+`csv`, `jsonwrite`, `lz4`, `cbor`, `jsonstream`, `core`, `objects` (full-file
+differentials).
