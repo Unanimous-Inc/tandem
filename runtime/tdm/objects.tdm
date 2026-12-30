@@ -118,3 +118,34 @@ export fn objects_error_text(e: any): string {
   if (msg.length > 0) return name + ": " + msg;
   return name;
 }
+
+// ---- instance layout over a word/buffer view (struct-level objects.c) ----
+
+const V_UNDEF_W = 0x7FF9000000000003w;
+
+export fn objects_inst_init(buf: buffer, klass: word, nfields: i64): void {
+  buf.setU32(0, 12); // T_INST
+  buf.setU32(4, 16 + 8 * nfields);
+  buf.setWord(8, klass);
+  let i = 0;
+  while (i < nfields) {
+    buf.setWord(16 + 8 * i, V_UNDEF_W);
+    i++;
+  }
+}
+
+export fn objects_inst_klass(buf: buffer): word {
+  return buf.getWord(8);
+}
+
+export fn objects_inst_size(buf: buffer): i64 {
+  return buf.getU32(4) as i64;
+}
+
+export fn objects_inst_field_get(buf: buffer, index: i64): word {
+  return buf.getWord(16 + 8 * index);
+}
+
+export fn objects_inst_field_set(buf: buffer, index: i64, v: word): void {
+  buf.setWord(16 + 8 * index, v);
+}
