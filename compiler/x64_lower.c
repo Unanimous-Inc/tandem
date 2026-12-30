@@ -311,7 +311,10 @@ static bool const_str(L *l, Node *n, const char **out, size_t *len) {
 static bool const_num(Node *n, double *out) {
     if (!n) return false;
     switch (n->kind) {
-        case N_NUM: *out = n->as.num.value; return true;
+        case N_NUM:
+            if (n->as.num.isWord) return false;
+            *out = n->as.num.value;
+            return true;
         case N_UNARY:
             if (n->as.unary.op == OP_NEG) {
                 double v;
@@ -1031,6 +1034,12 @@ static IrVal emit_expr(L *l, Node *n) {
     if (!n) return IR_NOVAL;
     switch (n->kind) {
         case N_NUM: {
+            if (n->as.num.isWord) {
+                IrVal bits = emit_inst(l, ir_const_int(&l->b, IR_T_I64,
+                                                       (int64_t)n->as.num.uval));
+                IrType pt[1] = {IR_T_I64};
+                return rt_call(l, "tandem_word_from_u64", IR_T_I64, pt, &bits, 1);
+            }
             if (l->std_tier) {
                 double d = 0;
                 if (!const_num(n, &d)) d = n->as.num.value;
@@ -1116,6 +1125,55 @@ static IrVal emit_expr(L *l, Node *n) {
         case N_BINARY: {
             BinOp op = n->as.binary.op;
             if (l->std_tier) {
+                Ty *wlt = n->as.binary.left->t ? n->as.binary.left->t : NULL;
+                Ty *wrt = n->as.binary.right->t ? n->as.binary.right->t : NULL;
+                if (wlt && wrt && wlt->k == TY_WORD && wrt->k == TY_WORD) {
+                    IrVal wa = emit_expr(l, n->as.binary.left);
+                    IrVal wb = emit_expr(l, n->as.binary.right);
+                    if (op == OP_EQ || op == OP_NE || op == OP_SEQ || op == OP_SNE) {
+                        IrVal a[2] = {wa, wb};
+                        IrType pt[2] = {IR_T_I64, IR_T_I64};
+                        IrVal eq = rt_call(l, "tandem_word_eq", IR_T_I1, pt, a, 2);
+                        if (op == OP_NE || op == OP_SNE) {
+                            IrVal one = emit_inst(l, ir_const_bool(&l->b, true));
+                            eq = emit_inst(l, ir_bin(&l->b, IR_XOR, eq, one));
+                        }
+                        return box_bool(l, eq);
+                    }
+                    if (op == OP_LT || op == OP_GT || op == OP_LE || op == OP_GE) {
+                        IrVal a[2] = {wa, wb};
+                        IrType pt[2] = {IR_T_I64, IR_T_I64};
+                        IrVal c = rt_call(l, "tandem_word_cmp", IR_T_I32, pt, a, 2);
+                        IrVal zero = emit_inst(l, ir_const_int(&l->b, IR_T_I32, 0));
+                        IrPred pr = op == OP_LT ? IR_ICMP_SLT : op == OP_GT ? IR_ICMP_SGT
+                                   : op == OP_LE ? IR_ICMP_SLE : IR_ICMP_SGE;
+                        IrVal cmp = emit_inst(l, ir_icmp(&l->b, pr, c, zero));
+                        return box_bool(l, cmp);
+                    }
+                    const char *name =
+                        op == OP_ADD   ? "tandem_word_add"
+                        : op == OP_SUB ? "tandem_word_sub"
+                        : op == OP_MUL ? "tandem_word_mul"
+                        : op == OP_DIV ? "tandem_word_div"
+                        : op == OP_MOD ? "tandem_word_mod"
+                        : op == OP_BAND ? "tandem_word_and"
+                        : op == OP_BOR  ? "tandem_word_or"
+                        : op == OP_BXOR ? "tandem_word_xor"
+                        : op == OP_SHL  ? "tandem_word_shl"
+                        : op == OP_SHR || op == OP_USHR ? "tandem_word_shr"
+                                        : NULL;
+                    if (name) {
+                        if (op == OP_DIV || op == OP_MOD) {
+                            IrVal a[4] = {wa, wb, i32_const(l, n->line),
+                                          i32_const(l, n->col)};
+                            IrType pt[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+                            return rt_call(l, name, IR_T_I64, pt, a, 4);
+                        }
+                        IrVal a[2] = {wa, wb};
+                        IrType pt[2] = {IR_T_I64, IR_T_I64};
+                        return rt_call(l, name, IR_T_I64, pt, a, 2);
+                    }
+                }
                 // Compile-time constant arithmetic and string concatenation.
                 const char *cs;
                 size_t cl;
@@ -1475,6 +1533,13 @@ static IrVal emit_expr(L *l, Node *n) {
                 if (l->std_tier) {
                     Node *o = n->as.member.object;
                     IrVal ov = as_type(l, emit_expr(l, o), ast_type(o), IR_T_I64);
+                    if (n->as.member.lengthOf == 3) {
+                        IrVal args[3] = {ov, i32_const(l, n->line),
+                                         i32_const(l, n->col)};
+                        IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+                        return rt_call(l, "tandem_buffer_length", IR_T_I64, pt, args,
+                                       3);
+                    }
                     IrVal args[4] = {ov, cstring_ptr(l, n->as.member.prop ? n->as.member.prop : ""),
                                      i32_const(l, n->line), i32_const(l, n->col)};
                     IrType pt[4] = {IR_T_I64, IR_T_PTR, IR_T_I32, IR_T_I32};
@@ -1754,8 +1819,29 @@ static IrVal emit_expr(L *l, Node *n) {
         }
         case N_CALL:
             return emit_call(l, n);
-        case N_AS:
-            return emit_expr(l, n->as.asExpr.expr);
+        case N_AS: {
+            Node *src = n->as.asExpr.expr;
+            Ty *want = n->as.asExpr.ann ? ann_to_ty(n->as.asExpr.ann) : NULL;
+            Ty *have = src->t ? src->t : NULL;
+            IrVal inner = emit_expr(l, src);
+            if (want && want->k == TY_WORD && (!have || have->k != TY_WORD)) {
+                IrVal a[3] = {as_type(l, inner, ast_type(src), IR_T_I64),
+                              i32_const(l, n->line), i32_const(l, n->col)};
+                IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+                return rt_call(l, "tandem_word_from_number", IR_T_I64, pt, a, 3);
+            }
+            if (have && have->k == TY_WORD && want && want->k == TY_NUMBER) {
+                IrVal a[5] = {as_type(l, inner, IR_T_I64, IR_T_I64),
+                              i32_const(l, want->bits),
+                              i32_const(l, want->signedInt ? 1 : 0),
+                              i32_const(l, n->line), i32_const(l, n->col)};
+                IrType pt[5] = {IR_T_I64, IR_T_I32, IR_T_I32, IR_T_I32, IR_T_I32};
+                if (l->std_tier)
+                    return rt_call(l, "tandem_word_to_value", IR_T_I64, pt, a, 5);
+                return rt_call(l, "tandem_word_to_number", IR_T_F64, pt, a, 5);
+            }
+            return inner;
+        }
         case N_CHECK:
             return emit_expr(l, n->as.check.expr);
         default:
