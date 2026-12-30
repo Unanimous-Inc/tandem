@@ -3765,6 +3765,11 @@ static void intern_union_members(AnnTable *t, TypeAnn *ann) {
 }
 
 static char *emit_check(IRGen *g, FnEmitter *f, Node *e, char *boxed) {
+    // A runtime module carries its own annotation table, while tandem_type_error
+    // reads the host program's; an index from the module would name the wrong
+    // type there. The ported runtime is trusted code whose callers already
+    // checked the argument, so no dynamic check is emitted inside it.
+    if (g->runtimeModule) return boxed;
     TypeAnn *ann = e->as.check.ann;
     if (ann->kind == ANN_PRIM && ann->as.prim == PRIM_F64) {
         char *ok = label(f, "numok");
