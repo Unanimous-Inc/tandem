@@ -1,0 +1,68 @@
+// Differential for runtime/tdm/fs.tdm against runtime/fs.c, the built-in `fs`
+// host object. The port's dispatch answers `[true, value]` for the calls it
+// owns; every call here is compared against the C twin on the same file.
+//
+// The file contents carry NUL bytes on purpose: a file is bytes, and a port
+// that returns a NUL-terminated C string would stop at the first zero.
+
+import * as port from "../../runtime/tdm/fs.tdm";
+
+let checks = 0;
+
+fn eq(label: string, got: string, want: string): void {
+  checks++;
+  assert(got === want, label + ": port [" + got + "] vs C [" + want + "]");
+}
+
+const dir = fs.mkdtempSync("/tmp/fs-port-");
+
+// ---- reading a binary file ----
+// The zstd fixture is real binary data with NULs early in the frame.
+const fixture = "tests/cases/lib/zstd/greedy.zst";
+const c_fixture = fs.readFileSync(fixture);
+const p_fixture = port.dispatch([164, 1, fixture, undefined, undefined]);
+assert(p_fixture[0] === true, "the port did not own readFile");
+eq("readFileSync binary length", String(p_fixture[1].length), String(c_fixture.length));
+eq("readFileSync binary content", p_fixture[1], c_fixture);
+
+// A small buffer whose bytes are all under 128 keeps byte and code unit the
+// same, so the comparison is over raw bytes.
+const bin = "abc" + String.fromCharCode(0) + "def" + String.fromCharCode(0) + String.fromCharCode(1) + "xyz";
+const bin_path = dir + "/bin.dat";
+fs.writeFileSync(bin_path, bin);
+const p_bin = port.dispatch([164, 1, bin_path, undefined, undefined]);
+eq("readFileSync NUL content", p_bin[1], bin);
+eq("readFileSync NUL length", String(p_bin[1].length), String(bin.length));
+
+// Plain text is unchanged.
+const text_path = dir + "/text.txt";
+fs.writeFileSync(text_path, "hello\nworld\n");
+const p_text = port.dispatch([164, 1, text_path, undefined, undefined]);
+eq("readFileSync text", p_text[1], "hello\nworld\n");
+
+// An empty file is the empty string, not a read error.
+const empty_path = dir + "/empty.txt";
+fs.writeFileSync(empty_path, "");
+const p_empty = port.dispatch([164, 1, empty_path, undefined, undefined]);
+eq("readFileSync empty", p_empty[1], "");
+
+// ---- writing a binary payload ----
+const out_path = dir + "/out.dat";
+const w = port.dispatch([166, 2, out_path, bin, undefined]);
+assert(w[0] === true, "the port did not own writeFile");
+eq("writeFileSync binary", fs.readFileSync(out_path), bin);
+eq("writeFileSync binary length", String(fs.readFileSync(out_path).length), String(bin.length));
+
+// appendFile adds the payload after what is already there.
+const ap = port.dispatch([167, 2, out_path, bin, undefined]);
+assert(ap[0] === true, "the port did not own appendFile");
+eq("appendFileSync binary", fs.readFileSync(out_path), bin + bin);
+
+// ---- existence ----
+const ex = port.dispatch([168, 1, out_path, undefined, undefined]);
+eq("existsSync present", String(ex[1]), "true");
+const ex2 = port.dispatch([168, 1, dir + "/nope.dat", undefined, undefined]);
+eq("existsSync missing", String(ex2[1]), "false");
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("fs differential: " + String(checks) + " checks, all agree");

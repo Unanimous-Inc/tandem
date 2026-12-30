@@ -61,11 +61,14 @@ fn readWhole(path: string): string {
     fseek(fp, 0, 2);
     const size = ftell(fp);
     fseek(fp, 0, 0);
-    const buf = calloc((size + 1) as u64, 1);
-    fread(buf, 1, size as u64, fp);
+    if (size <= 0) { fclose(fp); return ""; }
+    // A file is bytes: a NUL inside it is data, not the end of the string, so
+    // the count comes from the read rather than from a NUL terminator.
+    const buf = memory.alloc(size);
+    const got = fread(buf.ptr(), 1, size as u64, fp);
     fclose(fp);
-    const text = cstrText(buf);
-    free(buf);
+    const text = memory.readString(buf, 0, got);
+    memory.free(buf);
     return text;
   }
 }
@@ -74,10 +77,11 @@ fn writeWhole(path: string, data: string, append: boolean): void {
   unsafe {
     const fp = fopen(cstr(path), cstr(append ? "ab" : "wb"));
     if (tandem_tdm_ptr_null(fp) !== 0) { fsFail("open", path); return; }
-    const bytes = cstr(data);
     const want = data.byteLength();
-    const n = fwrite(bytes, 1, want as u64, fp);
-    cstrFree(bytes);
+    const buf = memory.alloc(want > 0 ? want : 1);
+    memory.writeString(buf, 0, data);
+    const n = fwrite(buf.ptr(), 1, want as u64, fp);
+    memory.free(buf);
     if (n < want) {
       const e = tandem_tdm_errno();
       fclose(fp);
@@ -135,9 +139,11 @@ export fn dispatch(args: any[]): any[] {
   const a1 = args[3];
   const a2 = args[4];
   // A path holding a NUL byte is refused by the C twin with a catchable error;
-  // a `cstr` would panic instead, so those calls stay on the C twin.
+  // a `cstr` would panic instead, so those calls stay on the C twin. The
+  // payload of a write is data, not a path: a NUL in it is a byte to write.
+  const payload = id === 166 || id === 167;
   if ((kind a0 === "string" && a0.includes("\0")) ||
-      (kind a1 === "string" && a1.includes("\0"))) {
+      (!payload && kind a1 === "string" && a1.includes("\0"))) {
     return [false, undefined];
   }
 

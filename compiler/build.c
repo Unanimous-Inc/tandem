@@ -992,12 +992,19 @@ static void compile_runtime_tdm_module(const char *name, const char *src, const 
             fatal_error("the own backend could not lower runtime/tdm/%s.tdm", name);
         }
         char aerr[256] = "";
-        if (!own_assemble_object(asm_text.data ? asm_text.data : "", obj, aerr, sizeof aerr)) {
+        char *own_tmp = str_fmt("%s.%d", obj, (int)getpid());
+        if (!own_assemble_object(asm_text.data ? asm_text.data : "", own_tmp, aerr, sizeof aerr)) {
             fprintf(stderr, "tandem: own assembler: %s\n", aerr);
+            unlink(own_tmp);
             free(asm_text.data);
             fatal_error("failed to compile runtime/tdm/%s.tdm", name);
         }
         free(asm_text.data);
+        // Rename so that concurrent builds never see a half-written object.
+        if (rename(own_tmp, obj) != 0) {
+            unlink(own_tmp);
+            fatal_error("cannot cache runtime/tdm/%s.tdm: %s", name, strerror(errno));
+        }
         return;
     }
     generate_runtime_module_ir(&analyzed, surface, name, &ir);
