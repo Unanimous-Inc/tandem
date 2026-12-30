@@ -47,17 +47,17 @@ for (const a of tokens) {
 
 // join: 0..4 pieces, including empty strings and absolute pieces in the middle.
 const pieces: string[] = ["", ".", "..", "a", "b", "/x", "y/", "c.d"];
-eq("join", "(none)", port.path_join(), path.join());
-eq("join", "(one)", port.path_join("a"), path.join("a"));
+eq("join", "(none)", port.path_join_all([]), path.join());
+eq("join", "(one)", port.path_join_all(["a"]), path.join("a"));
 for (const a of pieces) {
-  eq("join", a, port.path_join(a), path.join(a));
-  eq("join", a + ",a", port.path_join(a, "a"), path.join(a, "a"));
+  eq("join", a, port.path_join_all([a]), path.join(a));
+  eq("join", a + ",a", port.path_join_all([a, "a"]), path.join(a, "a"));
   for (const b of pieces) {
     const ab = a + "|" + b;
-    eq("join", ab, port.path_join(a, b), path.join(a, b));
+    eq("join", ab, port.path_join_all([a, b]), path.join(a, b));
     for (const c of pieces) {
       const abc = ab + "|" + c;
-      eq("join", abc, port.path_join(a, b, c), path.join(a, b, c));
+      eq("join", abc, port.path_join_all([a, b, c]), path.join(a, b, c));
     }
   }
 }
@@ -65,7 +65,7 @@ for (const a of pieces) {
 eq(
   "join-many",
   "8 parts",
-  port.path_join("a", "b", "c", "d", "e", "f", "g", ".."),
+  port.path_join_all(["a", "b", "c", "d", "e", "f", "g", ".."]),
   path.join("a", "b", "c", "d", "e", "f", "g", ".."),
 );
 
@@ -73,11 +73,11 @@ eq(
 // working directory, which both implementations read from the same process.
 const resolvable: string[] = ["/a/b", "/a/../b", "/", "a/b", ".", "..", "a/../b", ""];
 for (const r of resolvable) {
-  eq("resolve", r, port.path_resolve(r), path.resolve(r));
+  eq("resolve", r, port.path_resolve_all([r]), path.resolve(r));
 }
-eq("resolve", "/a|b", port.path_resolve("/a", "b"), path.resolve("/a", "b"));
-eq("resolve", "a|b|c", port.path_resolve("a", "b", "c"), path.resolve("a", "b", "c"));
-eq("resolve", "a|/b", port.path_resolve("a", "/b"), path.resolve("a", "/b"));
+eq("resolve", "/a|b", port.path_resolve_all(["/a", "b"]), path.resolve("/a", "b"));
+eq("resolve", "a|b|c", port.path_resolve_all(["a", "b", "c"]), path.resolve("a", "b", "c"));
+eq("resolve", "a|/b", port.path_resolve_all(["a", "/b"]), path.resolve("a", "/b"));
 
 // relative: every ordered pair from a smaller corpus.
 const relatives: string[] = ["/a/b", "/a/b/c", "/a/d", "/", "/x", "a/b", "a", ".", "../a"];

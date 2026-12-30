@@ -1329,6 +1329,7 @@ void validate_module_tiers(Program *prog, int program_tier);
 // The same code generation for `tandem build --shared`: every internal symbol
 // hidden, the export wrappers and the manifest visible.
 void generate_library_ir(Analyzed *a, DynSurface *d, Buf *out);
+void generate_runtime_module_ir(Analyzed *a, DynSurface *d, const char *tag, Buf *out);
 // Splits the program into up to `max_parts` modules that can be compiled in
 // parallel and linked together. `outs` must have room for `max_parts` Bufs,
 // each initialised. Returns how many were written. Emits the program once, so

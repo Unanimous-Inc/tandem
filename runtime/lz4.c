@@ -15,6 +15,10 @@
 
 #include "tandem.h"
 
+Value tdm_export_rt_lz4_lz4_compress(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_lz4_lz4_decompress(Value, int, Value, Value, Value, Value, Value, Value);
+int64_t tdm_rt_lz4_load(void);
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -227,7 +231,7 @@ static bool lz4_decode_block(const unsigned char *in, size_t n, Buf *out) {
 
 // lz4.compress(text) -> an LZ4 frame with independent blocks and a content
 // checksum.
-static Value lz4_compress(Value v) {
+static Value lz4_compress_c(Value v) {
     if (!is_str(v)) {
         tandem_throw(tandem_error_new("Type error: lz4.compress expects a string"));
         return V_UNDEF;
@@ -281,7 +285,7 @@ static Value lz4_compress(Value v) {
 }
 
 // lz4.decompress(bytes) -> the plaintext of a frame.
-static Value lz4_decompress(Value v) {
+static Value lz4_decompress_c(Value v) {
     if (!is_str(v)) {
         tandem_throw(tandem_error_new("Type error: lz4.decompress expects a string"));
         return V_UNDEF;
@@ -358,6 +362,22 @@ static Value lz4_decompress(Value v) {
     Value r = tandem_str_new((const char *)out.data, out.len);
     free(out.data);
     return r;
+}
+
+static Value lz4_compress(Value v) {
+    if (tandem_tdm_c_twin()) return lz4_compress_c(v);
+    tdm_rt_lz4_load();
+    tandem_tdm_log("lz4 compress");
+    return tdm_export_rt_lz4_lz4_compress(V_UNDEF, 1, v, V_UNDEF, V_UNDEF, V_UNDEF,
+                                          V_UNDEF, V_UNDEF);
+}
+
+static Value lz4_decompress(Value v) {
+    if (tandem_tdm_c_twin()) return lz4_decompress_c(v);
+    tdm_rt_lz4_load();
+    tandem_tdm_log("lz4 decompress");
+    return tdm_export_rt_lz4_lz4_decompress(V_UNDEF, 1, v, V_UNDEF, V_UNDEF, V_UNDEF,
+                                            V_UNDEF, V_UNDEF);
 }
 
 Value tandem_lz4_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {

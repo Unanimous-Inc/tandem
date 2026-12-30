@@ -15,6 +15,16 @@
 #include <string.h>
 #include <unistd.h>
 
+Value tdm_export_rt_path_path_normalize(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_path_path_join_all(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_path_path_resolve_all(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_path_path_basename(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_path_path_dirname(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_path_path_extname(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_path_path_is_absolute(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_path_path_relative(Value, int, Value, Value, Value, Value, Value, Value);
+int64_t tdm_rt_path_load(void);
+
 static bool is_sep(char c) { return c == '/'; }
 
 // Splits a path into components, resolving '.' and '..' textually the way
@@ -99,7 +109,7 @@ static char *join_parts(Parts *v, bool absolute) {
 // Collapses '.' and '..' and repeated separators. A trailing separator is
 // dropped except for the root itself, which is what makes normalize('/a/b/')
 // equal to '/a/b'.
-char *tandem_path_normalize(const char *path) {
+char *path_normalize_c(const char *path) {
     if (!path || !*path) return strdup(".");
     Parts v = {0};
     bool absolute = false;
@@ -109,7 +119,7 @@ char *tandem_path_normalize(const char *path) {
     return out;
 }
 
-char *tandem_path_join(int n, const char *const *parts) {
+char *path_join_c(int n, const char *const *parts) {
     size_t total = 0;
     for (int i = 0; i < n; i++) total += strlen(parts[i]) + 1;
     char *buf = (char *)malloc(total + 1);
@@ -127,27 +137,27 @@ char *tandem_path_join(int n, const char *const *parts) {
         free(buf);
         return strdup(".");
     }
-    char *out = tandem_path_normalize(buf);
+    char *out = path_normalize_c(buf);
     free(buf);
     return out;
 }
 
 // An absolute path: the parts of `to` against the working directory when `to`
 // is relative, normalized.
-char *tandem_path_resolve(int n, const char *const *parts) {
-    char *joined = tandem_path_join(n, parts);
+char *path_resolve_c(int n, const char *const *parts) {
+    char *joined = path_join_c(n, parts);
     if (joined[0] == '/') return joined;
     char cwd[4096];
     if (!getcwd(cwd, sizeof cwd)) {
         free(joined);
         return strdup("/");
     }
-    char *out = tandem_path_join(2, (const char *const[]){cwd, joined});
+    char *out = path_join_c(2, (const char *const[]){cwd, joined});
     free(joined);
     return out;
 }
 
-char *tandem_path_basename(const char *path) {
+char *path_basename_c(const char *path) {
     if (!path || !*path) return strdup("");
     size_t len = strlen(path);
     while (len > 1 && is_sep(path[len - 1])) len--;
@@ -161,7 +171,7 @@ char *tandem_path_basename(const char *path) {
     return out;
 }
 
-char *tandem_path_dirname(const char *path) {
+char *path_dirname_c(const char *path) {
     if (!path || !*path) return strdup(".");
     size_t len = strlen(path);
     while (len > 1 && is_sep(path[len - 1])) len--;
@@ -180,8 +190,8 @@ char *tandem_path_dirname(const char *path) {
 // The extension of the last component: from its final '.' to the end, and
 // empty when there is no dot, when the dot is the first character of the name
 // (a dotfile), or when the dot is trailing.
-char *tandem_path_extname(const char *path) {
-    char *base = tandem_path_basename(path);
+char *path_extname_c(const char *path) {
+    char *base = path_basename_c(path);
     size_t len = strlen(base);
     char *out = strdup("");
     for (size_t i = len; i-- > 1;) {
@@ -195,14 +205,14 @@ char *tandem_path_extname(const char *path) {
     return out;
 }
 
-bool tandem_path_is_absolute(const char *path) { return path && is_sep(path[0]); }
+bool path_is_absolute_c(const char *path) { return path && is_sep(path[0]); }
 
 // `to` expressed relative to `from`, both resolved against the working
 // directory first so the answer is about the two paths and not about where the
 // program happens to be.
-char *tandem_path_relative(const char *from, const char *to) {
-    char *a = tandem_path_resolve(1, (const char *const[]){from});
-    char *b = tandem_path_resolve(1, (const char *const[]){to});
+char *path_relative_c(const char *from, const char *to) {
+    char *a = path_resolve_c(1, (const char *const[]){from});
+    char *b = path_resolve_c(1, (const char *const[]){to});
     Parts pa = {0}, pb = {0};
     bool abs_a = false, abs_b = false;
     split_path(a, &pa, &abs_a);
@@ -228,4 +238,105 @@ char *tandem_path_relative(const char *from, const char *to) {
     free(a);
     free(b);
     return rel;
+}
+
+
+// ---- Tandem runtime module -------------------------------------------------
+// Every function above is the C twin; the public entry points below run the
+// linked Tandem module (runtime/tdm/path.tdm) by default and select the C twin
+// under TANDEM_RUNTIME_TDM=none for the differential harness.
+
+static Value path_value(const char *s) {
+    return tandem_str_new(s ? s : "", s ? strlen(s) : 0);
+}
+
+static char *path_cstr(Value v) {
+    if (!is_str(v)) return strdup("");
+    Str *s = str_view(v);
+    char *out = (char *)malloc(s->len + 1);
+    if (!out) abort();
+    memcpy(out, s->data, s->len);
+    out[s->len] = '\0';
+    return out;
+}
+
+static Value path_array(int n, const char *const *parts) {
+    Value a = tandem_array_new(n > 0 ? n : 1);
+    for (int i = 0; i < n; i++) {
+        const char *p = parts[i] ? parts[i] : "";
+        tandem_array_push(a, tandem_str_new(p, strlen(p)));
+    }
+    return a;
+}
+
+char *tandem_path_normalize(const char *path) {
+    if (tandem_tdm_c_twin()) return path_normalize_c(path);
+    tdm_rt_path_load();
+    tandem_tdm_log("path normalize");
+    return path_cstr(tdm_export_rt_path_path_normalize(V_UNDEF, 1, path_value(path),
+                                                       V_UNDEF, V_UNDEF, V_UNDEF,
+                                                       V_UNDEF, V_UNDEF));
+}
+
+char *tandem_path_join(int n, const char *const *parts) {
+    if (tandem_tdm_c_twin()) return path_join_c(n, parts);
+    tdm_rt_path_load();
+    tandem_tdm_log("path join");
+    return path_cstr(tdm_export_rt_path_path_join_all(V_UNDEF, 1, path_array(n, parts),
+                                                      V_UNDEF, V_UNDEF, V_UNDEF,
+                                                      V_UNDEF, V_UNDEF));
+}
+
+char *tandem_path_resolve(int n, const char *const *parts) {
+    if (tandem_tdm_c_twin()) return path_resolve_c(n, parts);
+    tdm_rt_path_load();
+    tandem_tdm_log("path resolve");
+    return path_cstr(tdm_export_rt_path_path_resolve_all(V_UNDEF, 1, path_array(n, parts),
+                                                         V_UNDEF, V_UNDEF, V_UNDEF,
+                                                         V_UNDEF, V_UNDEF));
+}
+
+char *tandem_path_basename(const char *path) {
+    if (tandem_tdm_c_twin()) return path_basename_c(path);
+    tdm_rt_path_load();
+    tandem_tdm_log("path basename");
+    return path_cstr(tdm_export_rt_path_path_basename(V_UNDEF, 1, path_value(path),
+                                                      V_UNDEF, V_UNDEF, V_UNDEF,
+                                                      V_UNDEF, V_UNDEF));
+}
+
+char *tandem_path_dirname(const char *path) {
+    if (tandem_tdm_c_twin()) return path_dirname_c(path);
+    tdm_rt_path_load();
+    tandem_tdm_log("path dirname");
+    return path_cstr(tdm_export_rt_path_path_dirname(V_UNDEF, 1, path_value(path),
+                                                     V_UNDEF, V_UNDEF, V_UNDEF,
+                                                     V_UNDEF, V_UNDEF));
+}
+
+char *tandem_path_extname(const char *path) {
+    if (tandem_tdm_c_twin()) return path_extname_c(path);
+    tdm_rt_path_load();
+    tandem_tdm_log("path extname");
+    return path_cstr(tdm_export_rt_path_path_extname(V_UNDEF, 1, path_value(path),
+                                                     V_UNDEF, V_UNDEF, V_UNDEF,
+                                                     V_UNDEF, V_UNDEF));
+}
+
+bool tandem_path_is_absolute(const char *path) {
+    if (tandem_tdm_c_twin()) return path_is_absolute_c(path);
+    tdm_rt_path_load();
+    tandem_tdm_log("path isAbsolute");
+    return tdm_export_rt_path_path_is_absolute(V_UNDEF, 1, path_value(path), V_UNDEF,
+                                               V_UNDEF, V_UNDEF, V_UNDEF,
+                                               V_UNDEF) == V_TRUE;
+}
+
+char *tandem_path_relative(const char *from, const char *to) {
+    if (tandem_tdm_c_twin()) return path_relative_c(from, to);
+    tdm_rt_path_load();
+    tandem_tdm_log("path relative");
+    return path_cstr(tdm_export_rt_path_path_relative(V_UNDEF, 2, path_value(from),
+                                                      path_value(to), V_UNDEF, V_UNDEF,
+                                                      V_UNDEF, V_UNDEF));
 }

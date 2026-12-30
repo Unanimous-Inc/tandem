@@ -59,7 +59,7 @@ export fn path_normalize(input: string): string {
   return path_join_parts(split[1], split[0]);
 }
 
-export fn path_join(...parts: string[]): string {
+fn path_join_list(parts: string[]): string {
   let buf = "";
   let i = 0;
   while (i < parts.length) {
@@ -74,10 +74,14 @@ export fn path_join(...parts: string[]): string {
   return path_normalize(buf);
 }
 
-// An absolute path: the parts of `to` against the working directory when `to`
-// is relative, normalized.
-export fn path_resolve(...parts: string[]): string {
-  const joined = path_join(...parts);
+// A fixed-arity export for the runtime module object: C has the pieces in an
+// array, so only the Tandem-side differential calls a variadic form.
+export fn path_join_all(parts: string[]): string {
+  return path_join_list(parts);
+}
+
+fn path_resolve_list(parts: string[]): string {
+  const joined = path_join_list(parts);
   if (joined.length > 0 && joined[0] === "/") return joined;
   let cwd = "";
   try {
@@ -85,7 +89,13 @@ export fn path_resolve(...parts: string[]): string {
   } catch (e) {
     return "/";
   }
-  return path_join(cwd, joined);
+  return path_join_list([cwd, joined]);
+}
+
+// An absolute path: the parts of `to` against the working directory when `to`
+// is relative, normalized.
+export fn path_resolve_all(parts: string[]): string {
+  return path_resolve_list(parts);
 }
 
 export fn path_basename(input: string): string {
@@ -131,8 +141,8 @@ export fn path_is_absolute(input: string): boolean {
 // directory first so the answer is about the two paths and not about where the
 // program happens to be.
 export fn path_relative(from: string, to: string): string {
-  const a = path_resolve(from);
-  const b = path_resolve(to);
+  const a = path_resolve_list([from]);
+  const b = path_resolve_list([to]);
   const pa = path_split(a);
   const pb = path_split(b);
   const apart = pa[1];

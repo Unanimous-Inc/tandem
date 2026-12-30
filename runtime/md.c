@@ -12,6 +12,9 @@
 
 #include "tandem.h"
 
+Value tdm_export_rt_md_md_to_html(Value, int, Value, Value, Value, Value, Value, Value);
+int64_t tdm_rt_md_load(void);
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -136,7 +139,7 @@ static bool md_is_heading(const char *l, size_t n) {
 }
 
 // md.toHtml(text) -> the document rendered as HTML.
-static Value md_to_html(Value v) {
+static Value md_to_html_c(Value v) {
     if (!is_str(v)) {
         tandem_throw(tandem_error_new("Type error: md.toHtml expects a string"));
         return V_UNDEF;
@@ -281,6 +284,14 @@ static Value md_to_html(Value v) {
     Value r = tandem_str_new(out.data ? out.data : "", out.len);
     free(out.data);
     return r;
+}
+
+static Value md_to_html(Value v) {
+    if (tandem_tdm_c_twin()) return md_to_html_c(v);
+    tdm_rt_md_load();
+    tandem_tdm_log("md toHtml");
+    return tdm_export_rt_md_md_to_html(V_UNDEF, 1, v, V_UNDEF, V_UNDEF, V_UNDEF,
+                                       V_UNDEF, V_UNDEF);
 }
 
 Value tandem_md_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
