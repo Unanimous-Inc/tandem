@@ -1,4 +1,5 @@
 #include "opt_dce.h"
+#include "opt.h"
 
 #include <stdlib.h>
 
@@ -247,4 +248,14 @@ uint32_t opt_dce_module(IrModule *m) {
     for (IrFunc *f = m->funcs; f; f = f->next)
         removed += opt_dce_func(f);
     return removed;
+}
+
+// Pipeline hook (compiler/opt.h): the pass reports how many instructions it
+// removed, which is the count the driver's pass record carries.
+OptPassResult opt_dce(IrModule *m) {
+    OptPassResult r = {false, 0};
+    uint32_t removed = opt_dce_module(m);
+    r.changed = removed > 0;
+    r.edits = removed;
+    return r;
 }

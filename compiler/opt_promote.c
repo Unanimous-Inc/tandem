@@ -8,6 +8,7 @@
 // that can be read before a store on some path stay memory slots.
 
 #include "opt_promote.h"
+#include "opt.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -812,3 +813,15 @@ static int promote_module(IrModule *m, bool preserve_gc_roots) {
 int ir_promote_allocas(IrModule *m) { return promote_module(m, true); }
 
 int ir_promote_allocas_no_gc(IrModule *m) { return promote_module(m, false); }
+
+// Pipeline hook (compiler/opt.h): the pass reports how many local slots it
+// promoted, which is the count the driver's pass record carries. The core
+// tier has no collector, so reference-typed slots are promoted there too.
+OptPassResult opt_promote(IrModule *m) {
+    OptPassResult r = {false, 0};
+    int promoted = (m && m->core_tier) ? ir_promote_allocas_no_gc(m)
+                                       : ir_promote_allocas(m);
+    r.changed = promoted > 0;
+    r.edits = promoted > 0 ? (uint32_t)promoted : 0;
+    return r;
+}
