@@ -163,11 +163,120 @@ selected() {
     return 0
 }
 
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
 
-echo "bench-22: ${#ROWS[@]} rows in the table ($(date -u +%Y-%m-%d))"
+# Run a build command under the shared lock when there is one; the timed rounds
+# never hold it.
+locked() {
+    if [ "$use_lock" = 1 ]; then
+        flock -w 1800 "$lock" "$@"
+    else
+        "$@"
+    fi
+}
+
+run_cmd() {
+    local envir=$1; shift
+    if command -v timeout >/dev/null 2>&1; then
+        if [ -n "$envir" ]; then env $envir timeout "$timeout_s" "$@"; else timeout "$timeout_s" "$@"; fi
+    else
+        if [ -n "$envir" ]; then env $envir "$@"; else "$@"; fi
+    fi
+}
+
+elapsed_of() { sed -n 's/^elapsed: \([0-9][0-9.]*\) ms$/\1/p' | tail -n 1; }
+result_of() { grep -v '^elapsed:' | head -n 1; }
+
+median() {
+    if [ ! -s "$1" ]; then echo ""; return; fi
+    sort -n "$1" | awk '{a[NR]=$1} END {
+        if (NR % 2) printf "%.4f", a[(NR+1)/2];
+        else printf "%.4f", (a[NR/2] + a[NR/2 + 1]) / 2;
+    }'
+}
+
+# round_argv <workload> <argv> <knob> <repeat>
+round_argv() {
+    local name=$1 argv=$2 knob=$3 rep=$4
+    if [ "$argv" = "one run" ]; then
+        [ "$knob" = batch ] && { echo "128 $((32 * rep))"; return; }
+        echo "$argv" | sed 's/^one run$//'
+        return
+    fi
+    case $knob in
+        arg)
+            local a b
+            a=${argv%% *}
+            b=${argv#* }
+            echo "$a $((b * rep))"
+            ;;
+        batch)
+            echo "128 $((32 * rep))"
+            ;;
+        *)
+            echo "$argv"
+            ;;
+    esac
+}
+
+emit_header() {
+    echo "bench-22: 22-row table on $(hostname), $cpu_model, $cores logical CPUs, $kernel"
+    echo "  cc: $cc_id"
+    echo "  head: $head ($(tree_id "$head"))${head_env:+ env $head_env}"
+    if [ -n "$base" ]; then
+        echo "  base: $base ($(tree_id "$base"))${base_env:+ env $base_env}"
+    else
+        echo "  base: (none — rows show head against C only)"
+    fi
+    echo "  reps: $reps  timeout: ${timeout_s}s  load (1m) now: $(load1)"
+}
+
+emit_header
+
 for entry in "${ROWS[@]}"; do
     workload=${entry%%|*}
+    rest=${entry#*|}
+    size=${rest%%|*}
+    knob=${rest#*|}
     selected "$workload" || continue
-    printf '  %-20s %s\n' "$workload" "$(echo "${entry#*|}" | sed 's/|/ /')"
+
+    c_bin=$work/$workload-c
+    head_bin=$work/$workload-head
+    base_bin=$work/$workload-base
+
+    if ! locked "$cc" -O2 "$head/benchmarks/$workload.c" -o "$c_bin" -lm >"$work/build.err" 2>&1; then
+        echo "row $workload $size: C build failed: $(head -n 1 "$work/build.err")" >&2
+        continue
+    fi
+    if ! ( cd "$head" && locked env $head_env "$head_tandem" build "$head/benchmarks/$workload.tdm" -o "$head_bin" ) >"$work/build.err" 2>&1; then
+        echo "row $workload $size: head build failed: $(tail -n 1 "$work/build.err")" >&2
+        continue
+    fi
+    if [ -n "$base" ] && ! ( cd "$base" && locked env $base_env "$base_tandem" build "$base/benchmarks/$workload.tdm" -o "$base_bin" ) >"$work/build.err" 2>&1; then
+        echo "row $workload $size: base build failed: $(tail -n 1 "$work/build.err")" >&2
+        continue
+    fi
+
+    sub_args=""
+    [ "$size" != "one run" ] && sub_args=$size
+    pilot_min=""
+    i=0
+    while [ "$i" -lt 3 ]; do
+        if [ "$knob" = env ]; then
+            out=$(run_cmd "BENCH_REPEAT=1" "$head_bin" $sub_args 2>/dev/null)
+        else
+            out=$(run_cmd "" "$head_bin" $(round_argv "$workload" "$size" "$knob" 1) 2>/dev/null)
+        fi
+        v=$(printf '%s\n' "$out" | elapsed_of)
+        if [ -n "$v" ]; then
+            if [ -z "$pilot_min" ] || awk -v a="$v" -v b="$pilot_min" 'BEGIN { exit !(a < b) }'; then
+                pilot_min=$v
+            fi
+        fi
+        i=$((i + 1))
+    done
+    repeat=$(awk -v ms="$pilot_min" 'BEGIN { if (ms <= 0) { print 1 } else { r = 50.0 / ms; if (r < 1) r = 1; printf "%d", r + 0.999999 } }')
+    printf '  %-20s %-10s pilot %8s ms  repeat %s\n' "$workload" "$size" "$pilot_min" "$repeat"
 done
 exit 0
