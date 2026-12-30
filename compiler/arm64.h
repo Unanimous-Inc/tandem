@@ -68,6 +68,7 @@ bool arm64_sub_reg(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is
 bool arm64_mul(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64);
 bool arm64_sdiv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64);
 bool arm64_udiv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64);
+bool arm64_msub(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, Arm64Reg ra, bool is64);
 bool arm64_and_reg(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64);
 bool arm64_orr_reg(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64);
 bool arm64_eor_reg(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64);
