@@ -520,3 +520,246 @@ static void emit_call(FnGen *g, const IrInst *i, PendingReloc **relocs,
     if (i->type != IR_T_VOID && i->id != IR_NOVAL)
         emit_slot_store(g, ARM64_X0, g->slot[i->id]);
 }
+
+static void emit_function_body(FnGen *g, const IrFunc *f, PendingReloc **relocs,
+                               size_t *nrelocs, size_t *caprelocs) {
+    uint32_t out[4];
+    int pn = arm64_prologue(out, g->frame_bytes);
+    if (pn == 0) {
+        fg_fail(g, "arm64 prologue refused the frame size");
+        return;
+    }
+    for (int k = 0; k < pn; k++) {
+        if (k == 0) fg_raw(g, out[k], "stp x29, x30, [sp, #-16]!");
+        else if (k == 1) fg_raw(g, out[k], "mov x29, sp");
+        else fg_raw(g, out[k], "sub sp, sp, #%u", g->frame_bytes);
+    }
+
+    for (uint32_t k = 0; k < f->nparams; k++) {
+        if (k >= 8) {
+            fg_fail(g, "arm64 core call convention supports at most 8 arguments");
+            return;
+        }
+        emit_slot_store(g, (Arm64Reg)(ARM64_X0 + k), g->slot[k]);
+    }
+
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        const IrBlock *b = f->blocks[bi];
+        fg_place_label(g, b->id);
+        for (const IrInst *i = b->first; i; i = i->next) {
+            if (i->op == IR_PHI) continue;
+            if (ir_op_is_terminator(i->op)) {
+                if (i->op == IR_BR) {
+                    emit_phi_copies(g, b, i->u.br.dest);
+                    char ln[64];
+                    fg_branch(g, FIX_B, i->u.br.dest->id, 0, ARM64_XZR, true,
+                              "b %s", label_name(g, i->u.br.dest->id, ln, sizeof ln));
+                } else if (i->op == IR_CONDBR) {
+                    emit_slot_load(g, ARM64_X9, g->slot[i->u.condbr.cond], true);
+                    uint32_t w = 0;
+                    bool ok = arm64_cmp_imm(&w, ARM64_X9, 0, false, true);
+                    fg_fixed(g, ok, w, "cmp x9, #0");
+                    int lfalse = fg_new_label(g);
+                    char ln[64], lt[64], lf[64];
+                    fg_branch(g, FIX_BCOND, lfalse, ARM64_COND_EQ, ARM64_XZR, true,
+                              "b.eq %s", label_name(g, lfalse, ln, sizeof ln));
+                    emit_phi_copies(g, b, i->u.condbr.t);
+                    fg_branch(g, FIX_B, i->u.condbr.t->id, 0, ARM64_XZR, true,
+                              "b %s", label_name(g, i->u.condbr.t->id, lt, sizeof lt));
+                    fg_place_label(g, lfalse);
+                    emit_phi_copies(g, b, i->u.condbr.f);
+                    fg_branch(g, FIX_B, i->u.condbr.f->id, 0, ARM64_XZR, true,
+                              "b %s", label_name(g, i->u.condbr.f->id, lf, sizeof lf));
+                } else if (i->op == IR_RET) {
+                    if (i->u.ret.val != IR_NOVAL)
+                        emit_slot_load(g, ARM64_X0, g->slot[i->u.ret.val], true);
+                    int en = arm64_epilogue(out, g->frame_bytes);
+                    if (en == 0) {
+                        fg_fail(g, "arm64 epilogue refused the frame size");
+                        return;
+                    }
+                    for (int k = 0; k < en; k++) {
+                        if (k == 0 && g->frame_bytes != 0)
+                            fg_raw(g, out[k], "add sp, sp, #%u", g->frame_bytes);
+                        else if (k == en - 1) fg_raw(g, out[k], "ret");
+                        else fg_raw(g, out[k], "ldp x29, x30, [sp], #16");
+                    }
+                } else {
+                    fg_fail(g, "arm64 core codegen cannot lower this terminator");
+                }
+                continue;
+            }
+            switch (i->op) {
+                case IR_CONST:
+                    emit_const(g, i);
+                    break;
+                case IR_ADD: case IR_SUB: case IR_MUL: case IR_SDIV: case IR_UDIV:
+                case IR_SREM: case IR_UREM: case IR_AND: case IR_OR: case IR_XOR:
+                case IR_SHL: case IR_LSHR: case IR_ASHR:
+                    emit_binary(g, i);
+                    break;
+                case IR_NEG: {
+                    bool i32 = i->type == IR_T_I32;
+                    emit_slot_load(g, ARM64_X9, g->slot[i->u.bin.a], !i32);
+                    uint32_t w = 0;
+                    char r1[16], r2[16];
+                    bool ok = arm64_sub_reg(&w, ARM64_X9, ARM64_XZR, ARM64_X9, !i32);
+                    fg_fixed(g, ok, w, "neg %s, %s",
+                             reg_name(ARM64_X9, !i32, r1, sizeof r1),
+                             reg_name(ARM64_X9, !i32, r2, sizeof r2));
+                    emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+                    break;
+                }
+                case IR_ICMP:
+                    emit_icmp(g, i);
+                    break;
+                case IR_ALLOCA: {
+                    uint32_t off = g->alloca_off[i->id];
+                    uint32_t w = 0;
+                    bool ok = arm64_add_imm(&w, ARM64_X9, ARM64_SP, off, false, true);
+                    fg_fixed(g, ok, w, "add x9, sp, #%u", off);
+                    emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+                    break;
+                }
+                case IR_LOAD:
+                    emit_load(g, i);
+                    break;
+                case IR_STORE:
+                    emit_store(g, i);
+                    break;
+                case IR_GEP: {
+                    emit_slot_load(g, ARM64_X9, g->slot[i->u.gep.base], true);
+                    emit_slot_load(g, ARM64_X10, g->slot[i->u.gep.off], true);
+                    uint32_t w = 0;
+                    bool ok = arm64_add_reg(&w, ARM64_X9, ARM64_X9, ARM64_X10, true);
+                    fg_fixed(g, ok, w, "add x9, x9, x10");
+                    emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+                    break;
+                }
+                case IR_CALL:
+                case IR_CALLI:
+                    emit_call(g, i, relocs, nrelocs, caprelocs);
+                    break;
+                case IR_TRUNC:
+                    // In the frame-slot model a narrow value is already the low
+                    // bits of its 8-byte slot; copying keeps those bits.
+                    emit_slot_load(g, ARM64_X9, g->slot[i->u.conv.v], true);
+                    emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+                    break;
+                default:
+                    fg_fail(g, "arm64 core codegen cannot lower this IR instruction");
+                    break;
+            }
+            if (g->failed) return;
+        }
+    }
+}
+
+static void append_code(Arm64Code *out, FnGen *g, PendingReloc *relocs, size_t nrelocs) {
+    size_t base = out->nwords;
+    if (out->nwords + g->ninsns > out->capwords) {
+        out->capwords = out->nwords + g->ninsns + 64;
+        out->words = (uint32_t *)realloc(out->words, out->capwords * sizeof(uint32_t));
+        if (!out->words) abort();
+    }
+    buf_printf(&out->listing, "%s:\n", g->f->name);
+    for (size_t i = 0; i < g->nitems; i++) {
+        Item *it = &g->items[i];
+        if (it->kind == ITEM_LABEL) {
+            char lb[128];
+            buf_printf(&out->listing, "  %s:\n", label_name(g, it->label_id, lb, sizeof lb));
+        } else {
+            out->words[out->nwords++] = it->word;
+            buf_printf(&out->listing, "  %6zu: %08x  %s\n", (base + it->word_index) * 4,
+                       it->word, it->text ? it->text : "");
+        }
+    }
+    for (size_t i = 0; i < nrelocs; i++) {
+        if (out->nrelocs == out->caprelocs) {
+            out->caprelocs = out->caprelocs ? out->caprelocs * 2 : 16;
+            out->relocs = (struct Arm64Reloc *)realloc(
+                out->relocs, out->caprelocs * sizeof(*out->relocs));
+            if (!out->relocs) abort();
+        }
+        out->relocs[out->nrelocs].word = base + relocs[i].word_index;
+        out->relocs[out->nrelocs].symbol = relocs[i].symbol;
+        out->nrelocs++;
+    }
+}
+
+static bool finalize_fn(FnGen *g) {
+    for (size_t i = 0; i < g->nitems; i++) {
+        Item *it = &g->items[i];
+        if (it->kind != ITEM_INSN || it->fix == FIX_NONE) continue;
+        if (it->target_label < 0 || (size_t)it->target_label >= g->nlabels ||
+            g->label_pos[it->target_label] < 0) {
+            fg_fail(g, "branch target label was never placed");
+            return false;
+        }
+        int64_t off = ((int64_t)g->label_pos[it->target_label] -
+                       (int64_t)it->word_index) * 4;
+        uint32_t w = 0;
+        bool ok = false;
+        switch (it->fix) {
+            case FIX_B:
+                ok = arm64_b(&w, off);
+                break;
+            case FIX_BCOND:
+                ok = arm64_b_cond(&w, (Arm64Cond)it->cond, off);
+                break;
+            case FIX_CBZ:
+                ok = arm64_cbz(&w, it->rt, off, it->is64);
+                break;
+            case FIX_CBNZ:
+                ok = arm64_cbnz(&w, it->rt, off, it->is64);
+                break;
+            default:
+                break;
+        }
+        if (!ok) {
+            fg_fail(g, "arm64 branch encoder refused a resolved offset");
+            return false;
+        }
+        it->word = w;
+    }
+    return true;
+}
+
+bool arm64_emit_module(const IrModule *m, Arm64Code *out) {
+    for (const IrFunc *f = m->funcs; f; f = f->next) {
+        if (f->is_decl) continue;
+        FnGen g;
+        fg_init(&g, f);
+        if (!layout_fn(&g)) {
+            fg_free(&g);
+            return false;
+        }
+        PendingReloc *relocs = NULL;
+        size_t nrelocs = 0, caprelocs = 0;
+        emit_function_body(&g, f, &relocs, &nrelocs, &caprelocs);
+        if (!g.failed && !finalize_fn(&g)) g.failed = true;
+        if (g.failed) {
+            for (size_t i = 0; i < nrelocs; i++) free(relocs[i].symbol);
+            free(relocs);
+            fg_free(&g);
+            return false;
+        }
+        append_code(out, &g, relocs, nrelocs);
+        free(relocs);
+        fg_free(&g);
+    }
+    return true;
+}
+
+void arm64_code_init(Arm64Code *c) {
+    memset(c, 0, sizeof *c);
+    buf_init(&c->listing);
+}
+
+void arm64_code_free(Arm64Code *c) {
+    free(c->words);
+    if (c->listing.data) free(c->listing.data);
+    for (size_t i = 0; i < c->nrelocs; i++) free(c->relocs[i].symbol);
+    free(c->relocs);
+    memset(c, 0, sizeof *c);
+}
