@@ -1,0 +1,37 @@
+// The runtime-in-Tandem objects port at the struct level: an Inst header and
+// its field slots written through the port's buffer helpers match the offsets
+// the language's own class instances use.
+import * as objects from "../../runtime/tdm/objects.tdm";
+import * as core from "../../runtime/tdm/core.tdm";
+
+class Pair {
+  a: f64 = 0;
+  b: f64 = 0;
+}
+
+const p = new Pair();
+const ibuf = memory.alloc(40);
+const isize = 40;
+unsafe {
+  objects.objects_inst_init(memory.view(ibuf.ptr(), isize), 0x7FFA000000001234w, 3);
+  assert(objects.objects_inst_size(memory.view(ibuf.ptr(), isize)) == 40);
+  assert(objects.objects_inst_klass(memory.view(ibuf.ptr(), isize)) == 0x7FFA000000001234w);
+  assert(objects.objects_inst_field_get(memory.view(ibuf.ptr(), isize), 0) == 0x7FF9000000000003w);
+  objects.objects_inst_field_set(memory.view(ibuf.ptr(), isize), 0, core.core_from_int(10));
+  objects.objects_inst_field_set(memory.view(ibuf.ptr(), isize), 1, core.core_from_int(20));
+}
+memory.free(ibuf);
+
+const fields = memory.alloc(48);
+const fsize = 48;
+unsafe {
+  core.core_buf_arr_init(memory.view(fields.ptr(), fsize), 2);
+  core.core_buf_arr_push(memory.view(fields.ptr(), fsize), core.core_from_int(10));
+  core.core_buf_arr_push(memory.view(fields.ptr(), fsize), core.core_from_int(20));
+  p.a = core.core_to_int(core.core_buf_arr_get(memory.view(fields.ptr(), fsize), 0)) as f64;
+  p.b = core.core_to_int(core.core_buf_arr_get(memory.view(fields.ptr(), fsize), 1)) as f64;
+}
+memory.free(fields);
+assert(p.a == 10);
+assert(p.b == 20);
+println("objects layout ok");
