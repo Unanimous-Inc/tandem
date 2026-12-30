@@ -133,3 +133,36 @@ bool arm64_sdiv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64)
 bool arm64_udiv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
     return dp2src(out, 0x9AC00800u, 0x1AC00800u, rd, rn, rm, is64);
 }
+
+bool arm64_lslv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    return dp2src(out, 0x9AC02000u, 0x1AC02000u, rd, rn, rm, is64);
+}
+
+bool arm64_lsrv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    return dp2src(out, 0x9AC02400u, 0x1AC02400u, rd, rn, rm, is64);
+}
+
+bool arm64_asrv(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    return dp2src(out, 0x9AC02800u, 0x1AC02800u, rd, rn, rm, is64);
+}
+
+bool arm64_and_reg(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    if (!reg_ok(rd, false) || !reg_ok(rn, false) || !reg_ok(rm, false)) return false;
+    *out = (is64 ? 0x8A000000u : 0x0A000000u) |
+           (reg_field(rm) << 16) | (reg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
+
+bool arm64_orr_reg(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    if (!reg_ok(rd, false) || !reg_ok(rn, false) || !reg_ok(rm, false)) return false;
+    *out = (is64 ? 0xAA000000u : 0x2A000000u) |
+           (reg_field(rm) << 16) | (reg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
+
+bool arm64_eor_reg(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    if (!reg_ok(rd, false) || !reg_ok(rn, false) || !reg_ok(rm, false)) return false;
+    *out = (is64 ? 0xCA000000u : 0x4A000000u) |
+           (reg_field(rm) << 16) | (reg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
