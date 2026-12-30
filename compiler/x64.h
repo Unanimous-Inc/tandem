@@ -22,6 +22,7 @@ typedef struct X64Ctx {
     int label_seq;
     uint32_t saved_mask; // callee-saved regs actually used (rbx,r12..r15 bits 0..4)
     bool have_frame;
+    bool local_gc;
 } X64Ctx;
 
 // Append one line of assembly text (fmt does not need a trailing newline).
@@ -37,6 +38,7 @@ int x64_new_label(X64Ctx *ctx);
 
 // Emit a whole module as x86-64 assembly text.
 bool x64_emit_module(const IrModule *m, Buf *out);
+bool x64_emit_module_mode(const IrModule *m, Buf *out, bool local_gc);
 
 // Emit one function. Returns false on an unsupported instruction.
 bool x64_emit_func(X64Ctx *ctx, const IrFunc *fn);
@@ -78,5 +80,6 @@ bool x64_layout_emit(X64Ctx *ctx, const IrInst *i);
 // Lower an analysed program to our IR. Supports the integer core and the
 // minimal std surface examples/01-hello.tdm needs.
 IrModule *x64_lower_program(Analyzed *a, int tier);
+IrModule *x64_lower_runtime_module(Analyzed *a, DynSurface *surface, const char *tag);
 
 #endif
