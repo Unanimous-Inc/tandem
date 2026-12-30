@@ -7726,6 +7726,14 @@ static Val emit_member(IRGen *g, FnEmitter *f, Node *e) {
                 Val v = {out, REP_DOUBLE};
                 return v;
             }
+            if (e->as.member.lengthOf == 3) {
+                declare(g, "tandem_buffer_length", "i64 (i64, i32, i32)");
+                char *out = tmp(f);
+                emit(f, "%s = call i64 @tandem_buffer_length(i64 %s, i32 %d, i32 %d)",
+                     out, obj, e->line, e->col);
+                Val v = {out, REP_I64};
+                return v;
+            }
             char *ptr = tmp(f);
             emit(f, "%s = inttoptr i64 %s to ptr", ptr, ptr_of(f, obj));
             char *slot = tmp(f);
@@ -8893,6 +8901,65 @@ static Val emit_binary(IRGen *g, FnEmitter *f, BinOp op, Node *left, Node *right
     Val lv = emit_expr(g, f, left);
     Val rv = emit_expr(g, f, right);
 
+    // Exact 64-bit words: every operator stays in the runtime's word helpers so
+    // the value never passes through a double. The analyser has already
+    // refused a word mixed with a numeric width.
+    if (lt->k == TY_WORD && rt->k == TY_WORD) {
+        char *a = box(f, lv), *b = box(f, rv);
+        if (op == OP_EQ || op == OP_NE || op == OP_SEQ || op == OP_SNE) {
+            declare(g, "tandem_word_eq", "i1 (i64, i64)");
+            char *eq = tmp(f);
+            emit(f, "%s = call i1 @tandem_word_eq(i64 %s, i64 %s)", eq, a, b);
+            bool neg = op == OP_NE || op == OP_SNE;
+            char *out = tmp(f);
+            emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, eq,
+                 u64s(neg ? V_FALSE : V_TRUE), u64s(neg ? V_TRUE : V_FALSE));
+            Val v = {out, REP_I64};
+            return v;
+        }
+        if (comparison) {
+            declare(g, "tandem_word_cmp", "i32 (i64, i64)");
+            char *c = tmp(f);
+            emit(f, "%s = call i32 @tandem_word_cmp(i64 %s, i64 %s)", c, a, b);
+            const char *pred = op == OP_LT   ? "slt"
+                               : op == OP_GT ? "sgt"
+                               : op == OP_LE ? "sle"
+                                             : "sge";
+            char *cmp = tmp(f);
+            emit(f, "%s = icmp %s i32 %s, 0", cmp, pred, c);
+            char *out = tmp(f);
+            emit(f, "%s = select i1 %s, i64 %s, i64 %s", out, cmp, u64s(V_TRUE),
+                 u64s(V_FALSE));
+            Val v = {out, REP_I64};
+            return v;
+        }
+        const char *name =
+            op == OP_ADD   ? "tandem_word_add"
+            : op == OP_SUB ? "tandem_word_sub"
+            : op == OP_MUL ? "tandem_word_mul"
+            : op == OP_DIV ? "tandem_word_div"
+            : op == OP_MOD ? "tandem_word_mod"
+            : op == OP_BAND ? "tandem_word_and"
+            : op == OP_BOR  ? "tandem_word_or"
+            : op == OP_BXOR ? "tandem_word_xor"
+            : op == OP_SHL  ? "tandem_word_shl"
+            : op == OP_SHR || op == OP_USHR ? "tandem_word_shr"
+                            : NULL;
+        if (name) {
+            char *out = tmp(f);
+            if (op == OP_DIV || op == OP_MOD) {
+                declare(g, name, "i64 (i64, i64, i32, i32)");
+                emit(f, "%s = call i64 @%s(i64 %s, i64 %s, i32 %d, i32 %d)", out, name,
+                     a, b, line, col);
+            } else {
+                declare(g, name, "i64 (i64, i64)");
+                emit(f, "%s = call i64 @%s(i64 %s, i64 %s)", out, name, a, b);
+            }
+            Val v = {out, REP_I64};
+            return v;
+        }
+    }
+
     if (op == OP_ADD && (lt->k == TY_STRING || rt->k == TY_STRING)) {
         char *out = tmp(f);
         // `"k" + n`: both operand types are known, so the case can be named
@@ -9209,6 +9276,14 @@ static char *emit_cond(IRGen *g, FnEmitter *f, Node *e) {
 static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
     switch (e->kind) {
         case N_NUM: {
+            if (e->as.num.isWord) {
+                declare(g, "tandem_word_from_u64", "i64 (i64)");
+                char *v = tmp(f);
+                emit(f, "%s = call i64 @tandem_word_from_u64(i64 %s)", v,
+                     u64s(e->as.num.uval));
+                Val out = {v, REP_I64};
+                return out;
+            }
             Val v = {double_lit(e->as.num.value), REP_DOUBLE};
             return v;
         }
@@ -9403,8 +9478,30 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
         case N_LOGICAL:
             return emit_logical(g, f, e);
         case N_AS: {
-            Val inner = emit_expr(g, f, e->as.asExpr.expr);
+            Node *src = e->as.asExpr.expr;
+            Val inner = emit_expr(g, f, src);
             Ty *want = e->as.asExpr.ann ? ann_to_ty(e->as.asExpr.ann) : T_unknown;
+            Ty *have = src->t ? src->t : T_unknown;
+            if (want->k == TY_WORD && have->k != TY_WORD) {
+                declare(g, "tandem_word_from_number", "i64 (i64, i32, i32)");
+                char *out = tmp(f);
+                emit(f, "%s = call i64 @tandem_word_from_number(i64 %s, i32 %d, i32 %d)",
+                     out, box(f, inner), e->line, e->col);
+                Val v = {out, REP_I64};
+                return v;
+            }
+            if (have->k == TY_WORD && want->k == TY_NUMBER) {
+                declare(g, "tandem_word_to_number",
+                        "double (i64, i32, i32, i32, i32)");
+                char *out = tmp(f);
+                emit(f,
+                     "%s = call double @tandem_word_to_number(i64 %s, i32 %d, i32 %d, "
+                     "i32 %d, i32 %d)",
+                     out, box(f, inner), want->bits, want->signedInt ? 1 : 0, e->line,
+                     e->col);
+                Val v = {out, REP_DOUBLE};
+                return v;
+            }
             if (want->k == TY_NUMBER)
                 return (Val){unbox(g, f, inner, T_f64, e->line, e->col),
                              REP_DOUBLE};
