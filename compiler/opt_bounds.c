@@ -320,11 +320,51 @@ static int slot_nonneg(Ctx *c, IrVal slot, IrBlock *A, IrInst *at) {
 static int region_ok(Ctx *c, IrBlock *S, IrBlock *A, IrInst *access, IrBlock *D,
                      ValKey idxKey, ValKey contKey, int strchar);
 
+static int is_add_of_val_const(Ctx *c, IrVal v, IrVal base) {
+    const IrInst *d = ir_val_def(c->f, v);
+    if (!d) return 0;
+    if (d->op == IR_ADD) {
+        IrVal a = d->u.bin.a, bb = d->u.bin.b;
+        double k;
+        if ((a == base && val_const_num(c, bb, &k) && k >= 0) ||
+            (bb == base && val_const_num(c, a, &k) && k >= 0))
+            return 1;
+        return 0;
+    }
+    if (d->op == IR_CALL && d->u.call.callee &&
+        strcmp(d->u.call.callee, "tandem_add") == 0 && d->u.call.nargs >= 2) {
+        IrVal a = d->u.call.args[0], bb = d->u.call.args[1];
+        double k;
+        if ((a == base && val_const_num(c, bb, &k) && k >= 0) ||
+            (bb == base && val_const_num(c, a, &k) && k >= 0))
+            return 1;
+    }
+    return 0;
+}
+
+static int phi_nonneg(Ctx *c, IrVal v) {
+    const IrInst *d = ir_val_def(c->f, v);
+    if (!d || d->op != IR_PHI) return 0;
+    int has_init = 0;
+    for (uint32_t k = 0; k < d->u.phi.narms; k++) {
+        IrVal arm = d->u.phi.arms[k].val;
+        double cst;
+        if (val_const_num(c, arm, &cst)) {
+            if (cst < 0) return 0;
+            has_init = 1;
+            continue;
+        }
+        if (!is_add_of_val_const(c, arm, v)) return 0;
+    }
+    return has_init;
+}
+
 static int val_nonneg(Ctx *c, IrVal v, IrBlock *A, IrInst *at, const FactVec *facts) {
     double d;
     if (val_const_num(c, v, &d)) return d >= 0;
     ValKey k = canon_key(c, v);
     if (k.kind == 2 && slot_nonneg(c, k.id, A, at)) return 1;
+    if (k.kind == 1 && phi_nonneg(c, k.id)) return 1;
     for (int i = 0; i < facts->len; i++) {
         const Fact *f = &facts->items[i];
         if (f->kind != 1 && f->kind != 2) continue;

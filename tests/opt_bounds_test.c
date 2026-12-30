@@ -359,6 +359,52 @@ static const char *dominating_check =
     "  declare @tandem_index_get(i64, i64, i32, i32) -> i64\n"
     "}\n";
 
+// A promoted loop counter: the same shape as loop_index after local promotion
+// turns the alloca into a phi.
+static const char *loop_index_phi =
+    "module {\n"
+    "  const global @.Lc0 align 1 size 7 data 108 101 110 103 116 104 0\n"
+    "  global @g_a align 8 size 8\n"
+    "  func @main() -> i64 {\n"
+    "  entry:\n"
+    "    %2 = global @g_a\n"
+    "    %8 = const i64 0\n"
+    "    br loop\n"
+    "  loop:\n"
+    "    %4 = phi i64 [%8, entry], [%37, latch]\n"
+    "    %10 = load i64 %2 align 8\n"
+    "    %11 = global @.Lc0\n"
+    "    %12 = const i32 1\n"
+    "    %13 = const i32 1\n"
+    "    %14 = call @tandem_member_get(i64 %10, ptr %11, i32 %12, i32 %13) -> i64\n"
+    "    %15 = const i32 1\n"
+    "    %16 = const i32 1\n"
+    "    %17 = call @tandem_lt(i64 %4, i64 %14, i32 %15, i32 %16) -> i64\n"
+    "    %18 = call @tandem_truthy(i64 %17) -> i1\n"
+    "    condbr %18, body, done\n"
+    "  body:\n"
+    "    %19 = load i64 %2 align 8\n"
+    "    %24 = const i32 1\n"
+    "    %25 = const i32 1\n"
+    "    %32 = call @tandem_index_get(i64 %19, i64 %4, i32 %24, i32 %25) -> i64\n"
+    "    br latch\n"
+    "  latch:\n"
+    "    %34 = const i64 4607182418800017408\n"
+    "    %35 = const i32 1\n"
+    "    %36 = const i32 1\n"
+    "    %37 = call @tandem_add(i64 %4, i64 %34, i32 %35, i32 %36) -> i64\n"
+    "    br loop\n"
+    "  done:\n"
+    "    %38 = const i64 0\n"
+    "    ret i64 %38\n"
+    "  }\n"
+    "  declare @tandem_member_get(i64, ptr, i32, i32) -> i64\n"
+    "  declare @tandem_lt(i64, i64, i32, i32) -> i64\n"
+    "  declare @tandem_truthy(i64) -> i1\n"
+    "  declare @tandem_index_get(i64, i64, i32, i32) -> i64\n"
+    "  declare @tandem_add(i64, i64, i32, i32) -> i64\n"
+    "}\n";
+
 int main(void) {
     expect_text("loop charCodeAt", loop_charcode, 1,
                 "call @tandem_str_charcode_inbounds(", "call @tandem_method_call(");
@@ -373,6 +419,8 @@ int main(void) {
     expect_text("constant index past literal length", const_index_oob, 0,
                 "call @tandem_method_call(", "call @tandem_str_charcode_inbounds(");
     expect_text("dominating length check", dominating_check, 1,
+                "call @tandem_index_get_inbounds(", "call @tandem_index_get(");
+    expect_text("promoted phi counter", loop_index_phi, 1,
                 "call @tandem_index_get_inbounds(", "call @tandem_index_get(");
     if (failures) {
         fprintf(stderr, "opt_bounds_tests: %d of %d checks failed\n", failures, checks);
