@@ -7,7 +7,7 @@ const TAG_PTR = 0x7FFA000000000000w;
 const MASK48 = 0x0000FFFFFFFFFFFFw;
 
 assert(TAG_IMM != TAG_PTR);
-assert((TAG_PTR | 0x1234w) & MASK48 == 0x1234w);
+assert(((TAG_PTR | 0x1234w) & MASK48) == 0x1234w);
 assert(TAG_IMM + 1w == 0x7FF9000000000001w);
 assert(0w - 1w == 0xFFFFFFFFFFFFFFFFw);
 assert(0xFFFFFFFFFFFFFFFFw + 1w == 0w);
