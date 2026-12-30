@@ -293,3 +293,63 @@ bool arm64_ldr(uint32_t *out, Arm64Reg rt, Arm64Reg rn, int64_t byte_offset, int
 bool arm64_str(uint32_t *out, Arm64Reg rt, Arm64Reg rn, int64_t byte_offset, int size) {
     return load_store(out, rt, rn, byte_offset, size, false);
 }
+
+static bool pair(uint32_t *out, bool load, Arm64Reg rt1, Arm64Reg rt2, Arm64Reg rn,
+                 int64_t offset, Arm64PairMode mode, bool is64) {
+    if (!reg_ok(rt1, false) || !reg_ok(rt2, false) || !reg_ok(rn, true)) return false;
+    if ((int)mode < ARM64_PAIR_OFFSET || (int)mode > ARM64_PAIR_POST) return false;
+    int scale = is64 ? 8 : 4;
+    if ((offset % scale) != 0) return false;
+    int64_t scaled = offset / scale;
+    if (scaled < -64 || scaled > 63) return false;
+    uint32_t mode_bits = (mode == ARM64_PAIR_OFFSET ? 2u :
+                          mode == ARM64_PAIR_POST ? 1u : 3u) << 23;
+    uint32_t opc = is64 ? (2u << 30) : 0u;
+    *out = opc | (0x5u << 27) | mode_bits | (load ? (1u << 22) : 0u) |
+           (((uint32_t)scaled & 0x7Fu) << 15) |
+           (reg_field(rt2) << 10) | (reg_field(rn) << 5) | reg_field(rt1);
+    return true;
+}
+
+bool arm64_stp(uint32_t *out, Arm64Reg rt1, Arm64Reg rt2, Arm64Reg rn,
+               int64_t byte_offset, Arm64PairMode mode, bool is64) {
+    return pair(out, false, rt1, rt2, rn, byte_offset, mode, is64);
+}
+
+bool arm64_ldp(uint32_t *out, Arm64Reg rt1, Arm64Reg rt2, Arm64Reg rn,
+               int64_t byte_offset, Arm64PairMode mode, bool is64) {
+    return pair(out, true, rt1, rt2, rn, byte_offset, mode, is64);
+}
+
+int arm64_prologue(uint32_t out[4], uint32_t frame_bytes) {
+    if ((frame_bytes % 16) != 0 || frame_bytes > 4095u) return 0;
+    uint32_t w;
+    if (!arm64_stp(&w, ARM64_X29, ARM64_X30, ARM64_SP, -16, ARM64_PAIR_PRE, true)) return 0;
+    out[0] = w;
+    if (!arm64_mov_reg(&w, ARM64_X29, ARM64_SP, true)) return 0;
+    out[1] = w;
+    if (frame_bytes == 0) return 2;
+    if (!arm64_sub_imm(&w, ARM64_SP, ARM64_SP, frame_bytes, false, true)) return 0;
+    out[2] = w;
+    return 3;
+}
+
+int arm64_epilogue(uint32_t out[4], uint32_t frame_bytes) {
+    if ((frame_bytes % 16) != 0 || frame_bytes > 4095u) return 0;
+    int n = 0;
+    uint32_t w;
+    if (frame_bytes != 0) {
+        if (!arm64_add_imm(&w, ARM64_SP, ARM64_SP, frame_bytes, false, true)) return 0;
+        out[n++] = w;
+    }
+    if (!arm64_ldp(&w, ARM64_X29, ARM64_X30, ARM64_SP, 16, ARM64_PAIR_POST, true)) return 0;
+    out[n++] = w;
+    if (!arm64_ret(&w)) return 0;
+    out[n++] = w;
+    return n;
+}
+
+bool arm64_nop(uint32_t *out) {
+    *out = 0xD503201Fu;
+    return true;
+}
