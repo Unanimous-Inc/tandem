@@ -53,14 +53,23 @@ if [ -x "$tandem" ]; then
             "format: Mach-O 64" \
             "machine: arm64" \
             "type: OBJECT" \
-            "commands: 4 sizeofcmds=432" \
+            "commands: 5 sizeofcmds=512" \
             "LC_SEGMENT_64 segname=__TEXT" \
             "section=__TEXT,__text" \
             "section=__DATA,__const" \
             "section=__DATA,__data" \
             "LC_SYMTAB symoff=" \
             "LC_BUILD_VERSION platform=macOS minos=14.0 sdk=14.0 ntools=0" \
+            "LC_DYSYMTAB ilocalsym=0 nlocalsym=2 iextdefsym=2 nextdefsym=3 iundefsym=5 nundefsym=1" \
             "symbols: 6" \
+            "relocations: 8" \
+            "BRANCH26 pcrel=1 length=2 extern=1 symbol=5:_fixture_external" \
+            "PAGE21 pcrel=1 length=2 extern=1 symbol=1:_fixture_msg" \
+            "PAGEOFF12 pcrel=0 length=2 extern=1 symbol=1:_fixture_msg" \
+            "UNSIGNED pcrel=0 length=3 extern=1 symbol=1:_fixture_msg" \
+            "SUBTRACTOR pcrel=0 length=3 extern=1 symbol=1:_fixture_msg" \
+            "UNSIGNED pcrel=0 length=3 extern=1 symbol=3:_fixture_table" \
+            "UNSIGNED pcrel=0 length=3 extern=0 section=2" \
             "_fixture_entry type=SECT bind=GLOBAL sect=1" \
             "_fixture_external type=UNDF bind=GLOBAL sect=0"; do
             if ! grep -qF -- "$want" "$work/dump.txt"; then
@@ -70,6 +79,12 @@ if [ -x "$tandem" ]; then
         if ! grep -qF "_fixture_weak type=SECT bind=WEAK sect=1 desc=0x80" "$work/dump.txt"; then
             bad "objdump dump lacks the weak defined symbol"
         fi
+    fi
+    if ! "$work/macho_writer_test" scattered "$work/scattered.o"; then
+        bad "write and verify the scattered relocation object"
+    elif ! "$tandem" objdump "$work/scattered.o" >"$work/scattered.txt" 2>&1 ||
+        ! grep -qF "BRANCH26 pcrel=1 length=2 scattered=1 value=0x1000" "$work/scattered.txt"; then
+        bad "objdump dump of the scattered relocation object"
     fi
     if ! "$tandem" objdump --write-macho-fixture "$work/from_cli.o" >/dev/null 2>&1 ||
         [ ! -s "$work/from_cli.o" ]; then
