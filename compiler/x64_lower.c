@@ -708,6 +708,157 @@ static IrVal emit_builtin_call(L *l, Node *n, int bid) {
     return rt_call(l, fnname, IR_T_I64, pt, vals, 8);
 }
 
+static IrType own_ffi_type(CType *ct, bool *ok) {
+    *ok = true;
+    switch (ct->k) {
+        case CT_VOID: return IR_T_VOID;
+        case CT_BOOL:
+        case CT_I8:
+        case CT_U8: return IR_T_I8;
+        case CT_I16:
+        case CT_U16: return IR_T_I16;
+        case CT_I32:
+        case CT_U32: return IR_T_I32;
+        case CT_I64:
+        case CT_U64: return IR_T_I64;
+        case CT_F64: return IR_T_F64;
+        case CT_CSTRING:
+        case CT_PTR: return IR_T_PTR;
+        case CT_F32: *ok = false; return IR_T_VOID;
+    }
+    *ok = false;
+    return IR_T_VOID;
+}
+
+static bool own_ffi_signed(CType *ct) {
+    return ct->k == CT_I8 || ct->k == CT_I16 || ct->k == CT_I32 || ct->k == CT_I64;
+}
+
+static IrVal own_ffi_arg(L *l, Node *arg, CType *ct, int line, int col) {
+    IrVal v = emit_expr(l, arg);
+    bool ok = true;
+    IrType t = own_ffi_type(ct, &ok);
+    if (!ok) {
+        compile_error(line, col, "the own backend does not lower this C argument type yet");
+        return IR_NOVAL;
+    }
+    switch (ct->k) {
+        case CT_BOOL: {
+            IrType pt[1] = {IR_T_I64};
+            IrVal args[1] = {as_type(l, v, ast_type(arg), IR_T_I64)};
+            IrVal b = rt_call(l, "tandem_truthy", IR_T_I1, pt, args, 1);
+            return emit_inst(l, ir_conv(&l->b, IR_ZEXT, b, IR_T_I8));
+        }
+        case CT_CSTRING: {
+            IrType pt[1] = {IR_T_I64};
+            IrVal args[1] = {as_type(l, v, ast_type(arg), IR_T_I64)};
+            return rt_call(l, "tandem_ffi_cstring_ptr", IR_T_PTR, pt, args, 1);
+        }
+        case CT_PTR: {
+            IrType pt[1] = {IR_T_I64};
+            IrVal args[1] = {as_type(l, v, ast_type(arg), IR_T_I64)};
+            return rt_call(l, "tandem_ffi_ptr_value", IR_T_PTR, pt, args, 1);
+        }
+        case CT_F64:
+            compile_error(line, col, "the own backend does not lower a C f64 argument yet");
+            return IR_NOVAL;
+        case CT_F32:
+            compile_error(line, col, "the own backend does not lower a C f32 argument yet");
+            return IR_NOVAL;
+        default: {
+            IrVal x = as_type(l, v, ast_type(arg), IR_T_I64);
+            IrType pt[1] = {IR_T_I64};
+            IrVal args[1] = {x};
+            IrVal w = rt_call(l, own_ffi_signed(ct) ? "tandem_cabi_i64_from_value"
+                                                    : "tandem_cabi_u64_from_value",
+                              IR_T_I64, pt, args, 1);
+            if (t == IR_T_I64) return w;
+            return emit_inst(l, ir_conv(&l->b, IR_TRUNC, w, t));
+        }
+    }
+}
+
+static IrVal own_ffi_result(L *l, CType *ct, IrVal r, int line, int col) {
+    switch (ct->k) {
+        case CT_VOID:
+            return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+        case CT_BOOL: {
+            IrVal z = i32_const(l, 0);
+            IrVal b = emit_inst(l, ir_icmp(&l->b, IR_ICMP_NE, r, z));
+            IrVal n = emit_inst(l, ir_conv(&l->b, IR_ZEXT, b, IR_T_I64));
+            IrVal tag = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)TAG_IMM_V));
+            return emit_inst(l, ir_bin(&l->b, IR_OR, n, tag));
+        }
+        case CT_CSTRING: {
+            IrType pt[1] = {IR_T_PTR};
+            IrVal args[1] = {r};
+            return rt_call(l, "tandem_ffi_cstring_view", IR_T_I64, pt, args, 1);
+        }
+        case CT_PTR: {
+            IrType pt[1] = {IR_T_PTR};
+            IrVal args[1] = {r};
+            return rt_call(l, "tandem_ffi_ptr_view", IR_T_I64, pt, args, 1);
+        }
+        case CT_F64:
+        case CT_F32:
+            compile_error(line, col, "the own backend does not lower a C floating result yet");
+            return IR_NOVAL;
+        default: {
+            bool ok = true;
+            IrType got = own_ffi_type(ct, &ok);
+            IrVal w = r;
+            if (got != IR_T_I64)
+                w = emit_inst(l, ir_conv(&l->b,
+                                         own_ffi_signed(ct) ? IR_SEXT : IR_ZEXT, r,
+                                         IR_T_I64));
+            IrType pt[1] = {IR_T_I64};
+            IrVal args[1] = {w};
+            return rt_call(l, own_ffi_signed(ct) ? "tandem_cabi_value_from_i64"
+                                                 : "tandem_cabi_value_from_u64",
+                           IR_T_I64, pt, args, 1);
+        }
+    }
+}
+
+// A direct `extern "c"` call: the machine signature comes from the declared C
+// types, Tandem values are converted to and from those types, and the symbol
+// is called under its own name (the runtime objects provide it).
+static IrVal own_ffi_call(L *l, FnNode *fn, NodeVec *args, int line, int col) {
+    uint32_t np = (uint32_t)args->len;
+    if (np != (uint32_t)fn->cParams.len) {
+        compile_error(line, col, "'%s' expects %u argument(s), got %u", fn->name,
+                      fn->cParams.len, np);
+        return IR_NOVAL;
+    }
+    if (np > 32) {
+        compile_error(line, col, "too many arguments for C function '%s'", fn->name);
+        return IR_NOVAL;
+    }
+    IrType pt[32];
+    for (uint32_t i = 0; i < np; i++) {
+        bool ok = true;
+        pt[i] = own_ffi_type(fn->cParams.data[i], &ok);
+        if (!ok) {
+            compile_error(line, col, "the own backend does not lower a C f32 parameter yet");
+            return IR_NOVAL;
+        }
+    }
+    bool retok = true;
+    IrType rt = own_ffi_type(fn->cRet, &retok);
+    if (!retok) {
+        compile_error(line, col, "the own backend does not lower a C f32 result yet");
+        return IR_NOVAL;
+    }
+    IrVal vals[32];
+    for (uint32_t i = 0; i < np; i++)
+        vals[i] = own_ffi_arg(l, args->data[i], fn->cParams.data[i], line, col);
+    IrSig *sig = ir_sig(l->mod, rt, np, pt, false);
+    if (!ir_module_find_func(l->mod, fn->name))
+        ir_module_declare(l->mod, ir_strdup(l->mod, fn->name), sig);
+    IrVal r = emit_inst(l, ir_call(&l->b, fn->name, sig, vals, np, IR_CALL_NO_FAST));
+    return own_ffi_result(l, fn->cRet, r, line, col);
+}
+
 static IrVal emit_call(L *l, Node *n) {
     int bid = n->as.call.builtinId;
     if (bid == B_PRINTLN) return emit_builtin_print(l, n, true);
@@ -739,6 +890,19 @@ static IrVal emit_call(L *l, Node *n) {
         Sym *s = callee->as.name.sym;
         if (s && (s->kind == SYM_FN || s->constFn))
             target = s->fn ? s->fn : s->constFn;
+    }
+    if (target && target->isExtern && !target->cabi) {
+        if (target->externLazy) {
+            compile_error(n->line, n->col, "the own backend cannot resolve lazy symbol '%s'",
+                          target->name);
+            return IR_NOVAL;
+        }
+        for (uint32_t i = 0; i < (uint32_t)n->as.call.args.len; i++)
+            if (n->as.call.args.data[i]->kind == N_SPREAD) {
+                compile_error(n->line, n->col, "the own backend cannot spread into a C call yet");
+                return IR_NOVAL;
+            }
+        return own_ffi_call(l, target, &n->as.call.args, n->line, n->col);
     }
     if (!target) {
         if (l->std_tier && callee) {
@@ -952,6 +1116,14 @@ static IrVal name_table_ptr(L *l, StrVec *names) {
     return buf;
 }
 
+static IrVal class_value(L *l, ClassDecl *cls) {
+    if (!cls) return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+    if (cls->isNative && cls->nativeGlobal) return extern_global_load(l, cls->nativeGlobal);
+    Var *v = cls->sym ? var_find(l, cls->sym->id) : NULL;
+    if (v) return var_read(l, v);
+    return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+}
+
 static void emit_class_decl(L *l, ClassDecl *cls) {
     if (!cls || cls->isNative) return;
     if (cls->emitted) return;
@@ -969,14 +1141,7 @@ static void emit_class_decl(L *l, ClassDecl *cls) {
     IrVal fieldsPtr = name_table_ptr(l, &fieldNames);
     IrVal staticsPtr = name_table_ptr(l, &staticNames);
 
-    IrVal parentVal;
-    if (cls->parent) {
-        Var *pv = cls->parent->sym ? var_find(l, cls->parent->sym->id) : NULL;
-        parentVal = pv ? var_read(l, pv)
-                       : emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
-    } else {
-        parentVal = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
-    }
+    IrVal parentVal = class_value(l, cls->parent);
     IrVal namep = cstring_ptr(l, cls->name);
     IrVal a6[6] = {namep, parentVal, i32_const(l, (int)cls->fields.len), fieldsPtr,
                    i32_const(l, (int)cls->statics.len), staticsPtr};
@@ -1725,12 +1890,8 @@ static IrVal emit_expr(L *l, Node *n) {
             ClassDecl *cls = n->as.superCall.cls;
             if (!cls || !cls->parent) return IR_NOVAL;
             IrVal self = l->has_this ? l->this_val : 0;
-            Var *pv = cls->parent->sym ? var_find(l, cls->parent->sym->id) : NULL;
-            Var *cv = cls->sym ? var_find(l, cls->sym->id) : NULL;
-            IrVal parentv = pv ? var_read(l, pv)
-                               : emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
-            IrVal clsv = cv ? var_read(l, cv)
-                            : emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+            IrVal parentv = class_value(l, cls->parent);
+            IrVal clsv = class_value(l, cls);
             IrVal argc = IR_NOVAL;
             IrVal argv = emit_argv_ptr(l, &n->as.superCall.args, &argc);
             IrVal a[7] = {self, parentv, clsv, argc, argv,
@@ -2555,11 +2716,151 @@ static void emit_runtime_globals(IrModule *mod) {
     }
 }
 
-IrModule *x64_lower_program(Analyzed *a, int tier) {
+// One wrapper per exported function, under the name the C runtime calls. The
+// wrapper builds the exported closure over the module's own globals and goes
+// through `tandem_call`, so argument checking and defaults match a Tandem call.
+static void lower_runtime_export_wrappers(L *l, DynSurface *surface, const char *tag) {
+    IrModule *mod = l->mod;
+    for (int i = 0; i < dyn_surface_len(surface); i++) {
+        DynExport *e = dyn_surface_at(surface, i);
+        char name[256];
+        snprintf(name, sizeof name, "tdm_export_rt_%s_%s", tag, dyn_export_name(e));
+        IrType pt[8] = {IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64,
+                        IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64};
+        IrSig *sig = ir_sig(mod, IR_T_I64, 8, pt, false);
+        IrFunc *wf = ir_module_func(mod, ir_strdup(mod, name), sig, false);
+
+        IrFunc *sav_f = l->f;
+        IrBuilder sav_b = l->b;
+        Var *sav_vars = l->vars;
+        int sav_nvars = l->nvars, sav_capvars = l->capvars;
+        int sav_nloops = l->nloops;
+        IrType sav_ret = l->ret;
+        bool sav_term = l->terminated;
+        bool sav_has_this = l->has_this;
+        int sav_ncatch = l->ncatch;
+        bool sav_is_entry = l->is_entry;
+
+        l->f = wf;
+        l->vars = NULL;
+        l->nvars = l->capvars = 0;
+        l->nloops = 0;
+        l->ncatch = 0;
+        l->has_this = false;
+        l->ret = IR_T_I64;
+        l->terminated = false;
+        l->is_entry = false;
+        ir_builder_init(&l->b, mod, wf);
+        IrBlock *entry = ir_func_entry(wf);
+        ir_builder_at(&l->b, entry);
+        install_globals(l);
+        if (dyn_export_is_fn(e)) {
+            FnNode *target = dyn_export_fn(e);
+            IrVal fnv = emit_closure_value(l, target);
+            IrVal buf = entry_alloca(l, 48, 8);
+            for (int k = 0; k < 6; k++) {
+                IrVal slot = emit_inst(l, ir_gep_const(&l->b, buf, k * 8));
+                ir_store(&l->b, slot, (IrVal)(2 + k), 8);
+            }
+            IrVal args[5] = {fnv, (IrVal)1, buf, i32_const(l, 0), i32_const(l, 0)};
+            IrType cpt[5] = {IR_T_I64, IR_T_I32, IR_T_PTR, IR_T_I32, IR_T_I32};
+            IrVal r = rt_call(l, "tandem_call", IR_T_I64, cpt, args, 5);
+            ir_ret(&l->b, r);
+        } else {
+            Sym *s = dyn_export_sym(e);
+            char gname[64];
+            snprintf(gname, sizeof gname, ".Lg%d", s ? s->id : -1);
+            IrVal addr = emit_inst(l, ir_global_addr(&l->b, ir_strdup(mod, gname)));
+            IrVal v = emit_inst(l, ir_load(&l->b, addr, IR_T_I64, 8));
+            ir_ret(&l->b, v);
+        }
+
+        l->f = sav_f;
+        l->b = sav_b;
+        l->vars = sav_vars;
+        l->nvars = sav_nvars;
+        l->capvars = sav_capvars;
+        l->nloops = sav_nloops;
+        l->ret = sav_ret;
+        l->terminated = sav_term;
+        l->has_this = sav_has_this;
+        l->ncatch = sav_ncatch;
+        l->is_entry = sav_is_entry;
+    }
+}
+
+// The runtime module's load entry, called by the C twin before each dispatch.
+// It runs the module's top-level initialiser exactly once.
+static void lower_runtime_loader(L *l, const char *tag, const char *init_name,
+                                 IrSig *init_sig) {
+    IrModule *mod = l->mod;
+    char flag[128], loader[128];
+    snprintf(flag, sizeof flag, "tdm_loaded_rt_%s", tag);
+    snprintf(loader, sizeof loader, "tdm_rt_%s_load", tag);
+    if (!ir_module_find_global(mod, flag))
+        ir_module_global(mod, ir_strdup(mod, flag), 8, 8, false, false, NULL, 0)
+            ->is_internal = true;
+    IrSig *lsig = ir_sig0(mod, IR_T_I64);
+    IrFunc *lf = ir_module_func(mod, ir_strdup(mod, loader), lsig, false);
+
+    IrFunc *sav_f = l->f;
+    IrBuilder sav_b = l->b;
+    Var *sav_vars = l->vars;
+    int sav_nvars = l->nvars, sav_capvars = l->capvars;
+    int sav_nloops = l->nloops;
+    IrType sav_ret = l->ret;
+    bool sav_term = l->terminated;
+    bool sav_has_this = l->has_this;
+    int sav_ncatch = l->ncatch;
+    bool sav_is_entry = l->is_entry;
+
+    l->f = lf;
+    l->vars = NULL;
+    l->nvars = l->capvars = 0;
+    l->nloops = 0;
+    l->ncatch = 0;
+    l->has_this = false;
+    l->ret = IR_T_I64;
+    l->terminated = false;
+    l->is_entry = false;
+    ir_builder_init(&l->b, mod, lf);
+    IrBlock *entry = ir_func_entry(lf);
+    ir_builder_at(&l->b, entry);
+    IrVal faddr = emit_inst(l, ir_global_addr(&l->b, ir_strdup(mod, flag)));
+    IrVal was = emit_inst(l, ir_load(&l->b, faddr, IR_T_I64, 8));
+    IrVal zero = emit_inst(l, ir_const_int(&l->b, IR_T_I64, 0));
+    IrVal seen = emit_inst(l, ir_icmp(&l->b, IR_ICMP_NE, was, zero));
+    IrBlock *done = ir_block_new(lf, "done");
+    IrBlock *run = ir_block_new(lf, "run");
+    ir_condbr(&l->b, seen, done, run);
+    ir_builder_at(&l->b, run);
+    IrVal one = emit_inst(l, ir_const_int(&l->b, IR_T_I64, 1));
+    ir_store(&l->b, faddr, one, 8);
+    ir_call(&l->b, init_name, init_sig, NULL, 0, 0);
+    ir_br(&l->b, done);
+    ir_builder_at(&l->b, done);
+    ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, IR_T_I64, 0)));
+
+    l->f = sav_f;
+    l->b = sav_b;
+    l->vars = sav_vars;
+    l->nvars = sav_nvars;
+    l->capvars = sav_capvars;
+    l->nloops = sav_nloops;
+    l->ret = sav_ret;
+    l->terminated = sav_term;
+    l->has_this = sav_has_this;
+    l->ncatch = sav_ncatch;
+    l->is_entry = sav_is_entry;
+}
+
+static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
+                               const char *runtimeTag) {
+    bool runtime = runtimeTag != NULL;
     Program *prog = a->prog;
     module_init_order(prog);
     IrModule *mod = ir_module_new();
-    if (tier != TIER_CORE) emit_runtime_globals(mod);
+    if (tier != TIER_CORE && !runtime) emit_runtime_globals(mod);
     L l;
     memset(&l, 0, sizeof l);
     l.mod = mod;
@@ -2620,12 +2921,18 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
     }
 
     // The entry function: `tandem_entry` for std (the runtime's TandemFn ABI),
-    // `main` for core.
+    // `main` for core, or the runtime module's one-time initialiser.
     bool core = tier == TIER_CORE;
+    char initname[128];
     const char *entry_name = core ? "tandem_main_body" : "tandem_entry";
+    if (runtime) {
+        snprintf(initname, sizeof initname, "tdm_init_rt_%s", runtimeTag);
+        entry_name = initname;
+    }
     IrType ept[8] = {IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64,
                      IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64};
-    IrSig *esig = core ? ir_sig0(mod, IR_T_VOID) : ir_sig(mod, IR_T_I64, 8, ept, false);
+    IrSig *esig = (core || runtime) ? ir_sig0(mod, IR_T_VOID)
+                                    : ir_sig(mod, IR_T_I64, 8, ept, false);
     IrFunc *ef = ir_module_func(mod, entry_name, esig, false);
     l.f = ef;
     l.nvars = 0;
@@ -2642,7 +2949,9 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
         Module *mm = prog->initOrder.data[mi];
         for (int i = 0; i < mm->body.len; i++) {
             Node *st = mm->body.data[i];
-            if (st->kind == N_FN_DECL || st->kind == N_DECL) continue;
+            if (st->kind == N_FN_DECL || st->kind == N_DECL ||
+                st->kind == N_EXTERN_DECL)
+                continue;
             declare_locals(&l, st);
         }
     }
@@ -2650,16 +2959,27 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
         Module *mm = prog->initOrder.data[mi];
         for (int i = 0; i < mm->body.len && !l.terminated; i++) {
             Node *st = mm->body.data[i];
-            if (st->kind == N_FN_DECL) continue;
+            if (st->kind == N_FN_DECL || st->kind == N_EXTERN_DECL) continue;
             emit_stmt(&l, st);
         }
     }
     if (!cur_block_terminated(&l)) {
-        if (core) ir_ret_void(&l.b);
+        if (core || runtime) ir_ret_void(&l.b);
         else ir_ret(&l.b, emit_inst(&l, ir_const_int(&l.b, IR_T_I64, (int64_t)V_UNDEF_V)));
     }
 
-    if (core) {
+    if (runtime) {
+        lower_runtime_export_wrappers(&l, surface, runtimeTag);
+        lower_runtime_loader(&l, runtimeTag, entry_name, esig);
+        char loader[128];
+        snprintf(loader, sizeof loader, "tdm_rt_%s_load", runtimeTag);
+        for (IrFunc *f = mod->funcs; f; f = f->next) {
+            if (f->is_decl) continue;
+            if (strncmp(f->name, "tdm_export_rt_", 14) == 0) continue;
+            if (strcmp(f->name, loader) == 0) continue;
+            f->is_internal = true;
+        }
+    } else if (core) {
         // C entry: call the program's `main` (if any) and return its value.
         IrFunc *mainfn = NULL;
         for (int i = 0; i < prog->mainModule->body.len; i++) {
@@ -2708,4 +3028,12 @@ IrModule *x64_lower_program(Analyzed *a, int tier) {
     free(l.cstr_vals);
     free(l.cstr_names);
     return mod;
+}
+
+IrModule *x64_lower_program(Analyzed *a, int tier) {
+    return lower_program(a, tier, NULL, NULL);
+}
+
+IrModule *x64_lower_runtime_module(Analyzed *a, DynSurface *surface, const char *tag) {
+    return lower_program(a, TIER_STD, surface, tag);
 }

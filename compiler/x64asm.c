@@ -1903,7 +1903,7 @@ static bool parse_int(const char **ps, int64_t *out) {
     const char *s = skip_ws(*ps);
     char *end = NULL;
     errno = 0;
-    long long v = strtoll(s, &end, 0);
+    unsigned long long v = strtoull(s, &end, 0);
     if (end == s || errno != 0) return false;
     *out = (int64_t)v;
     *ps = end;

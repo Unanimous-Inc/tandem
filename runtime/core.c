@@ -5464,9 +5464,9 @@ static double number_of(Value v) {
 }
 
 bool tandem_loose_eq(Value a, Value b) {
+    if (is_num(a) && is_num(b)) return to_double(a) == to_double(b);
     if (a == b) return true;
     if (is_word_value(a) && is_word_value(b)) return tandem_word_eq(a, b);
-    if (is_num(a) && is_num(b)) return to_double(a) == to_double(b);
     if (is_str(a) && is_str(b)) return tandem_str_eq(a, b);
     if (a == V_NULL || a == V_UNDEF) return b == V_NULL || b == V_UNDEF;
     if (b == V_NULL || b == V_UNDEF) return false;
