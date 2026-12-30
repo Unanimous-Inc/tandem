@@ -260,3 +260,36 @@ bool arm64_ret_reg(uint32_t *out, Arm64Reg rn) {
     *out = 0xD65F0000u | (reg_field(rn) << 5);
     return true;
 }
+
+static bool load_store(uint32_t *out, Arm64Reg rt, Arm64Reg rn,
+                       int64_t offset, int size, bool load) {
+    if (size != 1 && size != 2 && size != 4 && size != 8) return false;
+    if (!reg_ok(rt, false) || !reg_ok(rn, true)) return false;
+    int log2 = size == 1 ? 0 : size == 2 ? 1 : size == 4 ? 2 : 3;
+    if (offset >= 0) {
+        int64_t scaled = offset / size;
+        if (offset % size == 0 && scaled <= 4095) {
+            uint32_t base = load ? 0x39400000u : 0x39000000u;
+            *out = ((uint32_t)log2 << 30) | base |
+                   ((uint32_t)scaled << 10) |
+                   (reg_field(rn) << 5) | reg_field(rt);
+            return true;
+        }
+    }
+    if (offset >= -256 && offset <= 255) {
+        uint32_t base = load ? 0x38400000u : 0x38000000u;
+        *out = ((uint32_t)log2 << 30) | base |
+               (((uint32_t)offset & 0x1FFu) << 12) |
+               (reg_field(rn) << 5) | reg_field(rt);
+        return true;
+    }
+    return false;
+}
+
+bool arm64_ldr(uint32_t *out, Arm64Reg rt, Arm64Reg rn, int64_t byte_offset, int size) {
+    return load_store(out, rt, rn, byte_offset, size, true);
+}
+
+bool arm64_str(uint32_t *out, Arm64Reg rt, Arm64Reg rn, int64_t byte_offset, int size) {
+    return load_store(out, rt, rn, byte_offset, size, false);
+}
