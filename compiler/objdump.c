@@ -6,6 +6,7 @@
 // has not bounds-checked.
 
 #include "elf.h"
+#include "macho.h"
 
 typedef struct {
     const unsigned char *bytes;
@@ -204,10 +205,14 @@ static bool parse_sections(const FileBytes *f, ViewSec *secs, uint64_t shoff, ui
     return true;
 }
 
+static int macho_dump_object(const char *path, const unsigned char *buf, size_t len);
+
 static int dump_object(const char *path, const unsigned char *buf, size_t len) {
     FileBytes f = {buf, len};
+    if (len >= 4 && buf[0] == 0xcf && buf[1] == 0xfa && buf[2] == 0xed && buf[3] == 0xfe)
+        return macho_dump_object(path, buf, len);
     if (len < 64 || memcmp(buf, "\x7f" "ELF", 4) != 0) {
-        fprintf(stderr, "tandem objdump: %s: not an ELF file\n", path);
+        fprintf(stderr, "tandem objdump: %s: not an ELF or Mach-O file\n", path);
         return 1;
     }
     if (buf[4] != 2) {
@@ -407,6 +412,223 @@ static int dump_object(const char *path, const unsigned char *buf, size_t len) {
     return 0;
 }
 
+
+// ---- Mach-O 64 reader ----------------------------------------------------
+
+typedef struct {
+    char segname[17];
+    char sectname[17];
+    uint64_t addr, size;
+    uint32_t offset, align, flags;
+} MachViewSec;
+
+static void macho_name16(const unsigned char *p, char out[17]) {
+    int n = 0;
+    while (n < 16 && p[n]) {
+        out[n] = (char)p[n];
+        n++;
+    }
+    out[n] = 0;
+}
+
+static const char *macho_cpu_name(uint32_t c) {
+    switch (c) {
+    case 0x0100000c: return "arm64";
+    case 0x01000007: return "x86-64";
+    default: return "unknown";
+    }
+}
+
+static const char *macho_cmd_name(uint32_t c) {
+    switch (c) {
+    case TMACH_LC_SEGMENT_64: return "LC_SEGMENT_64";
+    case TMACH_LC_SYMTAB: return "LC_SYMTAB";
+    case TMACH_LC_BUILD_VERSION: return "LC_BUILD_VERSION";
+    default: return "LC_UNKNOWN";
+    }
+}
+
+static const char *macho_sym_type_name(uint8_t t) {
+    switch (t & 0x0e) {
+    case TMACH_N_UNDF: return "UNDF";
+    case TMACH_N_SECT: return "SECT";
+    default: return "OTHER";
+    }
+}
+
+static const char *macho_sym_bind_name(uint8_t t, uint16_t desc) {
+    if (!(t & TMACH_N_EXT)) return "LOCAL";
+    if (desc & (TMACH_N_WEAK_DEF | TMACH_N_WEAK_REF)) return "WEAK";
+    return "GLOBAL";
+}
+
+static int macho_dump_object(const char *path, const unsigned char *buf, size_t len) {
+    FileBytes f = {buf, len};
+    if (len < 32) {
+        fprintf(stderr, "tandem objdump: %s: truncated Mach-O header\n", path);
+        return 1;
+    }
+    uint32_t magic, cputype, cpusubtype, filetype, ncmds, sizeofcmds, hflags, reserved;
+    rd_u32(&f, 0, &magic);
+    rd_u32(&f, 4, &cputype);
+    rd_u32(&f, 8, &cpusubtype);
+    rd_u32(&f, 12, &filetype);
+    rd_u32(&f, 16, &ncmds);
+    rd_u32(&f, 20, &sizeofcmds);
+    rd_u32(&f, 24, &hflags);
+    rd_u32(&f, 28, &reserved);
+    printf("file: %s\n", path);
+    printf("format: Mach-O 64\n");
+    printf("machine: %s\n", macho_cpu_name(cputype));
+    printf("type: %s\n", filetype == TMACH_MH_OBJECT ? "OBJECT" : "other");
+    printf("subtype: 0x%x flags=0x%x reserved=%u\n", cpusubtype, hflags, reserved);
+    printf("commands: %u sizeofcmds=%u\n", ncmds, sizeofcmds);
+    if (32 + (uint64_t)sizeofcmds > len) {
+        fprintf(stderr, "tandem objdump: %s: load commands run past the file\n", path);
+        return 1;
+    }
+    MachViewSec *secs = NULL;
+    int nsec = 0, secCap = 0;
+    uint32_t symoff = 0, nsyms = 0, stroff = 0, strsize = 0;
+    bool haveSymtab = false;
+    uint64_t at = 32;
+    for (uint32_t i = 0; i < ncmds; i++) {
+        uint32_t cmd, cmdsize;
+        if (!rd_u32(&f, at, &cmd) || !rd_u32(&f, at + 4, &cmdsize) || cmdsize < 8 ||
+            at + cmdsize > len) {
+            fprintf(stderr, "tandem objdump: %s: bad load command %u\n", path, i);
+            free(secs);
+            return 1;
+        }
+        if (cmd == TMACH_LC_SEGMENT_64) {
+            if (cmdsize < 72) {
+                fprintf(stderr, "tandem objdump: %s: short LC_SEGMENT_64\n", path);
+                free(secs);
+                return 1;
+            }
+            char segname[17];
+            macho_name16(buf + at + 8, segname);
+            uint64_t vmaddr, vmsize, fileoff, filesize;
+            uint32_t maxprot, initprot, nsects, sflags;
+            rd_u64(&f, at + 24, &vmaddr);
+            rd_u64(&f, at + 32, &vmsize);
+            rd_u64(&f, at + 40, &fileoff);
+            rd_u64(&f, at + 48, &filesize);
+            rd_u32(&f, at + 56, &maxprot);
+            rd_u32(&f, at + 60, &initprot);
+            rd_u32(&f, at + 64, &nsects);
+            rd_u32(&f, at + 68, &sflags);
+            if (72 + (uint64_t)nsects * 80 > cmdsize) {
+                fprintf(stderr, "tandem objdump: %s: segment sections run past the command\n",
+                        path);
+                free(secs);
+                return 1;
+            }
+            printf("  %s segname=%s vmaddr=0x%" PRIx64 " vmsize=0x%" PRIx64
+                   " fileoff=0x%" PRIx64 " filesize=0x%" PRIx64
+                   " maxprot=%u initprot=%u nsects=%u flags=0x%x\n",
+                   macho_cmd_name(cmd), segname, vmaddr, vmsize, fileoff, filesize, maxprot,
+                   initprot, nsects, sflags);
+            for (uint32_t j = 0; j < nsects; j++) {
+                uint64_t sa = at + 72 + (uint64_t)j * 80;
+                if (nsec == secCap) {
+                    secCap = secCap ? secCap * 2 : 8;
+                    secs = realloc(secs, (size_t)secCap * sizeof *secs);
+                }
+                MachViewSec *s = &secs[nsec++];
+                macho_name16(buf + sa, s->sectname);
+                macho_name16(buf + sa + 16, s->segname);
+                rd_u64(&f, sa + 32, &s->addr);
+                rd_u64(&f, sa + 40, &s->size);
+                rd_u32(&f, sa + 48, &s->offset);
+                rd_u32(&f, sa + 52, &s->align);
+                rd_u32(&f, sa + 64, &s->flags);
+                printf("    section=%s,%s addr=0x%" PRIx64 " size=0x%" PRIx64
+                       " offset=0x%x align=%u flags=0x%x\n",
+                       s->segname, s->sectname, s->addr, s->size, s->offset, s->align,
+                       s->flags);
+            }
+        } else if (cmd == TMACH_LC_SYMTAB) {
+            if (cmdsize < 24) {
+                fprintf(stderr, "tandem objdump: %s: short LC_SYMTAB\n", path);
+                free(secs);
+                return 1;
+            }
+            rd_u32(&f, at + 8, &symoff);
+            rd_u32(&f, at + 12, &nsyms);
+            rd_u32(&f, at + 16, &stroff);
+            rd_u32(&f, at + 20, &strsize);
+            haveSymtab = true;
+            printf("  %s symoff=0x%x nsyms=%u stroff=0x%x strsize=%u\n",
+                   macho_cmd_name(cmd), symoff, nsyms, stroff, strsize);
+        } else if (cmd == TMACH_LC_BUILD_VERSION) {
+            if (cmdsize < 24) {
+                fprintf(stderr, "tandem objdump: %s: short LC_BUILD_VERSION\n", path);
+                free(secs);
+                return 1;
+            }
+            uint32_t platform, minos, sdk, ntools;
+            rd_u32(&f, at + 8, &platform);
+            rd_u32(&f, at + 12, &minos);
+            rd_u32(&f, at + 16, &sdk);
+            rd_u32(&f, at + 20, &ntools);
+            printf("  %s platform=%s minos=%u.%u sdk=%u.%u ntools=%u\n",
+                   macho_cmd_name(cmd), platform == TMACH_PLATFORM_MACOS ? "macOS" : "other",
+                   minos >> 16, (minos >> 8) & 0xff, sdk >> 16, (sdk >> 8) & 0xff, ntools);
+        } else {
+            printf("  %s cmd=0x%x cmdsize=%u\n", macho_cmd_name(cmd), cmd, cmdsize);
+        }
+        at += cmdsize;
+    }
+
+    printf("sections: %d\n", nsec);
+    for (int i = 0; i < nsec; i++) {
+        const MachViewSec *s = &secs[i];
+        printf("  [%d] %s,%s addr=0x%" PRIx64 " size=0x%" PRIx64 " offset=0x%x align=%u"
+               " flags=0x%x\n",
+               i, s->segname, s->sectname, s->addr, s->size, s->offset, s->align, s->flags);
+    }
+
+    if (haveSymtab) {
+        if (symoff > len || (uint64_t)nsyms * 16 > len - symoff) {
+            fprintf(stderr, "tandem objdump: %s: symbol table runs past the file\n", path);
+            free(secs);
+            return 1;
+        }
+        if (stroff > len || strsize > len - stroff) {
+            fprintf(stderr, "tandem objdump: %s: string table runs past the file\n", path);
+            free(secs);
+            return 1;
+        }
+        const unsigned char *strtab = buf + stroff;
+        printf("symbols: %u\n", nsyms);
+        for (uint32_t i = 0; i < nsyms; i++) {
+            uint64_t sa = (uint64_t)symoff + (uint64_t)i * 16;
+            uint32_t n_strx;
+            rd_u32(&f, sa, &n_strx);
+            uint8_t n_type = buf[sa + 4];
+            uint8_t n_sect = buf[sa + 5];
+            uint16_t n_desc;
+            rd_u16(&f, sa + 6, &n_desc);
+            uint64_t n_value;
+            rd_u64(&f, sa + 8, &n_value);
+            const char *name = n_strx ? str_at(strtab, strsize, n_strx) : NULL;
+            const char *tn = macho_sym_type_name(n_type);
+            const char *bn = macho_sym_bind_name(n_type, n_desc);
+            printf("  [%u] %s type=%s bind=%s sect=%u desc=0x%x value=0x%" PRIx64 "\n", i,
+                   name ? name : "<bad-name>", tn, bn, n_sect, n_desc, n_value);
+        }
+    } else {
+        printf("symbols: 0\n");
+    }
+    free(secs);
+    return 0;
+}
+
+int macho_dump(const char *path, const unsigned char *buf, size_t len) {
+    return macho_dump_object(path, buf, len);
+}
+
 static const char *OBJDUMP_USAGE =
     "Usage: tandem objdump [options] <file.o>...\n"
     "\n"
@@ -414,10 +636,12 @@ static const char *OBJDUMP_USAGE =
     "\n"
     "Options\n"
     "  --write-fixture <path>  write the built-in ELF64 fixture object\n"
+    "  --write-macho-fixture <path>  write the built-in Mach-O 64 fixture object\n"
     "  -h, --help              show this message\n";
 
 int objdump_command(int argc, char **argv) {
     const char *fixture = NULL;
+    const char *macho_fixture_path = NULL;
     const char *files[64];
     int nfiles = 0;
     for (int i = 0; i < argc; i++) {
@@ -432,6 +656,12 @@ int objdump_command(int argc, char **argv) {
                 return 2;
             }
             fixture = argv[++i];
+        } else if (strcmp(a, "--write-macho-fixture") == 0) {
+            if (i + 1 >= argc) {
+                fprintf(stderr, "tandem objdump: --write-macho-fixture needs a path\n");
+                return 2;
+            }
+            macho_fixture_path = argv[++i];
         } else if (a[0] == '-') {
             fprintf(stderr, "tandem objdump: unknown option %s\n\n%s", a, OBJDUMP_USAGE);
             return 2;
@@ -440,6 +670,15 @@ int objdump_command(int argc, char **argv) {
         }
     }
     int status = 0;
+    if (macho_fixture_path) {
+        MachObject mobj;
+        macho_fixture(&mobj);
+        char merr[256];
+        if (!macho_write(macho_fixture_path, &mobj, merr, sizeof(merr))) {
+            fprintf(stderr, "tandem objdump: %s\n", merr);
+            status = 1;
+        }
+    }
     if (fixture) {
         ElfObject obj;
         elf_fixture(&obj);
@@ -460,7 +699,7 @@ int objdump_command(int argc, char **argv) {
         if (dump_object(files[i], buf, len) != 0) status = 1;
         free(buf);
     }
-    if (!fixture && nfiles == 0) {
+    if (!fixture && !macho_fixture_path && nfiles == 0) {
         fputs(OBJDUMP_USAGE, stderr);
         return 2;
     }
