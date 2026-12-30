@@ -16,6 +16,12 @@ RET_CONST(ret_boolean, T_boolean)
 RET_CONST(ret_undefined, T_undefined)
 RET_CONST(ret_unknown, T_unknown)
 RET_CONST(ret_object, T_object)
+RET_CONST(ret_word, T_word)
+RET_CONST(ret_buffer, T_buffer)
+RET_CONST(ret_ptr, T_ptr)
+RET_CONST(ret_u8, T_u8)
+RET_CONST(ret_u16, T_u16)
+RET_CONST(ret_u32, T_u32)
 static Ty *ret_number_undefined(Ty *self, Ty **args, int nargs) {
     (void)self;
     (void)args;
@@ -877,16 +883,36 @@ static const MethodInfo DYN_METHODS[] = {
 };
 
 static const MethodInfo MEMORY_METHODS[] = {
-    {"alloc", M_MEM_ALLOC, FAM_HOST, ret_object, false},
+    {"alloc", M_MEM_ALLOC, FAM_HOST, ret_buffer, false},
     {"free", M_MEM_FREE, FAM_HOST, ret_undefined, false},
     {"read", M_MEM_READ, FAM_HOST, ret_number, false},
     {"write", M_MEM_WRITE, FAM_HOST, ret_undefined, false},
     {"readString", M_MEM_READ_STRING, FAM_HOST, ret_string, false},
     {"writeString", M_MEM_WRITE_STRING, FAM_HOST, ret_undefined, false},
     {"size", M_MEM_SIZE, FAM_HOST, ret_number, false},
+    // A view over memory a C function owns: bounded access, never freed by
+    // memory.free. The call and the pointer conversion are unsafe-only.
+    {"view", M_MEM_VIEW, FAM_HOST, ret_buffer, false},
     {"collect", M_MEM_COLLECT, FAM_HOST, ret_undefined, false},
     {"liveBytes", M_MEM_LIVE, FAM_HOST, ret_number, false},
     {"stats", M_MEM_STATS, FAM_HOST, ret_object, false},
+    {NULL, 0, FAM_HOST, NULL, false},
+};
+
+// A buffer's typed access: the widths the tagged value layout holds, read and
+// written in little-endian byte order. The value is a `word` at 64 bits and a
+// number of the named unsigned width below it; the buffer checks that the whole
+// access sits inside its length.
+static const MethodInfo BUF_METHODS[] = {
+    {"getByte", M_BUF_GET_BYTE, FAM_HOST, ret_u8, false},
+    {"setByte", M_BUF_SET_BYTE, FAM_HOST, ret_undefined, false},
+    {"getU16", M_BUF_GET_U16, FAM_HOST, ret_u16, false},
+    {"setU16", M_BUF_SET_U16, FAM_HOST, ret_undefined, false},
+    {"getU32", M_BUF_GET_U32, FAM_HOST, ret_u32, false},
+    {"setU32", M_BUF_SET_U32, FAM_HOST, ret_undefined, false},
+    {"getWord", M_BUF_GET_WORD, FAM_HOST, ret_word, false},
+    {"setWord", M_BUF_SET_WORD, FAM_HOST, ret_undefined, false},
+    {"ptr", M_BUF_PTR, FAM_HOST, ret_ptr, false},
     {NULL, 0, FAM_HOST, NULL, false},
 };
 
@@ -1499,7 +1525,7 @@ static const MethodInfo *const ALL_TABLES[] = {
     PROTO_METHODS,
     MD_METHODS,
     TOON_METHODS,
-    CRYPTO_METHODS, MEMORY_METHODS,
+    CRYPTO_METHODS, MEMORY_METHODS, BUF_METHODS,
     IMAGE_METHODS, CANVAS_METHODS,
     CRYPTO_METHODS, MEMORY_METHODS,    NET_METHODS, HTTP_METHODS, WS_METHODS, H2_METHODS, FS_METHODS, PATH_METHODS,
     URL_METHODS, OS_METHODS, LOG_METHODS, PROCESS_METHODS, STDOUT_METHODS, DYN_METHODS,
@@ -1524,6 +1550,7 @@ const MethodInfo *method_for_type(Ty *t, const char *name) {
         case TY_BOOLEAN: return find_in(BOOL_METHODS, name);
         case TY_COROUTINE: return find_in(CORO_METHODS, name);
         case TY_PROMISE: return find_in(PROMISE_INSTANCE_METHODS, name);
+        case TY_BUFFER: return find_in(BUF_METHODS, name);
         default: return NULL;
     }
 }
@@ -1622,6 +1649,20 @@ static const MethodArity METHOD_ARITIES[] = {
 
     {M_ARR_PUSH, 1, INT_MAX, NULL},
     {M_ARR_UNSHIFT, 1, INT_MAX, NULL},
+
+    // Typed buffer access: a number offset and, for a store, a value of the
+    // slot's type. 'w' is a word; the narrower slots take a number and the
+    // run time checks the range.
+    {M_BUF_GET_BYTE, 1, 1, "n"},
+    {M_BUF_SET_BYTE, 2, 2, "nn"},
+    {M_BUF_GET_U16, 1, 1, "n"},
+    {M_BUF_SET_U16, 2, 2, "nn"},
+    {M_BUF_GET_U32, 1, 1, "n"},
+    {M_BUF_SET_U32, 2, 2, "nn"},
+    {M_BUF_GET_WORD, 1, 1, "n"},
+    {M_BUF_SET_WORD, 2, 2, "nw"},
+    {M_BUF_PTR, 0, 0, NULL},
+    {M_MEM_VIEW, 2, 2, "qn"},
 
     // ---- the fs read/write paths ----------------------------------------
     //
