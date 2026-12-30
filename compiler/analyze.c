@@ -4791,7 +4791,9 @@ static Node *analyze_call(Analyzer *A, Node *e) {
             // Element-preserving mutations are checked against the array's
             // element type: push, unshift and fill all store values into it.
             int mid = e->as.call.methodId;
-            if ((mid == CG_M_BUF_PTR || mid == CG_M_MEM_VIEW) && !A->unsafeDepth)
+            if ((mid == CG_M_BUF_PTR || mid == CG_M_MEM_VIEW ||
+                 mid == CG_M_BUF_GET_PTR || mid == CG_M_BUF_SET_PTR) &&
+                !A->unsafeDepth)
                 compile_error(e->line, e->col,
                               "'%s' hands a machine address between memory and C: it is "
                               "only allowed inside an `unsafe { }` block",
@@ -5587,6 +5589,34 @@ static Node *analyze_expr_inner(Analyzer *A, Node *e) {
             e->as.asExpr.expr = inner;
             Ty *want = ann_to_ty(e->as.asExpr.ann);
             Ty *have = inner->t ? inner->t : T_unknown;
+            // A pointer and a word are the same 64-bit address; the conversion
+            // is exact and only exists inside the unsafe boundary.
+            if (want->k == TY_PTR) {
+                if (have->k != TY_WORD && have->k != TY_PTR &&
+                    have->k != TY_UNKNOWN && have->k != TY_PARAM)
+                    compile_error(e->line, e->col,
+                                  "Type error: only an exact word converts to ptr; a "
+                                  "pointer-sized address must be written as a word");
+                if (!A->unsafeDepth)
+                    compile_error(e->line, e->col,
+                                  "Type error: converting a word to a pointer is only "
+                                  "allowed inside an `unsafe { }` block");
+                e->t = T_ptr;
+                return e;
+            }
+            if (have->k == TY_PTR) {
+                if (want->k != TY_WORD)
+                    compile_error(e->line, e->col,
+                                  "Type error: a pointer converts only to a word; a %s "
+                                  "cannot hold an address exactly, use `as word` first",
+                                  ty_name(want));
+                if (!A->unsafeDepth)
+                    compile_error(e->line, e->col,
+                                  "Type error: converting a pointer to a word is only "
+                                  "allowed inside an `unsafe { }` block");
+                e->t = T_word;
+                return e;
+            }
             // A word conversion is explicit and exact in both directions: a
             // number becomes a word when it is a whole value in range, and a
             // word becomes a number only when that representation holds it.

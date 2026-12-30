@@ -1,0 +1,7 @@
+//! expect: Range error: buffer access is out of bounds
+// A pointer slot is eight bytes and must fit in the buffer.
+const buf = memory.alloc(8);
+unsafe {
+  const p = buf.ptr();
+  buf.setPtr(4, p);
+}

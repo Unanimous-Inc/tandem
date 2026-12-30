@@ -1,0 +1,16 @@
+// Pointer <-> word conversions keep the machine address exact and are
+// explicit inside the memory-safety boundary.
+const buf = memory.alloc(16);
+unsafe {
+  const p = buf.ptr();
+  const w = p as word;
+  assert(w != 0w);
+  assert((w as ptr) as word == w);
+  const view = memory.view(w as ptr, 16);
+  view.setByte(0, 0x7A);
+  assert(buf.getByte(0) == 0x7A);
+  const zero = 0w as ptr;
+  assert(zero as word == 0w);
+}
+memory.free(buf);
+println("pointer word ok");

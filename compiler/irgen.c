@@ -9491,6 +9491,22 @@ static Val emit_expr_inner(IRGen *g, FnEmitter *f, Node *e) {
             Val inner = emit_expr(g, f, src);
             Ty *want = e->as.asExpr.ann ? ann_to_ty(e->as.asExpr.ann) : T_unknown;
             Ty *have = src->t ? src->t : T_unknown;
+            if (want->k == TY_PTR && have->k == TY_WORD) {
+                declare(g, "tandem_word_to_ptr", "i64 (i64, i32, i32)");
+                char *out = tmp(f);
+                emit(f, "%s = call i64 @tandem_word_to_ptr(i64 %s, i32 %d, i32 %d)",
+                     out, box(f, inner), e->line, e->col);
+                Val v = {out, REP_I64};
+                return v;
+            }
+            if (have->k == TY_PTR && want->k == TY_WORD) {
+                declare(g, "tandem_ptr_to_word", "i64 (i64, i32, i32)");
+                char *out = tmp(f);
+                emit(f, "%s = call i64 @tandem_ptr_to_word(i64 %s, i32 %d, i32 %d)",
+                     out, box(f, inner), e->line, e->col);
+                Val v = {out, REP_I64};
+                return v;
+            }
             if (want->k == TY_WORD && have->k != TY_WORD) {
                 declare(g, "tandem_word_from_number", "i64 (i64, i32, i32)");
                 char *out = tmp(f);

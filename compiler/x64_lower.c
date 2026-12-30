@@ -1824,6 +1824,18 @@ static IrVal emit_expr(L *l, Node *n) {
             Ty *want = n->as.asExpr.ann ? ann_to_ty(n->as.asExpr.ann) : NULL;
             Ty *have = src->t ? src->t : NULL;
             IrVal inner = emit_expr(l, src);
+            if (want && want->k == TY_PTR && have && have->k == TY_WORD) {
+                IrVal a[3] = {as_type(l, inner, ast_type(src), IR_T_I64),
+                              i32_const(l, n->line), i32_const(l, n->col)};
+                IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+                return rt_call(l, "tandem_word_to_ptr", IR_T_I64, pt, a, 3);
+            }
+            if (have && have->k == TY_PTR && want && want->k == TY_WORD) {
+                IrVal a[3] = {as_type(l, inner, ast_type(src), IR_T_I64),
+                              i32_const(l, n->line), i32_const(l, n->col)};
+                IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+                return rt_call(l, "tandem_ptr_to_word", IR_T_I64, pt, a, 3);
+            }
             if (want && want->k == TY_WORD && (!have || have->k != TY_WORD)) {
                 IrVal a[3] = {as_type(l, inner, ast_type(src), IR_T_I64),
                               i32_const(l, n->line), i32_const(l, n->col)};

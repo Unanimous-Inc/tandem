@@ -6907,6 +6907,13 @@ Value tandem_host_method(uint32_t id, Value self, int argc, Value a0, Value a1,
             return V_UNDEF;
         case M_BUF_PTR:
             return tandem_buffer_ptr(self, 0, 0);
+        case M_BUF_GET_PTR:
+            return tandem_buffer_get_ptr(
+                self, tandem_to_number(a0, "getPtr", 0, 0), 0, 0);
+        case M_BUF_SET_PTR:
+            tandem_buffer_set_ptr(
+                self, tandem_to_number(a0, "setPtr", 0, 0), a1, 0, 0);
+            return V_UNDEF;
 
         default:
             if ((id >= M_NET_MIN && id <= M_NET_MAX) ||

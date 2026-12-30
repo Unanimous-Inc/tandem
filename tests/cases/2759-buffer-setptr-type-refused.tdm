@@ -1,0 +1,6 @@
+//! expect: expects a pointer
+// setPtr takes a pointer; a word has to be converted explicitly.
+const buf = memory.alloc(8);
+unsafe {
+  buf.setPtr(0, 1w);
+}

@@ -155,6 +155,8 @@ enum {
     CG_M_MEM_SIZE = 105,
     CG_M_BUF_PTR = 2088,
     CG_M_MEM_VIEW = 2089,
+    CG_M_BUF_GET_PTR = 2090,
+    CG_M_BUF_SET_PTR = 2091,
 };
 
 typedef enum {

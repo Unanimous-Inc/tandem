@@ -91,6 +91,15 @@ of safe code entirely.
 const c = cstr("hello");
 ```
 
+Inside `unsafe { }`, a `ptr` can also be held exactly as a `word` and turned
+back into a pointer: `p as word` and `w as ptr`. Outside the block both are
+refused, and a number never converts to `ptr`; an address is written as a word
+first. A buffer's `getPtr(offset)` and `setPtr(offset, p)` read and write a
+pointer-sized slot (eight little-endian bytes) with the same whole-offset
+bounds checks as `getWord`/`setWord`, and are unsafe-only for the same reason.
+This is how a runtime port reads a pointer field out of an object header or a
+pointer slot in an array without adding address arithmetic.
+
 ## Strings across the boundary
 
 A Tandem string is not a C string: it has a length, it may hold a NUL byte, and
