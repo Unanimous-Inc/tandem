@@ -4,6 +4,7 @@
 // sizes, membership and iteration order.
 
 import * as port from "../../runtime/tdm/objects.tdm";
+import * as core from "../../runtime/tdm/core.tdm";
 
 let checks = 0;
 
@@ -153,5 +154,40 @@ for (const k of [1, "two", true, null, undefined, 0, "é", 99]) {
   eq_val("set size after delete", port.objects_set_size(ps), cs.size);
   eq_val("set has after delete", port.objects_set_has(ps, k), cs.has(k));
 }
+
+// ---- instance layout over a word/buffer view -----------------------------
+
+class Pair {
+  a: f64 = 0;
+  b: f64 = 0;
+}
+
+const p = new Pair();
+const pbuf = memory.alloc(40);
+const pbuf_len = 40;
+unsafe {
+  port.objects_inst_init(memory.view(pbuf.ptr(), pbuf_len), 0x7FFA000000001234w, 3);
+  eq_val("inst_size", port.objects_inst_size(memory.view(pbuf.ptr(), pbuf_len)), 40);
+  eq_val("inst_klass", port.objects_inst_klass(memory.view(pbuf.ptr(), pbuf_len)), 0x7FFA000000001234w);
+  eq_bool("inst_field undef", port.objects_inst_field_get(memory.view(pbuf.ptr(), pbuf_len), 0) == 0x7FF9000000000003w, true);
+  port.objects_inst_field_set(memory.view(pbuf.ptr(), pbuf_len), 0, core.core_from_int(10));
+  port.objects_inst_field_set(memory.view(pbuf.ptr(), pbuf_len), 1, core.core_from_int(20));
+  eq_val("inst_field 0", core.core_to_int(port.objects_inst_field_get(memory.view(pbuf.ptr(), pbuf_len), 0)), 10);
+  eq_val("inst_field 1", core.core_to_int(port.objects_inst_field_get(memory.view(pbuf.ptr(), pbuf_len), 1)), 20);
+}
+memory.free(pbuf);
+
+const arr_p = memory.alloc(64);
+const arr_p_len = 64;
+unsafe {
+  core.core_buf_arr_init(memory.view(arr_p.ptr(), arr_p_len), 4);
+  core.core_buf_arr_push(memory.view(arr_p.ptr(), arr_p_len), core.core_from_int(10));
+  core.core_buf_arr_push(memory.view(arr_p.ptr(), arr_p_len), core.core_from_int(20));
+  p.a = core.core_to_int(core.core_buf_arr_get(memory.view(arr_p.ptr(), arr_p_len), 0)) as f64;
+  p.b = core.core_to_int(core.core_buf_arr_get(memory.view(arr_p.ptr(), arr_p_len), 1)) as f64;
+}
+memory.free(arr_p);
+eq_val("pair a matches layout", p.a, 10);
+eq_val("pair b matches layout", p.b, 20);
 
 println("objects differential: " + String(checks) + " checks, port and C twin agree");
