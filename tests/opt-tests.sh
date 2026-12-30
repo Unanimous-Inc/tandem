@@ -83,3 +83,15 @@ else
     sed 's/^/        /' "$work/one.err"
     exit 1
 fi
+
+# The own backend records the same pipeline when it builds a core program.
+if TANDEM_BACKEND=own TANDEM_OPT_TRACE=1 "$tandem" build "$work/core.tdm" -O0 \
+        -o "$work/core.bin" > "$work/build.out" 2> "$work/build.err" &&
+    grep -q '^tandem: opt -O0: passes=none changed=none edits=0$' "$work/build.err" &&
+    [ "$("$work/core.bin"; echo $?)" = "10" ]; then
+    echo "ok    own backend build records the -O0 pipeline and runs the program"
+else
+    echo "FAIL  own backend build records the -O0 pipeline"
+    sed 's/^/        /' "$work/build.err"
+    exit 1
+fi
