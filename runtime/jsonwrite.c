@@ -16,6 +16,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+Value tdm_export_rt_jsonwrite_jsonwrite_is_handle(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_jsonwrite_jsonwrite_writer(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_jsonwrite_jsonwrite_push(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_jsonwrite_jsonwrite_end(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_jsonwrite_jsonwrite_close(Value, int, Value, Value, Value, Value, Value, Value);
+int64_t tdm_rt_jsonwrite_load(void);
+
 #define JW_MAX_HANDLES 32
 #define JW_MAX_DEPTH 256
 #define JW_HANDLE_BASE 32
@@ -35,14 +42,14 @@ typedef struct {
 
 static JWriter g_jwriters[JW_MAX_HANDLES];
 
-bool tandem_jsonwrite_is_handle(Value v) {
+static bool tandem_jsonwrite_is_handle_c(Value v) {
     if (!is_num(v)) return false;
     double d = to_double(v);
     return d == floor(d) && d > JW_HANDLE_BASE && d <= JW_HANDLE_BASE + JW_MAX_HANDLES;
 }
 
 static JWriter *jw_get(Value v) {
-    if (!tandem_jsonwrite_is_handle(v)) {
+    if (!tandem_jsonwrite_is_handle_c(v)) {
         tandem_throw(tandem_error_new("json: unknown writer handle"));
         return NULL;
     }
@@ -330,11 +337,30 @@ static Value jw_push_event(JWriter *w, Value ev) {
     return tandem_str_new(w->out, w->out_len);
 }
 
+bool tandem_jsonwrite_is_handle(Value v) {
+    if (tandem_tdm_c_twin()) return tandem_jsonwrite_is_handle_c(v);
+    tdm_rt_jsonwrite_load();
+    return tdm_export_rt_jsonwrite_jsonwrite_is_handle(V_UNDEF, 1, v, V_UNDEF, V_UNDEF,
+                                                      V_UNDEF, V_UNDEF,
+                                                      V_UNDEF) == V_TRUE;
+}
+
 Value tandem_jsonwrite_writer(Value opts) {
-    return jw_make(opts);
+    if (tandem_tdm_c_twin()) return jw_make(opts);
+    tdm_rt_jsonwrite_load();
+    tandem_tdm_log("jsonwrite writer");
+    return tdm_export_rt_jsonwrite_jsonwrite_writer(V_UNDEF, 1, opts, V_UNDEF,
+                                                    V_UNDEF, V_UNDEF, V_UNDEF,
+                                                    V_UNDEF);
 }
 
 Value tandem_jsonwrite_push(Value handle, Value ev) {
+    if (!tandem_tdm_c_twin()) {
+        tdm_rt_jsonwrite_load();
+        tandem_tdm_log("jsonwrite push");
+        return tdm_export_rt_jsonwrite_jsonwrite_push(V_UNDEF, 2, handle, ev, V_UNDEF,
+                                                     V_UNDEF, V_UNDEF, V_UNDEF);
+    }
     JWriter *w = jw_get(handle);
     if (!w) return V_UNDEF;
     Value out = jw_push_event(w, ev);
@@ -343,6 +369,13 @@ Value tandem_jsonwrite_push(Value handle, Value ev) {
 }
 
 Value tandem_jsonwrite_end(Value handle) {
+    if (!tandem_tdm_c_twin()) {
+        tdm_rt_jsonwrite_load();
+        tandem_tdm_log("jsonwrite end");
+        return tdm_export_rt_jsonwrite_jsonwrite_end(V_UNDEF, 1, handle, V_UNDEF,
+                                                    V_UNDEF, V_UNDEF, V_UNDEF,
+                                                    V_UNDEF);
+    }
     JWriter *w = jw_get(handle);
     if (!w) return V_UNDEF;
     if (w->closed) return tandem_str_new("", 0);
@@ -356,6 +389,13 @@ Value tandem_jsonwrite_end(Value handle) {
 }
 
 Value tandem_jsonwrite_close(Value handle) {
+    if (!tandem_tdm_c_twin()) {
+        tdm_rt_jsonwrite_load();
+        tandem_tdm_log("jsonwrite close");
+        return tdm_export_rt_jsonwrite_jsonwrite_close(V_UNDEF, 1, handle, V_UNDEF,
+                                                      V_UNDEF, V_UNDEF, V_UNDEF,
+                                                      V_UNDEF);
+    }
     JWriter *w = jw_get(handle);
     if (!w) return V_UNDEF;
     free(w->out);
