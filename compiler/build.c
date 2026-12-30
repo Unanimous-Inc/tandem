@@ -972,6 +972,32 @@ static void compile_runtime_tdm_module(const char *name, const char *src, const 
     DynSurface *surface = dyn_surface(&analyzed);
     Buf ir;
     buf_init(&ir);
+    if (build_backend() == 1) {
+        IrModule *mod = x64_lower_runtime_module(&analyzed, surface, name);
+        if (!mod) fatal_error("the own backend could not lower runtime/tdm/%s.tdm", name);
+        IrVerifyError verr;
+        if (!ir_verify(mod, &verr)) {
+            ir_verify_report(stderr, &verr);
+            ir_module_free(mod);
+            fatal_error("the own backend could not lower runtime/tdm/%s.tdm", name);
+        }
+        Buf asm_text;
+        buf_init(&asm_text);
+        bool ok = x64_emit_module_mode(mod, &asm_text, true);
+        ir_module_free(mod);
+        if (!ok) {
+            free(asm_text.data);
+            fatal_error("the own backend could not lower runtime/tdm/%s.tdm", name);
+        }
+        char aerr[256] = "";
+        if (!own_assemble_object(asm_text.data ? asm_text.data : "", obj, aerr, sizeof aerr)) {
+            fprintf(stderr, "tandem: own assembler: %s\n", aerr);
+            free(asm_text.data);
+            fatal_error("failed to compile runtime/tdm/%s.tdm", name);
+        }
+        free(asm_text.data);
+        return;
+    }
     generate_runtime_module_ir(&analyzed, surface, name, &ir);
     char *ir_path = str_fmt("%s.%d.ll", obj, (int)getpid());
     write_file(ir_path, ir.data ? ir.data : "", ir.len);
