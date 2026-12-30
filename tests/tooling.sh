@@ -2712,6 +2712,74 @@ if wanted backend; then
     fi
 fi
 
+# ------------------------------------------------------- counter narrowing
+#
+# An i64 induction variable whose proven range fits signed 32 bits runs as
+# i32 in the own backend: the emitted core loop must use 32-bit increments and
+# comparisons, and leave a range that does not fit at 64 bits.
+if wanted narrow; then
+    cat >"$work/narrow.tdm" <<'TDM'
+#![no_std]
+fn main(): i64 {
+  let s: i64 = 0;
+  for (let i: i64 = 0; i < 100; i++) {
+    s = s + i;
+  }
+  if (s == 4950) { return 0; }
+  return 1;
+}
+TDM
+    cat >"$work/wide.tdm" <<'TDM'
+#![no_std]
+fn main(): i64 {
+  let s: i64 = 0;
+  let i: i64 = 0;
+  while (i < 3000000000) {
+    if (i == 0) { return 0; }
+    s = s + i;
+    i = i + 1;
+  }
+  return 1;
+}
+TDM
+    if "$tandem" build --backend=own --no-std -O3 --keep "$work/narrow.tdm" \
+        -o "$work/narrow" >"$work/narrow.log" 2>&1; then
+        if "$work/narrow"; then
+            ok "narrow (the narrowed core loop runs)"
+        else
+            bad "narrow (the narrowed core loop runs)" "exit status $?"
+        fi
+        if grep -qE '\baddl\b' "$work/narrow.s" && grep -qE '\bcmpl\b' "$work/narrow.s"; then
+            ok "narrow (the i32 loop emits addl/cmpl)"
+        else
+            bad "narrow (the i32 loop emits addl/cmpl)" \
+                "assembly has no 32-bit loop op: $(grep -cE '\baddl\b|\bcmpl\b' "$work/narrow.s" 2>/dev/null || echo 0)"
+        fi
+    else
+        bad "narrow (the narrowed core loop builds)" "$(tail -2 "$work/narrow.log" | tr '\n' ' ')"
+    fi
+    if "$tandem" build --backend=own --no-std -O3 --keep "$work/wide.tdm" \
+        -o "$work/wide" >"$work/wide.log" 2>&1; then
+        if grep -qE '\baddl\b' "$work/wide.s"; then
+            bad "narrow (an out-of-range bound stays i64)" "found a 32-bit increment"
+        else
+            ok "narrow (an out-of-range bound stays i64)"
+        fi
+    else
+        bad "narrow (the out-of-range control builds)" "$(tail -2 "$work/wide.log" | tr '\n' ' ')"
+    fi
+    if "$tandem" build --backend=own --no-std -O0 --keep "$work/narrow.tdm" \
+        -o "$work/narrow0" >"$work/narrow0.log" 2>&1; then
+        if grep -qE '\baddl\b' "$work/narrow0.s"; then
+            bad "narrow (-O0 keeps the frame-slot oracle)" "found a 32-bit increment"
+        else
+            ok "narrow (-O0 keeps the frame-slot oracle)"
+        fi
+    else
+        bad "narrow (the -O0 control builds)" "$(tail -2 "$work/narrow0.log" | tr '\n' ' ')"
+    fi
+fi
+
 # ------------------------------------------------------- conflict markers
 #
 # A conflict marker that reaches a commit is a night of the crew's time: a
