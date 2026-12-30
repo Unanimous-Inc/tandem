@@ -6,6 +6,7 @@
 
 #include "ast.h"
 #include "irlower.h"
+#include "opt_promote.h"
 #include "ownobj.h"
 #include "link.h"
 #include "version.h"
@@ -1461,7 +1462,6 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
         fprintf(stderr, "tandem: the own backend supports the core and std tiers\n");
         return 1;
     }
-    (void)opt;
     // The core tier uses the S1 lowering; the std slice still uses the
     // temporary lowering until its own path lands.
     IrModule *mod = tier == TIER_CORE ? ir_lower_core(analyzed, tier)
@@ -1475,6 +1475,9 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
             return 1;
         }
     }
+    // Local promotion is S5's first pass; -O0 keeps the frame-slot oracle.
+    if (opt && opt[0] == '-' && opt[1] == 'O' && opt[2] != '0' && opt[2])
+        ir_promote_allocas(mod);
     Buf asm_text;
     buf_init(&asm_text);
     bool ok = x64_emit_module(mod, &asm_text);
@@ -1580,8 +1583,8 @@ static bool tiny_platform_supported(void) {
 #endif
 }
 
-static int build_own_tiny(const char *out_path, bool keep, Analyzed *analyzed, int tier,
-                          bool quiet) {
+static int build_own_tiny(const char *out_path, const char *opt, bool keep,
+                          Analyzed *analyzed, int tier, bool quiet) {
     (void)quiet;
     if (tier != TIER_CORE) return 1;
     IrModule *mod = ir_lower_core(analyzed, tier);
@@ -1594,6 +1597,8 @@ static int build_own_tiny(const char *out_path, bool keep, Analyzed *analyzed, i
             return 1;
         }
     }
+    if (opt && opt[0] == '-' && opt[1] == 'O' && opt[2] != '0' && opt[2])
+        ir_promote_allocas(mod);
     int exit_status = 0;
     char terr[256] = "";
     if (tiny_const_exit(mod, &exit_status)) {
@@ -1696,7 +1701,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
     // Richer tiers fall through to the full build path.
     if (tier == TIER_CORE && tiny_platform_supported() &&
         (g_tiny || build_backend() == 1)) {
-        if (build_own_tiny(out_path, keep, &analyzed, tier, true) == 0) return 0;
+        if (build_own_tiny(out_path, opt, keep, &analyzed, tier, true) == 0) return 0;
         fprintf(stderr, "tandem: tiny layout unavailable; building the full binary\n");
     }
     if (build_backend() == 1) {
