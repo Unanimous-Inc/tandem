@@ -65,6 +65,22 @@ The gaps the passes own, row by row:
 - `map-set` (1 row, 2.54x): not a codegen gap (see the exception list above);
   the backend must not regress it and here it is 1.93x slower than clean main.
 
+The compile-time half of the same gate is measured on the same box, in the
+same quiet window, by `bench-22.sh --compile-time`:
+
+| step (`benchmarks/map-set.tdm`) | median | min-max | reps | load |
+| --- | ---: | ---: | ---: | --- |
+| `tandem check` (parse + analyse) | 3.8 ms | 3.2-4.0 ms | 5 | 1.29-1.29 |
+| `tandem ir` (program IR emission) | 4.7 ms | 3.7-5.4 ms | 5 | 1.29-1.29 |
+| `tandem build` (warm runtime cache, `--keep`) | 16.39 s | 16.09-16.76 s | 5 | 1.23-1.61 |
+| `clang -O3 -c` on the merged runtime+program bitcode | 17.32 s | 16.96-17.67 s | 3 | 1.54-2.32 |
+| own backend, default (`-O3`) | 59.7 ms | 57.3-65.9 ms | 5 | 2.32-2.32 |
+| own backend, `-O0` (frame slots) | 59.3 ms | 58.1-69.8 ms | 5 | 2.32-2.32 |
+
+The own backend compiles `map-set` in 60 ms against clang's 17.3 s on the
+merged bitcode (and the whole LLVM-path build's 16.4 s): the compile-time cost
+is not the problem the table is about. `--keep` bypasses the program cache, so
+the `tandem build` row is a real compile every time.
 
 ## The verdict: wall-clock time, the twenty-two rows at `d2f9356` (27 December 2026)
 
