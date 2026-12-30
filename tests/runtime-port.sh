@@ -50,12 +50,22 @@ for name in "${names[@]}"; do
         fail=$((fail + 1))
         continue
     fi
-    if out=$("$tandem" run "$here/runtime-port/$name.tdm" 2>&1); then
-        printf 'ok    %s (%s)\n' "$name" "$(printf '%s' "$out" | tail -n 1)"
-        pass=$((pass + 1))
-    else
-        printf 'FAIL  %s\n        %s\n' "$name" "$(printf '%s' "$out" | tr '\n' '|')"
+    # The produced program's runtime now prefers the Tandem port, so the
+    # reference run selects its C twin and the shipped run takes the default.
+    # Both must pass and agree on every check.
+    if ! c_out=$(TANDEM_RUNTIME_TDM=none "$tandem" run "$here/runtime-port/$name.tdm" 2>&1); then
+        printf 'FAIL  %s (C twin)\n        %s\n' "$name" "$(printf '%s' "$c_out" | tr '\n' '|')"
         fail=$((fail + 1))
+    elif ! t_out=$("$tandem" run "$here/runtime-port/$name.tdm" 2>&1); then
+        printf 'FAIL  %s (shipped runtime)\n        %s\n' "$name" "$(printf '%s' "$t_out" | tr '\n' '|')"
+        fail=$((fail + 1))
+    elif [ "$c_out" != "$t_out" ]; then
+        printf 'FAIL  %s\n        shipped runtime differs from the C twin: %s\n' "$name" \
+            "$(diff <(printf '%s\n' "$c_out") <(printf '%s\n' "$t_out") 2>&1 | head -5 | tr '\n' '|')"
+        fail=$((fail + 1))
+    else
+        printf 'ok    %s (%s)\n' "$name" "$(printf '%s' "$c_out" | tail -n 1)"
+        pass=$((pass + 1))
     fi
 done
 

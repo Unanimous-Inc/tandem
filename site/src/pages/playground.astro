@@ -1,0 +1,305 @@
+---
+import BaseLayout from '../layouts/Base.astro';
+import { examples } from '../lib/tandem/examples';
+import { OG_IMAGES } from '../lib/seo';
+
+const first = examples[0];
+const examplesJson = JSON.stringify(examples.map(({ id, name, source }) => ({ id, name, source }))).replace(/</g, '\\u003c');
+---
+
+<BaseLayout
+  title="Playground"
+  description="Write Tandem in your browser and run it on your own machine: the playground executes programs in a Web Worker, with stdout, stderr and an exit status and no server round trip."
+  image={OG_IMAGES.home}
+  canonical="/playground"
+>
+  <section class="cy-page-head">
+    <div class="cy-container">
+      <span class="cy-eyebrow">Playground</span>
+      <h1 class="cy-display-2">Write Tandem, run it in your browser.</h1>
+      <p class="cy-page-lead">
+        Type a program and press Run. Execution happens in a Web Worker on this device: the source, the program and its
+        output never leave your machine, and no request goes to a server to run the code. The editor supports the
+        language core described below.
+      </p>
+    </div>
+  </section>
+
+  <section class="cy-section site-playground" data-playground data-example={first.id}>
+    <div class="cy-container">
+      <div class="cy-callout cy-callout--warn site-playground__message" data-pg-message hidden>
+        <span class="cy-callout__icon" aria-hidden="true">!</span>
+        <div>
+          <span class="cy-callout__title">Playground unavailable</span>
+          <p data-pg-message-text></p>
+        </div>
+      </div>
+
+      <noscript>
+        <div class="cy-callout cy-callout--warn site-playground__message">
+          <span class="cy-callout__icon" aria-hidden="true">!</span>
+          <div>
+            <span class="cy-callout__title">JavaScript is required to run code</span>
+            <p>
+              The playground runs Tandem in a worker inside your browser, so running a program needs JavaScript enabled.
+              You can still read every example below.
+            </p>
+          </div>
+        </div>
+      </noscript>
+
+      <div class="site-playground__grid">
+        <div class="site-playground__panel">
+          <div class="site-playground__bar">
+            <label class="site-playground__label" for="pg-example">Example</label>
+            <select id="pg-example" class="cy-select site-playground__select" data-pg-example>
+              {examples.map((e) => (
+                <option value={e.id}>{e.name}</option>
+              ))}
+            </select>
+            <span class="site-playground__spacer"></span>
+            <span class="site-playground__shortcut" aria-hidden="true">Ctrl/⌘ + Enter</span>
+            <button type="button" class="cy-btn cy-btn--primary site-playground__run" data-pg-run>Run</button>
+          </div>
+          <label class="site-playground__sr" for="pg-source">Tandem source</label>
+          <textarea
+            id="pg-source"
+            class="site-playground__source"
+            data-pg-source
+            spellcheck="false"
+            autocapitalize="off"
+            autocomplete="off"
+            aria-describedby="pg-support">{first.source}</textarea>
+        </div>
+
+        <div class="site-playground__panel">
+          <div class="site-playground__bar">
+            <span class="site-playground__label">Output</span>
+            <span class="site-playground__status" data-pg-status role="status" aria-live="polite">Ready</span>
+            <span class="site-playground__spacer"></span>
+            <button type="button" class="cy-btn cy-btn--secondary site-playground__clear" data-pg-clear>Clear</button>
+          </div>
+          <pre class="site-playground__output" tabindex="0"><span class="site-playground__stdout" data-pg-stdout></span><span class="site-playground__stderr" data-pg-stderr></span><span class="site-playground__placeholder" data-pg-placeholder>Run a program to see its output here.</span></pre>
+          <div class="site-playground__foot">
+            <span class="site-playground__label">Exit status</span>
+            <code class="site-playground__exit" data-pg-exit>—</code>
+          </div>
+        </div>
+      </div>
+
+      <div class="site-playground__support" id="pg-support">
+        <p>
+          Runs on the language core: numbers, strings, arrays, objects, <code>Map</code> and <code>Set</code>, classes,
+          closures, control flow, errors, <code>JSON</code>, <code>Math</code> and <code>TOON</code>. Files, sockets,
+          processes, module imports, generators and async are not available in the browser runner and say so when
+          reached. An uncaught error writes to stderr and sets the exit status to 1.
+        </p>
+      </div>
+
+      <noscript>
+        <div class="site-playground__examples">
+          <h2 class="cy-heading-sm">Examples</h2>
+          {examples.map((e) => (
+            <article class="site-playground__example">
+              <h3 class="cy-heading-sm">{e.name}</h3>
+              <pre class="site-playground__output"><code>{e.source}</code></pre>
+            </article>
+          ))}
+        </div>
+      </noscript>
+    </div>
+  </section>
+
+  <script type="application/json" id="pg-examples" set:html={examplesJson}></script>
+  <script>
+    import { initPlayground } from '../scripts/playground';
+    initPlayground();
+  </script>
+</BaseLayout>
+
+<style>
+  .site-playground {
+    padding-top: var(--cy-space-8);
+  }
+  .site-playground__message {
+    margin-bottom: var(--cy-space-5);
+  }
+  .site-playground__message[hidden] {
+    display: none;
+  }
+  .site-playground__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: var(--cy-space-5);
+    align-items: stretch;
+  }
+  .site-playground__panel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    border: 1px solid var(--cy-line);
+    border-radius: var(--cy-radius-sm);
+    background: var(--cy-surface-1);
+    overflow: hidden;
+  }
+  .site-playground__bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--cy-space-3);
+    padding: var(--cy-space-3) var(--cy-space-4);
+    border-bottom: 1px solid var(--cy-line);
+    background: var(--cy-surface-2);
+  }
+  .site-playground__label {
+    font-family: var(--cy-font-mono);
+    font-size: var(--cy-text-label);
+    letter-spacing: var(--cy-tracking-label);
+    text-transform: uppercase;
+    color: var(--cy-steel);
+  }
+  .site-playground__spacer {
+    flex: 1 1 auto;
+  }
+  .site-playground__shortcut {
+    font-family: var(--cy-font-mono);
+    font-size: var(--cy-text-xs);
+    color: var(--cy-steel-dim);
+  }
+  .site-playground__select {
+    min-height: 40px;
+    flex: 1 1 140px;
+    min-width: 0;
+    max-width: 280px;
+  }
+  .site-playground__run,
+  .site-playground__clear {
+    min-height: 40px;
+  }
+  .site-playground__source {
+    width: 100%;
+    min-height: 480px;
+    flex: 1 1 auto;
+    border: 0;
+    resize: vertical;
+    padding: var(--cy-space-4);
+    background: var(--cy-ink);
+    color: var(--cy-chalk);
+    font-family: var(--cy-font-mono);
+    font-size: var(--cy-text-code);
+    line-height: var(--cy-leading-code);
+    tab-size: 2;
+  }
+  .site-playground__source:focus-visible,
+  .site-playground__output:focus-visible {
+    outline: var(--cy-focus-width) solid var(--cy-focus);
+    outline-offset: calc(-1 * var(--cy-focus-width));
+  }
+  .site-playground__status {
+    font-family: var(--cy-font-mono);
+    font-size: var(--cy-text-xs);
+    color: var(--cy-steel);
+  }
+  .site-playground__status[data-state="ok"] {
+    color: var(--cy-cobalt-text);
+  }
+  .site-playground__status[data-state="error"] {
+    color: var(--cy-oxide-text);
+  }
+  .site-playground__output {
+    flex: 1 1 auto;
+    min-height: 480px;
+    max-height: 640px;
+    margin: 0;
+    overflow: auto;
+    padding: var(--cy-space-4);
+    background: var(--cy-ink);
+    color: var(--cy-chalk);
+    font-family: var(--cy-font-mono);
+    font-size: var(--cy-text-code);
+    line-height: var(--cy-leading-code);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .site-playground__stdout,
+  .site-playground__stderr {
+    display: inline;
+  }
+  .site-playground__stderr {
+    color: var(--cy-oxide-text);
+  }
+  .site-playground__placeholder {
+    color: var(--cy-steel-dim);
+  }
+  .site-playground__foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--cy-space-3);
+    padding: var(--cy-space-3) var(--cy-space-4);
+    border-top: 1px solid var(--cy-line);
+    background: var(--cy-surface-2);
+  }
+  .site-playground__exit {
+    font-family: var(--cy-font-mono);
+    font-size: var(--cy-text-code);
+    padding: 2px 8px;
+    border: 1px solid var(--cy-line);
+    border-radius: var(--cy-radius-xs);
+    background: var(--cy-surface-1);
+    color: var(--cy-chalk);
+  }
+  .site-playground__exit[data-exit="ok"] {
+    color: var(--cy-cobalt-text);
+    border-color: var(--cy-field-line);
+  }
+  .site-playground__exit[data-exit="failed"] {
+    color: var(--cy-oxide-text);
+    border-color: var(--cy-oxide);
+  }
+  .site-playground__support {
+    margin-top: var(--cy-space-5);
+    max-width: 80ch;
+    color: var(--cy-steel);
+    font-size: var(--cy-text-sm);
+    line-height: var(--cy-leading-body);
+  }
+  .site-playground__support code {
+    background: var(--cy-surface-2);
+    border: 1px solid var(--cy-line);
+    border-radius: var(--cy-radius-xs);
+    padding: 1px 4px;
+    color: var(--cy-chalk);
+  }
+  .site-playground__examples {
+    display: grid;
+    gap: var(--cy-space-5);
+    margin-top: var(--cy-space-7);
+  }
+  .site-playground__example {
+    display: grid;
+    gap: var(--cy-space-2);
+  }
+  .site-playground__sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  @media (max-width: 1280px) {
+    .site-playground__shortcut {
+      display: none;
+    }
+  }
+  @media (max-width: 900px) {
+    .site-playground__grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .site-playground__source,
+    .site-playground__output {
+      min-height: 340px;
+    }
+  }
+</style>

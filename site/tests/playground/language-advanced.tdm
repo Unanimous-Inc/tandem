@@ -1,0 +1,48 @@
+let total = 0;
+let i = 0;
+while (i < 4) { total += i; i++; }
+do { total++; } while (false);
+for (let j = 0; j < 3; j++) { if (j === 1) continue; total += j * 10; }
+println(total);
+const obj = { a: 1, b: 2 };
+let keys = "";
+for (const k in obj) keys += k;
+println(keys);
+fn makeAdder(n: f64): any { return (x: f64): f64 => x + n; }
+const add5 = makeAdder(5);
+println(add5(10));
+fn fact(n: f64): f64 { return n <= 1 ? 1 : n * fact(n - 1); }
+println(fact(10));
+println("a1 b2".replace(/(\w)(\d)/g, "$2$1"));
+println("a-b-c".split(/-/).join(","));
+println("abc".includes("b"), "abc".startsWith("a"), "abc".endsWith("c"), "abc".repeat(2));
+println(Array.isArray([1]), Array.from("hé").join("-"), Array.from([1,2,3], x => x * 2).join(","));
+println(Object.keys(obj).join(","), Object.values(obj).join(","), JSON.stringify(Object.entries(obj)));
+println(null ?? "fallback", undefined ?? 1, 0 ?? 2);
+const maybe: any = { a: { b: 3 } };
+println(maybe?.a?.b, maybe?.x?.y);
+println("ab".padEnd(5, "."), "  hi  ".trim(), "x".concat("y", "z"));
+const arr = [5, 2, 9, 1];
+println(arr.toSorted().join(","), arr.join(","), arr.with(0, 7).join(","));
+arr.sort((a, b) => b - a);
+println(arr.join(","));
+const nested = { a: 1, b: { c: [1, 2] }, d: "x" };
+println(TOON.stringify(nested));
+const back = TOON.parse(TOON.stringify(nested));
+println(back.b.c[1], back.d);
+const arr2 = [{ id: 1, tags: ["a", "b"] }, { id: 2, tags: ["c"] }];
+const t2 = TOON.stringify(arr2);
+println(t2);
+const b2 = TOON.parse(t2);
+println(b2[1].id, b2[1].tags[0], b2[0].tags.join("+"));
+println(JSON.stringify({ a: [1, { b: 2 }] }, null, 2));
+let s = "x";
+s += "y";
+s += 3;
+println(s);
+const d: f64[] = [];
+d.push(1);
+println(d.length, d.pop(), d.length);
+println(String(null), String(undefined), String([1, null, 2]), String(true));
+println(1 < 2, "a" < "b", "b" <= "b", 2 >= 3, 1 === 1, 1 !== 2, NaN === NaN);
+println(5 & 3, 5 | 2, 5 ^ 1, 1 << 3, 16 >> 2, ~0);

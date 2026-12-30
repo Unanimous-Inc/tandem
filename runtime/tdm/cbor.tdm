@@ -1,0 +1,398 @@
+// Tandem source port of runtime/cbor.c (runtime-in-Tandem stage, docs/without-llvm.md).
+//
+// CBOR (RFC 8949): the Tandem value model written as one binary item.
+//
+// Every item begins with a major type in the top three bits and an argument in
+// the low five: 0 unsigned integer, 1 negative integer, 2 byte string, 3 text
+// string, 4 array, 5 map, 7 simple values and floats. An argument below 24 is
+// the value itself; 24, 25, 26 and 27 say the argument follows in 1, 2, 4 or 8
+// bytes.
+//
+// A number that is a whole number in range is written as an integer (major 0
+// or 1), anything else as a float64 (0xfb) so no precision is lost. Strings
+// are text strings, arrays are major 4, objects are major 5 with their keys as
+// text strings. Reading accepts both string kinds and the half, single and
+// double floats, so a document from any encoder decodes.
+//
+// The differential against the C twin (the built-in `cbor` host object) is
+// tests/runtime-port/cbor.tdm. The C implementation stays the default.
+
+// A Tandem string is a byte buffer; these two convert at the boundary so the
+// binary format is written byte for byte.
+fn cbor_bytes_of(s: string): f64[] {
+  const n = s.byteLength();
+  let out: f64[] = [];
+  if (n === 0) return out;
+  const buf = memory.alloc(n);
+  memory.writeString(buf, 0, s);
+  let i = 0;
+  while (i < n) {
+    out.push(memory.read(buf, i));
+    i++;
+  }
+  memory.free(buf);
+  return out;
+}
+
+fn cbor_str_of(b: f64[]): string {
+  if (b.length === 0) return "";
+  const buf = memory.alloc(b.length);
+  let i = 0;
+  while (i < b.length) {
+    memory.write(buf, i, b[i]);
+    i++;
+  }
+  const s = memory.readString(buf, 0, b.length);
+  memory.free(buf);
+  return s;
+}
+
+fn cbor_head(out: f64[], major: f64, arg: f64): void {
+  const m = (major << 5) & 0xFF;
+  if (arg < 24) {
+    out.push(m | arg);
+  } else if (arg <= 0xFF) {
+    out.push(m | 24);
+    out.push(arg & 0xFF);
+  } else if (arg <= 0xFFFF) {
+    out.push(m | 25);
+    out.push(Math.floor(arg / 256) & 0xFF);
+    out.push(arg & 0xFF);
+  } else if (arg <= 4294967295) {
+    const a = arg >>> 0;
+    out.push(m | 26);
+    out.push((a >>> 24) & 0xFF);
+    out.push((a >>> 16) & 0xFF);
+    out.push((a >>> 8) & 0xFF);
+    out.push(a & 0xFF);
+  } else {
+    const hi = Math.floor(arg / 4294967296);
+    const lo = arg - hi * 4294967296;
+    out.push(m | 27);
+    out.push(Math.floor(hi / 16777216) & 0xFF);
+    out.push(Math.floor(hi / 65536) & 0xFF);
+    out.push(Math.floor(hi / 256) & 0xFF);
+    out.push(hi & 0xFF);
+    out.push(Math.floor(lo / 16777216) & 0xFF);
+    out.push(Math.floor(lo / 65536) & 0xFF);
+    out.push(Math.floor(lo / 256) & 0xFF);
+    out.push(lo & 0xFF);
+  }
+}
+
+fn cbor_u32(out: f64[], v: f64): void {
+  const a = v >>> 0;
+  out.push((a >>> 24) & 0xFF);
+  out.push((a >>> 16) & 0xFF);
+  out.push((a >>> 8) & 0xFF);
+  out.push(a & 0xFF);
+}
+
+// IEEE-754 double to eight big-endian bytes, without a typed-array cast.
+fn cbor_double_out(out: f64[], d: f64): void {
+  out.push(0xFB);
+  let neg = false;
+  if (d < 0) neg = true;
+  else if (d === 0 && (1 / d) < 0) neg = true;
+  const a = Math.abs(d);
+  if (a !== a) {
+    cbor_u32(out, 0x7FF80000);
+    cbor_u32(out, 0);
+    return;
+  }
+  if (a === Infinity) {
+    cbor_u32(out, neg ? 0xFFF00000 : 0x7FF00000);
+    cbor_u32(out, 0);
+    return;
+  }
+  if (a === 0) {
+    cbor_u32(out, neg ? 0x80000000 : 0);
+    cbor_u32(out, 0);
+    return;
+  }
+  let hi = 0;
+  let lo = 0;
+  if (a < Math.pow(2, -1022)) {
+    // Subnormal: the mantissa is a multiple of 2^-1074.
+    const mant = Math.round(a / Math.pow(2, -1074));
+    lo = mant % 4294967296;
+    hi = Math.floor(mant / 4294967296);
+  } else {
+    let e = Math.floor(Math.log2(a));
+    let p = Math.pow(2, e);
+    if (a < p) {
+      e--;
+      p = Math.pow(2, e);
+    } else if (a >= p * 2) {
+      e++;
+      p = Math.pow(2, e);
+    }
+    const sig = a / p;
+    const mant = Math.round((sig - 1) * 4503599627370496);
+    const bexp = e + 1023;
+    hi = ((bexp << 20) | Math.floor(mant / 4294967296)) >>> 0;
+    lo = mant % 4294967296;
+  }
+  if (neg) hi = (hi | 0x80000000) >>> 0;
+  cbor_u32(out, hi);
+  cbor_u32(out, lo);
+}
+
+fn cbor_double_from_bits(hi: f64, lo: f64): f64 {
+  const neg = (hi & 0x80000000) !== 0;
+  const bexp = Math.floor((hi >>> 20) & 0x7FF);
+  const mhi = hi & 0xFFFFF;
+  const mant = mhi * 4294967296 + lo;
+  let v = 0.0;
+  if (bexp === 0) {
+    if (mant === 0) {
+      v = 0.0;
+    } else {
+      v = mant * Math.pow(2, -1074);
+    }
+  } else if (bexp === 0x7FF) {
+    if (mant === 0) v = Infinity;
+    else v = NaN;
+  } else {
+    v = (1 + mant / 4503599627370496) * Math.pow(2, bexp - 1023);
+  }
+  return neg ? -v : v;
+}
+
+fn cbor_single_from_bits(bits: f64): f64 {
+  const neg = (bits & 0x80000000) !== 0;
+  const bexp = Math.floor((bits >>> 23) & 0xFF);
+  const mant = bits & 0x7FFFFF;
+  let v = 0.0;
+  if (bexp === 0) {
+    v = mant * Math.pow(2, -149);
+  } else if (bexp === 0xFF) {
+    v = mant === 0 ? Infinity : NaN;
+  } else {
+    v = (1 + mant / 8388608) * Math.pow(2, bexp - 127);
+  }
+  return neg ? -v : v;
+}
+
+fn cbor_half_from_bits(h: f64): f64 {
+  const neg = Math.floor(h / 32768) === 1;
+  const exp = Math.floor(h / 1024) % 32;
+  const mant = h % 1024;
+  let v = 0.0;
+  if (exp === 0) {
+    v = mant / 1024 * (1 / 16384);
+  } else if (exp === 31) {
+    v = mant !== 0 ? NaN : Infinity;
+  } else {
+    v = (1 + mant / 1024) * Math.pow(2, exp) / 16384;
+  }
+  return neg ? -v : v;
+}
+
+fn cbor_encode_into(out: f64[], v: any): boolean {
+  if (v === true) {
+    out.push(0xF5);
+    return true;
+  }
+  if (v === false) {
+    out.push(0xF4);
+    return true;
+  }
+  if (v === undefined) {
+    out.push(0xF7);
+    return true;
+  }
+  if (v === null) {
+    out.push(0xF6);
+    return true;
+  }
+  if (kind v === "number") {
+    const d = v;
+    if (d >= 0 && d < 18446744073709551616 && Math.floor(d) === d) {
+      cbor_head(out, 0, d);
+      return true;
+    }
+    if (d < 0 && d >= -18446744073709551616) {
+      const a = -1 - d;
+      if (Math.floor(a) === a && a < 18446744073709551616) {
+        cbor_head(out, 1, a);
+        return true;
+      }
+    }
+    cbor_double_out(out, d);
+    return true;
+  }
+  if (kind v === "string") {
+    const bytes = cbor_bytes_of(v);
+    cbor_head(out, 3, bytes.length);
+    let i = 0;
+    while (i < bytes.length) {
+      out.push(bytes[i]);
+      i++;
+    }
+    return true;
+  }
+  if (Array.isArray(v)) {
+    cbor_head(out, 4, v.length);
+    let i = 0;
+    while (i < v.length) {
+      if (!cbor_encode_into(out, v[i])) return false;
+      i++;
+    }
+    return true;
+  }
+  if (kind v === "object" && v !== null) {
+    const keys = Object.keys(v);
+    cbor_head(out, 5, keys.length);
+    let i = 0;
+    while (i < keys.length) {
+      const kb = cbor_bytes_of(keys[i]);
+      cbor_head(out, 3, kb.length);
+      let k = 0;
+      while (k < kb.length) {
+        out.push(kb[k]);
+        k++;
+      }
+      if (!cbor_encode_into(out, v[keys[i]])) return false;
+      i++;
+    }
+    return true;
+  }
+  return false;
+}
+
+export fn cbor_encode(v: any): string {
+  let out: f64[] = [];
+  if (!cbor_encode_into(out, v)) {
+    throw new Error("cbor.encode: this value cannot be written");
+  }
+  return cbor_str_of(out);
+}
+
+let cbor_pos: f64 = 0;
+let cbor_len: f64 = 0;
+
+fn cbor_arg(inp: f64[], ai: f64): f64 {
+  if (ai < 24) return ai;
+  let extra = 0;
+  if (ai === 24) extra = 1;
+  else if (ai === 25) extra = 2;
+  else if (ai === 26) extra = 4;
+  else if (ai === 27) extra = 8;
+  if (extra === 0 || cbor_pos + extra > cbor_len) {
+    throw new Error("cbor.decode: the argument is truncated");
+  }
+  let v = 0.0;
+  let k = 0;
+  while (k < extra) {
+    v = v * 256 + inp[cbor_pos + k];
+    k++;
+  }
+  cbor_pos += extra;
+  return v;
+}
+
+fn cbor_decode_item(inp: f64[], depth: f64): any {
+  if (depth > 64 || cbor_pos >= cbor_len) {
+    throw new Error("cbor.decode: the item is truncated or nested too deep");
+  }
+  const ib = inp[cbor_pos];
+  cbor_pos++;
+  const major = ib >>> 5;
+  const ai = ib & 31;
+  if (major === 7) {
+    if (ai === 20) return false;
+    if (ai === 21) return true;
+    if (ai === 22) return null;
+    if (ai === 23) return undefined;
+    if (ai === 25 || ai === 26 || ai === 27) {
+      const extra = ai === 25 ? 2 : ai === 26 ? 4 : 8;
+      if (cbor_pos + extra > cbor_len) throw new Error("cbor.decode: the float is truncated");
+      let d = 0.0;
+      if (ai === 25) {
+        const h = inp[cbor_pos] * 256 + inp[cbor_pos + 1];
+        d = cbor_half_from_bits(h);
+      } else if (ai === 26) {
+        const bits = ((inp[cbor_pos] * 16777216) + (inp[cbor_pos + 1] * 65536) + (inp[cbor_pos + 2] * 256) + inp[cbor_pos + 3]) >>> 0;
+        d = cbor_single_from_bits(bits);
+      } else {
+        let hi = 0.0;
+        let lo = 0.0;
+        let k = 0;
+        while (k < 4) {
+          hi = hi * 256 + inp[cbor_pos + k];
+          lo = lo * 256 + inp[cbor_pos + 4 + k];
+          k++;
+        }
+        d = cbor_double_from_bits(hi >>> 0, lo >>> 0);
+      }
+      cbor_pos += extra;
+      return d;
+    }
+    throw new Error("cbor.decode: unknown simple value");
+  }
+  const arg = cbor_arg(inp, ai);
+  if (major === 0) return arg;
+  if (major === 1) return -1.0 - arg;
+  if (major === 2 || major === 3) {
+    if (arg > cbor_len - cbor_pos) throw new Error("cbor.decode: the string is truncated");
+    const bytes: f64[] = [];
+    let k = 0;
+    while (k < arg) {
+      bytes.push(inp[cbor_pos + k]);
+      k++;
+    }
+    cbor_pos += arg;
+    return cbor_str_of(bytes);
+  }
+  if (major === 4) {
+    if (arg > 100000000) throw new Error("cbor.decode: the array is too large");
+    const arr: any[] = [];
+    let k = 0;
+    while (k < arg) {
+      arr.push(cbor_decode_item(inp, depth + 1));
+      k++;
+    }
+    return arr;
+  }
+  if (major === 5) {
+    if (arg > 100000000) throw new Error("cbor.decode: the map is too large");
+    const obj: any = {};
+    let k = 0;
+    while (k < arg) {
+      const kv = cbor_decode_item(inp, depth + 1);
+      const vv = cbor_decode_item(inp, depth + 1);
+      let key = "null";
+      if (kind kv === "string") key = kv;
+      else if (kind kv === "number") key = String(kv);
+      obj[key] = vv;
+      k++;
+    }
+    return obj;
+  }
+  throw new Error("cbor.decode: unknown major type");
+}
+
+export fn cbor_decode(input: string): any {
+  if (kind input !== "string") {
+    throw new Error("Type error: cbor.decode expects bytes");
+  }
+  const bytes = cbor_bytes_of(input);
+  cbor_len = bytes.length;
+  cbor_pos = 0;
+  try {
+    const v = cbor_decode_item(bytes, 0);
+    if (cbor_pos !== cbor_len) {
+      throw new Error("cbor.decode: trailing bytes after the item");
+    }
+    return v;
+  } catch (e) {
+    // The C twin throws through an exception flag and then still checks for
+    // trailing bytes at the top level, so a failure that left input unread
+    // reports the trailing-bytes sentence. Mirror that order.
+    if (cbor_pos !== cbor_len) {
+      throw new Error("cbor.decode: trailing bytes after the item");
+    }
+    throw e;
+  }
+}

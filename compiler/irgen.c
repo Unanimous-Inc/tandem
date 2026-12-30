@@ -331,6 +331,11 @@ typedef struct {
     bool cabi;
     bool cabiRefs;
     CAbiSurface *cabiSurface;
+    // A runtime module linked into a produced program rather than loaded as a
+    // shared library: its internal symbols are local (two modules and the
+    // program can all have a `t_fn_7`) and its exports are named for its tag.
+    bool runtimeModule;
+    const char *runtimeTag;
 } IRGen;
 
 // ---- small helpers -------------------------------------------------------
@@ -8719,10 +8724,9 @@ static bool int_expr_range(FnEmitter *f, Node *e, long long *lo, long long *hi) 
     if (!e) return false;
     if (e->kind == N_NUM) {
         double v = e->as.num.value;
+        if (!(v >= -(double)INT_LOOP_SAFE && v <= (double)INT_LOOP_SAFE)) return false;
         if (v != (double)(long long)v) return false;
-        long long n = (long long)v;
-        if (n < -INT_LOOP_SAFE || n > INT_LOOP_SAFE) return false;
-        *lo = *hi = n;
+        *lo = *hi = (long long)v;
         return true;
     }
     if (e->kind == N_NAME) {
@@ -9851,7 +9855,10 @@ static void emit_export_wrapper(IRGen *g, DynExport *e) {
     }
     FnNode *fn = (FnNode *)arena_alloc(sizeof(FnNode));
     memset(fn, 0, sizeof *fn);
-    fn->name = str_fmt("tdm_export_%s", dyn_export_name(e));
+    if (g->runtimeModule && g->runtimeTag)
+        fn->name = str_fmt("tdm_export_rt_%s_%s", g->runtimeTag, dyn_export_name(e));
+    else
+        fn->name = str_fmt("tdm_export_%s", dyn_export_name(e));
     fn->line = target ? target->line : 0;
     fn->col = target ? target->col : 0;
     fn->mod = target ? target->mod : NULL;
@@ -9902,7 +9909,12 @@ static void emit_shared_surface(IRGen *g, Buf *out) {
     Buf man;
     buf_init(&man);
     dyn_surface_manifest(g->surface, &man);
-    buf_printf(out, "@tdm_manifest = global [%zu x i8] c\"", man.len + 1);
+    const char *tag = g->runtimeModule ? g->runtimeTag : NULL;
+    if (tag)
+        buf_printf(out, "@tdm_manifest_rt_%s = internal global [%zu x i8] c\"", tag,
+                   man.len + 1);
+    else
+        buf_printf(out, "@tdm_manifest = global [%zu x i8] c\"", man.len + 1);
     escape_bytes(out, man.data ? man.data : "", man.len);
     buf_str(out, "\\00\"\n\n");
     free(man.data);
@@ -9910,13 +9922,27 @@ static void emit_shared_surface(IRGen *g, Buf *out) {
     // The module's own initialiser, run once, on the first load. The flag is
     // what makes a second `dyn.open` of the same library a no-op rather than a
     // second round of top-level statements.
-    buf_str(out, "@tdm_loaded = hidden global i64 0\n\n");
-    buf_str(out, "define i64 @tdm_lib_load() {\nentry:\n");
-    buf_str(out, "  %was = load i64, ptr @tdm_loaded, align 8\n");
-    buf_str(out, "  %seen = icmp ne i64 %was, 0\n");
-    buf_str(out, "  br i1 %seen, label %done, label %run\n");
-    buf_str(out, "run:\n");
-    buf_str(out, "  store i64 1, ptr @tdm_loaded, align 8\n");
+    if (tag)
+        buf_printf(out, "@tdm_loaded_rt_%s = hidden global i64 0\n\n", tag);
+    else
+        buf_str(out, "@tdm_loaded = hidden global i64 0\n\n");
+    if (tag)
+        buf_printf(out, "define i64 @tdm_rt_%s_load() {\nentry:\n", tag);
+    else
+        buf_str(out, "define i64 @tdm_lib_load() {\nentry:\n");
+    if (tag) {
+        buf_printf(out, "  %%was = load i64, ptr @tdm_loaded_rt_%s, align 8\n", tag);
+        buf_str(out, "  %seen = icmp ne i64 %was, 0\n");
+        buf_str(out, "  br i1 %seen, label %done, label %run\n");
+        buf_str(out, "run:\n");
+        buf_printf(out, "  store i64 1, ptr @tdm_loaded_rt_%s, align 8\n", tag);
+    } else {
+        buf_str(out, "  %was = load i64, ptr @tdm_loaded, align 8\n");
+        buf_str(out, "  %seen = icmp ne i64 %was, 0\n");
+        buf_str(out, "  br i1 %seen, label %done, label %run\n");
+        buf_str(out, "run:\n");
+        buf_str(out, "  store i64 1, ptr @tdm_loaded, align 8\n");
+    }
     buf_printf(out, "  %%e = call i64 @tandem_entry(i64 %s, i32 0, i64 %s, i64 %s, "
                     "i64 %s, i64 %s, i64 %s, i64 %s)\n",
                u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF), u64s(V_UNDEF),
@@ -10819,7 +10845,10 @@ static void build_module(IRGen *g, Analyzed *a) {
 // symbols must not be interposable: two plugins in one process both define
 // `t_fn_7` and `cell_62`, and with default visibility the second one's
 // references would bind to the first one's storage.
-static const char *visibility(IRGen *g) { return g->shared ? "hidden " : ""; }
+static const char *visibility(IRGen *g) {
+    if (g->runtimeModule) return "internal ";
+    return g->shared ? "hidden " : "";
+}
 
 // The state a process has one of: which statement is in flight, whether an
 // exception is pending, and the shadow stack's head. A program defines them; a
@@ -11071,6 +11100,24 @@ void generate_library_ir(Analyzed *a, DynSurface *d, Buf *out) {
     memset(&g, 0, sizeof g);
     g.shared = true;
     g.surface = d;
+    build_module(&g, a);
+    check_all_functions_emitted(&g);
+    int *assign = (int *)calloc((size_t)(g.nfns > 0 ? g.nfns : 1), sizeof(int));
+    write_module(&g, out, assign, 0);
+    free(assign);
+}
+
+// A runtime port compiled into a produced program's link rather than loaded as
+// a shared library. `tag` (the module name) names the load function and the
+// exported wrappers, and every internal symbol is object-local so the module
+// can sit beside the program and its sibling modules.
+void generate_runtime_module_ir(Analyzed *a, DynSurface *d, const char *tag, Buf *out) {
+    IRGen g;
+    memset(&g, 0, sizeof g);
+    g.shared = true;
+    g.surface = d;
+    g.runtimeModule = true;
+    g.runtimeTag = tag;
     build_module(&g, a);
     check_all_functions_emitted(&g);
     int *assign = (int *)calloc((size_t)(g.nfns > 0 ? g.nfns : 1), sizeof(int));

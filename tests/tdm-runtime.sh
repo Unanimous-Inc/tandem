@@ -48,9 +48,13 @@ ok "the differential fixture builds"
 
 c_log="$work/c-trace.log"
 t_log="$work/t-trace.log"
-c_out=$(TANDEM_RUNTIME_TDM_LOG="$c_log" "$work/case" 2>&1); c_rc=$?
+d_log="$work/d-trace.log"
+c_out=$(TANDEM_RUNTIME_TDM=none TANDEM_RUNTIME_TDM_LOG="$c_log" "$work/case" 2>&1); c_rc=$?
 t_out=$(TANDEM_RUNTIME_TDM_LOG="$t_log" TANDEM_RUNTIME_TDM=fs,os,process \
         TANDEM_RUNTIME_TDM_DIR="$work/tdm" "$work/case" 2>&1); t_rc=$?
+# The produced program also links the Tandem modules in and uses them with no
+# setting at all; that is the shipped path.
+d_out=$(TANDEM_RUNTIME_TDM_LOG="$d_log" "$work/case" 2>&1); d_rc=$?
 
 if [ "$c_rc" = "$t_rc" ]; then
     ok "both runs exit the same ($c_rc)"
@@ -86,6 +90,20 @@ if [ -z "$missing" ]; then
     ok "every ported operation the fixture reaches ran in Tandem"
 else
     bad "every ported operation the fixture reaches ran in Tandem" "not handled:$missing"
+fi
+
+if [ "$d_rc" = "$c_rc" ] && [ "$d_out" = "$c_out" ]; then
+    ok "the linked modules run with no environment setting"
+else
+    bad "the linked modules run with no environment setting" \
+        "exit $d_rc vs $c_rc, output differs: $(diff <(printf '%s\n' "$c_out") <(printf '%s\n' "$d_out") 2>&1 | head -5 | tr '\n' '|')"
+fi
+
+if [ -s "$d_log" ] && cmp -s "$d_log" "$t_log"; then
+    ok "the default run took the same Tandem-handled calls as the shared-library run"
+else
+    bad "the default run took the same Tandem-handled calls as the shared-library run" \
+        "$(diff "$t_log" "$d_log" 2>&1 | head -5 | tr '\n' '|')"
 fi
 
 printf '%d passed, %d failed\n' "$pass" "$fail"

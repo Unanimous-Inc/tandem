@@ -12,6 +12,10 @@
 
 #include "tandem.h"
 
+Value tdm_export_rt_csv_csv_stringify(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_csv_csv_parse(Value, int, Value, Value, Value, Value, Value, Value);
+int64_t tdm_rt_csv_load(void);
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -85,7 +89,7 @@ static void csv_value_out(CsvOut *out, Value f) {
     }
 }
 
-static Value csv_stringify(Value rows, Value a1) {
+static Value csv_stringify_c(Value rows, Value a1) {
     if (!is_arr(rows)) {
         tandem_throw(tandem_error_new("Type error: csv.stringify expects an array of rows"));
         return V_UNDEF;
@@ -149,7 +153,7 @@ static Value csv_stringify(Value rows, Value a1) {
 
 // csv.parse(text, header?) -> the records. With header true (or an array of
 // header names) each record is an object.
-static Value csv_parse(Value v, Value a1) {
+static Value csv_parse_c(Value v, Value a1) {
     if (!is_str(v)) {
         tandem_throw(tandem_error_new("Type error: csv.parse expects a string"));
         return V_UNDEF;
@@ -279,6 +283,22 @@ oom:
     free(recs);
     tandem_throw(tandem_error_new("csv: out of memory parsing"));
     return V_UNDEF;
+}
+
+static Value csv_stringify(Value rows, Value a1) {
+    if (tandem_tdm_c_twin()) return csv_stringify_c(rows, a1);
+    tdm_rt_csv_load();
+    tandem_tdm_log("csv stringify");
+    return tdm_export_rt_csv_csv_stringify(V_UNDEF, 2, rows, a1, V_UNDEF, V_UNDEF,
+                                           V_UNDEF, V_UNDEF);
+}
+
+static Value csv_parse(Value v, Value a1) {
+    if (tandem_tdm_c_twin()) return csv_parse_c(v, a1);
+    tdm_rt_csv_load();
+    tandem_tdm_log("csv parse");
+    return tdm_export_rt_csv_csv_parse(V_UNDEF, 2, v, a1, V_UNDEF, V_UNDEF, V_UNDEF,
+                                       V_UNDEF);
 }
 
 Value tandem_csv_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {

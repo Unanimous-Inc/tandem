@@ -679,22 +679,58 @@ Value tandem_dyn_libs(void) {
 typedef Value (*TdmModuleFn)(Value self, int argc, Value a0, Value a1, Value a2,
                              Value a3, Value a4, Value a5);
 
+extern Value tdm_export_rt_fs_dispatch(Value self, int argc, Value a0, Value a1, Value a2,
+                                       Value a3, Value a4, Value a5);
+extern Value tdm_export_rt_os_dispatch(Value self, int argc, Value a0, Value a1, Value a2,
+                                       Value a3, Value a4, Value a5);
+extern Value tdm_export_rt_process_dispatch(Value self, int argc, Value a0, Value a1,
+                                            Value a2, Value a3, Value a4, Value a5);
+extern int64_t tdm_rt_fs_load(void);
+extern int64_t tdm_rt_os_load(void);
+extern int64_t tdm_rt_process_load(void);
+
 typedef struct TdmModule {
     const char *name;
     void *handle;
     TdmModuleFn dispatch;
+    TdmModuleFn linked;
+    int64_t (*linked_load)(void);
     int state; // 0 not tried, 1 loaded, -1 unavailable
 } TdmModule;
 
-static TdmModule tdm_modules[] = {{"fs", NULL, NULL, 0},
-                                  {"os", NULL, NULL, 0},
-                                  {"process", NULL, NULL, 0}};
+static TdmModule tdm_modules[] = {
+    {"fs", NULL, NULL, tdm_export_rt_fs_dispatch, tdm_rt_fs_load, 0},
+    {"os", NULL, NULL, tdm_export_rt_os_dispatch, tdm_rt_os_load, 0},
+    {"process", NULL, NULL, tdm_export_rt_process_dispatch, tdm_rt_process_load, 0}};
 
-// `TANDEM_RUNTIME_TDM` is a comma-separated module list; an empty or unset
-// value leaves every C twin in charge.
+// The C twin reference for the differential harness. A produced program has
+// TANDEM_RUNTIME_TDM unset and uses the Tandem modules linked into it by
+// default; `TANDEM_RUNTIME_TDM=none` puts every ported surface back on its C
+// twin.
+bool tandem_tdm_c_twin(void) {
+    const char *env = getenv("TANDEM_RUNTIME_TDM");
+    return env && strcmp(env, "none") == 0;
+}
+
+// One trace line per call a linked Tandem runtime module owns, so a test can
+// prove the shipped path ran the Tandem implementation rather than the C twin.
+void tandem_tdm_log(const char *what) {
+    const char *log = getenv("TANDEM_RUNTIME_TDM_LOG");
+    if (!log || !*log) return;
+    FILE *fp = fopen(log, "a");
+    if (fp) {
+        fprintf(fp, "%s\n", what);
+        fclose(fp);
+    }
+}
+
+// `TANDEM_RUNTIME_TDM` is a comma-separated module list naming which modules a
+// test run wants; a module named without a directory uses the module linked
+// into the program, a directory loads its --shared library as before.
 static bool tdm_module_enabled(const char *name) {
     const char *env = getenv("TANDEM_RUNTIME_TDM");
-    if (!env || !*env) return false;
+    if (!env || !*env) return true;
+    if (strcmp(env, "none") == 0) return false;
     size_t n = strlen(name);
     const char *p = env;
     while (*p) {
@@ -717,6 +753,14 @@ static TdmModule *tdm_module(const char *name) {
     if (m->state != 0) return m->state == 1 ? m : NULL;
     const char *dir = getenv("TANDEM_RUNTIME_TDM_DIR");
     if (!dir || !*dir) {
+        // Default path: the module was linked into this program by the
+        // compiler from runtime/tdm/<name>.tdm. No environment is needed.
+        if (m->linked) {
+            if (m->linked_load) m->linked_load();
+            m->dispatch = m->linked;
+            m->state = 1;
+            return m;
+        }
         m->state = -1;
         return NULL;
     }

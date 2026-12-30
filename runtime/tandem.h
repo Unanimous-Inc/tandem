@@ -691,6 +691,10 @@ Value tandem_dyn_open(Value spec, int line, int col);
 Value tandem_dyn_sym(Value lib, Value name, Value expect, int line, int col);
 
 // The interim Tandem-runtime bridge (runtime/dyn.c): see the comment there.
+// True when TANDEM_RUNTIME_TDM=none asks every ported runtime surface to use
+// its C twin (the differential harness sets it for its reference run).
+bool tandem_tdm_c_twin(void);
+void tandem_tdm_log(const char *what);
 bool tandem_tdm_try(const char *module, uint32_t id, int argc, Value a0, Value a1,
                     Value a2, Value a3, Value a4, Value a5, Value *out);
 int tandem_tdm_errno(void);

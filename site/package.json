@@ -9,7 +9,8 @@
     "preview": "astro preview",
     "audit": "bun scripts/qa-audit.mjs",
     "check": "bun run build && bun run audit",
-    "og": "bun scripts/build-og.mjs"
+    "og": "bun scripts/build-og.mjs",
+    "test:playground": "bun scripts/test-playground.mjs"
   },
   "dependencies": {
     "@astrojs/markdown-remark": "^7.4.0",
