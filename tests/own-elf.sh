@@ -36,6 +36,41 @@ bad() {
     printf 'FAIL  %s\n        %s\n' "$1" "$2"
 }
 
+skip=0
+skip_group() {
+    skip=$((skip + 1))
+    printf 'skip  %s (%s)\n' "$1" "$2"
+}
+
+# The own link drives ld.lld. Find it the way the release build does: the
+# TANDEM_LLD override, the bundled toolchain beside the compiler, then PATH.
+# A runner with no linker skips the link-dependent std groups instead of
+# reporting red; the v5 path allows LLD as the scaffold until the own linker
+# lands.
+find_lld() {
+    if [ -n "${TANDEM_LLD:-}" ]; then
+        if [ -x "$TANDEM_LLD" ]; then printf '%s\n' "$TANDEM_LLD"; return 0; fi
+        if command -v "$TANDEM_LLD" >/dev/null 2>&1; then
+            command -v "$TANDEM_LLD"
+            return 0
+        fi
+    fi
+    exe_dir=$(dirname "$tandem")
+    for dir in "$exe_dir/toolchain" "$exe_dir/../toolchain" "$exe_dir/../lib/tandem/toolchain"; do
+        if [ -x "$dir/bin/ld.lld" ]; then
+            printf '%s\n' "$dir/bin/ld.lld"
+            return 0
+        fi
+    done
+    if command -v ld.lld >/dev/null 2>&1; then command -v ld.lld; return 0; fi
+    return 1
+}
+
+lld=$(find_lld || true)
+if [ -n "$lld" ]; then
+    export TANDEM_LLD="$lld"
+fi
+
 # The stub directory: every C compiler and LLVM tool records and refuses.
 stub=$work/stub
 mkdir -p "$stub"
@@ -71,7 +106,9 @@ TDM
 
 # Warm the runtime cache through the ordinary own build (clang is allowed for
 # the runtime's C until S5).
-if "$tandem" build --backend own "$work/std.tdm" -o "$work/std-warm" >"$work/warm.out" 2>&1; then
+if [ -z "$lld" ]; then
+    skip_group "own std build warms the runtime cache" "no ld.lld for the own link"
+elif "$tandem" build --backend own "$work/std.tdm" -o "$work/std-warm" >"$work/warm.out" 2>&1; then
     ok "own std build warms the runtime cache"
 else
     bad "own std build warms the runtime cache" "$(tr '\n' ' ' <"$work/warm.out")"
@@ -101,7 +138,11 @@ fi
 
 # Std tier with the runtime cached: the program compile must not reach clang.
 rm -f "$work/invoked.log"
-if PATH="$stub:$PATH" TANDEM_CC="$stub/clang" "$tandem" build --backend own \
+if [ -z "$lld" ]; then
+    skip_group "own std build with a clang stub does not invoke clang for the program" \
+        "no ld.lld for the own link"
+    skip_group "the std binary prints its line" "no ld.lld for the own link"
+elif PATH="$stub:$PATH" TANDEM_CC="$stub/clang" "$tandem" build --backend own \
         "$work/std.tdm" -o "$work/std" >"$work/std.out" 2>&1 &&
    [ -x "$work/std" ]; then
     if [ ! -e "$work/invoked.log" ]; then
@@ -162,5 +203,7 @@ else
     bad "--backend llvm still builds and runs" "$(tr '\n' ' ' <"$work/llvm.out")"
 fi
 
-printf '%s passed, %s failed\n' "$pass" "$fail"
+printf '%s passed, %s failed' "$pass" "$fail"
+if [ "$skip" -gt 0 ]; then printf ', %s skipped' "$skip"; fi
+printf '\n'
 [ "$fail" = 0 ]
