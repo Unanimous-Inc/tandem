@@ -3256,12 +3256,13 @@ void tandem_arity_error(const char *name, int min, int max, int got, int line,
 
 // ---- type annotations ---------------------------------------------------
 
-static void type_to_string(int32_t index, char *buf, size_t cap) {
+static void type_to_string_at(int32_t index, const AnnNode *anns,
+                              const int32_t *params, char *buf, size_t cap) {
     if (index < 0) {
         snprintf(buf, cap, "any");
         return;
     }
-    const AnnNode *n = &tandem_anns[index];
+    const AnnNode *n = &anns[index];
     switch (n->kind) {
         case A_NUMBER: snprintf(buf, cap, "f64"); break;
         case A_I8: snprintf(buf, cap, "i8"); break;
@@ -3275,6 +3276,7 @@ static void type_to_string(int32_t index, char *buf, size_t cap) {
         case A_WORD: snprintf(buf, cap, "word"); break;
         case A_BUFFER: snprintf(buf, cap, "buffer"); break;
         case A_CHAR: snprintf(buf, cap, "char"); break;
+        case A_PTR: snprintf(buf, cap, "ptr"); break;
         case A_STRING: snprintf(buf, cap, "string"); break;
         case A_BOOLEAN: snprintf(buf, cap, "boolean"); break;
         case A_VOID: snprintf(buf, cap, "void"); break;
@@ -3283,7 +3285,7 @@ static void type_to_string(int32_t index, char *buf, size_t cap) {
         case A_ANY: snprintf(buf, cap, "any"); break;
         case A_ARRAY: {
             char inner[256];
-            type_to_string(n->a, inner, sizeof inner);
+            type_to_string_at(n->a, anns, params, inner, sizeof inner);
             snprintf(buf, cap, "%s[]", inner);
             break;
         }
@@ -3292,7 +3294,7 @@ static void type_to_string(int32_t index, char *buf, size_t cap) {
             buf[0] = 0;
             for (int32_t i = 0; i < n->b; i++) {
                 char inner[256];
-                type_to_string(tandem_anns[n->a + i].a, inner, sizeof inner);
+                type_to_string_at(anns[n->a + i].a, anns, params, inner, sizeof inner);
                 at += (size_t)snprintf(buf + at, cap - at, "%s%s",
                                        i ? " | " : "", inner);
                 if (at >= cap) break;
@@ -3308,12 +3310,12 @@ static void type_to_string(int32_t index, char *buf, size_t cap) {
             at += (size_t)snprintf(buf + at, cap - at, "(");
             for (int32_t i = 0; i < n->b && at < cap; i++) {
                 char inner[256];
-                type_to_string(tandem_annparams[n->a + i], inner, sizeof inner);
+                type_to_string_at(params[n->a + i], anns, params, inner, sizeof inner);
                 at += (size_t)snprintf(buf + at, cap - at, "%s%s", i ? ", " : "",
                                        inner);
             }
             char ret[256];
-            type_to_string(n->pad, ret, sizeof ret);
+            type_to_string_at(n->pad, anns, params, ret, sizeof ret);
             snprintf(buf + at, cap - at, ") => %s", ret);
             break;
         }
@@ -3329,12 +3331,16 @@ static void type_to_string(int32_t index, char *buf, size_t cap) {
             break;
         case A_OBJECT: {
             char inner[256];
-            type_to_string(n->a, inner, sizeof inner);
+            type_to_string_at(n->a, anns, params, inner, sizeof inner);
             snprintf(buf, cap, "Record<string, %s>", inner);
             break;
         }
         default: snprintf(buf, cap, "?"); break;
     }
+}
+
+static void type_to_string(int32_t index, char *buf, size_t cap) {
+    type_to_string_at(index, tandem_anns, tandem_annparams, buf, cap);
 }
 
 // Whether a value fits an integer annotation: whole, finite and inside the
@@ -3415,9 +3421,10 @@ static bool iface_shape_ok(Value v, int32_t id) {
     return true;
 }
 
-bool tandem_is(Value v, int32_t index) {
+static bool tandem_is_at(Value v, int32_t index, const AnnNode *anns,
+                         const int32_t *params) {
     if (index < 0) return true;
-    const AnnNode *n = &tandem_anns[index];
+    const AnnNode *n = &anns[index];
     switch (n->kind) {
         case A_ANY:
             return true;
@@ -3445,6 +3452,9 @@ bool tandem_is(Value v, int32_t index) {
             return is_manual(v);
         case A_CHAR:
             return is_char_value(v);
+        case A_PTR:
+            return v == V_NULL ||
+                   (is_ptr(v) && ((Obj *)to_ptr(v))->tag == T_FOREIGN);
         case A_STRING:
             return is_str(v);
         case A_BOOLEAN:
@@ -3458,13 +3468,13 @@ bool tandem_is(Value v, int32_t index) {
             if (!is_arr(v)) return false;
             Arr *a = as_arr(v);
             for (uint32_t i = 0; i < a->len; i++) {
-                if (!tandem_is(a->data[i], n->a)) return false;
+                if (!tandem_is_at(a->data[i], n->a, anns, params)) return false;
             }
             return true;
         }
         case A_UNION: {
             for (int32_t i = 0; i < n->b; i++) {
-                if (tandem_is(v, tandem_anns[n->a + i].a)) return true;
+                if (tandem_is_at(v, anns[n->a + i].a, anns, params)) return true;
             }
             return false;
         }
@@ -3500,18 +3510,27 @@ bool tandem_is(Value v, int32_t index) {
     }
 }
 
-void tandem_type_error(const char *what, Value v, int32_t ann, int line,
-                       int col) {
+bool tandem_is(Value v, int32_t index) {
+    return tandem_is_at(v, index, tandem_anns, tandem_annparams);
+}
+
+bool tandem_is_rt(Value v, int32_t index, const AnnNode *anns, const int32_t *params) {
+    return tandem_is_at(v, index, anns, params);
+}
+
+static void type_error_at(const char *what, Value v, int32_t ann,
+                          const AnnNode *anns, const int32_t *params, int line,
+                          int col) {
     char type[512];
-    type_to_string(ann, type, sizeof type);
+    type_to_string_at(ann, anns, params, type, sizeof type);
     char buf[1024];
-    if (ann >= 0 && tandem_anns[ann].kind >= A_I8 &&
-        tandem_anns[ann].kind <= A_U64 && is_num(v)) {
+    if (ann >= 0 && anns[ann].kind >= A_I8 &&
+        anns[ann].kind <= A_U64 && is_num(v)) {
         double d = to_double(v);
         Str *text = str_view(tandem_str_from_double(d));
         snprintf(buf, sizeof buf, "Type error: %s expects %s but the value %.*s is out of range",
                  what, type, (int)text->len, text->data);
-    } else if (ann >= 0 && tandem_anns[ann].kind == A_CHAR && is_str(v)) {
+    } else if (ann >= 0 && anns[ann].kind == A_CHAR && is_str(v)) {
         snprintf(buf, sizeof buf,
                  "Type error: %s expects char but the text is %d code points, not one",
                  what, (int)tandem_str_cp_length(v));
@@ -3520,6 +3539,17 @@ void tandem_type_error(const char *what, Value v, int32_t ann, int line,
                  tandem_value_type_name(v));
     }
     fail_here(buf, line, col);
+}
+
+void tandem_type_error(const char *what, Value v, int32_t ann, int line,
+                       int col) {
+    type_error_at(what, v, ann, tandem_anns, tandem_annparams, line, col);
+}
+
+void tandem_type_error_rt(const char *what, Value v, int32_t ann,
+                          const AnnNode *anns, const int32_t *params, int line,
+                          int col) {
+    type_error_at(what, v, ann, anns, params, line, col);
 }
 
 // ---- truthiness and arithmetic -----------------------------------------
