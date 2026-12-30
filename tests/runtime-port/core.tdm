@@ -314,4 +314,95 @@ unsafe {
 }
 memory.free(abuf);
 
+
+// ---- allocator chunk/block headers and pointer arrays ---------------------
+
+const ch = memory.alloc(56);
+const starts = memory.alloc(16);
+const other = memory.alloc(8);
+const other2 = memory.alloc(8);
+unsafe {
+  const chv = memory.view(ch.ptr(), 56);
+  const ow1 = other.ptr() as word;
+  const ow2 = other2.ptr() as word;
+  const startsW = starts.ptr() as word;
+  port.core_chunk_init(chv, ow1, ow2, 8192, 128, startsW, 128, 64);
+  eq_bool("chunk next", port.core_chunk_next(chv) == ow1, true);
+  eq_bool("chunk base", port.core_chunk_base(chv) == ow2, true);
+  eq_num("chunk size", port.core_chunk_size(chv), 8192);
+  eq_num("chunk used", port.core_chunk_used(chv), 128);
+  eq_bool("chunk starts", port.core_chunk_starts(chv) == startsW, true);
+  eq_num("chunk start_words", port.core_chunk_start_words(chv), 128);
+  eq_num("chunk live", port.core_chunk_live(chv), 64);
+  eq_bool("chunk raw size offset", ch.getWord(16) == 8192w, true);
+  port.core_chunk_set_next(chv, ow2);
+  port.core_chunk_set_base(chv, ow1);
+  port.core_chunk_set_size(chv, 4096);
+  port.core_chunk_set_used(chv, 256);
+  port.core_chunk_set_starts(chv, 0w);
+  port.core_chunk_set_start_words(chv, 0);
+  port.core_chunk_set_live(chv, 32);
+  eq_bool("chunk set next", port.core_chunk_next(chv) == ow2, true);
+  eq_bool("chunk set base", port.core_chunk_base(chv) == ow1, true);
+  eq_num("chunk set size", port.core_chunk_size(chv), 4096);
+  eq_num("chunk set used", port.core_chunk_used(chv), 256);
+  eq_bool("chunk set starts", port.core_chunk_starts(chv) == 0w, true);
+  eq_num("chunk set start_words", port.core_chunk_start_words(chv), 0);
+  eq_num("chunk set live", port.core_chunk_live(chv), 32);
+  port.core_chunk_set_starts(chv, startsW);
+  port.core_chunk_set_start_words(chv, 128);
+  eq_bool("chunk bit unset", port.core_chunk_start_is_set(chv, 5), false);
+  eq_bool("chunk mark start 5", port.core_chunk_mark_start(chv, 5), true);
+  eq_bool("chunk bit set 5", port.core_chunk_start_is_set(chv, 5), true);
+  eq_bool("chunk mark start 70", port.core_chunk_mark_start(chv, 70), true);
+  eq_bool("chunk bit set 70", port.core_chunk_start_is_set(chv, 70), true);
+  eq_bool("chunk bit 6 unset", port.core_chunk_start_is_set(chv, 6), false);
+  eq_bool("chunk mark oob", port.core_chunk_mark_start(chv, 128), false);
+}
+memory.free(ch);
+memory.free(starts);
+memory.free(other);
+memory.free(other2);
+
+const blk = memory.alloc(16);
+unsafe {
+  const blkv = memory.view(blk.ptr(), 16);
+  port.core_block_init(blkv, 64, 1, 2);
+  eq_num("block size", port.core_block_size(blkv), 64);
+  eq_num("block mark", port.core_block_mark(blkv), 1);
+  eq_num("block kind", port.core_block_kind(blkv), 2);
+  eq_bool("block magic", port.core_block_magic(blkv) == (0x7A11D0C5w ^ 64w), true);
+  eq_bool("block valid", port.core_block_valid(blkv), true);
+  port.core_block_set_size(blkv, 72);
+  eq_num("block resized", port.core_block_size(blkv), 72);
+  eq_bool("block magic after resize", port.core_block_magic(blkv) == (0x7A11D0C5w ^ 72w), true);
+  port.core_block_set_mark(blkv, 0);
+  port.core_block_set_kind(blkv, 4);
+  eq_num("block mark set", port.core_block_mark(blkv), 0);
+  eq_num("block kind set", port.core_block_kind(blkv), 4);
+  port.core_block_set_size(blkv, 13);
+  eq_bool("block invalid unaligned", port.core_block_valid(blkv), false);
+}
+memory.free(blk);
+
+const fb = memory.alloc(8);
+const ptrs = memory.alloc(24);
+unsafe {
+  const fbv = memory.view(fb.ptr(), 8);
+  const p1 = fb.ptr() as word;
+  const p2 = ptrs.ptr() as word;
+  port.core_free_set_next(fbv, p1);
+  eq_bool("free next", port.core_free_next(fbv) == p1, true);
+  port.core_free_set_next(fbv, 0w);
+  eq_bool("free next clear", port.core_free_next(fbv) == 0w, true);
+  port.core_ptr_array_set(p2, 0, p1);
+  port.core_ptr_array_set(p2, 2, 7w);
+  eq_bool("ptr array get 0", port.core_ptr_array_get(p2, 0) == p1, true);
+  eq_bool("ptr array get 1", port.core_ptr_array_get(p2, 1) == 0w, true);
+  eq_bool("ptr array get 2", port.core_ptr_array_get(p2, 2) == 7w, true);
+  eq_bool("ptr array negative", port.core_ptr_array_get(p2, -1) == 0w, true);
+}
+memory.free(fb);
+memory.free(ptrs);
+
 println("core differential: " + String(checks) + " checks, port and C twin agree");
