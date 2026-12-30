@@ -24,7 +24,7 @@ static const char *const RUNTIME_SOURCES[] = {
     "guard.c", "unicode.c", "sqlite.c", "tui.c", "ffi.c", "builder.c", "cabi.c", NULL,
 };
 static const char *const RUNTIME_TDM_MODULES[] = {
-    "fs", "os", "process", "csv", "md", "lz4", "jsonwrite", "path", "cbor", NULL};
+    "fs", "os", "process", "csv", "md", "lz4", "jsonwrite", "path", "cbor", "jsonstream", NULL};
 
 // One slot per runtime file: the source list, object paths, IR paths, and
 // the linker argv built from them all live in arrays of this length.

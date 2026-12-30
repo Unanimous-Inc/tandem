@@ -15,6 +15,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+Value tdm_export_rt_jsonstream_jsonstream_reader(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_jsonstream_jsonstream_push(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_jsonstream_jsonstream_next(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_jsonstream_jsonstream_end(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_jsonstream_jsonstream_done(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_jsonstream_jsonstream_position(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_jsonstream_jsonstream_close(Value, int, Value, Value, Value, Value, Value, Value);
+int64_t tdm_rt_jsonstream_load(void);
+
 #define JS_MAX_HANDLES 32
 #define JS_MAX_DEPTH 256
 
@@ -665,6 +674,58 @@ static int js_next(JStream *j, Value *out) {
 Value tandem_jstream_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
     (void)argc;
     (void)a2;
+    if (!tandem_tdm_c_twin()) {
+        switch (id) {
+        case M_JSTREAM_READER:
+            tdm_rt_jsonstream_load();
+            tandem_tdm_log("jsonstream reader");
+            return tdm_export_rt_jsonstream_jsonstream_reader(V_UNDEF, 1, a0, V_UNDEF,
+                                                              V_UNDEF, V_UNDEF, V_UNDEF,
+                                                              V_UNDEF);
+        case M_JSTREAM_WRITER:
+            return tandem_jsonwrite_writer(a0);
+        case M_JSTREAM_PUSH:
+            if (tandem_jsonwrite_is_handle(a0)) return tandem_jsonwrite_push(a0, a1);
+            tdm_rt_jsonstream_load();
+            tandem_tdm_log("jsonstream push");
+            return tdm_export_rt_jsonstream_jsonstream_push(V_UNDEF, 2, a0, a1, V_UNDEF,
+                                                            V_UNDEF, V_UNDEF, V_UNDEF);
+        case M_JSTREAM_NEXT:
+            tdm_rt_jsonstream_load();
+            tandem_tdm_log("jsonstream next");
+            return tdm_export_rt_jsonstream_jsonstream_next(V_UNDEF, 1, a0, V_UNDEF,
+                                                            V_UNDEF, V_UNDEF, V_UNDEF,
+                                                            V_UNDEF);
+        case M_JSTREAM_END:
+            if (tandem_jsonwrite_is_handle(a0)) return tandem_jsonwrite_end(a0);
+            tdm_rt_jsonstream_load();
+            tandem_tdm_log("jsonstream end");
+            return tdm_export_rt_jsonstream_jsonstream_end(V_UNDEF, 1, a0, V_UNDEF,
+                                                           V_UNDEF, V_UNDEF, V_UNDEF,
+                                                           V_UNDEF);
+        case M_JSTREAM_DONE:
+            tdm_rt_jsonstream_load();
+            tandem_tdm_log("jsonstream done");
+            return tdm_export_rt_jsonstream_jsonstream_done(V_UNDEF, 1, a0, V_UNDEF,
+                                                            V_UNDEF, V_UNDEF, V_UNDEF,
+                                                            V_UNDEF);
+        case M_JSTREAM_CLOSE:
+            if (tandem_jsonwrite_is_handle(a0)) return tandem_jsonwrite_close(a0);
+            tdm_rt_jsonstream_load();
+            tandem_tdm_log("jsonstream close");
+            return tdm_export_rt_jsonstream_jsonstream_close(V_UNDEF, 1, a0, V_UNDEF,
+                                                             V_UNDEF, V_UNDEF, V_UNDEF,
+                                                             V_UNDEF);
+        case M_JSTREAM_POSITION:
+            tdm_rt_jsonstream_load();
+            tandem_tdm_log("jsonstream position");
+            return tdm_export_rt_jsonstream_jsonstream_position(V_UNDEF, 1, a0,
+                                                                V_UNDEF, V_UNDEF, V_UNDEF,
+                                                                V_UNDEF, V_UNDEF);
+        default:
+            break;
+        }
+    }
     switch (id) {
     case M_JSTREAM_READER:
         return js_make_reader(a0);
