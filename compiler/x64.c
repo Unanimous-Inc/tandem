@@ -626,11 +626,12 @@ static void emit_globals(X64Ctx *ctx, const IrModule *m) {
     }
 }
 
-bool x64_emit_module(const IrModule *m, Buf *out) {
+bool x64_emit_module_mode(const IrModule *m, Buf *out, bool local_gc) {
     X64Ctx ctx;
     memset(&ctx, 0, sizeof ctx);
     ctx.out = out;
     ctx.mod = m;
+    ctx.local_gc = local_gc;
     x64_line(&ctx, "\t.file \"<tandem-own>\"");
     if (x64_gc_module_begin) x64_gc_module_begin();
     emit_globals(&ctx, m);
@@ -641,4 +642,8 @@ bool x64_emit_module(const IrModule *m, Buf *out) {
     if (x64_gc_module_end) x64_gc_module_end(&ctx);
     x64_line(&ctx, "\t.section .note.GNU-stack,\"\",@progbits");
     return true;
+}
+
+bool x64_emit_module(const IrModule *m, Buf *out) {
+    return x64_emit_module_mode(m, out, false);
 }
