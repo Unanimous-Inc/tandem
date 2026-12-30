@@ -14,6 +14,7 @@
 #include "ir_verify.h"
 #include "opt_inline.h"
 #include "opt_bounds.h"
+#include "opt_narrow.h"
 #include "tiny.h"
 #include "opt_fold.h"
 #ifdef __APPLE__
@@ -1537,6 +1538,14 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     if (opt && opt[0] == '-' && opt[1] == 'O' && opt[2] != '0' && opt[2]) {
         opt_bounds_run(mod);
         ir_promote_allocas(mod);
+        opt_narrow_module(mod);
+        IrVerifyError verr;
+        if (!ir_verify(mod, &verr)) {
+            fprintf(stderr, "tandem: IR broke after counter narrowing\n");
+            ir_verify_report(stderr, &verr);
+            ir_module_free(mod);
+            return 1;
+        }
     }
     Buf asm_text;
     buf_init(&asm_text);
