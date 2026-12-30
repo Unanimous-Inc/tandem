@@ -166,3 +166,97 @@ bool arm64_eor_reg(uint32_t *out, Arm64Reg rd, Arm64Reg rn, Arm64Reg rm, bool is
            (reg_field(rm) << 16) | (reg_field(rn) << 5) | reg_field(rd);
     return true;
 }
+
+bool arm64_cmp_imm(uint32_t *out, Arm64Reg rn, uint32_t imm12, bool shift12, bool is64) {
+    if (!reg_ok(rn, true)) return false;
+    if (imm12 > 4095u) return false;
+    *out = (is64 ? 0xF1000000u : 0x71000000u) |
+           ((shift12 ? 1u : 0u) << 22) | (imm12 << 10) |
+           (reg_field(rn) << 5) | 31u;
+    return true;
+}
+
+bool arm64_cmp_reg(uint32_t *out, Arm64Reg rn, Arm64Reg rm, bool is64) {
+    if (!reg_ok(rn, false) || !reg_ok(rm, false)) return false;
+    *out = (is64 ? 0xEB000000u : 0x6B000000u) |
+           (reg_field(rm) << 16) | (reg_field(rn) << 5) | 31u;
+    return true;
+}
+
+static bool branch_imm19(int64_t byte_offset, uint32_t *imm19) {
+    if ((byte_offset % 4) != 0) return false;
+    int64_t words = byte_offset / 4;
+    if (words < -262144 || words > 262143) return false;
+    *imm19 = (uint32_t)words & 0x7FFFFu;
+    return true;
+}
+
+static bool branch_imm26(int64_t byte_offset, uint32_t *imm26) {
+    if ((byte_offset % 4) != 0) return false;
+    int64_t words = byte_offset / 4;
+    if (words < -33554432 || words > 33554431) return false;
+    *imm26 = (uint32_t)words & 0x3FFFFFFu;
+    return true;
+}
+
+bool arm64_b_cond(uint32_t *out, Arm64Cond cond, int64_t byte_offset) {
+    if ((int)cond < 0 || (int)cond > 15) return false;
+    uint32_t imm19;
+    if (!branch_imm19(byte_offset, &imm19)) return false;
+    *out = 0x54000000u | (imm19 << 5) | (uint32_t)cond;
+    return true;
+}
+
+bool arm64_cbz(uint32_t *out, Arm64Reg rt, int64_t byte_offset, bool is64) {
+    if (!reg_ok(rt, false)) return false;
+    uint32_t imm19;
+    if (!branch_imm19(byte_offset, &imm19)) return false;
+    *out = (is64 ? 0xB4000000u : 0x34000000u) |
+           (imm19 << 5) | reg_field(rt);
+    return true;
+}
+
+bool arm64_cbnz(uint32_t *out, Arm64Reg rt, int64_t byte_offset, bool is64) {
+    if (!reg_ok(rt, false)) return false;
+    uint32_t imm19;
+    if (!branch_imm19(byte_offset, &imm19)) return false;
+    *out = (is64 ? 0xB5000000u : 0x35000000u) |
+           (imm19 << 5) | reg_field(rt);
+    return true;
+}
+
+bool arm64_b(uint32_t *out, int64_t byte_offset) {
+    uint32_t imm26;
+    if (!branch_imm26(byte_offset, &imm26)) return false;
+    *out = 0x14000000u | imm26;
+    return true;
+}
+
+bool arm64_bl(uint32_t *out, int64_t byte_offset) {
+    uint32_t imm26;
+    if (!branch_imm26(byte_offset, &imm26)) return false;
+    *out = 0x94000000u | imm26;
+    return true;
+}
+
+bool arm64_blr(uint32_t *out, Arm64Reg rn) {
+    if (!reg_ok(rn, false)) return false;
+    *out = 0xD63F0000u | (reg_field(rn) << 5);
+    return true;
+}
+
+bool arm64_br(uint32_t *out, Arm64Reg rn) {
+    if (!reg_ok(rn, false)) return false;
+    *out = 0xD61F0000u | (reg_field(rn) << 5);
+    return true;
+}
+
+bool arm64_ret(uint32_t *out) {
+    return arm64_ret_reg(out, ARM64_X30);
+}
+
+bool arm64_ret_reg(uint32_t *out, Arm64Reg rn) {
+    if (!reg_ok(rn, false)) return false;
+    *out = 0xD65F0000u | (reg_field(rn) << 5);
+    return true;
+}
