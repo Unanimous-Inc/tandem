@@ -114,7 +114,11 @@ fn md_is_heading(l: string): boolean {
   return level > 0 && level < l.length && l[level] === " ";
 }
 
-export fn md_to_html(text: string): string {
+export fn md_to_html(value: any): string {
+  // md.toHtml(text) takes a string; the C twin refuses anything else with this
+  // message and a port that reached for `.length` first would crash instead.
+  if (kind value !== "string") { throw "Type error: md.toHtml expects a string"; }
+  const text = value;
   // Split into lines once, so the block loop can look ahead.
   let lines: string[] = [];
   let i = 0;
