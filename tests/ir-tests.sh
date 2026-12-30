@@ -42,3 +42,10 @@ $cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
     "$root/compiler/opt_narrow.c" || exit 1
 
 "$tmp/opt_narrow_test"
+
+# The arm64 instruction encoder: known-good words assembled by llvm-mc.
+# shellcheck disable=SC2086
+$cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
+    -o "$tmp/arm64_test" "$here/arm64_test.c" "$root/compiler/arm64.c" || exit 1
+
+"$tmp/arm64_test"
