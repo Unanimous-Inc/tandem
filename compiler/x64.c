@@ -159,6 +159,11 @@ static void emit_int_const(X64Ctx *ctx, const IrInst *i) {
     int64_t v = i->u.c.i;
     if (i->type == IR_T_PTR && i->u.c.is_null) {
         x64_line(ctx, "\txorl %%eax, %%eax");
+    } else if (i->type == IR_T_I32) {
+        int32_t v32;
+        uint32_t raw = (uint32_t)v;
+        memcpy(&v32, &raw, sizeof v32);
+        x64_line(ctx, "\tmovl $%d, %%eax", v32);
     } else if (v >= -2147483648LL && v <= 2147483647LL) {
         x64_line(ctx, "\tmovq $%lld, %%rax", (long long)v);
     } else {
@@ -207,6 +212,38 @@ static void emit_binary(X64Ctx *ctx, const IrInst *i) {
         return;
     }
     IrOp op = i->op;
+    if (i->type == IR_T_I32) {
+        x64_line(ctx, "\tmovl %lld(%%rbp), %%eax",
+                 (long long)x64_slot(ctx, i->u.bin.a));
+        x64_line(ctx, "\tmovl %lld(%%rbp), %%ecx",
+                 (long long)x64_slot(ctx, i->u.bin.b));
+        switch (op) {
+            case IR_ADD: x64_line(ctx, "\taddl %%ecx, %%eax"); break;
+            case IR_SUB: x64_line(ctx, "\tsubl %%ecx, %%eax"); break;
+            case IR_MUL: x64_line(ctx, "\timull %%ecx, %%eax"); break;
+            case IR_AND: x64_line(ctx, "\tandl %%ecx, %%eax"); break;
+            case IR_OR: x64_line(ctx, "\torl %%ecx, %%eax"); break;
+            case IR_XOR: x64_line(ctx, "\txorl %%ecx, %%eax"); break;
+            case IR_SHL: x64_line(ctx, "\tsall %%cl, %%eax"); break;
+            case IR_LSHR: x64_line(ctx, "\tshrl %%cl, %%eax"); break;
+            case IR_ASHR: x64_line(ctx, "\tsarl %%cl, %%eax"); break;
+            case IR_SDIV:
+            case IR_SREM:
+                x64_line(ctx, "\tcltd");
+                x64_line(ctx, "\tidivl %%ecx");
+                if (op == IR_SREM) x64_line(ctx, "\tmovl %%edx, %%eax");
+                break;
+            case IR_UDIV:
+            case IR_UREM:
+                x64_line(ctx, "\txorl %%edx, %%edx");
+                x64_line(ctx, "\tdivl %%ecx");
+                if (op == IR_UREM) x64_line(ctx, "\tmovl %%edx, %%eax");
+                break;
+            default: break;
+        }
+        x64_store_slot(ctx, i->id, "%rax");
+        return;
+    }
     x64_load_slot(ctx, i->u.bin.a, "%rax");
     x64_load_slot(ctx, i->u.bin.b, "%rcx");
     switch (op) {
@@ -237,6 +274,18 @@ static void emit_binary(X64Ctx *ctx, const IrInst *i) {
 }
 
 static void emit_icmp(X64Ctx *ctx, const IrInst *i) {
+    IrType ct = ir_val_type(ctx->fn, i->u.cmp.a);
+    if (ct == IR_T_I32) {
+        x64_line(ctx, "\tmovl %lld(%%rbp), %%eax",
+                 (long long)x64_slot(ctx, i->u.cmp.a));
+        x64_line(ctx, "\tmovl %lld(%%rbp), %%ecx",
+                 (long long)x64_slot(ctx, i->u.cmp.b));
+        x64_line(ctx, "\tcmpl %%ecx, %%eax");
+        x64_line(ctx, "\tset%s %%al", cc_for_pred(i->u.cmp.pred));
+        x64_line(ctx, "\tmovzbl %%al, %%eax");
+        x64_store_slot(ctx, i->id, "%rax");
+        return;
+    }
     x64_load_slot(ctx, i->u.cmp.a, "%rax");
     x64_load_slot(ctx, i->u.cmp.b, "%rcx");
     x64_line(ctx, "\tcmpq %%rcx, %%rax");
@@ -256,7 +305,9 @@ static void emit_conv(X64Ctx *ctx, const IrInst *i) {
     switch (i->op) {
         case IR_TRUNC: {
             int bits = ir_type_bits(i->type);
-            if (bits > 0 && bits < 64) {
+            if (bits == 32) {
+                x64_line(ctx, "\tmovl %%eax, %%eax");
+            } else if (bits > 0 && bits < 64) {
                 uint64_t mask = (1ULL << bits) - 1;
                 x64_line(ctx, "\tmovabsq $%llu, %%rcx", (unsigned long long)mask);
                 x64_line(ctx, "\tandq %%rcx, %%rax");
@@ -428,12 +479,27 @@ static void emit_terminator(X64Ctx *ctx, const IrInst *i, const IrBlock *cur,
         case IR_SWITCH: {
             uint32_t n = i->u.sw.ncases;
             char *labs = n ? (char *)calloc(n, 192) : NULL;
-            x64_load_slot(ctx, i->u.sw.val, "%rax");
+            IrType swt = ir_val_type(ctx->fn, i->u.sw.val);
+            if (swt == IR_T_I32) {
+                x64_line(ctx, "\tmovl %lld(%%rbp), %%eax",
+                         (long long)x64_slot(ctx, i->u.sw.val));
+            } else {
+                x64_load_slot(ctx, i->u.sw.val, "%rax");
+            }
             for (uint32_t k = 0; k < n; k++) {
                 char *l = labs + k * 192;
                 snprintf(l, 192, ".Lx64_%s_s%d", prefix, x64_new_label(ctx));
-                x64_line(ctx, "\tmovabsq $%lld, %%rcx", (long long)i->u.sw.cases[k].key);
-                x64_line(ctx, "\tcmpq %%rcx, %%rax");
+                if (swt == IR_T_I32) {
+                    int32_t key32;
+                    uint32_t raw = (uint32_t)i->u.sw.cases[k].key;
+                    memcpy(&key32, &raw, sizeof key32);
+                    x64_line(ctx, "\tmovl $%d, %%ecx", key32);
+                    x64_line(ctx, "\tcmpl %%ecx, %%eax");
+                } else {
+                    x64_line(ctx, "\tmovabsq $%lld, %%rcx",
+                             (long long)i->u.sw.cases[k].key);
+                    x64_line(ctx, "\tcmpq %%rcx, %%rax");
+                }
                 x64_line(ctx, "\tje %s", l);
             }
             {
@@ -508,8 +574,14 @@ bool x64_emit_func(X64Ctx *ctx, const IrFunc *fn) {
                     emit_binary(ctx, i);
                     break;
                 case IR_NEG:
-                    x64_load_slot(ctx, i->u.bin.a, "%rax");
-                    x64_line(ctx, "\tnegq %%rax");
+                    if (i->type == IR_T_I32) {
+                        x64_line(ctx, "\tmovl %lld(%%rbp), %%eax",
+                                 (long long)x64_slot(ctx, i->u.bin.a));
+                        x64_line(ctx, "\tnegl %%eax");
+                    } else {
+                        x64_load_slot(ctx, i->u.bin.a, "%rax");
+                        x64_line(ctx, "\tnegq %%rax");
+                    }
                     x64_store_slot(ctx, i->id, "%rax");
                     break;
                 case IR_ICMP:
