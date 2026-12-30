@@ -123,8 +123,8 @@ the object layouts it shares with the runtime do not change.
 - the partition scheme and the runtime symbol declarations.
 
 **What changes.** The IR is not LLVM text, and it drops LLVM's machinery:
-alloca-based locals are promoted in our own local-promotion pass instead of
-mem2reg; TBAA metadata, `noundef`/`nocapture`-style attributes, opaque-pointer
+alloca-based locals are promoted in our own local-promotion pass
+(`compiler/opt_promote.c`) instead of mem2reg; TBAA metadata, `noundef`/`nocapture`-style attributes, opaque-pointer
 GEP chains and `-O3`-level LLVM passes are gone. The passes are ours, each
 optional and separately measured, in this order:
 
