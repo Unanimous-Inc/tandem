@@ -185,11 +185,11 @@ fi
 
 printf 'not an object at all\n' >"$work/plain.txt"
 if "$tandem" objdump "$work/plain.txt" >"$work/p.out" 2>"$work/p.err"; then
-    bad "objdump refuses a non-ELF file" "exit was 0"
-elif grep -q "not an ELF file" "$work/p.err"; then
-    ok "objdump refuses a non-ELF file"
+    bad "objdump refuses a non-object file" "exit was 0"
+elif grep -q "not an ELF or Mach-O file" "$work/p.err"; then
+    ok "objdump refuses a non-object file"
 else
-    bad "objdump refuses a non-ELF file" "$(tr '\n' ' ' <"$work/p.err")"
+    bad "objdump refuses a non-object file" "$(tr '\n' ' ' <"$work/p.err")"
 fi
 
 # A file cut short in the middle of a section: the reader must say the header
@@ -278,12 +278,12 @@ SRC
             skip "readelf agrees with the foreign object's dump" "needs readelf and python3"
         fi
 
-        # Not an ELF64 little-endian object: named refusals, not zeroes.
+        # Neither ELF64 little-endian nor a Mach-O object: named refusals, not
+        # zeroes.
         printf 'hello\n' >"$work/foreign-text.o"
         { printf '\177ELF\001\001\001'; dd if=/dev/zero bs=1 count=57 2>/dev/null; } >"$work/foreign-elf32.o"
         { printf '\177ELF\002\002\001'; dd if=/dev/zero bs=1 count=57 2>/dev/null; } >"$work/foreign-be.o"
-        { printf '\317\372\355\376'; dd if=/dev/zero bs=1 count=60 2>/dev/null; } >"$work/foreign-macho.o"
-        for pair in "text:not an ELF file" "elf32:64-bit ELF" "be:little-endian ELF" "macho:not an ELF file"; do
+        for pair in "text:not an ELF or Mach-O file" "elf32:64-bit ELF" "be:little-endian ELF"; do
             kind=${pair%%:*}
             want=${pair#*:}
             if out=$("$tandem" objdump "$work/foreign-$kind.o" 2>&1); then
@@ -294,6 +294,34 @@ SRC
                 bad "objdump refuses foreign-$kind" "refusal did not name '$want': $out"
             fi
         done
+
+        # A Mach-O 64 object is part of the reader now: the fixture the writer
+        # makes dumps, and a Mach-O magic cut short in the header is refused.
+        if "$tandem" objdump --write-macho-fixture "$work/foreign-macho.o" \
+                >"$work/macho-write.out" 2>"$work/macho-write.err" &&
+           "$tandem" objdump "$work/foreign-macho.o" >"$work/foreign-macho.dump" \
+                2>"$work/foreign-macho.err"; then
+            if grep -q '^format: Mach-O 64$' "$work/foreign-macho.dump" &&
+               grep -q '^machine: arm64$' "$work/foreign-macho.dump" &&
+               grep -q '^symbols: 6$' "$work/foreign-macho.dump"; then
+                ok "objdump reads a Mach-O 64 object"
+            else
+                bad "objdump reads a Mach-O 64 object" \
+                    "the dump lacks the Mach-O format, machine or symbols line"
+            fi
+        else
+            bad "objdump reads a Mach-O 64 object" \
+                "$(tr '\n' ' ' <"$work/macho-write.err" 2>/dev/null; tr '\n' ' ' <"$work/foreign-macho.err" 2>/dev/null)"
+        fi
+        { printf '\317\372\355\376'; dd if=/dev/zero bs=1 count=20 2>/dev/null; } >"$work/foreign-macho-short.o"
+        if out=$("$tandem" objdump "$work/foreign-macho-short.o" 2>&1); then
+            bad "objdump refuses a truncated Mach-O header" "exit was 0"
+        elif printf '%s' "$out" | grep -qF -- "truncated Mach-O header"; then
+            ok "objdump refuses a truncated Mach-O header"
+        else
+            bad "objdump refuses a truncated Mach-O header" \
+                "refusal did not name 'truncated Mach-O header': $out"
+        fi
     fi
 fi
 
