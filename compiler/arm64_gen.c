@@ -357,3 +357,94 @@ static void emit_phi_copies(FnGen *g, const IrBlock *from, const IrBlock *to) {
 }
 
 // ---- instruction lowering -------------------------------------------------
+
+static void emit_binary(FnGen *g, const IrInst *i) {
+    bool i32 = i->type == IR_T_I32;
+    if (i->op == IR_SREM || i->op == IR_UREM) {
+        emit_slot_load(g, ARM64_X11, g->slot[i->u.bin.a], !i32);
+        emit_slot_load(g, ARM64_X10, g->slot[i->u.bin.b], !i32);
+        uint32_t w = 0;
+        char rd[16], rn[16], rm[16];
+        bool ok = i->op == IR_SREM
+                      ? arm64_sdiv(&w, ARM64_X9, ARM64_X11, ARM64_X10, !i32)
+                      : arm64_udiv(&w, ARM64_X9, ARM64_X11, ARM64_X10, !i32);
+        fg_fixed(g, ok, w, "%s %s, %s, %s", i->op == IR_SREM ? "sdiv" : "udiv",
+                 reg_name(ARM64_X9, !i32, rd, sizeof rd),
+                 reg_name(ARM64_X11, !i32, rn, sizeof rn),
+                 reg_name(ARM64_X10, !i32, rm, sizeof rm));
+        ok = arm64_msub(&w, ARM64_X9, ARM64_X9, ARM64_X10, ARM64_X11, !i32);
+        fg_fixed(g, ok, w, "msub %s, %s, %s, %s",
+                 reg_name(ARM64_X9, !i32, rd, sizeof rd),
+                 reg_name(ARM64_X9, !i32, rn, sizeof rn),
+                 reg_name(ARM64_X10, !i32, rm, sizeof rm),
+                 reg_name(ARM64_X11, !i32, rd, sizeof rd));
+        emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+        return;
+    }
+    emit_slot_load(g, ARM64_X9, g->slot[i->u.bin.a], !i32);
+    emit_slot_load(g, ARM64_X10, g->slot[i->u.bin.b], !i32);
+    uint32_t w = 0;
+    bool ok = false;
+    const char *mn = "add";
+    switch (i->op) {
+        case IR_ADD:
+            mn = "add"; ok = arm64_add_reg(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        case IR_SUB:
+            mn = "sub"; ok = arm64_sub_reg(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        case IR_MUL:
+            mn = "mul"; ok = arm64_mul(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        case IR_SDIV:
+            mn = "sdiv"; ok = arm64_sdiv(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        case IR_UDIV:
+            mn = "udiv"; ok = arm64_udiv(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        case IR_AND:
+            mn = "and"; ok = arm64_and_reg(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        case IR_OR:
+            mn = "orr"; ok = arm64_orr_reg(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        case IR_XOR:
+            mn = "eor"; ok = arm64_eor_reg(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        case IR_SHL:
+            mn = "lsl"; ok = arm64_lslv(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        case IR_LSHR:
+            mn = "lsr"; ok = arm64_lsrv(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        case IR_ASHR:
+            mn = "asr"; ok = arm64_asrv(&w, ARM64_X9, ARM64_X9, ARM64_X10, !i32); break;
+        default:
+            fg_fail(g, "unsupported arm64 binary operation");
+            return;
+    }
+    char r1[16], r2[16], r3[16];
+    fg_fixed(g, ok, w, "%s %s, %s, %s", mn,
+             reg_name(ARM64_X9, !i32, r1, sizeof r1),
+             reg_name(ARM64_X9, !i32, r2, sizeof r2),
+             reg_name(ARM64_X10, !i32, r3, sizeof r3));
+    emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+}
+
+static void emit_icmp(FnGen *g, const IrInst *i) {
+    bool i32 = is_i32(g->f, i->u.cmp.a);
+    emit_slot_load(g, ARM64_X9, g->slot[i->u.cmp.a], !i32);
+    emit_slot_load(g, ARM64_X10, g->slot[i->u.cmp.b], !i32);
+    uint32_t w = 0;
+    char rb[16];
+    bool ok = arm64_cmp_reg(&w, ARM64_X9, ARM64_X10, !i32);
+    char rb2[16];
+    fg_fixed(g, ok, w, "cmp %s, %s",
+             reg_name(ARM64_X9, !i32, rb, sizeof rb),
+             reg_name(ARM64_X10, !i32, rb2, sizeof rb2));
+    Arm64Cond cond = cond_for_pred(i->u.cmp.pred);
+    int ltrue = fg_new_label(g);
+    int lend = fg_new_label(g);
+    char ln[64], ln2[64];
+    fg_branch(g, FIX_BCOND, ltrue, (int)cond, ARM64_XZR, true,
+              "b.%s %s", cond_name(cond), label_name(g, ltrue, ln, sizeof ln));
+    ok = arm64_movz(&w, ARM64_X9, 0, 0, true);
+    fg_fixed(g, ok, w, "movz x9, #0");
+    fg_branch(g, FIX_B, lend, 0, ARM64_XZR, true, "b %s", label_name(g, lend, ln, sizeof ln));
+    fg_place_label(g, ltrue);
+    ok = arm64_movz(&w, ARM64_X9, 1, 0, true);
+    fg_fixed(g, ok, w, "movz x9, #1");
+    fg_place_label(g, lend);
+    emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+    (void)ln2;
+}
