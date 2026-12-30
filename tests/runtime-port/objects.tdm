@@ -18,6 +18,11 @@ fn eq_bool(label: string, got: boolean, want: boolean): void {
   assert(got === want, label + " differs: port " + String(got) + " vs C " + String(want));
 }
 
+fn eq_num(label: string, got: any, want: any): void {
+  checks++;
+  assert(got === want, label + " differs: port " + String(got) + " vs C " + String(want));
+}
+
 fn eq_val(label: string, got: any, want: any): void {
   let same = false;
   if (kind got == "number" && kind want == "number") {
@@ -189,5 +194,187 @@ unsafe {
 memory.free(arr_p);
 eq_val("pair a matches layout", p.a, 10);
 eq_val("pair b matches layout", p.b, 20);
+
+
+// ---- class method tables, ObjMap and TMap pointer arrays ------------------
+
+const V_UNDEF_PW = 0x7FF9000000000003w;
+const name1 = memory.alloc(4);
+const name2 = memory.alloc(4);
+const entries = memory.alloc(48);
+const cls = memory.alloc(104);
+const names = memory.alloc(16);
+const statics = memory.alloc(16);
+const staticVals = memory.alloc(16);
+const ifaces = memory.alloc(8);
+unsafe {
+  const n1 = name1.ptr() as word;
+  const n2 = name2.ptr() as word;
+  const table = entries.ptr() as word;
+  port.objects_method_entry_init(memory.view(entries.ptr(), 48), n1, 0x7FFD00000000000Aw, 0);
+  eq_bool("method name", port.objects_method_entry_name(memory.view(entries.ptr(), 48)) == n1, true);
+  eq_bool("method fn", port.objects_method_entry_fn(memory.view(entries.ptr(), 48)) == 0x7FFD00000000000Aw, true);
+  eq_num("method kind", port.objects_method_entry_kind(memory.view(entries.ptr(), 48)), 0);
+  eq_num("method pad", port.objects_method_entry_pad(memory.view(entries.ptr(), 48)), 0);
+  port.objects_method_entry_set_name(memory.view(entries.ptr(), 48), n2);
+  port.objects_method_entry_set_fn(memory.view(entries.ptr(), 48), 0x7FFD000000000014w);
+  port.objects_method_entry_set_kind(memory.view(entries.ptr(), 48), 3);
+  eq_bool("method set name", port.objects_method_entry_name(memory.view(entries.ptr(), 48)) == n2, true);
+  eq_bool("method set fn", port.objects_method_entry_fn(memory.view(entries.ptr(), 48)) == 0x7FFD000000000014w, true);
+  eq_num("method set kind", port.objects_method_entry_kind(memory.view(entries.ptr(), 48)), 3);
+
+  port.objects_class_init(memory.view(cls.ptr(), 104), n1, 0x7FFA000000000099w);
+  eq_num("class tag", Number(cls.getU32(0)), 11);
+  eq_num("class size", Number(cls.getU32(4)), 104);
+  eq_bool("class name", port.objects_class_name(memory.view(cls.ptr(), 104)) == n1, true);
+  eq_bool("class parent", port.objects_class_parent(memory.view(cls.ptr(), 104)) == 0x7FFA000000000099w, true);
+  eq_num("class nfields default", port.objects_class_nfields(memory.view(cls.ptr(), 104)), 0);
+  eq_num("class nstatics default", port.objects_class_nstatics(memory.view(cls.ptr(), 104)), 0);
+  eq_bool("class fields default", port.objects_class_fields(memory.view(cls.ptr(), 104)) == 0w, true);
+  eq_bool("class methods default", port.objects_class_methods(memory.view(cls.ptr(), 104)) == 0w, true);
+  eq_bool("class ctor default", port.objects_class_ctor(memory.view(cls.ptr(), 104)) == V_UNDEF_PW, true);
+  eq_bool("class field_init default", port.objects_class_field_init(memory.view(cls.ptr(), 104)) == V_UNDEF_PW, true);
+  port.objects_class_set_nfields(memory.view(cls.ptr(), 104), 2);
+  port.objects_class_set_nstatics(memory.view(cls.ptr(), 104), 1);
+  port.objects_class_set_fields(memory.view(cls.ptr(), 104), names.ptr() as word);
+  port.objects_class_set_statics(memory.view(cls.ptr(), 104), statics.ptr() as word);
+  port.objects_class_set_static_values(memory.view(cls.ptr(), 104), staticVals.ptr() as word);
+  port.objects_class_set_methods(memory.view(cls.ptr(), 104), table);
+  port.objects_class_set_cap_methods(memory.view(cls.ptr(), 104), 2);
+  port.objects_class_set_ctor(memory.view(cls.ptr(), 104), 0x7FFD000000000001w);
+  port.objects_class_set_field_init(memory.view(cls.ptr(), 104), 0x7FFD000000000002w);
+  port.objects_class_set_ifaces(memory.view(cls.ptr(), 104), ifaces.ptr() as word);
+  port.objects_class_set_cap_ifaces(memory.view(cls.ptr(), 104), 2);
+  eq_num("class set nfields", port.objects_class_nfields(memory.view(cls.ptr(), 104)), 2);
+  eq_num("class set nstatics", port.objects_class_nstatics(memory.view(cls.ptr(), 104)), 1);
+  eq_bool("class set fields", port.objects_class_fields(memory.view(cls.ptr(), 104)) == names.ptr() as word, true);
+  eq_bool("class set methods", port.objects_class_methods(memory.view(cls.ptr(), 104)) == table, true);
+
+  eq_bool("class add method 1", port.objects_class_add_method_entry(memory.view(cls.ptr(), 104), n1, 0x7FFD00000000000Bw, 0), true);
+  eq_num("class nmethods after one", port.objects_class_nmethods(memory.view(cls.ptr(), 104)), 1);
+  eq_bool("class add method 2", port.objects_class_add_method_entry(memory.view(cls.ptr(), 104), n2, 0x7FFD00000000000Cw, 1), true);
+  eq_num("class nmethods after two", port.objects_class_nmethods(memory.view(cls.ptr(), 104)), 2);
+  eq_bool("class add method full", port.objects_class_add_method_entry(memory.view(cls.ptr(), 104), n2, 0w, 0), false);
+  eq_bool("class method 1 pointer", port.objects_class_method_at(memory.view(cls.ptr(), 104), 1) == table + 24w, true);
+  eq_bool("class method oob", port.objects_class_method_at(memory.view(cls.ptr(), 104), 2) == 0w, true);
+  const m1 = port.objects_class_method_at(memory.view(cls.ptr(), 104), 1);
+  unsafe {
+    eq_bool("class method fn through pointer", port.objects_method_entry_fn(memory.view(m1 as ptr, 24)) == 0x7FFD00000000000Cw, true);
+  }
+  eq_bool("class add iface 1", port.objects_class_add_iface(memory.view(cls.ptr(), 104), 7), true);
+  eq_bool("class add iface 2", port.objects_class_add_iface(memory.view(cls.ptr(), 104), -1), true);
+  eq_num("class nifaces", port.objects_class_nifaces(memory.view(cls.ptr(), 104)), 2);
+  eq_num("class iface 0", port.objects_class_iface_at(memory.view(cls.ptr(), 104), 0), 7);
+  eq_num("class iface 1 signed", port.objects_class_iface_at(memory.view(cls.ptr(), 104), 1), -1);
+  eq_bool("class add iface full", port.objects_class_add_iface(memory.view(cls.ptr(), 104), 9), false);
+}
+memory.free(name1);
+memory.free(name2);
+memory.free(entries);
+memory.free(cls);
+memory.free(names);
+memory.free(statics);
+memory.free(staticVals);
+memory.free(ifaces);
+
+const om = memory.alloc(56);
+const omKeys = memory.alloc(16);
+const omVals = memory.alloc(16);
+const omTags = memory.alloc(16);
+const omSlots = memory.alloc(16);
+const omk1 = memory.alloc(4);
+const omk2 = memory.alloc(4);
+unsafe {
+  port.objects_objmap_init(memory.view(om.ptr(), 56));
+  eq_num("objmap tag", Number(om.getU32(0)), 14);
+  eq_num("objmap size", Number(om.getU32(4)), 56);
+  eq_num("objmap len default", port.objects_objmap_len(memory.view(om.ptr(), 56)), 0);
+  eq_bool("objmap keys default", port.objects_objmap_keys(memory.view(om.ptr(), 56)) == 0w, true);
+  const kw = omk1.ptr() as word;
+  const kw2 = omk2.ptr() as word;
+  port.objects_objmap_set_len(memory.view(om.ptr(), 56), 2);
+  port.objects_objmap_set_cap(memory.view(om.ptr(), 56), 2);
+  port.objects_objmap_set_keys(memory.view(om.ptr(), 56), omKeys.ptr() as word);
+  port.objects_objmap_set_vals(memory.view(om.ptr(), 56), omVals.ptr() as word);
+  port.objects_objmap_set_tags(memory.view(om.ptr(), 56), omTags.ptr() as word);
+  port.objects_objmap_set_slots(memory.view(om.ptr(), 56), omSlots.ptr() as word);
+  port.objects_objmap_set_slot_cap(memory.view(om.ptr(), 56), 4);
+  port.objects_objmap_set_key(memory.view(om.ptr(), 56), 0, kw);
+  port.objects_objmap_set_key(memory.view(om.ptr(), 56), 1, kw2);
+  port.objects_objmap_set_val(memory.view(om.ptr(), 56), 0, 0x100w);
+  port.objects_objmap_set_val(memory.view(om.ptr(), 56), 1, 0x200w);
+  port.objects_objmap_set_tag(memory.view(om.ptr(), 56), 0, 0x10w);
+  port.objects_objmap_set_tag(memory.view(om.ptr(), 56), 1, 0x20w);
+  port.objects_objmap_set_slot(memory.view(om.ptr(), 56), 0, 0);
+  port.objects_objmap_set_slot(memory.view(om.ptr(), 56), 1, 1);
+  port.objects_objmap_set_slot(memory.view(om.ptr(), 56), 2, -1);
+  eq_num("objmap len", port.objects_objmap_len(memory.view(om.ptr(), 56)), 2);
+  eq_num("objmap cap", port.objects_objmap_cap(memory.view(om.ptr(), 56)), 2);
+  eq_bool("objmap keys ptr", port.objects_objmap_keys(memory.view(om.ptr(), 56)) == omKeys.ptr() as word, true);
+  eq_bool("objmap vals ptr", port.objects_objmap_vals(memory.view(om.ptr(), 56)) == omVals.ptr() as word, true);
+  eq_bool("objmap tags ptr", port.objects_objmap_tags(memory.view(om.ptr(), 56)) == omTags.ptr() as word, true);
+  eq_bool("objmap slots ptr", port.objects_objmap_slots(memory.view(om.ptr(), 56)) == omSlots.ptr() as word, true);
+  eq_num("objmap slot cap", port.objects_objmap_slot_cap(memory.view(om.ptr(), 56)), 4);
+  eq_bool("objmap key 0", port.objects_objmap_key_at(memory.view(om.ptr(), 56), 0) == kw, true);
+  eq_bool("objmap key 1", port.objects_objmap_key_at(memory.view(om.ptr(), 56), 1) == kw2, true);
+  eq_bool("objmap key oob", port.objects_objmap_key_at(memory.view(om.ptr(), 56), 2) == 0w, true);
+  eq_bool("objmap val 0", port.objects_objmap_val_at(memory.view(om.ptr(), 56), 0) == 0x100w, true);
+  eq_bool("objmap val 1", port.objects_objmap_val_at(memory.view(om.ptr(), 56), 1) == 0x200w, true);
+  eq_bool("objmap tag 0", port.objects_objmap_tag_at(memory.view(om.ptr(), 56), 0) == 0x10w, true);
+  eq_bool("objmap tag 1", port.objects_objmap_tag_at(memory.view(om.ptr(), 56), 1) == 0x20w, true);
+  eq_num("objmap slot 0", port.objects_objmap_slot_at(memory.view(om.ptr(), 56), 0), 0);
+  eq_num("objmap slot 1", port.objects_objmap_slot_at(memory.view(om.ptr(), 56), 1), 1);
+  eq_num("objmap slot 2 signed", port.objects_objmap_slot_at(memory.view(om.ptr(), 56), 2), -1);
+  eq_num("objmap slot oob", port.objects_objmap_slot_at(memory.view(om.ptr(), 56), 4), -1);
+}
+memory.free(om);
+memory.free(omKeys);
+memory.free(omVals);
+memory.free(omTags);
+memory.free(omSlots);
+memory.free(omk1);
+memory.free(omk2);
+
+const tm = memory.alloc(48);
+const tmKeys = memory.alloc(16);
+const tmVals = memory.alloc(16);
+const tmSlots = memory.alloc(16);
+unsafe {
+  port.objects_tmap_init(memory.view(tm.ptr(), 48));
+  eq_num("tmap tag", Number(tm.getU32(0)), 17);
+  eq_num("tmap size", Number(tm.getU32(4)), 48);
+  eq_num("tmap len default", port.objects_tmap_len(memory.view(tm.ptr(), 48)), 0);
+  port.objects_tmap_set_len(memory.view(tm.ptr(), 48), 2);
+  port.objects_tmap_set_cap(memory.view(tm.ptr(), 48), 2);
+  port.objects_tmap_set_keys(memory.view(tm.ptr(), 48), tmKeys.ptr() as word);
+  port.objects_tmap_set_vals(memory.view(tm.ptr(), 48), tmVals.ptr() as word);
+  port.objects_tmap_set_slots(memory.view(tm.ptr(), 48), tmSlots.ptr() as word);
+  port.objects_tmap_set_slot_cap(memory.view(tm.ptr(), 48), 2);
+  port.objects_tmap_set_key(memory.view(tm.ptr(), 48), 0, 0x300w);
+  port.objects_tmap_set_key(memory.view(tm.ptr(), 48), 1, 0x400w);
+  port.objects_tmap_set_val(memory.view(tm.ptr(), 48), 0, 0x500w);
+  port.objects_tmap_set_val(memory.view(tm.ptr(), 48), 1, 0x600w);
+  port.objects_tmap_set_slot(memory.view(tm.ptr(), 48), 0, 0xABCD, 1);
+  port.objects_tmap_set_slot(memory.view(tm.ptr(), 48), 1, 0x12345678, -1);
+  eq_num("tmap len", port.objects_tmap_len(memory.view(tm.ptr(), 48)), 2);
+  eq_num("tmap cap", port.objects_tmap_cap(memory.view(tm.ptr(), 48)), 2);
+  eq_bool("tmap keys ptr", port.objects_tmap_keys(memory.view(tm.ptr(), 48)) == tmKeys.ptr() as word, true);
+  eq_bool("tmap vals ptr", port.objects_tmap_vals(memory.view(tm.ptr(), 48)) == tmVals.ptr() as word, true);
+  eq_bool("tmap slots ptr", port.objects_tmap_slots(memory.view(tm.ptr(), 48)) == tmSlots.ptr() as word, true);
+  eq_num("tmap slot cap", port.objects_tmap_slot_cap(memory.view(tm.ptr(), 48)), 2);
+  eq_bool("tmap key 0", port.objects_tmap_key_at(memory.view(tm.ptr(), 48), 0) == 0x300w, true);
+  eq_bool("tmap key 1", port.objects_tmap_key_at(memory.view(tm.ptr(), 48), 1) == 0x400w, true);
+  eq_bool("tmap val 0", port.objects_tmap_val_at(memory.view(tm.ptr(), 48), 0) == 0x500w, true);
+  eq_bool("tmap val 1", port.objects_tmap_val_at(memory.view(tm.ptr(), 48), 1) == 0x600w, true);
+  eq_num("tmap slot tag 0", port.objects_tmap_slot_tag_at(memory.view(tm.ptr(), 48), 0), 0xABCD);
+  eq_num("tmap slot index 0", port.objects_tmap_slot_index_at(memory.view(tm.ptr(), 48), 0), 1);
+  eq_num("tmap slot tag 1", port.objects_tmap_slot_tag_at(memory.view(tm.ptr(), 48), 1), 0x12345678);
+  eq_num("tmap slot index 1 signed", port.objects_tmap_slot_index_at(memory.view(tm.ptr(), 48), 1), -1);
+  eq_num("tmap slot tag oob", port.objects_tmap_slot_tag_at(memory.view(tm.ptr(), 48), 2), -1);
+}
+memory.free(tm);
+memory.free(tmKeys);
+memory.free(tmVals);
+memory.free(tmSlots);
 
 println("objects differential: " + String(checks) + " checks, port and C twin agree");
