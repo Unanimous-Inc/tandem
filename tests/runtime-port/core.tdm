@@ -213,3 +213,55 @@ eq_bool("fill_loop refuse", port.core_array_fill_loop(big, 1, 0, 20000000, false
 eq_arr("refused fill leaves array", big, ["x"]);
 
 println("core differential: " + String(checks) + " checks, port and C twin agree");
+
+// ---- layout.h helpers and buffer-backed Str/Arr layouts ------------------
+
+const TAG_IMM_W = 0x7FF9000000000000w;
+const TAG_PTR_W = 0x7FFA000000000000w;
+const TAG_INT_W = 0x7FFD000000000000w;
+const CANON_NAN_W = 0x7FF8000000000000w;
+const ONE_DOUBLE_W = 0x3FF0000000000000w;
+const V_UNDEF_W = 0x7FF9000000000003w;
+
+eq_bool("is_imm", port.core_is_imm(TAG_IMM_W | 1w), true);
+eq_bool("is_imm ptr", port.core_is_imm(TAG_PTR_W), false);
+eq_bool("is_ptr", port.core_is_ptr(TAG_PTR_W | 0x1234w), true);
+eq_bool("is_int", port.core_is_int(TAG_INT_W | 5w), true);
+eq_bool("is_sstr5", port.core_is_sstr(0x7FFB000000000005w), true);
+eq_bool("is_sstr6", port.core_is_sstr(0x7FFC000000000001w), true);
+eq_bool("is_sstr ptr", port.core_is_sstr(TAG_PTR_W), false);
+eq_bool("is_double one", port.core_is_double(ONE_DOUBLE_W), true);
+eq_bool("is_double nan", port.core_is_double(CANON_NAN_W), true);
+eq_bool("is_double int", port.core_is_double(TAG_INT_W), false);
+eq_bool("is_num double", port.core_is_num(ONE_DOUBLE_W), true);
+eq_bool("is_num int", port.core_is_num(TAG_INT_W), true);
+eq_bool("is_num imm", port.core_is_num(TAG_IMM_W), false);
+eq_bool("is_num sstr", port.core_is_num(0x7FFB000000000005w), false);
+eq_bool("imm_code", port.core_imm_code(TAG_IMM_W | 3w) == 3w, true);
+eq_num("tag16", port.core_tag16(TAG_PTR_W | 0xABCw) as f64, Number(0x7FFA));
+
+const ints: i64[] = [0, 1, -1, 42, -42, 140737488355327, -140737488355328];
+for (const iv of ints) {
+  const w = port.core_from_int(iv);
+  eq_bool("from_int tag", port.core_is_int(w), true);
+  eq_num("to_int roundtrip", port.core_to_int(w), Number(iv));
+  eq_bool("int_fits", port.core_int_fits(iv), true);
+}
+eq_bool("int_fits over", port.core_int_fits(140737488355328), false);
+eq_bool("int_fits under", port.core_int_fits(-140737488355329), false);
+
+eq_num("align_up 1/8", Number(port.core_align_up(1, 8)), 8);
+eq_num("align_up 8/8", Number(port.core_align_up(8, 8)), 8);
+eq_num("align_up 9/8", Number(port.core_align_up(9, 8)), 16);
+eq_num("field_offset 0", Number(port.core_field_offset(0)), 16);
+eq_num("field_offset 3", Number(port.core_field_offset(3)), 40);
+eq_num("inst_bytes 4", Number(port.core_inst_bytes(4)), 48);
+eq_num("elem_offset 5", Number(port.core_elem_offset(5)), 40);
+eq_num("tuple_bytes 3", Number(port.core_tuple_bytes(3)), 24);
+eq_num("array_buffer_bytes 5", Number(port.core_array_buffer_bytes(5)), 40);
+eq_num("array_packed_bytes 4", Number(port.core_array_packed_bytes(4)), 64);
+eq_num("str_bytes 0", Number(port.core_str_bytes(0)), 40);
+eq_num("str_bytes 7", Number(port.core_str_bytes(7)), 40);
+eq_num("str_bytes 8", Number(port.core_str_bytes(8)), 48);
+
+println("core differential: " + String(checks) + " checks, port and C twin agree");
