@@ -14,6 +14,10 @@
 
 #include "tandem.h"
 
+Value tdm_export_rt_cbor_cbor_encode(Value, int, Value, Value, Value, Value, Value, Value);
+Value tdm_export_rt_cbor_cbor_decode(Value, int, Value, Value, Value, Value, Value, Value);
+int64_t tdm_rt_cbor_load(void);
+
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -272,6 +276,17 @@ Value tandem_cbor_method(uint32_t id, int argc, Value a0, Value a1, Value a2) {
     (void)argc;
     (void)a1;
     (void)a2;
+    if (!tandem_tdm_c_twin() && (id == M_CBOR_ENCODE || id == M_CBOR_DECODE)) {
+        tdm_rt_cbor_load();
+        if (id == M_CBOR_ENCODE) {
+            tandem_tdm_log("cbor encode");
+            return tdm_export_rt_cbor_cbor_encode(V_UNDEF, 1, a0, V_UNDEF, V_UNDEF,
+                                                  V_UNDEF, V_UNDEF, V_UNDEF);
+        }
+        tandem_tdm_log("cbor decode");
+        return tdm_export_rt_cbor_cbor_decode(V_UNDEF, 1, a0, V_UNDEF, V_UNDEF,
+                                              V_UNDEF, V_UNDEF, V_UNDEF);
+    }
     if (id == M_CBOR_ENCODE) {
         CBuf b = {NULL, 0, 0, true};
         if (!cbor_encode(&b, a0) || !b.ok) {
