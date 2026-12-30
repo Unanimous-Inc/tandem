@@ -233,31 +233,67 @@ emit_header() {
 }
 
 emit_header
+echo "  rows: $(printf '%s\n' "${ROWS[@]}" | wc -l | tr -d ' ')"
+
+if [ -n "$csv" ]; then
+    echo "row,workload,size,reps,repeat,head_ms,base_ms,c_ms,ratio,delta_pct,verdict,load" >"$csv"
+fi
+
+md_body=$work/md.md
+: >"$md_body"
+if [ -n "$base" ]; then
+    printf '| workload | size | head ms | base ms | C ms | head/C | at 1.00x | reps | repeat | head timed total ms | delta vs base | load |\n' >>"$md_body"
+    printf '| --- | --- | ---: | ---: | ---: | ---: | :--: | ---: | ---: | ---: | ---: | --- |\n' >>"$md_body"
+else
+    printf '| workload | size | head ms | C ms | head/C | at 1.00x | reps | repeat | head timed total ms | load |\n' >>"$md_body"
+    printf '| --- | --- | ---: | ---: | ---: | :--: | ---: | ---: | ---: | --- |\n' >>"$md_body"
+fi
+
+status=0
+regressions=0
+row_no=0
 
 for entry in "${ROWS[@]}"; do
     workload=${entry%%|*}
     rest=${entry#*|}
     size=${rest%%|*}
     knob=${rest#*|}
-    selected "$workload" || continue
+
+    if ! selected "$workload"; then
+        continue
+    fi
+    row_no=$((row_no + 1))
 
     c_bin=$work/$workload-c
     head_bin=$work/$workload-head
     base_bin=$work/$workload-base
 
+    build_fail=""
     if ! locked "$cc" -O2 "$head/benchmarks/$workload.c" -o "$c_bin" -lm >"$work/build.err" 2>&1; then
-        echo "row $workload $size: C build failed: $(head -n 1 "$work/build.err")" >&2
-        continue
+        build_fail="C build failed: $(head -n 1 "$work/build.err")"
     fi
-    if ! ( cd "$head" && locked env $head_env "$head_tandem" build "$head/benchmarks/$workload.tdm" -o "$head_bin" ) >"$work/build.err" 2>&1; then
-        echo "row $workload $size: head build failed: $(tail -n 1 "$work/build.err")" >&2
-        continue
+    if [ -z "$build_fail" ]; then
+        if ! ( cd "$head" && locked env $head_env "$head_tandem" build "$head/benchmarks/$workload.tdm" -o "$head_bin" ) >"$work/build.err" 2>&1; then
+            build_fail="head build failed: $(tail -n 1 "$work/build.err")"
+        fi
     fi
-    if [ -n "$base" ] && ! ( cd "$base" && locked env $base_env "$base_tandem" build "$base/benchmarks/$workload.tdm" -o "$base_bin" ) >"$work/build.err" 2>&1; then
-        echo "row $workload $size: base build failed: $(tail -n 1 "$work/build.err")" >&2
+    if [ -z "$build_fail" ] && [ -n "$base" ]; then
+        if ! ( cd "$base" && locked env $base_env "$base_tandem" build "$base/benchmarks/$workload.tdm" -o "$base_bin" ) >"$work/build.err" 2>&1; then
+            build_fail="base build failed: $(tail -n 1 "$work/build.err")"
+        fi
+    fi
+    if [ -n "$build_fail" ]; then
+        echo "row $workload $size: $build_fail" >&2
+        if [ -n "$base" ]; then
+            printf '| %s | %s | - | - | - | - | - | - | - | - | - | %s |\n' "$workload" "$size" "$build_fail" >>"$md_body"
+        else
+            printf '| %s | %s | - | - | - | - | - | - | - | %s |\n' "$workload" "$size" "$build_fail" >>"$md_body"
+        fi
+        status=1
         continue
     fi
 
+    # Pilot: the head binary alone, three warm runs at repeat 1.
     sub_args=""
     [ "$size" != "one run" ] && sub_args=$size
     pilot_min=""
@@ -276,7 +312,149 @@ for entry in "${ROWS[@]}"; do
         fi
         i=$((i + 1))
     done
+    if [ -z "$pilot_min" ]; then
+        echo "row $workload $size: the head binary printed no elapsed line" >&2
+        status=1
+        continue
+    fi
     repeat=$(awk -v ms="$pilot_min" 'BEGIN { if (ms <= 0) { print 1 } else { r = 50.0 / ms; if (r < 1) r = 1; printf "%d", r + 0.999999 } }')
-    printf '  %-20s %-10s pilot %8s ms  repeat %s\n' "$workload" "$size" "$pilot_min" "$repeat"
+    [ "$repeat" -lt 1 ] && repeat=1
+
+    rargv=$(round_argv "$workload" "$size" "$knob" "$repeat")
+
+    arms=""
+    [ -n "$base" ] && arms="base "
+    arms="${arms}head c"
+    n_arms=0
+    for a in $arms; do n_arms=$((n_arms + 1)); done
+
+    # per-arm round files
+    for a in $arms; do : >"$work/val-$a"; done
+
+    round=1
+    load_min=""; load_max=""; mismatch=""
+    while [ "$round" -le "$reps" ]; do
+        # rotate the arm order every round
+        start=$(( (round - 1) % n_arms ))
+        idx=0
+        for a in $arms; do
+            if [ "$idx" -ge "$start" ]; then :; fi
+            idx=$((idx + 1))
+        done
+        # build the rotated list in two passes over $arms
+        rot=""
+        pass=0
+        while [ "$pass" -lt 2 ]; do
+            idx=0
+            for a in $arms; do
+                if [ "$pass" -eq 0 ]; then
+                    [ "$idx" -ge "$start" ] && rot="$rot $a"
+                else
+                    [ "$idx" -lt "$start" ] && rot="$rot $a"
+                fi
+                idx=$((idx + 1))
+            done
+            pass=$((pass + 1))
+        done
+
+        for a in $rot; do
+            case $a in
+                head) bin=$head_bin; envir=$head_env ;;
+                base) bin=$base_bin; envir=$base_env ;;
+                c) bin=$c_bin; envir="" ;;
+            esac
+            l0=$(load1)
+            if [ "$knob" = env ]; then
+                out=$(run_cmd "BENCH_REPEAT=$repeat $envir" "$bin" $sub_args 2>/dev/null)
+            else
+                out=$(run_cmd "$envir" "$bin" $rargv 2>/dev/null)
+            fi
+            l1=$(load1)
+            v=$(printf '%s\n' "$out" | elapsed_of)
+            if [ -z "$v" ]; then
+                echo "row $workload $size round $round arm $a: no elapsed line" >&2
+                status=1
+                continue
+            fi
+            # the program timed `repeat` copies inside one region: the row's
+            # figure is the per-repetition cost
+            v=$(awk -v v="$v" -v r="$repeat" 'BEGIN { printf "%.4f", v / r }')
+            res=$(printf '%s\n' "$out" | result_of)
+            if [ -z "$mismatch" ]; then
+                mismatch="$a:$res"
+            else
+                if [ "${mismatch#*:}" != "$res" ]; then
+                    mismatch="MISMATCH"
+                fi
+            fi
+            echo "$v" >>"$work/val-$a"
+            for l in "$l0" "$l1"; do
+                if [ -z "$load_min" ] || awk -v a="$l" -v b="$load_min" 'BEGIN { exit !(a < b) }'; then load_min=$l; fi
+                if [ -z "$load_max" ] || awk -v a="$l" -v b="$load_max" 'BEGIN { exit !(a > b) }'; then load_max=$l; fi
+            done
+        done
+        round=$((round + 1))
+    done
+
+    if [ "$mismatch" = "MISMATCH" ]; then
+        echo "row $workload $size: the arms printed different result lines" >&2
+        status=1
+    fi
+
+    head_ms=$(median "$work/val-head")
+    c_ms=$(median "$work/val-c")
+    base_ms=""
+    delta=""
+    if [ -n "$base" ]; then
+        base_ms=$(median "$work/val-base")
+        : >"$work/delta"
+        paste "$work/val-head" "$work/val-base" | awk '{ if ($2 + 0 > 0) printf "%.4f\n", ($1 - $2) / $2 * 100 }' >"$work/delta"
+        delta=$(median "$work/delta")
+    fi
+
+    ratio=$(awk -v t="$head_ms" -v c="$c_ms" 'BEGIN { if (c + 0 > 0) printf "%.2f", t / c; else print "-" }')
+    pass_base=0
+    if [ -n "$base" ]; then
+        pass_base=$(awk -v t="$base_ms" -v c="$c_ms" 'BEGIN { print (t + 0 <= c + 0) ? 1 : 0 }')
+    fi
+    pass_head=$(awk -v t="$head_ms" -v c="$c_ms" 'BEGIN { print (t + 0 <= c + 0) ? 1 : 0 }')
+    verdict="-"
+    if [ "$pass_head" = 1 ]; then verdict="pass"; else verdict="fail"; fi
+    if [ -n "$delta" ] && [ "$delta" != "" ]; then
+        over=$(awk -v d="$delta" 'BEGIN { print (d + 0 > 2.0) ? 1 : 0 }')
+        if [ "$over" = 1 ] && { [ "$pass_head" = 1 ] || [ "$pass_base" = 1 ]; }; then
+            verdict="$verdict REGRESSED"
+            regressions=$((regressions + 1))
+        fi
+    fi
+
+    timed_total=$(awk -v ms="$head_ms" -v r="$repeat" 'BEGIN { printf "%.1f", ms * r }')
+    loads="$load_min-$load_max"
+
+    if [ -n "$base" ]; then
+        printf '| %s | %s | %s | %s | %s | %sx | %s | %s | %s | %s | %+0.1f%% | %s |\n' \
+            "$workload" "$size" "$head_ms" "$base_ms" "$c_ms" "$ratio" "$verdict" "$reps" "$repeat" "$timed_total" "$delta" "$loads" >>"$md_body"
+        printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+            "$row_no" "$workload" "$size" "$reps" "$repeat" "$head_ms" "$base_ms" "$c_ms" "$ratio" "$delta" "$verdict" "$loads" >>"${csv:-/dev/null}"
+    else
+        printf '| %s | %s | %s | %s | %sx | %s | %s | %s | %s | %s |\n' \
+            "$workload" "$size" "$head_ms" "$c_ms" "$ratio" "$verdict" "$reps" "$repeat" "$timed_total" "$loads" >>"$md_body"
+        printf '%s,%s,%s,%s,%s,%s,,%s,%s,,%s,%s\n' \
+            "$row_no" "$workload" "$size" "$reps" "$repeat" "$head_ms" "$c_ms" "$ratio" "$verdict" "$loads" >>"${csv:-/dev/null}"
+    fi
 done
-exit 0
+
+cat "$md_body"
+echo
+echo "rows measured: $row_no   load range (1m): ${load_min:-?}-${load_max:-?}   passing-row regressions (>2%): $regressions"
+if [ -n "$md" ]; then
+    { emit_header; cat "$md_body"; } >"$md"
+    echo "md: $md"
+fi
+if [ -n "$csv" ]; then
+    echo "csv: $csv"
+fi
+if [ "$regressions" -gt 0 ]; then
+    exit 3
+fi
+exit $status
