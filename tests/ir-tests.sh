@@ -24,3 +24,12 @@ $cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
     -o "$tmp/ir_test" "$here/ir_test.c" "$root/compiler/ir.c" || exit 1
 
 "$tmp/ir_test"
+
+# The leaf-inline pass: unit tests over the IR builder/parser and verifier.
+# shellcheck disable=SC2086
+$cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
+    -o "$tmp/opt_inline_test" "$here/opt_inline_test.c" \
+    "$root/compiler/ir.c" "$root/compiler/ir_verify.c" \
+    "$root/compiler/opt_inline.c" || exit 1
+
+"$tmp/opt_inline_test"
