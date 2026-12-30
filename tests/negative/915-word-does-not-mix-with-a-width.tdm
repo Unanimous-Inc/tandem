@@ -1,0 +1,8 @@
+//! expect: cannot apply '\+' to word and i64
+//! names: a word never mixes with a numeric width
+//! line: 7
+// Exact words have their own operators. Mixing a word with a number is refused
+// at compile time instead of choosing a silent conversion: convert one side.
+const tag = 0x7FF9000000000000w;
+const lit = tag + 1;
+println(lit);
