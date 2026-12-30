@@ -1,0 +1,40 @@
+// The Tandem fs port runs by default; the refusals its C twin owns must stay
+// catchable and leave files as they were, and the operations the port owns
+// must accept the numeric arguments the suite passes them.
+const dir = fs.mkdtempSync("/tmp/tandem-fs-port-");
+const file = dir + "/data.txt";
+
+fs.writeFileSync(file, "secret", 0o600);
+fs.chmodSync(file, 0o644);
+assert(fs.readFileSync(file) === "secret");
+
+// A copy of a file onto itself is refused with EINVAL and does not truncate it.
+let caught = "";
+try {
+  fs.copyFileSync(file, file);
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("EINVAL"));
+assert(fs.readFileSync(file) === "secret");
+
+// A NUL byte in a path is refused by the C twin, not a panic from cstr().
+caught = "";
+try {
+  fs.existsSync("a\0b");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("NUL"));
+
+// A missing file still raises ENOENT from the port.
+caught = "";
+try {
+  fs.readFileSync(dir + "/missing");
+} catch (e) {
+  caught = String(e);
+}
+assert(caught.includes("ENOENT"));
+
+fs.rmSync(dir, { recursive: true, force: true });
+println("fs port refusals ok");
