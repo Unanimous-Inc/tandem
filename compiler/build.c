@@ -13,6 +13,7 @@
 #include "x64.h"
 #include "ir_verify.h"
 #include "opt_inline.h"
+#include "opt_bounds.h"
 #include "tiny.h"
 #include "opt_fold.h"
 #ifdef __APPLE__
@@ -1504,9 +1505,12 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
             return 1;
         }
     }
-    // Local promotion is S5's first pass; -O0 keeps the frame-slot oracle.
-    if (opt && opt[0] == '-' && opt[1] == 'O' && opt[2] != '0' && opt[2])
+    // The optimizer level keeps the frame-slot oracle at -O0 and runs the
+    // bounds pass on the memory-form IR before promotion turns locals to SSA.
+    if (opt && opt[0] == '-' && opt[1] == 'O' && opt[2] != '0' && opt[2]) {
+        opt_bounds_run(mod);
         ir_promote_allocas(mod);
+    }
     Buf asm_text;
     buf_init(&asm_text);
     bool ok = x64_emit_module(mod, &asm_text);
