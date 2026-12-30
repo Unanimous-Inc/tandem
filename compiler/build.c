@@ -971,9 +971,10 @@ static void compile_runtime_tdm_module(const char *name, const char *src, const 
     Buf ir;
     buf_init(&ir);
     generate_runtime_module_ir(&analyzed, surface, name, &ir);
-    char *ir_path = str_fmt("%s.ll", obj);
+    char *ir_path = str_fmt("%s.%d.ll", obj, (int)getpid());
     write_file(ir_path, ir.data ? ir.data : "", ir.len);
     free(ir.data);
+    char *tmp = str_fmt("%s.%d", obj, (int)getpid());
     char *argv[16];
     int n = 0;
     argv[n++] = (char *)cc_name();
@@ -981,14 +982,20 @@ static void compile_runtime_tdm_module(const char *name, const char *src, const 
     argv[n++] = (char *)"-c";
     argv[n++] = ir_path;
     argv[n++] = (char *)"-o";
-    argv[n++] = (char *)obj;
+    argv[n++] = tmp;
     for (int i = 0; i < nextra && n < 14; i++) argv[n++] = extra[i];
     argv[n] = NULL;
     if (run(argv) != 0) {
         unlink(ir_path);
+        unlink(tmp);
         fatal_error("failed to compile runtime/tdm/%s.tdm", name);
     }
     unlink(ir_path);
+    // Rename so that concurrent builds never see a half-written object.
+    if (rename(tmp, obj) != 0) {
+        unlink(tmp);
+        fatal_error("cannot cache runtime/tdm/%s.tdm: %s", name, strerror(errno));
+    }
 }
 
 // The object paths of the Tandem runtime port modules, joined by spaces.
