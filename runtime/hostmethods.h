@@ -556,7 +556,9 @@
     X(M_BUF_SET_WORD, 2087) \
     X(M_BUF_PTR, 2088) \
     X(M_MEM_VIEW, 2089) \
-    X(M_RAW_MAX, 2089) \
+    X(M_BUF_GET_PTR, 2090) \
+    X(M_BUF_SET_PTR, 2091) \
+    X(M_RAW_MAX, 2091) \
     /* host: gzip 500..503 (compression and decompression) */ \
     X(M_GZIP_COMPRESS, 500) \
     X(M_GZIP_DECOMPRESS, 501) \
@@ -1144,7 +1146,7 @@ _Static_assert(M_HTTP2_MIN == M_HTTP_PARSE_DATE_HEADER, "m_http2 must start at 1
 _Static_assert(M_WS_MIN == M_WS_CONNECT && M_WS_MAX == M_WS_IS_OPEN, "m_ws must stay 148..155");
 _Static_assert(M_WS2_MIN == M_WS_ACCEPT_REQUEST && M_WS2_MAX == 2079,
                "m_ws2 must stay 2070..2079");
-_Static_assert(M_RAW_MIN == M_BUF_GET_BYTE && M_RAW_MAX == M_MEM_VIEW,
+_Static_assert(M_RAW_MIN == M_BUF_GET_BYTE && M_RAW_MAX == M_BUF_SET_PTR,
                "the raw memory block must stay 2080..2089");
 // m_h2 runs 156..163 with the top of the range reserved for more ids.
 _Static_assert(M_H2_MIN == M_H2_CONNECT, "m_h2 must start at 156");
