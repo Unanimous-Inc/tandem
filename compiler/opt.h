@@ -10,10 +10,11 @@
 //   6. narrow   compiler/opt_narrow.c   loop-counter width narrowing
 //
 // A pass implements the hook declared at the bottom of this header in its own
-// source file. opt.c references each hook weakly, so the tree builds and the
-// pipeline runs with any subset of the pass units present: a pass whose unit is
-// not linked in is recorded as not implemented and skipped. The pipeline
-// verifies the module after it runs (the driver owns verify-before too).
+// source file. opt.c holds a weak fallback definition for each hook, so the
+// tree builds and the pipeline runs with any subset of the pass units present:
+// a pass whose unit is not linked in leaves the fallback in place, is recorded
+// as not implemented and skipped. The pipeline verifies the module after it
+// runs (the driver owns verify-before too).
 //
 // Every pass is switchable. A level chooses a set and TANDEM_OPT_PASSES
 // overrides that set per run, so a measurement can run one pass at a time and
@@ -146,8 +147,9 @@ void opt_result_summary(const OptResult *r, char *buf, size_t cap);
 
 // ---- pass hooks (one per pass unit) --------------------------------------
 //
-// Each hook is declared here with ordinary linkage and referenced weakly in
-// opt.c. A pass unit defines its hook with the signature below; leaving the
+// Each hook is declared here with ordinary linkage. opt.c defines a weak
+// fallback for it, so a pass unit defines its hook with the signature below
+// and the strong definition replaces the fallback at link time; leaving the
 // unit out of the build is fine and the pass is then skipped and recorded as
 // not implemented.
 

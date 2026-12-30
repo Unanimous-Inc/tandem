@@ -1,20 +1,41 @@
 // Optimization pipeline for Tandem's own IR (docs/without-llvm.md §9, S5).
 //
-// The pass hooks are referenced weakly (the same pattern compiler/x64.c uses
-// for its optional lowering units), so a pass unit that is not in the build
-// leaves its slot empty and the pipeline records it as not implemented.
+// Each pass hook has a weak fallback definition here, so a pass unit that is
+// not in the build leaves the fallback in place and the pipeline records the
+// pass as not implemented. The fallbacks also keep the built compiler free of
+// undefined weak symbols, which the Darwin link gate refuses.
 
 #include "opt.h"
 
 #include <stdlib.h>
 #include <string.h>
 
-extern OptPassResult opt_promote(IrModule *m) __attribute__((weak));
-extern OptPassResult opt_fold(IrModule *m) __attribute__((weak));
-extern OptPassResult opt_inline(IrModule *m) __attribute__((weak));
-extern OptPassResult opt_dce(IrModule *m) __attribute__((weak));
-extern OptPassResult opt_bounds(IrModule *m) __attribute__((weak));
-extern OptPassResult opt_narrow(IrModule *m) __attribute__((weak));
+// Weak definitions, not weak references: the built compiler must carry no
+// undefined weak symbol (the Darwin link gate in tests/tooling.sh), and a pass
+// unit's strong definition replaces the matching fallback at link time. The
+// counter each fallback bumps is how the pipeline knows the fallback body ran,
+// which is what marks a pass with no linked unit as not implemented.
+static unsigned opt_stub_hits[OPT_PASS_COUNT];
+
+static OptPassResult opt_stub(IrModule *m, OptPass p) {
+    (void)m;
+    opt_stub_hits[p]++;
+    return (OptPassResult){false, 0};
+}
+
+OptPassResult opt_promote(IrModule *m) __attribute__((weak));
+OptPassResult opt_fold(IrModule *m) __attribute__((weak));
+OptPassResult opt_inline(IrModule *m) __attribute__((weak));
+OptPassResult opt_dce(IrModule *m) __attribute__((weak));
+OptPassResult opt_bounds(IrModule *m) __attribute__((weak));
+OptPassResult opt_narrow(IrModule *m) __attribute__((weak));
+
+OptPassResult opt_promote(IrModule *m) { return opt_stub(m, OPT_PROMOTE); }
+OptPassResult opt_fold(IrModule *m) { return opt_stub(m, OPT_FOLD); }
+OptPassResult opt_inline(IrModule *m) { return opt_stub(m, OPT_INLINE); }
+OptPassResult opt_dce(IrModule *m) { return opt_stub(m, OPT_DCE); }
+OptPassResult opt_bounds(IrModule *m) { return opt_stub(m, OPT_BOUNDS); }
+OptPassResult opt_narrow(IrModule *m) { return opt_stub(m, OPT_NARROW); }
 
 typedef OptPassResult (*OptHook)(IrModule *m);
 
@@ -152,15 +173,17 @@ void opt_pipeline_run(IrModule *m, const OptOptions *opts, OptResult *out) {
         OptPassRecord *r = &local.rec[p];
         r->pass = (OptPass)p;
         r->enabled = ((opts->pass_mask >> p) & 1u) != 0;
-        OptHook h = pass_table[p].hook;
-        r->implemented = h != NULL;
-        if (r->enabled && h) {
-            r->ran = true;
-            OptPassResult pr = h(m);
-            r->changed = pr.changed;
-            r->edits = pr.edits;
-            local.nran++;
-            if (pr.changed) local.nchanged++;
+        if (r->enabled) {
+            unsigned before = opt_stub_hits[p];
+            OptPassResult pr = pass_table[p].hook(m);
+            r->implemented = opt_stub_hits[p] == before;
+            if (r->implemented) {
+                r->ran = true;
+                r->changed = pr.changed;
+                r->edits = pr.edits;
+                local.nran++;
+                if (pr.changed) local.nchanged++;
+            }
         }
     }
     if (out) *out = local;
