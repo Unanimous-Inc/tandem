@@ -351,9 +351,11 @@ refusal arrives with the stage that adds the diagnosis command.
   `cc`, `gcc`, `llvm-link`, `llc`, `ld.lld` and `ld.gold` are executable stubs
   that append their path to a marker file and exit 97. It prepends that
   directory to `PATH` (and unsets `TANDEM_CC`, `TANDEM_LD`, `TANDEM_TOOLCHAIN`,
-  `TANDEM_RUNTIME`, along with `TANDEM_BACKEND` and `TANDEM_LINKER`), then runs
-  `tandem build` on a std program and a `--no-std` core program, runs both, and
-  checks their output. The test fails if the marker file exists, printing the
+  `TANDEM_RUNTIME`, along with `TANDEM_BACKEND`, `TANDEM_LINKER` and `TANDEM_LLD`), then runs
+  `tandem build --backend=own` on a std program and a `--no-std` core program
+  (the flag drops when S4 flips the default), runs both, and checks their
+  output. A freestanding tiny ELF from the own backend has no dynamic section
+  and is accepted as free of LLVM libraries. The test fails if the marker file exists, printing the
   first stub path and argv that was called: *"clang was invoked during a build:
   /tmp/.../clang (argv: ...)"*. It also reads the produced binary's
   `DT_NEEDED` with `objdump -p` (or `otool -L` on Darwin) and fails if any
