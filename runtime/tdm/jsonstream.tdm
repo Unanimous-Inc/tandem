@@ -10,6 +10,11 @@
 //
 // A reader handle is an opaque positive number, like a stream handle.
 //
+// Internal helpers carry no type annotations: when this file is linked as a
+// runtime module, the module compiled for the runtime carries its own
+// annotation table while the runtime parameter check reads the program's
+// @tandem_anns, so a typed helper parameter sees the wrong annotation. The
+// exported surface keeps the annotations the shared-module boundary needs.
 // The differential against the C twin (the built-in `JSON.reader` and its
 // push/next/end/done/position/close entries) is
 // tests/runtime-port/jsonstream.tdm. The C implementation stays the default.
@@ -32,13 +37,13 @@ fn js_get(v: any): any {
   return jstreams[idx];
 }
 
-fn js_error(j: any, msg: string): void {
+fn js_error(j: any, msg: any): void {
   throw new Error("json: line " + String(j.line) + " column " + String(j.col) + ": " + msg);
 }
 
-fn js_freshReader(maxdepth: f64): any {
-  let stack: string[] = [];
-  let state: f64[] = [];
+fn js_freshReader(maxdepth: any): any {
+  let stack: any[] = [];
+  let state: any[] = [];
   let k = 0;
   while (k < JS_MAX_DEPTH) {
     stack.push("");
@@ -75,7 +80,7 @@ fn js_compact(j: any): void {
   }
 }
 
-fn js_advance(j: any, to: f64): void {
+fn js_advance(j: any, to: any): void {
   while (j.pos < to) {
     const c = j.buf[j.pos];
     j.pos++;
@@ -136,7 +141,7 @@ export fn jsonstream_position(handle: any): any {
   return { offset: j.offset, line: j.line, column: j.col };
 }
 
-fn js_event(type: string, has_value: boolean, v: any): any {
+fn js_event(type: any, has_value: any, v: any): any {
   const o: any = { type: type };
   if (has_value) o.value = v;
   return o;
@@ -144,7 +149,7 @@ fn js_event(type: string, has_value: boolean, v: any): any {
 
 // ---- tokens ---------------------------------------------------------------
 
-fn js_is_ws(c: string): boolean {
+fn js_is_ws(c: any): boolean {
   return c === " " || c === "\t" || c === "\n" || c === "\r";
 }
 
@@ -154,7 +159,7 @@ fn js_skip_ws(j: any): void {
   if (i > j.pos) js_advance(j, i);
 }
 
-fn js_hex(c: string): f64 {
+fn js_hex(c: any): f64 {
   const cp = c.codePointAt(0);
   if (cp >= 48 && cp <= 57) return cp - 48;
   if (cp >= 97 && cp <= 102) return cp - 97 + 10;
@@ -165,7 +170,7 @@ fn js_hex(c: string): f64 {
 // Reads a complete JSON string starting at `start` (the opening quote).
 // Answers [1, text, after] on success, [0] when the buffer ends inside the
 // string and more input may complete it; throws on malformed input.
-fn js_string(j: any, start: f64): any[] {
+fn js_string(j: any, start: any): any[] {
   const b = j.buf;
   let i = start + 1;
   let close = -1;
@@ -273,7 +278,7 @@ fn js_string(j: any, start: f64): any[] {
 
 // Validates and parses a JSON number starting at `start`. Answers
 // [1, value, after], 0 for more input, or throws.
-fn js_number(j: any, start: f64): any[] {
+fn js_number(j: any, start: any): any[] {
   const b = j.buf;
   let i = start;
   while (i < b.length) {
@@ -328,10 +333,10 @@ fn js_number(j: any, start: f64): any[] {
 }
 
 // Answers [1, type, value, after], 0 for more input, or throws.
-fn js_literal(j: any, start: f64): any[] {
-  const words: string[] = ["true", "false", "null"];
-  const types: string[] = ["boolean", "boolean", "null"];
-  const vals: any[] = [true, false, null];
+fn js_literal(j: any, start: any): any[] {
+  const words = ["true", "false", "null"];
+  const types = ["boolean", "boolean", "null"];
+  const vals = [true, false, null];
   const b = j.buf;
   const avail = b.length - start;
   let w = 0;
