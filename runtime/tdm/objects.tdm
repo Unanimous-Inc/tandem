@@ -149,3 +149,306 @@ export fn objects_inst_field_get(buf: buffer, index: i64): word {
 export fn objects_inst_field_set(buf: buffer, index: i64, v: word): void {
   buf.setWord(16 + 8 * index, v);
 }
+
+// ---- class, method table, ObjMap and TMap layouts (pointer-word structs) --
+//
+// These are the pointer-bearing structs from objects.c. Their link and array
+// fields stay opaque pointer-sized words at the boundary; the port reads and
+// writes them with the exact pointer slot accessors.
+
+fn objects_ptr_word(buf: buffer, offset: i64): word {
+  unsafe {
+    return buf.getPtr(offset) as word;
+  }
+}
+
+fn objects_set_ptr_word(buf: buffer, offset: i64, v: word): void {
+  unsafe {
+    buf.setPtr(offset, v as ptr);
+  }
+}
+
+fn objects_raw_ptr_word(base: word, offset: i64): word {
+  if (base == 0w) return 0w;
+  unsafe {
+    const b = memory.view(base as ptr, offset + 8);
+    return b.getPtr(offset) as word;
+  }
+}
+
+fn objects_raw_ptr_word_set(base: word, offset: i64, v: word): void {
+  if (base == 0w) return;
+  unsafe {
+    const b = memory.view(base as ptr, offset + 8);
+    b.setPtr(offset, v as ptr);
+  }
+}
+
+fn objects_raw_word(base: word, offset: i64): word {
+  if (base == 0w) return 0w;
+  unsafe {
+    const b = memory.view(base as ptr, offset + 8);
+    return b.getWord(offset);
+  }
+}
+
+fn objects_raw_word_set(base: word, offset: i64, v: word): void {
+  if (base == 0w) return;
+  unsafe {
+    const b = memory.view(base as ptr, offset + 8);
+    b.setWord(offset, v);
+  }
+}
+
+fn objects_raw_u32(base: word, offset: i64): i64 {
+  if (base == 0w) return 0;
+  unsafe {
+    const b = memory.view(base as ptr, offset + 4);
+    return b.getU32(offset) as i64;
+  }
+}
+
+fn objects_raw_u32_set(base: word, offset: i64, v: i64): void {
+  if (base == 0w) return;
+  unsafe {
+    const b = memory.view(base as ptr, offset + 4);
+    b.setU32(offset, v);
+  }
+}
+
+fn objects_signed32(v: i64): i64 {
+  if (v >= 2147483648) return v - 4294967296;
+  return v;
+}
+
+fn objects_unsigned32(v: i64): i64 {
+  if (v < 0) return v + 4294967296;
+  return v;
+}
+
+// MethodEntry: { const char *name; Value fn; int32_t kind; int32_t pad; }
+
+export fn objects_method_entry_init(buf: buffer, name: word, fnw: word, kind: i64): void {
+  objects_set_ptr_word(buf, 0, name);
+  buf.setWord(8, fnw);
+  buf.setU32(16, kind);
+  buf.setU32(20, 0);
+}
+
+export fn objects_method_entry_name(buf: buffer): word {
+  return objects_ptr_word(buf, 0);
+}
+
+export fn objects_method_entry_set_name(buf: buffer, name: word): void {
+  objects_set_ptr_word(buf, 0, name);
+}
+
+export fn objects_method_entry_fn(buf: buffer): word {
+  return buf.getWord(8);
+}
+
+export fn objects_method_entry_set_fn(buf: buffer, fnw: word): void {
+  buf.setWord(8, fnw);
+}
+
+export fn objects_method_entry_kind(buf: buffer): i64 {
+  return buf.getU32(16) as i64;
+}
+
+export fn objects_method_entry_set_kind(buf: buffer, kind: i64): void {
+  buf.setU32(16, kind);
+}
+
+export fn objects_method_entry_pad(buf: buffer): i64 {
+  return buf.getU32(20) as i64;
+}
+
+// Class: Obj h(8), name(8), parent(16), nfields(24), nstatics(28),
+// fields(32), statics(40), staticValues(48), methods(56), nmethods(64),
+// capMethods(68), ctor(72), fieldInit(80), ifaces(88), nifaces(96),
+// capIfaces(100). sizeof(Class) = 104.
+
+export fn objects_class_init(buf: buffer, name: word, parent: word): void {
+  buf.setU32(0, 11); // T_CLASS
+  buf.setU32(4, 104);
+  buf.setWord(8, name);
+  buf.setWord(16, parent);
+  buf.setU32(24, 0);
+  buf.setU32(28, 0);
+  objects_set_ptr_word(buf, 32, 0w);
+  objects_set_ptr_word(buf, 40, 0w);
+  objects_set_ptr_word(buf, 48, 0w);
+  objects_set_ptr_word(buf, 56, 0w);
+  buf.setU32(64, 0);
+  buf.setU32(68, 0);
+  buf.setWord(72, V_UNDEF_W);
+  buf.setWord(80, V_UNDEF_W);
+  objects_set_ptr_word(buf, 88, 0w);
+  buf.setU32(96, 0);
+  buf.setU32(100, 0);
+}
+
+export fn objects_class_name(buf: buffer): word {
+  return buf.getWord(8);
+}
+
+export fn objects_class_set_name(buf: buffer, name: word): void {
+  buf.setWord(8, name);
+}
+
+export fn objects_class_parent(buf: buffer): word {
+  return buf.getWord(16);
+}
+
+export fn objects_class_set_parent(buf: buffer, parent: word): void {
+  buf.setWord(16, parent);
+}
+
+export fn objects_class_nfields(buf: buffer): i64 {
+  return buf.getU32(24) as i64;
+}
+
+export fn objects_class_set_nfields(buf: buffer, n: i64): void {
+  buf.setU32(24, n);
+}
+
+export fn objects_class_nstatics(buf: buffer): i64 {
+  return buf.getU32(28) as i64;
+}
+
+export fn objects_class_set_nstatics(buf: buffer, n: i64): void {
+  buf.setU32(28, n);
+}
+
+export fn objects_class_fields(buf: buffer): word {
+  return objects_ptr_word(buf, 32);
+}
+
+export fn objects_class_set_fields(buf: buffer, fields: word): void {
+  objects_set_ptr_word(buf, 32, fields);
+}
+
+export fn objects_class_statics(buf: buffer): word {
+  return objects_ptr_word(buf, 40);
+}
+
+export fn objects_class_set_statics(buf: buffer, statics: word): void {
+  objects_set_ptr_word(buf, 40, statics);
+}
+
+export fn objects_class_static_values(buf: buffer): word {
+  return objects_ptr_word(buf, 48);
+}
+
+export fn objects_class_set_static_values(buf: buffer, vals: word): void {
+  objects_set_ptr_word(buf, 48, vals);
+}
+
+export fn objects_class_methods(buf: buffer): word {
+  return objects_ptr_word(buf, 56);
+}
+
+export fn objects_class_set_methods(buf: buffer, methods: word): void {
+  objects_set_ptr_word(buf, 56, methods);
+}
+
+export fn objects_class_nmethods(buf: buffer): i64 {
+  return buf.getU32(64) as i64;
+}
+
+export fn objects_class_set_nmethods(buf: buffer, n: i64): void {
+  buf.setU32(64, n);
+}
+
+export fn objects_class_cap_methods(buf: buffer): i64 {
+  return buf.getU32(68) as i64;
+}
+
+export fn objects_class_set_cap_methods(buf: buffer, n: i64): void {
+  buf.setU32(68, n);
+}
+
+export fn objects_class_ctor(buf: buffer): word {
+  return buf.getWord(72);
+}
+
+export fn objects_class_set_ctor(buf: buffer, v: word): void {
+  buf.setWord(72, v);
+}
+
+export fn objects_class_field_init(buf: buffer): word {
+  return buf.getWord(80);
+}
+
+export fn objects_class_set_field_init(buf: buffer, v: word): void {
+  buf.setWord(80, v);
+}
+
+export fn objects_class_ifaces(buf: buffer): word {
+  return objects_ptr_word(buf, 88);
+}
+
+export fn objects_class_set_ifaces(buf: buffer, ifaces: word): void {
+  objects_set_ptr_word(buf, 88, ifaces);
+}
+
+export fn objects_class_nifaces(buf: buffer): i64 {
+  return buf.getU32(96) as i64;
+}
+
+export fn objects_class_set_nifaces(buf: buffer, n: i64): void {
+  buf.setU32(96, n);
+}
+
+export fn objects_class_cap_ifaces(buf: buffer): i64 {
+  return buf.getU32(100) as i64;
+}
+
+export fn objects_class_set_cap_ifaces(buf: buffer, n: i64): void {
+  buf.setU32(100, n);
+}
+
+export fn objects_class_method_at(buf: buffer, index: i64): word {
+  const n = objects_class_nmethods(buf);
+  if (index < 0 || index >= n) return 0w;
+  const base = objects_class_methods(buf);
+  if (base == 0w) return 0w;
+  return base + ((index * 24) as word);
+}
+
+export fn objects_class_add_method_entry(
+  buf: buffer,
+  name: word,
+  fnw: word,
+  kind: i64,
+): boolean {
+  const n = objects_class_nmethods(buf);
+  const cap = objects_class_cap_methods(buf);
+  const base = objects_class_methods(buf);
+  if (base == 0w || n >= cap) return false;
+  const entry = base + ((n * 24) as word);
+  unsafe {
+    const eb = memory.view(entry as ptr, 24);
+    objects_method_entry_init(eb, name, fnw, kind);
+  }
+  buf.setU32(64, n + 1);
+  return true;
+}
+
+export fn objects_class_iface_at(buf: buffer, index: i64): i64 {
+  if (index < 0 || index >= objects_class_nifaces(buf)) return -1;
+  const base = objects_class_ifaces(buf);
+  if (base == 0w) return -1;
+  return objects_signed32(objects_raw_u32(base, index * 4));
+}
+
+export fn objects_class_add_iface(buf: buffer, id: i64): boolean {
+  const n = objects_class_nifaces(buf);
+  const cap = objects_class_cap_ifaces(buf);
+  const base = objects_class_ifaces(buf);
+  if (base == 0w || n >= cap) return false;
+  objects_raw_u32_set(base, n * 4, objects_unsigned32(id));
+  buf.setU32(96, n + 1);
+  return true;
+}
+
