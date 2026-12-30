@@ -1,5 +1,71 @@
 # Benchmark results: Tandem against C and Python
 
+## The S9 baseline: the twenty-two rows, own backend against clean main (30 December 2026)
+
+The twenty-two rows below are the first whole-table pass through the own
+backend, taken by `benchmarks/bench-22.sh` at main `a066b5ce` (30 December
+2026). The base column is that same tree building the default path (LLVM IR and
+clang), the head column is `TANDEM_BACKEND=own` (the frame-slot backend, no IR
+passes yet — the stage this unit starts), and the C column is
+`clang-23 -O2 -lm` of each row's `.c` twin. Fifteen interleaved rounds per row,
+the arm order rotated every round, on `beasted` (Intel i7-7600U, 2 cores / 4
+threads, 15 GiB); the 1-minute load is printed per row beside the numbers and
+ran 4.04-9.35 through the pass. Each passing row was repeated inside its timed
+region to clear 50 ms of Tandem work, the repeat count is printed, and the
+reported figure is the per-repetition cost. The delta column is the median of
+the per-round paired deltas `(head - base) / base`.
+
+| workload | size | own ms | clean main ms | C ms | own/C | at 1.00x | reps | repeat | own timed total ms | delta vs clean main | load |
+| --- | --- | ---: | ---: | ---: | ---: | :--: | ---: | ---: | ---: | ---: | --- |
+| levenshtein-matrix | 8 4000 | 104.627 | 1.802 | 0.484 | 216.17x | fail | 15 | 1 | 104.6 | +5717.0% | 4.93-5.27 |
+| levenshtein-matrix | 32 300 | 126.608 | 1.258 | 0.450 | 281.35x | fail | 15 | 1 | 126.6 | +9775.8% | 4.93-4.93 |
+| levenshtein-matrix | 128 20 | 106.739 | 1.152 | 0.478 | 223.30x | fail | 15 | 1 | 106.7 | +9135.7% | 4.69-4.93 |
+| levenshtein-matrix | 512 1 | 79.812 | 0.878 | 0.755 | 105.71x | fail | 15 | 1 | 79.8 | +8937.7% | 4.64-4.69 |
+| levenshtein-matrix | 2048 1 | 1569.775 | 15.367 | 7.456 | 210.54x | fail | 15 | 1 | 1569.8 | +10291.4% | 4.04-4.35 |
+| levenshtein-rows | 8 4000 | 145.171 | 1.809 | 0.881 | 164.78x | fail | 15 | 1 | 145.2 | +7664.6% | 4.27-4.49 |
+| levenshtein-rows | 32 300 | 385.482 | 2.669 | 0.890 | 433.13x | fail | 15 | 1 | 385.5 | +13264.9% | 4.49-5.73 |
+| levenshtein-rows | 128 20 | 113.743 | 0.957 | 0.700 | 162.49x | fail | 15 | 1 | 113.7 | +11785.4% | 8.77-8.77 |
+| levenshtein-rows | 512 1 | 84.138 | 0.851 | 0.407 | 206.73x | fail | 15 | 1 | 84.1 | +11627.4% | 8.77-9.35 |
+| levenshtein-rows | 2048 1 | 1278.808 | 12.123 | 6.828 | 187.29x | fail | 15 | 1 | 1278.8 | +11689.4% | 7.12-9.24 |
+| levenshtein-batch | one run | 231.173 | 1.835 | 1.387 | 166.67x | fail | 15 | 1 | 231.2 | +13759.3% | 6.63-6.90 |
+| nbody | 200000 | - | - | - | - | - | - | - | - | - | own backend failed to build |
+| nbody | 1000000 | - | - | - | - | - | - | - | - | - | own backend failed to build |
+| bintree | 14 2 | 23.113 | 4.4067 | 7.804 | 2.96x | fail REGRESSED | 15 | 3 | 69.3 | +426.6% | 6.75-6.90 |
+| bintree | 16 4 | 283.976 | 42.334 | 76.039 | 3.73x | fail REGRESSED | 15 | 1 | 284.0 | +520.9% | 6.75-7.79 |
+| collection | 20000 | 3.294 | 0.746 | 0.572 | 5.76x | fail | 15 | 11 | 36.2 | +312.4% | 7.79-7.97 |
+| collection | 50000 | 5.891 | 1.782 | 1.377 | 4.28x | fail | 15 | 13 | 76.6 | +284.3% | 7.89-7.97 |
+| collection | 100000 | 18.043 | 4.111 | 3.761 | 4.80x | fail | 15 | 7 | 126.3 | +319.6% | 7.89-8.14 |
+| collection | 200000 | 21.577 | 5.748 | 4.750 | 4.54x | fail | 15 | 3 | 64.7 | +275.4% | 6.78-7.52 |
+| collection | 1000000 | 141.938 | 35.037 | 32.136 | 4.42x | fail | 15 | 1 | 141.9 | +308.9% | 7.56-8.04 |
+| string-parts | one run | 22.141 | 0.169 | 0.467 | 47.46x | fail REGRESSED | 15 | 2 | 44.3 | +13205.3% | 7.11-7.56 |
+| map-set | one run | 1575.769 | 817.640 | 620.762 | 2.54x | fail | 15 | 1 | 1575.8 | +87.8% | 6.35-7.42 |
+
+**No row passes in the own backend.** Clean main passes three of the same
+twenty-two rows on this pass — `bintree 14 2` (4.407 ms against C's 7.804,
+0.56x), `bintree 16 4` (42.334 against 76.039, 0.56x) and `string-parts`
+(0.169 against 0.467, 0.36x) — and the own backend is slower on all three:
++426.6%, +520.9% and +13205.3%. The two `nbody` rows do not build under the own
+backend yet (`tandem: own backend failed`), so they have no number to report.
+The gaps the passes own, row by row:
+
+- `levenshtein-matrix`, `levenshtein-rows`, `levenshtein-batch` (11 rows,
+  105x-433x): the frame-slot backend pays a stack slot and reload on every
+  virtual register, with the checked character read and boxed boundary still
+  there. Local promotion, folding, leaf inline and bounds-check elision own
+  this group.
+- `nbody` (2 rows): the build fails in the own backend; the row is blocked
+  until the lowering gap is closed.
+- `bintree` (2 rows, both passing on clean main): 2.96x and 3.73x against C,
+  and 5.2x and 6.7x slower than clean main. Recursion and allocation sit in
+  the frame-slot call path; passing rows may not end more than 2% slower.
+- `collection` (5 rows, 4.3x-5.8x): the closure call path and the per-element
+  `Str` allocation; closure calls and inline own this group.
+- `string-parts` (1 row, passing on clean main): 47.5x against C, +13205% on
+  clean main; per-character read plus builder write path.
+- `map-set` (1 row, 2.54x): not a codegen gap (see the exception list above);
+  the backend must not regress it and here it is 1.93x slower than clean main.
+
+
 ## The verdict: wall-clock time, the twenty-two rows at `d2f9356` (27 December 2026)
 
 **2 of 22 rows are at or under 1.00x on this pass: `bintree` 14 x2 (0.68x), `bintree` 16 x4 (0.62x). The other 20
