@@ -130,7 +130,8 @@ optional and separately measured, in this order:
 
 1. local promotion (address-taken slots stay slots);
 2. constant folding and branch folding;
-3. leaf inline (the #632 rule, now in our IR);
+3. leaf inline (the #632 rule, now in our IR: `compiler/opt_inline.c`, knob
+   `TANDEM_OPT_INLINE`, measured in `docs/optimization-register.md`);
 4. small dead-code elimination and unused-block removal;
 5. copy propagation / redundant load elimination within a block;
 6. later, as the table asks for it: range-based bounds-check elision,
