@@ -275,7 +275,7 @@ void x64_gc_module_end(X64Ctx *ctx) {
     if (!ctx || !gc_maps_started) return;
     x64_line(ctx, "\t.section tandem_gc_maps,\"a\",@progbits");
     x64_line(ctx, "\t.balign 8");
-    x64_line(ctx, "\t.globl tandem_gc_maps_end");
+    if (!ctx->local_gc) x64_line(ctx, "\t.globl tandem_gc_maps_end");
     x64_line(ctx, "tandem_gc_maps_end:");
     x64_line(ctx, "\t.text");
     gc_maps_started = false;
@@ -326,7 +326,7 @@ bool x64_gc_safepoint(X64Ctx *ctx, const IrInst *i) {
     x64_line(ctx, "\t.section tandem_gc_maps,\"a\",@progbits");
     if (!gc_maps_started) {
         x64_line(ctx, "\t.balign 8");
-        x64_line(ctx, "\t.globl tandem_gc_maps_begin");
+        if (!ctx->local_gc) x64_line(ctx, "\t.globl tandem_gc_maps_begin");
         x64_line(ctx, "tandem_gc_maps_begin:");
         gc_maps_started = true;
     }
