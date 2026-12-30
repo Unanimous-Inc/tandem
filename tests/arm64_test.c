@@ -82,6 +82,8 @@ int main(void) {
     CHECK_ONE("udiv x0, x1, x2", 0x9AC20820u, arm64_udiv(&w, ARM64_X0, ARM64_X1, ARM64_X2, true));
     CHECK_ONE("sdiv w0, w1, w2", 0x1AC20C20u, arm64_sdiv(&w, ARM64_X0, ARM64_X1, ARM64_X2, false));
     CHECK_ONE("udiv w0, w1, w2", 0x1AC20820u, arm64_udiv(&w, ARM64_X0, ARM64_X1, ARM64_X2, false));
+    CHECK_ONE("msub x0, x1, x2, x3", 0x9B028C20u, arm64_msub(&w, ARM64_X0, ARM64_X1, ARM64_X2, ARM64_X3, true));
+    CHECK_ONE("msub w0, w1, w2, w3", 0x1B028C20u, arm64_msub(&w, ARM64_X0, ARM64_X1, ARM64_X2, ARM64_X3, false));
     CHECK_ONE("and x0, x1, x2", 0x8A020020u, arm64_and_reg(&w, ARM64_X0, ARM64_X1, ARM64_X2, true));
     CHECK_ONE("orr x0, x1, x2", 0xAA020020u, arm64_orr_reg(&w, ARM64_X0, ARM64_X1, ARM64_X2, true));
     CHECK_ONE("eor x0, x1, x2", 0xCA020020u, arm64_eor_reg(&w, ARM64_X0, ARM64_X1, ARM64_X2, true));
