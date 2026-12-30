@@ -16,7 +16,9 @@ node playground/server.mjs 8787
 ```
 
 The server exposes `POST /compile` (`{ "source": "..." }` → `{ ok, wasm, ms }`)
-and serves the static page, the WASI shim and the examples. It never runs the
+and serves the static page, the WASI shim and the examples. The website's
+browser-only `/playground` page (see `site/`) runs its own interpreter in a
+Web Worker and needs no compile endpoint. It never runs the
 compiled program; compilation happens with `bin/tandem wasm`.
 
 Files:

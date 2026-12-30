@@ -28,6 +28,7 @@ const ROUTES = [
   '/',
   '/language',
   '/benchmarks',
+  '/playground',
   '/docs',
   '/docs/start-here/introduction/',
   '/docs/start-here/install/',
@@ -811,6 +812,61 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[3]]) {
     report.tour[viewport.name] = { ok: false, steps: [], error: String(error?.message || error) };
     fail(`tour ${viewport.name}: crashed (${error?.message || error})`);
   }
+}
+
+// The playground runs a program in a worker on the page and prints stdout and
+// the exit status. No request may leave the page to execute it.
+const playgroundSmoke = async () => {
+  const result = { steps: [], ok: true };
+  const step = (name, ok, detail = '') => {
+    result.steps.push({ name, ok: !!ok, detail });
+    if (!ok) {
+      result.ok = false;
+      fail(`playground: ${name}${detail ? ` (${detail})` : ''}`);
+    }
+  };
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') errors.push(msg.text());
+  });
+  page.on('pageerror', (err) => errors.push(err.message));
+  try {
+    await page.goto(`${baseUrl}/playground/`, { waitUntil: 'networkidle', timeout: 45000 });
+    await page.locator('[data-pg-source]').fill('println("sum:", 2 + 3);\n');
+    const duringRun = [];
+    const onRequest = (request) => duringRun.push(request.url());
+    page.on('request', onRequest);
+    await page.locator('[data-pg-run]').click();
+    await page.waitForFunction(() => document.querySelector('[data-pg-exit]')?.textContent === '0', undefined, { timeout: 6000 });
+    step('prints stdout', (await page.locator('[data-pg-stdout]').textContent()) === 'sum: 5\n', await page.locator('[data-pg-stdout]').textContent());
+    step('exit status is 0', (await page.locator('[data-pg-exit]').textContent()) === '0');
+    step('no request to run code', duringRun.length === 0, duringRun.join(', '));
+
+    await page.locator('[data-pg-source]').fill('throw new Error("boom");\n');
+    await page.locator('[data-pg-run]').click();
+    await page.waitForFunction(() => document.querySelector('[data-pg-exit]')?.textContent === '1', undefined, { timeout: 6000 });
+    step('error sets exit status 1', (await page.locator('[data-pg-exit]').textContent()) === '1');
+    step('error goes to stderr', (await page.locator('[data-pg-stderr]').textContent()).includes('Error: boom'));
+    step('no request to run failing code', duringRun.length === 0, duringRun.join(', '));
+    page.off('request', onRequest);
+    step('no console errors', errors.length === 0, errors[0] || '');
+  } catch (error) {
+    result.ok = false;
+    result.error = String(error?.message || error);
+    fail(`playground: crashed (${error?.message || error})`);
+    result.steps.push({ name: 'crash', ok: false, detail: String(error?.message || error) });
+  }
+  await context.close();
+  return result;
+};
+
+try {
+  report.playground = await playgroundSmoke();
+} catch (error) {
+  report.playground = { ok: false, steps: [], error: String(error?.message || error) };
+  fail(`playground: crashed (${error?.message || error})`);
 }
 
 report.finishedAt = new Date().toISOString();
