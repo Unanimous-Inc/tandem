@@ -519,3 +519,62 @@ export fn core_chunk_mark_start(buf: buffer, slot: i64): boolean {
   return true;
 }
 
+export fn core_block_init(buf: buffer, size: i64, mark: i64, kind: i64): void {
+  buf.setU32(0, size);
+  buf.setU32(4, mark);
+  buf.setU32(8, (0x7A11D0C5w ^ ((size as word) & 0xFFFFFFFFw)) as i64);
+  buf.setU32(12, kind);
+}
+
+export fn core_block_size(buf: buffer): i64 {
+  return buf.getU32(0) as i64;
+}
+
+export fn core_block_mark(buf: buffer): i64 {
+  return buf.getU32(4) as i64;
+}
+
+export fn core_block_magic(buf: buffer): word {
+  return buf.getU32(8) as word;
+}
+
+export fn core_block_kind(buf: buffer): i64 {
+  return buf.getU32(12) as i64;
+}
+
+export fn core_block_set_size(buf: buffer, size: i64): void {
+  buf.setU32(0, size);
+  buf.setU32(8, (0x7A11D0C5w ^ ((size as word) & 0xFFFFFFFFw)) as i64);
+}
+
+export fn core_block_set_mark(buf: buffer, mark: i64): void {
+  buf.setU32(4, mark);
+}
+
+export fn core_block_set_kind(buf: buffer, kind: i64): void {
+  buf.setU32(12, kind);
+}
+
+export fn core_block_valid(buf: buffer): boolean {
+  const size = core_block_size(buf);
+  if ((size % 8) != 0) return false;
+  return core_block_magic(buf) == (0x7A11D0C5w ^ ((size as word) & 0xFFFFFFFFw));
+}
+
+export fn core_free_next(buf: buffer): word {
+  return core_ptr_word(buf, 0);
+}
+
+export fn core_free_set_next(buf: buffer, next: word): void {
+  core_set_ptr_word(buf, 0, next);
+}
+
+export fn core_ptr_array_get(base: word, index: i64): word {
+  if (index < 0) return 0w;
+  return core_raw_ptr_word(base, index * 8);
+}
+
+export fn core_ptr_array_set(base: word, index: i64, v: word): void {
+  if (index < 0) return;
+  core_raw_ptr_word_set(base, index * 8, v);
+}
