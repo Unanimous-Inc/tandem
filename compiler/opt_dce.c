@@ -94,11 +94,114 @@ static uint32_t remove_unreachable_blocks(IrFunc *f) {
     return removed;
 }
 
+// ---- dead instructions ----------------------------------------------------
+
+// True when the instruction can be removed if its result is unused: it has no
+// observable effect and cannot trap. Loads, stores, memory ops, control flow,
+// divisions/remainders, and calls not marked pure are deliberately excluded.
+static bool removable_when_unused(const IrInst *i) {
+    switch (i->op) {
+        case IR_CONST:
+        case IR_ALLOCA:
+        case IR_GLOBAL:
+        case IR_GEP:
+        case IR_ADD:
+        case IR_SUB:
+        case IR_MUL:
+        case IR_AND:
+        case IR_OR:
+        case IR_XOR:
+        case IR_SHL:
+        case IR_LSHR:
+        case IR_ASHR:
+        case IR_FADD:
+        case IR_FSUB:
+        case IR_FMUL:
+        case IR_FDIV:
+        case IR_FREM:
+        case IR_NEG:
+        case IR_FNEG:
+        case IR_ICMP:
+        case IR_FCMP:
+        case IR_TRUNC:
+        case IR_ZEXT:
+        case IR_SEXT:
+        case IR_SITOFP:
+        case IR_UITOFP:
+        case IR_FPTOSI:
+        case IR_FPTOUI:
+        case IR_INTOP:
+        case IR_PTRTOI:
+        case IR_BITCAST:
+        case IR_PHI:
+            return true;
+        case IR_CALL:
+        case IR_CALLI:
+            return (i->u.call.flags & IR_CALL_PURE) &&
+                   !(i->u.call.flags & IR_CALL_SAFEPOINT);
+        default:
+            return false;
+    }
+}
+
+static uint32_t max_operand_count(const IrFunc *f) {
+    uint32_t max = 0;
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        for (IrInst *in = f->blocks[bi]->first; in; in = in->next) {
+            uint32_t n = ir_inst_operands(in, NULL, 0);
+            if (n > max) max = n;
+        }
+    }
+    return max;
+}
+
+static uint32_t eliminate_dead_instructions(IrFunc *f) {
+    if (f->nblocks == 0) return 0;
+    uint32_t maxops = max_operand_count(f);
+    IrVal *ops = maxops ? (IrVal *)malloc((size_t)maxops * sizeof(*ops)) : NULL;
+    uint32_t *uses =
+        (uint32_t *)calloc(f->nvalues ? f->nvalues : 1, sizeof(*uses));
+    if ((maxops && !ops) || !uses) {
+        free(ops);
+        free(uses);
+        return 0;
+    }
+
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        for (IrInst *in = f->blocks[bi]->first; in; in = in->next) {
+            uint32_t n = ir_inst_operands(in, ops, maxops);
+            for (uint32_t k = 0; k < n; k++)
+                if (ops[k] < f->nvalues) uses[ops[k]]++;
+        }
+    }
+
+    uint32_t removed = 0;
+    for (uint32_t bi = 0; bi < f->nblocks; bi++) {
+        IrInst *in = f->blocks[bi]->first;
+        while (in) {
+            IrInst *next = in->next;
+            if (removable_when_unused(in) &&
+                (in->id == IR_NOVAL ||
+                 (in->id < f->nvalues && uses[in->id] == 0))) {
+                ir_inst_remove(in);
+                removed++;
+            }
+            in = next;
+        }
+    }
+
+    free(ops);
+    free(uses);
+    return removed;
+}
+
 // ---- entry points ---------------------------------------------------------
 
 uint32_t opt_dce_func(IrFunc *f) {
     if (!f || f->is_decl || f->nblocks == 0) return 0;
-    return remove_unreachable_blocks(f);
+    uint32_t removed = remove_unreachable_blocks(f);
+    removed += eliminate_dead_instructions(f);
+    return removed;
 }
 
 uint32_t opt_dce_module(IrModule *m) {
