@@ -451,4 +451,110 @@ export fn objects_class_add_iface(buf: buffer, id: i64): boolean {
   buf.setU32(96, n + 1);
   return true;
 }
+// ObjMap: Obj h(8), len(8), cap(12), keys(16), vals(24), tags(32), slots(40),
+// slot_cap(48). sizeof(ObjMap) = 56.
+
+export fn objects_objmap_init(buf: buffer): void {
+  buf.setU32(0, 14); // T_OBJMAP
+  buf.setU32(4, 56);
+  buf.setU32(8, 0);
+  buf.setU32(12, 0);
+  objects_set_ptr_word(buf, 16, 0w);
+  objects_set_ptr_word(buf, 24, 0w);
+  objects_set_ptr_word(buf, 32, 0w);
+  objects_set_ptr_word(buf, 40, 0w);
+  buf.setU32(48, 0);
+}
+
+export fn objects_objmap_len(buf: buffer): i64 {
+  return buf.getU32(8) as i64;
+}
+
+export fn objects_objmap_set_len(buf: buffer, n: i64): void {
+  buf.setU32(8, n);
+}
+
+export fn objects_objmap_cap(buf: buffer): i64 {
+  return buf.getU32(12) as i64;
+}
+
+export fn objects_objmap_set_cap(buf: buffer, n: i64): void {
+  buf.setU32(12, n);
+}
+
+export fn objects_objmap_keys(buf: buffer): word {
+  return objects_ptr_word(buf, 16);
+}
+
+export fn objects_objmap_set_keys(buf: buffer, p: word): void {
+  objects_set_ptr_word(buf, 16, p);
+}
+
+export fn objects_objmap_vals(buf: buffer): word {
+  return objects_ptr_word(buf, 24);
+}
+
+export fn objects_objmap_set_vals(buf: buffer, p: word): void {
+  objects_set_ptr_word(buf, 24, p);
+}
+
+export fn objects_objmap_tags(buf: buffer): word {
+  return objects_ptr_word(buf, 32);
+}
+
+export fn objects_objmap_set_tags(buf: buffer, p: word): void {
+  objects_set_ptr_word(buf, 32, p);
+}
+
+export fn objects_objmap_slots(buf: buffer): word {
+  return objects_ptr_word(buf, 40);
+}
+
+export fn objects_objmap_set_slots(buf: buffer, p: word): void {
+  objects_set_ptr_word(buf, 40, p);
+}
+
+export fn objects_objmap_slot_cap(buf: buffer): i64 {
+  return buf.getU32(48) as i64;
+}
+
+export fn objects_objmap_set_slot_cap(buf: buffer, n: i64): void {
+  buf.setU32(48, n);
+}
+
+export fn objects_objmap_key_at(buf: buffer, index: i64): word {
+  if (index < 0 || index >= objects_objmap_len(buf)) return 0w;
+  return objects_raw_ptr_word(objects_objmap_keys(buf), index * 8);
+}
+
+export fn objects_objmap_set_key(buf: buffer, index: i64, key: word): void {
+  objects_raw_ptr_word_set(objects_objmap_keys(buf), index * 8, key);
+}
+
+export fn objects_objmap_val_at(buf: buffer, index: i64): word {
+  if (index < 0 || index >= objects_objmap_len(buf)) return 0w;
+  return objects_raw_word(objects_objmap_vals(buf), index * 8);
+}
+
+export fn objects_objmap_set_val(buf: buffer, index: i64, v: word): void {
+  objects_raw_word_set(objects_objmap_vals(buf), index * 8, v);
+}
+
+export fn objects_objmap_tag_at(buf: buffer, index: i64): word {
+  if (index < 0 || index >= objects_objmap_len(buf)) return 0w;
+  return objects_raw_word(objects_objmap_tags(buf), index * 8);
+}
+
+export fn objects_objmap_set_tag(buf: buffer, index: i64, tag: word): void {
+  objects_raw_word_set(objects_objmap_tags(buf), index * 8, tag);
+}
+
+export fn objects_objmap_slot_at(buf: buffer, index: i64): i64 {
+  if (index < 0 || index >= objects_objmap_slot_cap(buf)) return -1;
+  return objects_signed32(objects_raw_u32(objects_objmap_slots(buf), index * 4));
+}
+
+export fn objects_objmap_set_slot(buf: buffer, index: i64, at: i64): void {
+  objects_raw_u32_set(objects_objmap_slots(buf), index * 4, objects_unsigned32(at));
+}
 
