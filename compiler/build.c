@@ -6,18 +6,14 @@
 
 #include "ast.h"
 #include "irlower.h"
-#include "opt_promote.h"
+#include "opt.h"
 #include "ownobj.h"
 #include "link.h"
 #include "version.h"
 #include "x64.h"
 #include "ir_verify.h"
-#include "opt_inline.h"
-#include "opt_bounds.h"
-#include "opt_narrow.h"
 #include "tiny.h"
 #include "macho_exec.h"
-#include "opt_fold.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -1191,8 +1187,10 @@ int build_macho_exec(const char *path, const char *out_path) {
 }
 
 // `tandem ir`: the own IR for a core-tier program, the LLVM text otherwise
-// until the own backend replaces the LLVM path (stage S4).
-int compile_ir_command(const char *path, Buf *out) {
+// until the own backend replaces the LLVM path (stage S4). The own IR is
+// printed after the optimization pipeline for the -O level, so `tandem ir`
+// shows the same module the own backend emits code from.
+int compile_ir_command(const char *path, const char *opt, Buf *out) {
     Program prog;
     memset(&prog, 0, sizeof prog);
     g_err_file = path;
@@ -1208,17 +1206,13 @@ int compile_ir_command(const char *path, Buf *out) {
     if (tier == TIER_CORE) {
         IrModule *m = ir_lower_core(&analyzed, tier);
         if (!m) return 1;
-        {
-            const char *fold = getenv("TANDEM_OPT_FOLD");
-            if (fold && *fold && strcmp(fold, "0") != 0) opt_fold_module(m);
-        }
         IrVerifyError verr;
         if (!ir_verify(m, &verr)) {
             ir_verify_report(stderr, &verr);
             ir_module_free(m);
             return 1;
         }
-        opt_inline_module(m);
+        opt_optimize(m, opt);
         if (!ir_verify(m, &verr)) {
             ir_verify_report(stderr, &verr);
             ir_module_free(m);
@@ -1582,35 +1576,17 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
                                       : x64_lower_program(analyzed, tier);
     if (!mod) return 1;
     {
-        const char *fold = getenv("TANDEM_OPT_FOLD");
-        if (fold && *fold && strcmp(fold, "0") != 0) opt_fold_module(mod);
+        IrVerifyError verr;
+        if (!ir_verify(mod, &verr)) {
+            ir_verify_report(stderr, &verr);
+            ir_module_free(mod);
+            return 1;
+        }
     }
+    opt_optimize(mod, opt);
     {
         IrVerifyError verr;
         if (!ir_verify(mod, &verr)) {
-            ir_verify_report(stderr, &verr);
-            ir_module_free(mod);
-            return 1;
-        }
-        if (!opt || strcmp(opt, "-O0") != 0) opt_inline_module(mod);
-        if (!ir_verify(mod, &verr)) {
-            ir_verify_report(stderr, &verr);
-            ir_module_free(mod);
-            return 1;
-        }
-    }
-    // The optimizer level keeps the frame-slot oracle at -O0 and runs the
-    // bounds pass on the memory-form IR before promotion turns locals to SSA.
-    if (opt && opt[0] == '-' && opt[1] == 'O' && opt[2] != '0' && opt[2]) {
-        opt_bounds_run(mod);
-        if (tier == TIER_CORE)
-            ir_promote_allocas_no_gc(mod);
-        else
-            ir_promote_allocas(mod);
-        opt_narrow_module(mod);
-        IrVerifyError verr;
-        if (!ir_verify(mod, &verr)) {
-            fprintf(stderr, "tandem: IR broke after counter narrowing\n");
             ir_verify_report(stderr, &verr);
             ir_module_free(mod);
             return 1;
@@ -1749,21 +1725,10 @@ static int build_own_tiny(const char *out_path, const char *opt, bool keep,
         }
         return 0;
     }
+    opt_optimize(mod, opt);
     {
         IrVerifyError verr;
-        if (strcmp(runtime_level, "-O0") != 0) opt_inline_module(mod);
         if (!ir_verify(mod, &verr)) {
-            ir_verify_report(stderr, &verr);
-            ir_module_free(mod);
-            return 1;
-        }
-    }
-    if (opt && opt[0] == '-' && opt[1] == 'O' && opt[2] != '0' && opt[2]) {
-        ir_promote_allocas_no_gc(mod);
-        opt_narrow_module(mod);
-        IrVerifyError verr;
-        if (!ir_verify(mod, &verr)) {
-            fprintf(stderr, "tandem: IR broke after counter narrowing\n");
             ir_verify_report(stderr, &verr);
             ir_module_free(mod);
             return 1;
