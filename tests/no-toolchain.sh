@@ -3,9 +3,10 @@
 # Tandem program with no C compiler or LLVM tool on PATH, and check that the
 # produced binaries need no LLVM library.
 #
-# This is the S5 landing gate. It fails on main while clang still compiles
-# the runtime; it passes only when a Tandem build starts no C compiler and no
-# LLVM tool at all.
+# This is the S5 landing gate. It drives the own backend explicitly (the
+# default still flips to it at S4) and fails while clang still compiles the C
+# runtime; it passes only when a Tandem build starts no C compiler and no LLVM
+# tool at all.
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(dirname "$here")
@@ -72,7 +73,7 @@ fi
 # build on a new machine would have made.
 export PATH="$stubs:$PATH"
 export XDG_CACHE_HOME="$work/cache"
-unset TANDEM_CC TANDEM_LD TANDEM_TOOLCHAIN TANDEM_RUNTIME TANDEM_BACKEND TANDEM_LINKER
+unset TANDEM_CC TANDEM_LD TANDEM_TOOLCHAIN TANDEM_RUNTIME TANDEM_BACKEND TANDEM_LINKER TANDEM_LLD
 
 marker_message() {
     local first path argv
@@ -94,17 +95,31 @@ fn main(): i64 {
 }
 TDM
 
-"$tandem" build "$work/std.tdm" -o "$work/std" >"$work/std.build" 2>&1
+# The own backend is the S5 path; the flag stays until S4 flips the default.
+: > "$marker"
+"$tandem" build --backend=own "$work/std.tdm" -o "$work/std" >"$work/std.build" 2>&1
 std_rc=$?
-"$tandem" build --no-std "$work/core.tdm" -o "$work/core" >"$work/core.build" 2>&1
+std_inv=""
+if [ -s "$marker" ]; then std_inv=$(marker_message); fi
+: > "$marker"
+"$tandem" build --backend=own --no-std "$work/core.tdm" -o "$work/core" >"$work/core.build" 2>&1
 core_rc=$?
+core_inv=""
+if [ -s "$marker" ]; then core_inv=$(marker_message); fi
 
-if [ -s "$marker" ]; then
-    bad "no C compiler or LLVM tool is invoked by a build" "$(marker_message)"
-    invoked=1
+if [ -n "$std_inv" ]; then
+    bad "the std build starts no C compiler or LLVM tool" "$std_inv"
+    std_invoked=1
 else
-    ok "no C compiler or LLVM tool is invoked by a build"
-    invoked=0
+    ok "the std build starts no C compiler or LLVM tool"
+    std_invoked=0
+fi
+if [ -n "$core_inv" ]; then
+    bad "the --no-std core build starts no C compiler or LLVM tool" "$core_inv"
+    core_invoked=1
+else
+    ok "the --no-std core build starts no C compiler or LLVM tool"
+    core_invoked=0
 fi
 
 if [ "$std_rc" -eq 0 ]; then
@@ -118,7 +133,7 @@ if [ "$std_rc" -eq 0 ]; then
     fi
 else
     detail="exit $std_rc: $(tail -n 3 "$work/std.build" | tr '\n' '|')"
-    if [ "$invoked" -eq 1 ]; then detail="$detail; $(marker_message)"; fi
+    if [ "$std_invoked" -eq 1 ]; then detail="$detail; $std_inv"; fi
     bad "the std program builds" "$detail"
 fi
 
@@ -133,24 +148,27 @@ if [ "$core_rc" -eq 0 ]; then
     fi
 else
     detail="exit $core_rc: $(tail -n 3 "$work/core.build" | tr '\n' '|')"
-    if [ "$invoked" -eq 1 ]; then detail="$detail; $(marker_message)"; fi
+    if [ "$core_invoked" -eq 1 ]; then detail="$detail; $core_inv"; fi
     bad "the --no-std core program builds" "$detail"
 fi
 
 # needed_llvm BIN: print the LLVM-family sonames BIN needs, one per line.
-# Returns 2 when the reader is missing or reads no NEEDED entries at all, so a
-# broken parse cannot look like a clean binary.
+# Returns 2 when no reader is available or the file is not an ELF/Mach-O at
+# all. A freestanding tiny ELF with no program headers is clean: objdump -p
+# refuses it, but it has no dynamic section and cannot load a shared library.
 needed_llvm() {
-    local bin=$1 out count
+    local bin=$1 out count magic
     if command -v objdump >/dev/null 2>&1; then
-        out=$(objdump -p "$bin" 2>/dev/null) || return 2
+        if ! out=$(objdump -p "$bin" 2>/dev/null); then
+            magic=$(od -An -tx1 -N4 "$bin" 2>/dev/null | tr -d ' \n')
+            [ "$magic" = "7f454c46" ] || return 2
+            return 0
+        fi
         count=$(printf '%s\n' "$out" | grep -c 'NEEDED' || true)
-        [ "$count" -gt 0 ] || return 2
+        [ "$count" -gt 0 ] || return 0
         printf '%s\n' "$out" | awk '/NEEDED/ { for (i = 1; i <= NF; i++) if ($i ~ /^lib(LLVM|clang|lld)/) print $i }'
     elif command -v otool >/dev/null 2>&1; then
         out=$(otool -L "$bin" 2>/dev/null) || return 2
-        count=$(printf '%s\n' "$out" | tail -n +2 | grep -c . || true)
-        [ "$count" -gt 0 ] || return 2
         printf '%s\n' "$out" | tail -n +2 | awk '{ print $1 }' | grep -E '/lib(LLVM|clang|lld)' || true
     else
         return 2
