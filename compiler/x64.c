@@ -131,7 +131,14 @@ static void emit_phi_copies(X64Ctx *ctx, const IrBlock *from, const IrBlock *to)
     uint32_t n = 0;
     for (const IrInst *i = to->first; i && i->op == IR_PHI; i = i->next) n++;
     if (n == 0) return;
-    for (const IrInst *i = to->first; i && i->op == IR_PHI; i = i->next) {
+    const IrInst **phis = (const IrInst **)malloc(n * sizeof(*phis));
+    if (!phis) return;
+    uint32_t k = 0;
+    for (const IrInst *i = to->first; i && i->op == IR_PHI; i = i->next) phis[k++] = i;
+    // Push every incoming value first, then pop in reverse so a swap of two
+    // phis does not clobber a source.
+    for (k = 0; k < n; k++) {
+        const IrInst *i = phis[k];
         for (uint32_t a = 0; a < i->u.phi.narms; a++) {
             if (i->u.phi.arms[a].block == from) {
                 x64_load_slot(ctx, i->u.phi.arms[a].val, "%rax");
@@ -140,16 +147,12 @@ static void emit_phi_copies(X64Ctx *ctx, const IrBlock *from, const IrBlock *to)
             }
         }
     }
-    // Pop in reverse so a swap of two phis does not clobber a source.
-    for (const IrInst *i = to->first; i && i->op == IR_PHI; i = i->next) {
-        for (uint32_t a = 0; a < i->u.phi.narms; a++) {
-            if (i->u.phi.arms[a].block == from) {
-                x64_line(ctx, "\tpopq %%rax");
-                x64_store_slot(ctx, i->id, "%rax");
-                break;
-            }
-        }
+    for (k = n; k-- > 0;) {
+        const IrInst *i = phis[k];
+        x64_line(ctx, "\tpopq %%rax");
+        x64_store_slot(ctx, i->id, "%rax");
     }
+    free(phis);
 }
 
 static void emit_int_const(X64Ctx *ctx, const IrInst *i) {
