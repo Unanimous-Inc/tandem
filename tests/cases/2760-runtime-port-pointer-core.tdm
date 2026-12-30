@@ -1,0 +1,66 @@
+// The runtime-in-Tandem core port for the allocator's pointer-bearing
+// structs: Chunk, Block and FreeBlock headers, plus pointer arrays, keep the
+// C offsets and widths through the exact pointer-word surface.
+import * as core from "../../runtime/tdm/core.tdm";
+
+const ch = memory.alloc(56);
+const starts = memory.alloc(16);
+const next = memory.alloc(8);
+unsafe {
+  const nw = next.ptr() as word;
+  const sw = starts.ptr() as word;
+  core.core_chunk_init(memory.view(ch.ptr(), 56), nw, nw, 8192, 256, sw, 128, 128);
+  assert(core.core_chunk_next(memory.view(ch.ptr(), 56)) == nw);
+  assert(core.core_chunk_base(memory.view(ch.ptr(), 56)) == nw);
+  assert(core.core_chunk_size(memory.view(ch.ptr(), 56)) == 8192);
+  assert(core.core_chunk_used(memory.view(ch.ptr(), 56)) == 256);
+  assert(core.core_chunk_starts(memory.view(ch.ptr(), 56)) == sw);
+  assert(core.core_chunk_start_words(memory.view(ch.ptr(), 56)) == 128);
+  assert(core.core_chunk_live(memory.view(ch.ptr(), 56)) == 128);
+  assert(core.core_chunk_mark_start(memory.view(ch.ptr(), 56), 3));
+  assert(core.core_chunk_start_is_set(memory.view(ch.ptr(), 56), 3));
+  assert(!core.core_chunk_start_is_set(memory.view(ch.ptr(), 56), 4));
+  core.core_chunk_set_used(memory.view(ch.ptr(), 56), 512);
+  assert(core.core_chunk_used(memory.view(ch.ptr(), 56)) == 512);
+  core.core_chunk_set_live(memory.view(ch.ptr(), 56), 64);
+  assert(core.core_chunk_live(memory.view(ch.ptr(), 56)) == 64);
+  core.core_chunk_set_starts(memory.view(ch.ptr(), 56), 0w);
+  assert(!core.core_chunk_mark_start(memory.view(ch.ptr(), 56), 0));
+}
+memory.free(ch);
+memory.free(starts);
+memory.free(next);
+
+const blk = memory.alloc(16);
+unsafe {
+  core.core_block_init(memory.view(blk.ptr(), 16), 64, 1, 2);
+  assert(core.core_block_size(memory.view(blk.ptr(), 16)) == 64);
+  assert(core.core_block_mark(memory.view(blk.ptr(), 16)) == 1);
+  assert(core.core_block_kind(memory.view(blk.ptr(), 16)) == 2);
+  assert(core.core_block_magic(memory.view(blk.ptr(), 16)) == (0x7A11D0C5w ^ 64w));
+  assert(core.core_block_valid(memory.view(blk.ptr(), 16)));
+  core.core_block_set_size(memory.view(blk.ptr(), 16), 72);
+  assert(core.core_block_magic(memory.view(blk.ptr(), 16)) == (0x7A11D0C5w ^ 72w));
+  core.core_block_set_mark(memory.view(blk.ptr(), 16), 0);
+  core.core_block_set_kind(memory.view(blk.ptr(), 16), 4);
+  assert(core.core_block_mark(memory.view(blk.ptr(), 16)) == 0);
+  assert(core.core_block_kind(memory.view(blk.ptr(), 16)) == 4);
+  core.core_block_set_size(memory.view(blk.ptr(), 16), 13);
+  assert(!core.core_block_valid(memory.view(blk.ptr(), 16)));
+}
+memory.free(blk);
+
+const fb = memory.alloc(8);
+const arr = memory.alloc(24);
+unsafe {
+  const fw = fb.ptr() as word;
+  core.core_free_set_next(memory.view(fb.ptr(), 8), fw);
+  assert(core.core_free_next(memory.view(fb.ptr(), 8)) == fw);
+  core.core_ptr_array_set(arr.ptr() as word, 1, 42w);
+  assert(core.core_ptr_array_get(arr.ptr() as word, 1) == 42w);
+  assert(core.core_ptr_array_get(arr.ptr() as word, 0) == 0w);
+  assert(core.core_ptr_array_get(arr.ptr() as word, -1) == 0w);
+}
+memory.free(fb);
+memory.free(arr);
+println("pointer core structs ok");

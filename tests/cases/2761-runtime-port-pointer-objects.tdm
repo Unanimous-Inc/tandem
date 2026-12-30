@@ -1,0 +1,118 @@
+// The runtime-in-Tandem objects port for the pointer-bearing structs: a
+// Class and its MethodEntry table, an ObjMap header with four pointer arrays,
+// and a TMap header with three, match the C layouts through pointer slots.
+import * as objects from "../../runtime/tdm/objects.tdm";
+
+const entries = memory.alloc(48);
+const cls = memory.alloc(104);
+const ifaces = memory.alloc(8);
+const name = memory.alloc(4);
+unsafe {
+  const nw = name.ptr() as word;
+  objects.objects_method_entry_init(memory.view(entries.ptr(), 48), nw, 0x7FFD00000000000Aw, 0);
+  assert(objects.objects_method_entry_name(memory.view(entries.ptr(), 48)) == nw);
+  assert(objects.objects_method_entry_fn(memory.view(entries.ptr(), 48)) == 0x7FFD00000000000Aw);
+  assert(objects.objects_method_entry_kind(memory.view(entries.ptr(), 48)) == 0);
+  objects.objects_class_init(memory.view(cls.ptr(), 104), nw, 0x7FFA000000000099w);
+  assert(cls.getU32(0) == 11);
+  assert(cls.getU32(4) == 104);
+  assert(objects.objects_class_name(memory.view(cls.ptr(), 104)) == nw);
+  assert(objects.objects_class_parent(memory.view(cls.ptr(), 104)) == 0x7FFA000000000099w);
+  assert(objects.objects_class_ctor(memory.view(cls.ptr(), 104)) == 0x7FF9000000000003w);
+  objects.objects_class_set_methods(memory.view(cls.ptr(), 104), entries.ptr() as word);
+  objects.objects_class_set_cap_methods(memory.view(cls.ptr(), 104), 2);
+  assert(objects.objects_class_add_method_entry(memory.view(cls.ptr(), 104), nw, 0x7FFD00000000000Bw, 0));
+  assert(objects.objects_class_add_method_entry(memory.view(cls.ptr(), 104), nw, 0x7FFD00000000000Cw, 1));
+  assert(!objects.objects_class_add_method_entry(memory.view(cls.ptr(), 104), nw, 0w, 0));
+  const m1 = objects.objects_class_method_at(memory.view(cls.ptr(), 104), 1);
+  assert(m1 == (entries.ptr() as word) + 24w);
+  unsafe {
+    assert(objects.objects_method_entry_fn(memory.view(m1 as ptr, 24)) == 0x7FFD00000000000Cw);
+  }
+  objects.objects_class_set_ifaces(memory.view(cls.ptr(), 104), ifaces.ptr() as word);
+  objects.objects_class_set_cap_ifaces(memory.view(cls.ptr(), 104), 2);
+  assert(objects.objects_class_add_iface(memory.view(cls.ptr(), 104), 7));
+  assert(objects.objects_class_add_iface(memory.view(cls.ptr(), 104), -1));
+  assert(objects.objects_class_iface_at(memory.view(cls.ptr(), 104), 0) == 7);
+  assert(objects.objects_class_iface_at(memory.view(cls.ptr(), 104), 1) == -1);
+  assert(!objects.objects_class_add_iface(memory.view(cls.ptr(), 104), 9));
+}
+memory.free(entries);
+memory.free(cls);
+memory.free(ifaces);
+memory.free(name);
+
+const om = memory.alloc(56);
+const keys = memory.alloc(16);
+const vals = memory.alloc(16);
+const tags = memory.alloc(16);
+const slots = memory.alloc(16);
+unsafe {
+  objects.objects_objmap_init(memory.view(om.ptr(), 56));
+  assert(om.getU32(0) == 14);
+  assert(om.getU32(4) == 56);
+  assert(objects.objects_objmap_keys(memory.view(om.ptr(), 56)) == 0w);
+  objects.objects_objmap_set_len(memory.view(om.ptr(), 56), 2);
+  objects.objects_objmap_set_cap(memory.view(om.ptr(), 56), 2);
+  objects.objects_objmap_set_keys(memory.view(om.ptr(), 56), keys.ptr() as word);
+  objects.objects_objmap_set_vals(memory.view(om.ptr(), 56), vals.ptr() as word);
+  objects.objects_objmap_set_tags(memory.view(om.ptr(), 56), tags.ptr() as word);
+  objects.objects_objmap_set_slots(memory.view(om.ptr(), 56), slots.ptr() as word);
+  objects.objects_objmap_set_slot_cap(memory.view(om.ptr(), 56), 4);
+  objects.objects_objmap_set_key(memory.view(om.ptr(), 56), 0, 0x11w);
+  objects.objects_objmap_set_key(memory.view(om.ptr(), 56), 1, 0x22w);
+  objects.objects_objmap_set_val(memory.view(om.ptr(), 56), 0, 0x33w);
+  objects.objects_objmap_set_val(memory.view(om.ptr(), 56), 1, 0x44w);
+  objects.objects_objmap_set_tag(memory.view(om.ptr(), 56), 0, 0x55w);
+  objects.objects_objmap_set_tag(memory.view(om.ptr(), 56), 1, 0x66w);
+  objects.objects_objmap_set_slot(memory.view(om.ptr(), 56), 0, 1);
+  objects.objects_objmap_set_slot(memory.view(om.ptr(), 56), 1, -1);
+  assert(objects.objects_objmap_key_at(memory.view(om.ptr(), 56), 0) == 0x11w);
+  assert(objects.objects_objmap_key_at(memory.view(om.ptr(), 56), 1) == 0x22w);
+  assert(objects.objects_objmap_val_at(memory.view(om.ptr(), 56), 0) == 0x33w);
+  assert(objects.objects_objmap_val_at(memory.view(om.ptr(), 56), 1) == 0x44w);
+  assert(objects.objects_objmap_tag_at(memory.view(om.ptr(), 56), 0) == 0x55w);
+  assert(objects.objects_objmap_tag_at(memory.view(om.ptr(), 56), 1) == 0x66w);
+  assert(objects.objects_objmap_slot_at(memory.view(om.ptr(), 56), 0) == 1);
+  assert(objects.objects_objmap_slot_at(memory.view(om.ptr(), 56), 1) == -1);
+  assert(objects.objects_objmap_key_at(memory.view(om.ptr(), 56), 2) == 0w);
+}
+memory.free(om);
+memory.free(keys);
+memory.free(vals);
+memory.free(tags);
+memory.free(slots);
+
+const tm = memory.alloc(48);
+const tmKeys = memory.alloc(16);
+const tmVals = memory.alloc(16);
+const tmSlots = memory.alloc(16);
+unsafe {
+  objects.objects_tmap_init(memory.view(tm.ptr(), 48));
+  assert(tm.getU32(0) == 17);
+  assert(tm.getU32(4) == 48);
+  objects.objects_tmap_set_len(memory.view(tm.ptr(), 48), 2);
+  objects.objects_tmap_set_cap(memory.view(tm.ptr(), 48), 2);
+  objects.objects_tmap_set_keys(memory.view(tm.ptr(), 48), tmKeys.ptr() as word);
+  objects.objects_tmap_set_vals(memory.view(tm.ptr(), 48), tmVals.ptr() as word);
+  objects.objects_tmap_set_slots(memory.view(tm.ptr(), 48), tmSlots.ptr() as word);
+  objects.objects_tmap_set_slot_cap(memory.view(tm.ptr(), 48), 2);
+  objects.objects_tmap_set_key(memory.view(tm.ptr(), 48), 0, 0x77w);
+  objects.objects_tmap_set_key(memory.view(tm.ptr(), 48), 1, 0x88w);
+  objects.objects_tmap_set_val(memory.view(tm.ptr(), 48), 0, 0x99w);
+  objects.objects_tmap_set_val(memory.view(tm.ptr(), 48), 1, 0xAAw);
+  objects.objects_tmap_set_slot(memory.view(tm.ptr(), 48), 0, 0xABCD, 0);
+  objects.objects_tmap_set_slot(memory.view(tm.ptr(), 48), 1, 0x12345678, -1);
+  assert(objects.objects_tmap_key_at(memory.view(tm.ptr(), 48), 0) == 0x77w);
+  assert(objects.objects_tmap_val_at(memory.view(tm.ptr(), 48), 1) == 0xAAw);
+  assert(objects.objects_tmap_slot_tag_at(memory.view(tm.ptr(), 48), 0) == 0xABCD);
+  assert(objects.objects_tmap_slot_index_at(memory.view(tm.ptr(), 48), 0) == 0);
+  assert(objects.objects_tmap_slot_tag_at(memory.view(tm.ptr(), 48), 1) == 0x12345678);
+  assert(objects.objects_tmap_slot_index_at(memory.view(tm.ptr(), 48), 1) == -1);
+  assert(objects.objects_tmap_slot_tag_at(memory.view(tm.ptr(), 48), 2) == -1);
+}
+memory.free(tm);
+memory.free(tmKeys);
+memory.free(tmVals);
+memory.free(tmSlots);
+println("pointer objects structs ok");
