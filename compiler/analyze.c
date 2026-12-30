@@ -3502,7 +3502,9 @@ static bool check_literal_fits(Node *v, TypeAnn *ann, const char *what, int line
         if (v->as.num.isWord) return false;
         // An integer literal widens into an f64 slot when a double holds it
         // exactly; past 2^53 it is refused, and so is any width it does not fit.
-        if (!v->as.num.frac && !int_literal_within_window(v))
+        // A named constant like NaN or Infinity has no written digits: it is a
+        // float value, not an integer literal, and an f64 slot holds it.
+        if (v->as.num.text && !v->as.num.frac && !int_literal_within_window(v))
             compile_error(line, col,
                           "Type error: the literal %s cannot be held exactly by %s: an "
                           "integer is exact to 2^53 in this tree; write a value within "
