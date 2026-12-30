@@ -448,3 +448,75 @@ static void emit_icmp(FnGen *g, const IrInst *i) {
     emit_slot_store(g, ARM64_X9, g->slot[i->id]);
     (void)ln2;
 }
+
+static void emit_const(FnGen *g, const IrInst *i) {
+    if (i->type == IR_T_PTR && i->u.c.is_null) {
+        emit_mov_imm(g, ARM64_X9, 0, true);
+    } else if (i->type == IR_T_I32) {
+        emit_mov_imm(g, ARM64_X9, (uint64_t)(uint32_t)i->u.c.i, false);
+    } else if (i->type == IR_T_I64 || i->type == IR_T_PTR || i->type == IR_T_I1 ||
+               i->type == IR_T_I8 || i->type == IR_T_I16) {
+        emit_mov_imm(g, ARM64_X9, (uint64_t)i->u.c.i, true);
+    } else {
+        fg_fail(g, "arm64 core codegen cannot materialize this constant type");
+        return;
+    }
+    emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+}
+
+static void emit_load(FnGen *g, const IrInst *i) {
+    int size = ir_mem_size(i->type);
+    if (size == 0) {
+        fg_fail(g, "unsupported arm64 load type");
+        return;
+    }
+    emit_slot_load(g, ARM64_X9, g->slot[i->u.load.ptr], true);
+    uint32_t w = 0;
+    bool ok = arm64_ldr(&w, ARM64_X10, ARM64_X9, 0, size);
+    fg_fixed(g, ok, w, "ldr %s, [%s]", size == 8 ? "x10" : "w10", "x9");
+    emit_slot_store(g, ARM64_X10, g->slot[i->id]);
+}
+
+static void emit_store(FnGen *g, const IrInst *i) {
+    IrType vt = ir_val_type(g->f, i->u.store.val);
+    int size = ir_mem_size(vt);
+    if (size == 0) {
+        fg_fail(g, "unsupported arm64 store type");
+        return;
+    }
+    emit_slot_load(g, ARM64_X10, g->slot[i->u.store.val], size == 8);
+    emit_slot_load(g, ARM64_X9, g->slot[i->u.store.ptr], true);
+    uint32_t w = 0;
+    bool ok = arm64_str(&w, ARM64_X10, ARM64_X9, 0, size);
+    fg_fixed(g, ok, w, "str %s, [%s]", size == 8 ? "x10" : "w10", "x9");
+}
+
+static void emit_call(FnGen *g, const IrInst *i, PendingReloc **relocs,
+                      size_t *nrelocs, size_t *caprelocs) {
+    if (i->u.call.nargs > 8) {
+        fg_fail(g, "arm64 core call convention supports at most 8 arguments");
+        return;
+    }
+    for (uint32_t k = 0; k < i->u.call.nargs; k++)
+        emit_slot_load(g, (Arm64Reg)(ARM64_X0 + k), g->slot[i->u.call.args[k]], true);
+    if (i->op == IR_CALLI) {
+        emit_slot_load(g, ARM64_X9, g->slot[i->u.call.callee_val], true);
+        uint32_t w = 0;
+        bool ok = arm64_blr(&w, ARM64_X9);
+        fg_fixed(g, ok, w, "blr x9");
+    } else {
+        uint32_t w = 0;
+        bool ok = arm64_bl(&w, 0);
+        fg_fixed(g, ok, w, "bl %s", i->u.call.callee);
+        if (*nrelocs == *caprelocs) {
+            *caprelocs = *caprelocs ? *caprelocs * 2 : 16;
+            *relocs = (PendingReloc *)realloc(*relocs, *caprelocs * sizeof(PendingReloc));
+            if (!*relocs) abort();
+        }
+        (*relocs)[*nrelocs].word_index = g->ninsns - 1;
+        (*relocs)[*nrelocs].symbol = xstrdup(i->u.call.callee);
+        (*nrelocs)++;
+    }
+    if (i->type != IR_T_VOID && i->id != IR_NOVAL)
+        emit_slot_store(g, ARM64_X0, g->slot[i->id]);
+}
