@@ -2270,12 +2270,34 @@ static void emit_frame_pop(L *l) {
 
 static void eh_host_frame_pop(void *ud) { emit_frame_pop((L *)ud); }
 
+// The runtime defines these globals once per program; a compiled Tandem module
+// (runtime/tdm/*.tdm) has no emit_runtime_globals of its own, so declare any
+// it refers to as external instead of tripping the verifier.
+static void eh_declare_globals(L *l) {
+    static const struct { const char *name; uint32_t bytes, align; } gs[] = {
+        {"tandem_exception_flag", 4, 4},
+        {"tandem_exception_value", 8, 8},
+        {"tandem_here_line", 4, 4},
+        {"tandem_here_col", 4, 4},
+        {"tandem_here_file", 8, 8},
+        {"tandem_frame_top", 8, 8},
+        {"tandem_exc_line", 4, 4},
+        {"tandem_exc_col", 4, 4},
+        {"tandem_exc_file", 8, 8},
+    };
+    for (size_t k = 0; k < sizeof gs / sizeof gs[0]; k++)
+        if (!ir_module_find_global(l->mod, gs[k].name))
+            ir_module_global(l->mod, ir_strdup(l->mod, gs[k].name), gs[k].bytes,
+                             gs[k].align, false, true, NULL, 0);
+}
+
 // Starts exception lowering for the function now open in l->f. The source path
 // becomes an interned string global: throws and panics name that file, and the
 // function stores it into tandem_here_file before its body runs.
 static void eh_begin_path(L *l, const char *path) {
     l->eh = NULL;
     if (!l->std_tier) return;
+    eh_declare_globals(l);
     const char *file_sym = NULL;
     if (path) file_sym = intern_cstring(l, path);
     memset(&l->ehhost, 0, sizeof l->ehhost);
