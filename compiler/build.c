@@ -613,6 +613,7 @@ static char *runtime_objects(bool debug) {
 #ifdef __APPLE__
     want_debug = debug;
 #endif
+    if (build_backend() == 1) want_debug = debug;
     int slot = want_debug ? 1 : 0;
     if (joined[slot]) return joined[slot];
     // Prebuilt objects stand in for the C compiler on the own backend, which
