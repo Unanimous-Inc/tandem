@@ -1173,7 +1173,11 @@ static IrVal emit_closure_value(L *l, FnNode *fn) {
         if (v && v->is_global) continue;
         if (cs && (cs->kind == SYM_FN || cs->constFn))
             continue;
-        if (!v || !v->is_cell) {
+        // A constructor can be resolved twice, leaving an old capture symbol
+        // that the enclosing function no longer declares; its cell stays
+        // unused, as it does in the LLVM backend.
+        if (!v) continue;
+        if (!v->is_cell) {
             compile_error(fn->line, fn->col, "cannot capture '%s' in the own backend",
                           cs && cs->name ? cs->name : "?");
             return IR_NOVAL;
