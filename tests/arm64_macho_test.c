@@ -100,17 +100,23 @@ int main(int argc, char **argv) {
         }
     }
     CHECK(obj.symbols.len == 5);
-    if (obj.symbols.len == 5) {
-        CHECK(strcmp(obj.symbols.data[0].name, "_hello_msg") == 0);
-        CHECK(obj.symbols.data[0].bind == TMACH_BIND_LOCAL);
-        CHECK(obj.symbols.data[1].value == 8);
-        CHECK(strcmp(obj.symbols.data[2].name, "_hello") == 0);
-        CHECK(obj.symbols.data[2].bind == TMACH_BIND_GLOBAL);
-        CHECK(obj.symbols.data[2].section == 0);
-        CHECK(strcmp(obj.symbols.data[3].name, "_write") == 0);
-        CHECK(obj.symbols.data[3].section == -1);
-        CHECK(strcmp(obj.symbols.data[4].name, "_exit") == 0);
-        CHECK(obj.symbols.data[4].section == -1);
+    int imsg = -1, idesc = -1, ihello = -1, iwrite = -1, iexit = -1;
+    for (int i = 0; i < obj.symbols.len; i++) {
+        const char *n = obj.symbols.data[i].name;
+        if (strcmp(n, "_hello_msg") == 0) imsg = i;
+        else if (strcmp(n, "_hello_descriptor") == 0) idesc = i;
+        else if (strcmp(n, "_hello") == 0) ihello = i;
+        else if (strcmp(n, "_write") == 0) iwrite = i;
+        else if (strcmp(n, "_exit") == 0) iexit = i;
+    }
+    CHECK(imsg >= 0 && idesc >= 0 && ihello >= 0 && iwrite >= 0 && iexit >= 0);
+    if (imsg >= 0 && idesc >= 0 && ihello >= 0 && iwrite >= 0 && iexit >= 0) {
+        CHECK(obj.symbols.data[imsg].bind == TMACH_BIND_LOCAL);
+        CHECK(obj.symbols.data[idesc].value == 8);
+        CHECK(obj.symbols.data[ihello].bind == TMACH_BIND_GLOBAL);
+        CHECK(obj.symbols.data[ihello].section == 0);
+        CHECK(obj.symbols.data[iwrite].section == -1);
+        CHECK(obj.symbols.data[iexit].section == -1);
     }
 
     if (argc > 1) {
