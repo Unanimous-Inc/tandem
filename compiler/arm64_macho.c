@@ -118,12 +118,7 @@ bool arm64_macho_build(const IrModule *m, const Arm64Code *code, MachObject *out
 
     for (const IrGlobal *g = m->globals; g; g = g->next) {
         uint8_t bind = g->is_internal ? TMACH_BIND_LOCAL : TMACH_BIND_GLOBAL;
-        if (g->is_extern) {
-            if (ensure_undefined(out, &names, &nnames, &capnames, g->name, bind,
-                                 err, errcap) < 0)
-                goto fail;
-            continue;
-        }
+        if (g->is_extern) continue;
         const char *seg = g->is_const ? "__DATA" : "__DATA";
         const char *sect = g->is_const ? "__const" : "__data";
         int si = section_for(out, seg, sect, TMACH_S_REGULAR, 8);
@@ -159,12 +154,7 @@ bool arm64_macho_build(const IrModule *m, const Arm64Code *code, MachObject *out
 
     for (const IrFunc *f = m->funcs; f; f = f->next) {
         uint8_t bind = f->is_internal ? TMACH_BIND_LOCAL : TMACH_BIND_GLOBAL;
-        if (f->is_decl) {
-            if (ensure_undefined(out, &names, &nnames, &capnames, f->name, bind,
-                                 err, errcap) < 0)
-                goto fail;
-            continue;
-        }
+        if (f->is_decl) continue;
         const Arm64Func *af = NULL;
         for (size_t k = 0; k < code->nfuncs; k++) {
             if (strcmp(code->funcs[k].name, f->name) == 0) {
@@ -179,6 +169,21 @@ bool arm64_macho_build(const IrModule *m, const Arm64Code *code, MachObject *out
         if (!add_symbol(out, &names, &nnames, &capnames, f->name, text,
                         (uint64_t)af->word * 4, (uint64_t)af->nwords * 4, bind,
                         err, errcap))
+            goto fail;
+    }
+
+    for (const IrGlobal *g = m->globals; g; g = g->next) {
+        if (!g->is_extern) continue;
+        uint8_t bind = g->is_internal ? TMACH_BIND_LOCAL : TMACH_BIND_GLOBAL;
+        if (ensure_undefined(out, &names, &nnames, &capnames, g->name, bind,
+                             err, errcap) < 0)
+            goto fail;
+    }
+    for (const IrFunc *f = m->funcs; f; f = f->next) {
+        if (!f->is_decl) continue;
+        uint8_t bind = f->is_internal ? TMACH_BIND_LOCAL : TMACH_BIND_GLOBAL;
+        if (ensure_undefined(out, &names, &nnames, &capnames, f->name, bind,
+                             err, errcap) < 0)
             goto fail;
     }
 

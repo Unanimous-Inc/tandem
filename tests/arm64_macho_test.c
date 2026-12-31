@@ -117,6 +117,7 @@ int main(int argc, char **argv) {
         CHECK(obj.symbols.data[ihello].section == 0);
         CHECK(obj.symbols.data[iwrite].section == -1);
         CHECK(obj.symbols.data[iexit].section == -1);
+        CHECK(ihello < iwrite && iwrite < iexit);
     }
 
     if (argc > 1) {
