@@ -6,7 +6,9 @@
 // stores, calls and returns, and the prologue/epilogue shape). Every encoder
 // returns false when an operand cannot be represented instead of emitting a
 // different instruction. The module emits instruction words only; it does not
-// select instructions, allocate frames or write objects.
+// select instructions, allocate frames or write objects. It also encodes the
+// scalar f64 forms: arithmetic, comparisons, conversions and D-register
+// loads/stores.
 
 #ifndef TANDEM_ARM64_H
 #define TANDEM_ARM64_H
@@ -27,6 +29,16 @@ typedef enum {
     ARM64_XZR = 31,
     ARM64_SP = 32
 } Arm64Reg;
+
+// Floating-point registers use the V-register low five bits; only D0-D31 are
+// needed by the scalar f64 lowering.
+typedef enum {
+    ARM64_D0 = 0, ARM64_D1, ARM64_D2, ARM64_D3, ARM64_D4, ARM64_D5, ARM64_D6, ARM64_D7,
+    ARM64_D8, ARM64_D9, ARM64_D10, ARM64_D11, ARM64_D12, ARM64_D13, ARM64_D14,
+    ARM64_D15, ARM64_D16, ARM64_D17, ARM64_D18, ARM64_D19, ARM64_D20, ARM64_D21,
+    ARM64_D22, ARM64_D23, ARM64_D24, ARM64_D25, ARM64_D26, ARM64_D27, ARM64_D28,
+    ARM64_D29, ARM64_D30, ARM64_D31
+} Arm64VReg;
 
 // The low four bits of a B.cond instruction.
 typedef enum {
@@ -104,6 +116,19 @@ bool arm64_ldp(uint32_t *out, Arm64Reg rt1, Arm64Reg rt2, Arm64Reg rn,
 // frame_bytes must be a multiple of 16 and at most 4095.
 int arm64_prologue(uint32_t out[4], uint32_t frame_bytes);
 int arm64_epilogue(uint32_t out[4], uint32_t frame_bytes);
+
+bool arm64_fadd(uint32_t *out, Arm64VReg rd, Arm64VReg rn, Arm64VReg rm);
+bool arm64_fsub(uint32_t *out, Arm64VReg rd, Arm64VReg rn, Arm64VReg rm);
+bool arm64_fmul(uint32_t *out, Arm64VReg rd, Arm64VReg rn, Arm64VReg rm);
+bool arm64_fdiv(uint32_t *out, Arm64VReg rd, Arm64VReg rn, Arm64VReg rm);
+bool arm64_fneg(uint32_t *out, Arm64VReg rd, Arm64VReg rn);
+bool arm64_fcmp(uint32_t *out, Arm64VReg rn, Arm64VReg rm);
+bool arm64_scvtf(uint32_t *out, Arm64VReg rd, Arm64Reg rn, bool is64);
+bool arm64_ucvtf(uint32_t *out, Arm64VReg rd, Arm64Reg rn, bool is64);
+bool arm64_fcvtzs(uint32_t *out, Arm64Reg rd, Arm64VReg rn, bool is64);
+bool arm64_fcvtzu(uint32_t *out, Arm64Reg rd, Arm64VReg rn, bool is64);
+bool arm64_ldr_f64(uint32_t *out, Arm64VReg rt, Arm64Reg rn, int64_t byte_offset);
+bool arm64_str_f64(uint32_t *out, Arm64VReg rt, Arm64Reg rn, int64_t byte_offset);
 
 bool arm64_nop(uint32_t *out);
 
