@@ -58,9 +58,10 @@ source -> lexer.c -> parser.c -> analyze.c/types.c -> irgen.c (LLVM IR text)
   (`probe_environment`): sqlite3, zstd, lzma headers and a test link through
   lld.
 - Other paths that call clang today: `build_wasm` (`--target=wasm32-wasip1`),
-  `build_library` (`--shared`), `build_c_library` (`--c-shared`),
-  `build_core`/`build_alloc` (the no-std tiers), `emit_assembly` (`tandem asm`),
-  and `tandem repl`, which compiles one binary per line.
+  `build_library` (`--shared`), `build_core`/`build_alloc` (the no-std tiers),
+  `emit_assembly` (`tandem asm`), and `tandem repl`, which compiles one binary
+  per line. The own `--c-shared` path compiles a generated C boundary unit and
+  links it with the own linker.
 - The own backend's pieces are arriving in the tree ahead of the switch:
   `compiler/ir.h`/`compiler/ir.c` (the S1 typed SSA IR, with `tests/ir-tests.sh`),
   `compiler/x64.c`, `compiler/x64_lower.c`, `compiler/x64_abi.c`,

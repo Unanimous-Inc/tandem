@@ -16,8 +16,9 @@ This file is a ledger, not a status note. Every row below is a gate. The
 default backend stays LLVM until every row is green.
 
 At `f9b12ca6` (31 December 2026), 5 of 8 suites are green and 4 of 23
-capability rows are green; the exceptions, closures, generators and coroutines
-rows are green at this branch's head, 7 of 23. The default stays LLVM.
+capability rows are green; the exceptions, closures, generators, coroutines,
+classes and regex rows are green at this branch's head, 10 of 23. The default
+stays LLVM.
 
 ## The rules
 
@@ -47,7 +48,8 @@ These are the eight suites the own-suite runner knows. `PASS` means the suite
 exited zero with no failing case; a row is green only on that condition.
 
 Counts recorded at commit `f9b12ca6963a835860eb5e71e382a03062f3eabba07f8519a86b777970a3e276`
-(main, 31 December 2026), from a run on `beasted`:
+(main, 31 December 2026), from a run on `beasted`, with the `cabi.sh` and
+C-ABI export rows updated for the own `--c-shared` unit:
 
 ```
 TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tmp/own-suite.md
@@ -58,7 +60,7 @@ TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tm
 | run.sh | PASS | FAIL | 876 | 285 | open |
 | negative.sh | PASS | PASS | 82 | 0 | green |
 | differential.sh | PASS | PASS | 96 | 0 | green |
-| cabi.sh | PASS | FAIL | 0 | 1 | open |
+| cabi.sh | PASS | PASS | 1 | 0 | green |
 | no-std.sh | PASS | FAIL | 12 | 5 | open |
 | gc-tests.sh | PASS | PASS | 2 | 0 | green |
 | guard-tests.sh | PASS | PASS | 4 | 0 | green |
@@ -76,14 +78,14 @@ backend at the same commit.
 | alloc tier (`--tier alloc`) | PASS | FAIL | — | open |
 | std tier and full std library | PASS | FAIL | 876/1161 | open |
 | `--shared` loadable libraries (`tests/plugins.sh`) | PASS | FAIL | — | open |
-| `--c-shared` C-ABI modules (`tests/cabi.sh`) | PASS | FAIL | 0/1 | open |
+| `--c-shared` C-ABI modules (`tests/cabi.sh`) | PASS | PASS | 14/14 | green |
 | C-ABI import (`extern`, `extern module`) | PASS | FAIL | 6/8 | open |
-| C-ABI export (plain C functions and manifest) | PASS | FAIL | 0/1 | open |
+| C-ABI export (plain C functions and manifest) | PASS | PASS | 14/14 | green |
 | exceptions (`try`, `catch`, `finally`, `defer`, `throw`) | PASS | PASS | 26/26 | green |
 | coroutines (`async`/`await`, generator stacks) | PASS | PASS | 23/23 | green |
 | closures and captures | PASS | PASS | 12/12 | green |
-| regex | PASS | FAIL | 27/30 | open |
-| classes (methods, inheritance, statics) | PASS | FAIL | 25/27 | open |
+| regex | PASS | PASS | 30/30 | green |
+| classes (methods, inheritance, statics) | PASS | PASS | 27/27 | green |
 | generators (`yield`) | PASS | PASS | 6/6 | green |
 | own IR for every construct (`tandem ir`) | PASS | FAIL | — | open |
 | same program semantics (`tests/differential.sh`) | PASS | PASS | 96/96 | green |
@@ -123,7 +125,9 @@ The buckets the lowering lanes close, from the same run's grouped failures:
   failures, 9 expressions not lowered, 7 cases that expect an error where the
   own build succeeded, 6 statements not lowered; the rest are individual
   modes.
-- `cabi.sh` 0/1: `--c-shared` is not supported yet.
+- `cabi.sh` 14/14: the own backend builds C-ABI modules through its own
+  assembler and a generated C boundary unit, and its host side calls modules
+  through the same generated boundary.
 - `no-std.sh` 12/17: five failures — the core binary has the program's own
   main, and four alloc-tier cases are refused with "the own backend supports
   the core and std tiers".
@@ -133,7 +137,7 @@ The buckets the lowering lanes close, from the same run's grouped failures:
   `runtime/core.c`.
 - `tandem ir` prints own IR for a core-tier program; a std-tier program still
   prints LLVM IR.
-- Refused outright at this commit: `--shared`, `--c-shared`, `--tier alloc`,
+- Refused outright at this commit: `--shared`, `--tier alloc`,
   `tandem wasm`, and the `tandem asm` listing. An `extern "m"` call stops at
   "the own backend does not lower a C f64 argument yet", and `-g` writes no
   debug info.
