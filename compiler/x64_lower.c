@@ -922,26 +922,6 @@ static IrVal emit_call(L *l, Node *n) {
         if (s && (s->kind == SYM_FN || s->constFn))
             target = s->fn ? s->fn : s->constFn;
     }
-    if (l->std_tier && target && target->body &&
-        (target->isAsync || target->isGenerator)) {
-        // An async function or generator runs on its own stack: the call makes
-        // the coroutine and returns its promise or iterator. The body is the
-        // closure's code; it is lowered on demand here.
-        IrVal fnv = emit_closure_value(l, target);
-        uint32_t ac = (uint32_t)n->as.call.args.len;
-        IrVal vals[8];
-        vals[0] = fnv;
-        vals[1] = i32_const(l, (int)ac);
-        for (uint32_t k = 0; k < 6; k++)
-            vals[2 + k] = k < ac
-                ? as_type(l, emit_expr(l, n->as.call.args.data[k]),
-                          ast_type(n->as.call.args.data[k]), IR_T_I64)
-                : emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
-        IrType pt[8] = {IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64, IR_T_I64,
-                        IR_T_I64, IR_T_I64, IR_T_I64};
-        const char *rt = target->isGenerator ? "tandem_coro_new" : "tandem_async_new";
-        return rt_call(l, rt, IR_T_I64, pt, vals, 8);
-    }
     if (target && target->isExtern && !target->cabi) {
         if (target->externLazy) {
             compile_error(n->line, n->col, "the own backend cannot resolve lazy symbol '%s'",
