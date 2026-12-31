@@ -1337,6 +1337,10 @@ static IrVal emit_expr(L *l, Node *n) {
                 s->cls->nativeGlobal)
                 return extern_global_load(l, s->cls->nativeGlobal);
             Var *v = var_find(l, s->id);
+            if (!v && l->std_tier && s->kind == SYM_CLASS && s->cls) {
+                IrVal addr = class_global_addr(l, s->cls);
+                return emit_inst(l, ir_load(&l->b, addr, IR_T_I64, 8));
+            }
             if (!v) {
                 if (l->std_tier && (s->kind == SYM_FN || s->constFn)) {
                     FnNode *vf = s->constFn ? s->constFn : s->fn;
