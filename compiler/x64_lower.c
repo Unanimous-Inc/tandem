@@ -82,6 +82,10 @@ typedef struct {
     // Exception lowering for the function being lowered (x64_eh.c).
     EhHost ehhost;
     EhState *eh;
+    // Shadow-stack frame slot of the named function being lowered: the entry
+    // pushes it, every exit pops it, and Error.stack walks the chain.
+    IrVal frame_slot;
+    bool frame_pushed;
 } L;
 
 static void init_add(L *l, int sym_id, Node *init) {
@@ -1122,6 +1126,7 @@ static IrFunc *ensure_fn_closure_code(L *l, FnNode *fn) {
     bool sav_term = l->terminated;
     IrType sav_ret = l->ret;
     l->f = cv;
+    l->frame_pushed = false;
     ir_builder_init(&l->b, l->mod, cv);
     IrBlock *entry = ir_func_entry(cv);
     ir_builder_at(&l->b, entry);
@@ -2236,6 +2241,35 @@ static IrBlock *eh_host_loop_target(void *ud, bool is_continue) {
     return is_continue ? l->cont[l->nloops - 1] : l->brk[l->nloops - 1];
 }
 
+// Every named function keeps a Frame (runtime/core.c) in its own stack slot,
+// linked into tandem_frame_top: the entry records the call site the caller
+// stored, so Error.stack and an assertion trace name the path that reached it.
+// The runtime swaps tandem_frame_top beside the stack switch, so a suspended
+// coroutine keeps its own chain.
+static void emit_frame_push(L *l, FnNode *fn) {
+    if (!l->std_tier || !fn || !fn->name) return;
+    IrVal frame = entry_alloca(l, 40, 8);
+    IrVal name = emit_inst(l, ir_global_addr(&l->b, intern_cstring(l, fn->name)));
+    IrType pt[2] = {IR_T_PTR, IR_T_PTR};
+    IrSig *sig = ir_sig(l->mod, IR_T_VOID, 2, pt, false);
+    rt_declare(l, "tandem_frame_push", sig);
+    IrVal args[2] = {frame, name};
+    emit_inst(l, ir_call(&l->b, "tandem_frame_push", sig, args, 2, 0));
+    l->frame_slot = frame;
+    l->frame_pushed = true;
+}
+
+static void emit_frame_pop(L *l) {
+    if (!l->frame_pushed) return;
+    IrType pt[1] = {IR_T_PTR};
+    IrSig *sig = ir_sig(l->mod, IR_T_VOID, 1, pt, false);
+    rt_declare(l, "tandem_frame_pop", sig);
+    IrVal args[1] = {l->frame_slot};
+    emit_inst(l, ir_call(&l->b, "tandem_frame_pop", sig, args, 1, 0));
+}
+
+static void eh_host_frame_pop(void *ud) { emit_frame_pop((L *)ud); }
+
 // Starts exception lowering for the function now open in l->f. The source path
 // becomes an interned string global: throws and panics name that file, and the
 // function stores it into tandem_here_file before its body runs.
@@ -2259,6 +2293,7 @@ static void eh_begin_path(L *l, const char *path) {
     l->ehhost.bind_catch = eh_host_bind_catch;
     l->ehhost.loop_depth = eh_host_loop_depth;
     l->ehhost.loop_target = eh_host_loop_target;
+    l->ehhost.frame_pop = eh_host_frame_pop;
     l->eh = eh_state_new(&l->ehhost);
     if (file_sym) {
         IrVal dst = emit_inst(l, ir_global_addr(&l->b, "tandem_here_file"));
@@ -2341,6 +2376,7 @@ static void emit_stmt(L *l, Node *n) {
                 l->terminated = true;
                 return;
             }
+            emit_frame_pop(l);
             if (l->ret == IR_T_VOID) ir_ret_void(&l->b);
             else ir_ret(&l->b, v);
             l->terminated = true;
@@ -2684,8 +2720,10 @@ static void emit_stmt(L *l, Node *n) {
                 ir_call(&l->b, "tandem_uncaught", sig, NULL, 0, 0);
                 ir_unreachable(&l->b);
             } else if (l->ret == IR_T_VOID) {
+                emit_frame_pop(l);
                 ir_ret_void(&l->b);
             } else {
+                emit_frame_pop(l);
                 ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, IR_T_I64, 0)));
             }
             l->terminated = true;
@@ -2816,6 +2854,8 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     bool sav_is_entry = l->is_entry;
     EhState *sav_eh = l->eh;
     EhHost sav_ehhost = l->ehhost;
+    IrVal sav_frame = l->frame_slot;
+    bool sav_frame_pushed = l->frame_pushed;
 
     l->f = irf;
     l->vars = NULL;
@@ -2827,6 +2867,7 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     l->this_val = 0;
     l->ncatch = 0;
     l->is_entry = false;
+    l->frame_pushed = false;
     l->eh = NULL;
     ir_builder_init(&l->b, l->mod, irf);
     IrBlock *entry = ir_func_entry(irf);
@@ -2929,10 +2970,13 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     }
     declare_locals(l, fn->body);
     eh_begin(l, fn);
+    emit_frame_push(l, fn);
     emit_stmt(l, fn->body);
     eh_end(l);
-    if (!cur_block_terminated(l))
+    if (!cur_block_terminated(l)) {
+        emit_frame_pop(l);
         ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V)));
+    }
 
     free(l->vars);
     l->f = sav_f;
@@ -2947,6 +2991,8 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     l->is_entry = sav_is_entry;
     l->eh = sav_eh;
     l->ehhost = sav_ehhost;
+    l->frame_slot = sav_frame;
+    l->frame_pushed = sav_frame_pushed;
     l->ret = sav_ret;
     l->terminated = sav_term;
     return irf;
@@ -2985,9 +3031,12 @@ static void lower_fn(L *l, FnNode *fn) {
     }
     declare_locals(l, fn->body);
     eh_begin(l, fn);
+    l->frame_pushed = false;
+    emit_frame_push(l, fn);
     emit_stmt(l, fn->body);
     eh_end(l);
     if (!cur_block_terminated(l)) {
+        emit_frame_pop(l);
         if (l->ret == IR_T_VOID) ir_ret_void(&l->b);
         else if (l->ret == IR_T_F64)
             ir_ret(&l->b, emit_inst(l, ir_const_f64(&l->b, 0.0)));
@@ -3052,6 +3101,8 @@ static void lower_runtime_export_wrappers(L *l, DynSurface *surface, const char 
         bool sav_is_entry = l->is_entry;
         EhState *sav_eh = l->eh;
         EhHost sav_ehhost = l->ehhost;
+        IrVal sav_frame = l->frame_slot;
+        bool sav_frame_pushed = l->frame_pushed;
 
         l->f = wf;
         l->vars = NULL;
@@ -3062,6 +3113,7 @@ static void lower_runtime_export_wrappers(L *l, DynSurface *surface, const char 
         l->ret = IR_T_I64;
         l->terminated = false;
         l->is_entry = false;
+        l->frame_pushed = false;
         ir_builder_init(&l->b, mod, wf);
         IrBlock *entry = ir_func_entry(wf);
         ir_builder_at(&l->b, entry);
@@ -3100,6 +3152,8 @@ static void lower_runtime_export_wrappers(L *l, DynSurface *surface, const char 
         l->is_entry = sav_is_entry;
         l->eh = sav_eh;
         l->ehhost = sav_ehhost;
+        l->frame_slot = sav_frame;
+        l->frame_pushed = sav_frame_pushed;
     }
 }
 
@@ -3129,6 +3183,8 @@ static void lower_runtime_loader(L *l, const char *tag, const char *init_name,
     bool sav_is_entry = l->is_entry;
     EhState *sav_eh = l->eh;
     EhHost sav_ehhost = l->ehhost;
+    IrVal sav_frame = l->frame_slot;
+    bool sav_frame_pushed = l->frame_pushed;
 
     l->f = lf;
     l->vars = NULL;
@@ -3139,6 +3195,7 @@ static void lower_runtime_loader(L *l, const char *tag, const char *init_name,
     l->ret = IR_T_I64;
     l->terminated = false;
     l->is_entry = false;
+    l->frame_pushed = false;
     ir_builder_init(&l->b, mod, lf);
     IrBlock *entry = ir_func_entry(lf);
     ir_builder_at(&l->b, entry);
@@ -3170,6 +3227,8 @@ static void lower_runtime_loader(L *l, const char *tag, const char *init_name,
     l->is_entry = sav_is_entry;
     l->eh = sav_eh;
     l->ehhost = sav_ehhost;
+    l->frame_slot = sav_frame;
+    l->frame_pushed = sav_frame_pushed;
 }
 
 static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
@@ -3261,6 +3320,7 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
     l.terminated = false;
     l.ret = IR_T_VOID;
     l.is_entry = true;
+    l.frame_pushed = false;
     install_globals(&l);
     eh_begin_path(&l, prog->mainModule ? prog->mainModule->path : NULL);
 
@@ -3316,6 +3376,7 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
         IrFunc *mf = ir_module_func(mod, "main", msig, false);
         l.f = mf;
         l.nvars = 0;
+        l.frame_pushed = false;
         ir_builder_init(&l.b, mod, mf);
         IrBlock *mb = ir_func_entry(mf);
         ir_builder_at(&l.b, mb);

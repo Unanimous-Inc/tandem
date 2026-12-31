@@ -121,6 +121,8 @@ static IrType fn_ret_type(const EhState *st) {
 }
 
 static void emit_unwind_ret(EhState *st) {
+    EhHost *h = st->host;
+    if (h->frame_pop) h->frame_pop(h->ud);
     IrType rt = fn_ret_type(st);
     if (rt == IR_T_VOID) {
         ir_ret_void(st->b);
@@ -291,7 +293,7 @@ static void lower_try_parts(EhState *st, Node *body, Node *handler, Sym *sym,
                             Node *finalizer_body) {
     EhHost *h = st->host;
     bool has_fin = finalizer_body != NULL;
-    IrBlock *after = h->block_new(h->ud, "aftertry");
+    IrBlock *after = NULL;
     EhFinally ctx;
     memset(&ctx, 0, sizeof ctx);
 
@@ -309,16 +311,19 @@ static void lower_try_parts(EhState *st, Node *body, Node *handler, Sym *sym,
         push_catch(st, ctx.label);
     }
 
+    bool body_live = false;
     if (handler) {
         IrBlock *catch_label = h->block_new(h->ud, "catch");
         push_catch(st, catch_label);
         h->stmt(h->ud, body);
         pop_catch(st);
-        if (!h->terminated(h->ud)) {
+        body_live = !h->terminated(h->ud);
+        if (body_live) {
             if (has_fin) {
                 store_alloca32(st, ctx.reason, EH_REASON_NORMAL);
                 br_to(st, ctx.label);
             } else {
+                if (!after) after = h->block_new(h->ud, "aftertry");
                 br_to(st, after);
             }
         }
@@ -331,11 +336,16 @@ static void lower_try_parts(EhState *st, Node *body, Node *handler, Sym *sym,
         h->stmt(h->ud, handler);
     } else {
         h->stmt(h->ud, body);
+        body_live = !h->terminated(h->ud);
     }
 
     if (!has_fin) {
-        if (!h->terminated(h->ud)) br_to(st, after);
-        use_block(st, after);
+        bool live = !h->terminated(h->ud);
+        if (live || body_live) {
+            if (!after) after = h->block_new(h->ud, "aftertry");
+            if (live) br_to(st, after);
+            use_block(st, after);
+        }
         return;
     }
 
@@ -412,6 +422,8 @@ static void lower_try_parts(EhState *st, Node *body, Node *handler, Sym *sym,
             store_alloca32(st, outer->reason, EH_REASON_RETURN);
             br_to(st, outer->label);
         } else {
+            EhHost *h = st->host;
+            if (h->frame_pop) h->frame_pop(h->ud);
             IrType rt = fn_ret_type(st);
             if (rt == IR_T_VOID) {
                 ir_ret_void(st->b);
@@ -439,6 +451,7 @@ static void lower_try_parts(EhState *st, Node *body, Node *handler, Sym *sym,
             store_alloca32(st, outer->reason, EH_REASON_BREAK);
             br_to(st, outer->label);
         } else {
+            if (!ctx.break_target && !after) after = h->block_new(h->ud, "aftertry");
             br_to(st, ctx.break_target ? ctx.break_target : after);
         }
 
@@ -457,14 +470,18 @@ static void lower_try_parts(EhState *st, Node *body, Node *handler, Sym *sym,
             store_alloca32(st, outer->reason, EH_REASON_CONTINUE);
             br_to(st, outer->label);
         } else {
+            if (!ctx.continue_target && !after) after = h->block_new(h->ud, "aftertry");
             br_to(st, ctx.continue_target ? ctx.continue_target : after);
         }
 
         use_block(st, norm_blk);
     }
 
-    if (!h->terminated(h->ud)) br_to(st, after);
-    use_block(st, after);
+    if (!h->terminated(h->ud)) {
+        if (!after) after = h->block_new(h->ud, "aftertry");
+        br_to(st, after);
+    }
+    if (after) use_block(st, after);
 }
 
 // A defer protects the rest of its block: the remaining statements become the
