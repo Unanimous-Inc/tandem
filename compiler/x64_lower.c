@@ -2704,7 +2704,8 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
         } else {
             continue;
         }
-        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+        arg = resolve_param_default(l, p, arg);
+        IrVal slot = entry_alloca(l, 8, 8);
         int sid = p->sym ? p->sym->id : -1;
         if (p->sym && p->sym->captured) {
             IrVal cell = x64_closure_cell_new(&l->b, arg);
@@ -2716,12 +2717,12 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
         }
     }
     if (fn->boundSym && !var_find(l, fn->boundSym->id)) {
-        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+        IrVal slot = entry_alloca(l, 8, 8);
         ir_store(&l->b, slot, 0, 8);
         var_add(l, fn->boundSym->id, slot, IR_T_I64, false, NULL);
     }
     if (fn->sym && !var_find(l, fn->sym->id)) {
-        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+        IrVal slot = entry_alloca(l, 8, 8);
         ir_store(&l->b, slot, 0, 8);
         var_add(l, fn->sym->id, slot, IR_T_I64, false, NULL);
     }
