@@ -1572,10 +1572,6 @@ static int build_alloc(const char *out_path, const char *opt, bool keep, bool de
 // the link for the std tier; the core tier is the whole binary).
 static int build_own(const char *out_path, const char *opt, bool keep, bool debug,
                      Analyzed *analyzed, int tier) {
-    if (tier == TIER_ALLOC) {
-        fprintf(stderr, "tandem: the own backend supports the core and std tiers\n");
-        return 1;
-    }
     // The core tier uses the S1 lowering; the std slice still uses the
     // temporary lowering until its own path lands.
     IrModule *mod = tier == TIER_CORE ? ir_lower_core(analyzed, tier)
@@ -1623,7 +1619,12 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     char *objects[RUNTIME_MAX_FILES];
     int nobjects = 0;
     objects[nobjects++] = obj_path;
-    if (tier != TIER_CORE) {
+    if (tier == TIER_ALLOC) {
+        char *joined = arena_strdup(alloc_runtime_objects(debug));
+        char *rt[RUNTIME_MAX_FILES];
+        split_paths(joined, rt, RUNTIME_MAX_FILES - 2);
+        for (int i = 0; rt[i] && nobjects < RUNTIME_MAX_FILES - 1; i++) objects[nobjects++] = rt[i];
+    } else if (tier != TIER_CORE) {
         char *joined = arena_strdup(runtime_objects(debug));
         char *rt[RUNTIME_MAX_FILES];
         split_paths(joined, rt, RUNTIME_MAX_FILES - 2);
@@ -1654,7 +1655,13 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     for (int i = 0; i < cli_lib_dirs.len && ndirs < 30; i++) dirs[ndirs++] = cli_lib_dirs.data[i];
     for (int i = 0; i < prog->libDirs.len && ndirs < 60; i++) dirs[ndirs++] = prog->libDirs.data[i];
 #ifndef __APPLE__
-    const char *flags[] = {"--export-dynamic", "-z", "notext"};
+    // The alloc tier drops unused runtime functions through function sections;
+    // --export-dynamic would keep every global alive and defeat the drop.
+    const char *flags_alloc[] = {"-z", "notext", "--gc-sections"};
+    const char *flags_std[] = {"--export-dynamic", "-z", "notext"};
+    const char *flags[3];
+    const char **src = tier == TIER_ALLOC ? flags_alloc : flags_std;
+    for (int i = 0; i < 3; i++) flags[i] = src[i];
     int nflags = 3;
 #else
     const char *flags[] = {NULL};
@@ -1834,10 +1841,7 @@ int build(const char *path, const char *out_path, const char *opt, bool keep, bo
         fprintf(stderr, "tandem: tiny layout unavailable; building the full binary\n");
     }
     if (build_backend() == 1) {
-        if (tier == TIER_ALLOC) {
-            compile_error(0, 0, "the own backend supports the core and std tiers");
-            return 1;
-        }
+        if (tier == TIER_ALLOC) validate_alloc_tier(&analyzed);
         return build_own(out_path, opt, keep, debug, &analyzed, tier);
     }
     if (tier == TIER_CORE) return build_core(out_path, opt, keep, debug, &analyzed, tier);
