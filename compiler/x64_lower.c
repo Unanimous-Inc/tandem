@@ -2766,15 +2766,16 @@ static void lower_fn(L *l, FnNode *fn) {
     for (int i = 0; i < (int)fn->params.len; i++) {
         Param *p = fn->params.data[i];
         IrType pt = (uint32_t)i < irf->sig->nparams ? irf->sig->params[i] : IR_T_I64;
-        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+        IrVal arg = resolve_param_default(l, p, (IrVal)i);
+        IrVal slot = entry_alloca(l, 8, 8);
         int sid = p->sym ? p->sym->id : -1;
         if (p->sym && p->sym->captured) {
-            IrVal cell = x64_closure_cell_new(&l->b, (IrVal)i);
+            IrVal cell = x64_closure_cell_new(&l->b, arg);
             ir_store(&l->b, slot, cell, 8);
             var_add_cell(l, sid, slot);
         } else {
             var_add(l, sid, slot, pt, false, NULL);
-            ir_store(&l->b, slot, (IrVal)i, 8);
+            ir_store(&l->b, slot, arg, 8);
         }
     }
     declare_locals(l, fn->body);
