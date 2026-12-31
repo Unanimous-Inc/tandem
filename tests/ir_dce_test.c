@@ -177,6 +177,35 @@ static void test_unreachable_blocks(void) {
     ir_module_free(m);
 }
 
+// ---- pruning a fully reachable function is a no-op ------------------------
+
+static void test_prune_reachable_noop(void) {
+    IrModule *m = parse_and_verify(
+        "module {\n"
+        "  func @ok(i64, i64) -> i64 {\n"
+        "  entry:\n"
+        "    %2 = icmp slt %0, %1\n"
+        "    condbr %2, yes, no\n"
+        "  yes:\n"
+        "    ret i64 %0\n"
+        "  no:\n"
+        "    ret i64 %1\n"
+        "  }\n"
+        "}\n",
+        __LINE__);
+    if (!m) return;
+    IrFunc *f = ir_module_find_func(m, "ok");
+    uint32_t removed = ir_remove_unreachable_blocks(f);
+    CHECK(removed == 0);
+    CHECK(f && f->nblocks == 3);
+    CHECK(f && f->blocks[0]->id == 0 && f->blocks[1]->id == 1 &&
+          f->blocks[2]->id == 2);
+    CHECK(ir_block_find(f, "yes") != NULL);
+    CHECK(ir_block_find(f, "no") != NULL);
+    post_verify(m, __LINE__);
+    ir_module_free(m);
+}
+
 // ---- phi arms naming a removed unreachable predecessor are pruned ---------
 
 static void test_phi_arms_pruned(void) {
@@ -304,6 +333,7 @@ int main(void) {
     test_division_kept();
     test_effects_kept();
     test_unreachable_blocks();
+    test_prune_reachable_noop();
     test_phi_arms_pruned();
     test_switch_successors_kept();
     test_unreachable_cycle();
