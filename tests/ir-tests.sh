@@ -55,7 +55,8 @@ $cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
 # shellcheck disable=SC2086
 $cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
     -o "$tmp/arm64_gen_test" "$here/arm64_gen_test.c" \
-    "$root/compiler/arm64_gen.c" "$root/compiler/arm64.c" \
+    "$root/compiler/arm64_gen.c" "$root/compiler/arm64_abi.c" \
+    "$root/compiler/arm64_rt.c" "$root/compiler/arm64.c" \
     "$root/compiler/ir.c" "$root/compiler/util.c" || exit 1
 
 "$tmp/arm64_gen_test"
@@ -65,7 +66,29 @@ $cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
 # shellcheck disable=SC2086
 $cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
     -o "$tmp/arm64_fp_test" "$here/arm64_fp_test.c" \
-    "$root/compiler/arm64_gen.c" "$root/compiler/arm64.c" \
+    "$root/compiler/arm64_gen.c" "$root/compiler/arm64_abi.c" \
+    "$root/compiler/arm64_rt.c" "$root/compiler/arm64.c" \
     "$root/compiler/ir.c" "$root/compiler/util.c" || exit 1
 
 "$tmp/arm64_fp_test"
+
+# The arm64 Darwin calling convention: expected words for stack arguments,
+# variadic calls, external page relocations and callee-saved frame traffic.
+# shellcheck disable=SC2086
+$cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
+    -o "$tmp/arm64_abi_test" "$here/arm64_abi_test.c" \
+    "$root/compiler/arm64_gen.c" "$root/compiler/arm64_abi.c" \
+    "$root/compiler/arm64_rt.c" "$root/compiler/arm64.c" \
+    "$root/compiler/ir.c" "$root/compiler/util.c" || exit 1
+
+"$tmp/arm64_abi_test"
+
+# The arm64 runtime call table and C/Tandem runtime call lowering.
+# shellcheck disable=SC2086
+$cc $cflags -std=c11 -Wall -Wextra -Wno-unused-parameter \
+    -o "$tmp/arm64_rt_test" "$here/arm64_rt_test.c" \
+    "$root/compiler/arm64_gen.c" "$root/compiler/arm64_abi.c" \
+    "$root/compiler/arm64_rt.c" "$root/compiler/arm64.c" \
+    "$root/compiler/ir.c" "$root/compiler/util.c" || exit 1
+
+"$tmp/arm64_rt_test"
