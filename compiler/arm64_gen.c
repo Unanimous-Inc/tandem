@@ -2,6 +2,8 @@
 
 #include "arm64_gen.h"
 #include "arm64.h"
+#include "arm64_abi.h"
+#include "arm64_rt.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -47,6 +49,7 @@ typedef struct {
     uint32_t nslots;
     uint32_t frame_bytes;
     uint32_t scratch_off;
+    uint32_t callee_off;
     uint32_t nscratch;
     size_t ninsns;
     bool failed;
@@ -237,6 +240,8 @@ static bool layout_fn(FnGen *g) {
     g->nscratch = max_block_phis(f);
     g->scratch_off = off;
     off += g->nscratch * 8;
+    g->callee_off = align_up(off, 8);
+    off = g->callee_off + 80;
     g->frame_bytes = align_up(off, 16);
     if (g->frame_bytes > 4095) {
         fg_fail(g, "frame does not fit the arm64 prologue immediate");
@@ -247,31 +252,78 @@ static bool layout_fn(FnGen *g) {
 
 // ---- slot and immediate helpers ------------------------------------------
 
-static void emit_slot_load(FnGen *g, Arm64Reg rt, uint32_t off, bool is64) {
+static void emit_slot_load_adj(FnGen *g, Arm64Reg rt, uint32_t off,
+                               uint32_t adj, bool is64) {
     uint32_t w = 0;
-    bool ok = arm64_ldr(&w, rt, ARM64_SP, (int64_t)off, 8);
+    bool ok = arm64_ldr(&w, rt, ARM64_SP, (int64_t)(off + adj), 8);
     char rb[16];
     (void)is64;
-    fg_fixed(g, ok, w, "ldr %s, [sp, #%u]", reg_name(rt, true, rb, sizeof rb), off);
+    fg_fixed(g, ok, w, "ldr %s, [sp, #%u]", reg_name(rt, true, rb, sizeof rb), off + adj);
+}
+
+static void emit_slot_store_adj(FnGen *g, Arm64Reg rt, uint32_t off,
+                                uint32_t adj) {
+    uint32_t w = 0;
+    bool ok = arm64_str(&w, rt, ARM64_SP, (int64_t)(off + adj), 8);
+    char rb[16];
+    fg_fixed(g, ok, w, "str %s, [sp, #%u]", reg_name(rt, true, rb, sizeof rb), off + adj);
+}
+
+static void emit_fp_slot_load_adj(FnGen *g, Arm64VReg rt, uint32_t off,
+                                  uint32_t adj) {
+    uint32_t w = 0;
+    bool ok = arm64_ldr_f64(&w, rt, ARM64_SP, (int64_t)(off + adj));
+    fg_fixed(g, ok, w, "ldr d%u, [sp, #%u]", (unsigned)rt, off + adj);
+}
+
+static void emit_fp_slot_store_adj(FnGen *g, Arm64VReg rt, uint32_t off,
+                                   uint32_t adj) {
+    uint32_t w = 0;
+    bool ok = arm64_str_f64(&w, rt, ARM64_SP, (int64_t)(off + adj));
+    fg_fixed(g, ok, w, "str d%u, [sp, #%u]", (unsigned)rt, off + adj);
+}
+
+static void emit_slot_load(FnGen *g, Arm64Reg rt, uint32_t off, bool is64) {
+    emit_slot_load_adj(g, rt, off, 0, is64);
 }
 
 static void emit_slot_store(FnGen *g, Arm64Reg rt, uint32_t off) {
-    uint32_t w = 0;
-    bool ok = arm64_str(&w, rt, ARM64_SP, (int64_t)off, 8);
-    char rb[16];
-    fg_fixed(g, ok, w, "str %s, [sp, #%u]", reg_name(rt, true, rb, sizeof rb), off);
+    emit_slot_store_adj(g, rt, off, 0);
 }
 
 static void emit_fp_slot_load(FnGen *g, Arm64VReg rt, uint32_t off) {
-    uint32_t w = 0;
-    bool ok = arm64_ldr_f64(&w, rt, ARM64_SP, (int64_t)off);
-    fg_fixed(g, ok, w, "ldr d%u, [sp, #%u]", (unsigned)rt, off);
+    emit_fp_slot_load_adj(g, rt, off, 0);
 }
 
 static void emit_fp_slot_store(FnGen *g, Arm64VReg rt, uint32_t off) {
-    uint32_t w = 0;
-    bool ok = arm64_str_f64(&w, rt, ARM64_SP, (int64_t)off);
-    fg_fixed(g, ok, w, "str d%u, [sp, #%u]", (unsigned)rt, off);
+    emit_fp_slot_store_adj(g, rt, off, 0);
+}
+
+static const Arm64Reg CALLEE_SAVED[10] = {
+    ARM64_X19, ARM64_X20, ARM64_X21, ARM64_X22, ARM64_X23,
+    ARM64_X24, ARM64_X25, ARM64_X26, ARM64_X27, ARM64_X28,
+};
+
+static void emit_callee_saves(FnGen *g) {
+    for (int k = 0; k < 10; k++) {
+        uint32_t w = 0;
+        uint32_t off = g->callee_off + (uint32_t)k * 8;
+        bool ok = arm64_str(&w, CALLEE_SAVED[k], ARM64_SP, (int64_t)off, 8);
+        char rb[16];
+        fg_fixed(g, ok, w, "str %s, [sp, #%u]",
+                 reg_name(CALLEE_SAVED[k], true, rb, sizeof rb), off);
+    }
+}
+
+static void emit_callee_restores(FnGen *g) {
+    for (int k = 0; k < 10; k++) {
+        uint32_t w = 0;
+        uint32_t off = g->callee_off + (uint32_t)k * 8;
+        bool ok = arm64_ldr(&w, CALLEE_SAVED[k], ARM64_SP, (int64_t)off, 8);
+        char rb[16];
+        fg_fixed(g, ok, w, "ldr %s, [sp, #%u]",
+                 reg_name(CALLEE_SAVED[k], true, rb, sizeof rb), off);
+    }
 }
 
 static void emit_mov_imm(FnGen *g, Arm64Reg rd, uint64_t imm, bool is64) {
@@ -658,31 +710,79 @@ static void emit_fp_to_int(FnGen *g, const IrInst *i, bool is_unsigned) {
 
 static void emit_call(FnGen *g, const IrInst *i, PendingReloc **relocs,
                       size_t *nrelocs, size_t *caprelocs) {
-    if (i->u.call.nargs > 8) {
-        fg_fail(g, "arm64 core call convention supports at most 8 arguments");
-        return;
-    }
-    int nint = 0, nfp = 0;
-    for (uint32_t k = 0; k < i->u.call.nargs; k++) {
-        IrType at = ir_val_type(g->f, i->u.call.args[k]);
-        if (at == IR_T_F64) {
-            if (nfp >= 8) {
-                fg_fail(g, "arm64 call convention supports at most 8 floating-point arguments");
-                return;
-            }
-            emit_fp_slot_load(g, (Arm64VReg)(ARM64_D0 + nfp), g->slot[i->u.call.args[k]]);
-            nfp++;
-        } else {
-            if (nint >= 8) {
-                fg_fail(g, "arm64 call convention supports at most 8 integer arguments");
-                return;
-            }
-            emit_slot_load(g, (Arm64Reg)(ARM64_X0 + nint), g->slot[i->u.call.args[k]], true);
-            nint++;
+    const IrSig *sig = i->u.call.sig;
+    const Arm64RtSig *rt = NULL;
+    if (i->op == IR_CALL) {
+        rt = arm64_rt_find(i->u.call.callee);
+        if (!rt && strncmp(i->u.call.callee, "tandem_", 7) == 0) {
+            fg_fail(g, "arm64 core codegen does not know this Tandem runtime call");
+            return;
+        }
+        if (rt && !arm64_rt_validate(i->u.call.callee, sig, NULL, 0)) {
+            fg_fail(g, "arm64 runtime call signature disagrees with its prototype");
+            return;
         }
     }
+    bool variadic = (sig && sig->variadic) || (rt && rt->variadic);
+    uint32_t nfixed = variadic
+                          ? (sig ? sig->nparams : (rt ? rt->nparams : 0))
+                          : i->u.call.nargs;
+    uint32_t nargs = i->u.call.nargs;
+    IrType *types = nargs ? (IrType *)calloc(nargs, sizeof(IrType)) : NULL;
+    Arm64ArgPlace *places = nargs ? (Arm64ArgPlace *)calloc(nargs, sizeof(*places)) : NULL;
+    if (nargs && (!types || !places)) {
+        free(types);
+        free(places);
+        fg_fail(g, "out of memory classifying an arm64 call");
+        return;
+    }
+    for (uint32_t k = 0; k < nargs; k++)
+        types[k] = ir_val_type(g->f, i->u.call.args[k]);
+    uint32_t area = arm64_abi_classify_args(types, nargs, nfixed, variadic, places);
+    if (area > 4095) {
+        free(types);
+        free(places);
+        fg_fail(g, "arm64 outgoing argument area does not fit the immediate");
+        return;
+    }
+    if (area != 0) {
+        uint32_t w = 0;
+        bool ok = arm64_sub_imm(&w, ARM64_SP, ARM64_SP, area, false, true);
+        fg_fixed(g, ok, w, "sub sp, sp, #%u", area);
+    }
+
+    // Spill stack arguments first. Slots are addressed from the outgoing sp,
+    // so the frame's own slots shift by the outgoing area size.
+    for (uint32_t k = 0; k < nargs; k++) {
+        if (places[k].cls != ARM64_ARG_STACK) continue;
+        uint32_t slot = g->slot[i->u.call.args[k]];
+        if (types[k] == IR_T_F64) {
+            emit_fp_slot_load_adj(g, ARM64_D0, slot, area);
+            uint32_t w = 0;
+            bool ok = arm64_str_f64(&w, ARM64_D0, ARM64_SP,
+                                    (int64_t)places[k].stack_off);
+            fg_fixed(g, ok, w, "str d0, [sp, #%u]", places[k].stack_off);
+        } else {
+            emit_slot_load_adj(g, ARM64_X9, slot, area, true);
+            uint32_t w = 0;
+            bool ok = arm64_str(&w, ARM64_X9, ARM64_SP,
+                                (int64_t)places[k].stack_off, 8);
+            fg_fixed(g, ok, w, "str x9, [sp, #%u]", places[k].stack_off);
+        }
+    }
+
+    for (uint32_t k = 0; k < nargs; k++) {
+        uint32_t slot = g->slot[i->u.call.args[k]];
+        if (places[k].cls == ARM64_ARG_FPR) {
+            emit_fp_slot_load_adj(g, (Arm64VReg)(ARM64_D0 + places[k].reg), slot, area);
+        } else if (places[k].cls == ARM64_ARG_GPR) {
+            emit_slot_load_adj(g, (Arm64Reg)(ARM64_X0 + places[k].reg), slot,
+                               area, true);
+        }
+    }
+
     if (i->op == IR_CALLI) {
-        emit_slot_load(g, ARM64_X9, g->slot[i->u.call.callee_val], true);
+        emit_slot_load_adj(g, ARM64_X9, g->slot[i->u.call.callee_val], area, true);
         uint32_t w = 0;
         bool ok = arm64_blr(&w, ARM64_X9);
         fg_fixed(g, ok, w, "blr x9");
@@ -693,10 +793,17 @@ static void emit_call(FnGen *g, const IrInst *i, PendingReloc **relocs,
         add_pending_reloc(relocs, nrelocs, caprelocs, g->ninsns - 1,
                           i->u.call.callee, ARM64_RELOC_BRANCH26);
     }
+    if (area != 0) {
+        uint32_t w = 0;
+        bool ok = arm64_add_imm(&w, ARM64_SP, ARM64_SP, area, false, true);
+        fg_fixed(g, ok, w, "add sp, sp, #%u", area);
+    }
     if (i->type != IR_T_VOID && i->id != IR_NOVAL) {
         if (i->type == IR_T_F64) emit_fp_slot_store(g, ARM64_D0, g->slot[i->id]);
         else emit_slot_store(g, ARM64_X0, g->slot[i->id]);
     }
+    free(types);
+    free(places);
 }
 
 static void emit_function_body(FnGen *g, const IrFunc *f, PendingReloc **relocs,
@@ -712,25 +819,40 @@ static void emit_function_body(FnGen *g, const IrFunc *f, PendingReloc **relocs,
         else if (k == 1) fg_raw(g, out[k], "mov x29, sp");
         else fg_raw(g, out[k], "sub sp, sp, #%u", g->frame_bytes);
     }
+    emit_callee_saves(g);
 
-    int nint = 0, nfp = 0;
-    for (uint32_t k = 0; k < f->nparams; k++) {
-        if (ir_val_type(f, k) == IR_T_F64) {
-            if (nfp >= 8) {
-                fg_fail(g, "arm64 call convention supports at most 8 floating-point arguments");
-                return;
+    uint32_t nparams = f->nparams;
+    IrType *ptypes = nparams ? (IrType *)calloc(nparams, sizeof(IrType)) : NULL;
+    Arm64ArgPlace *pplaces = nparams ? (Arm64ArgPlace *)calloc(nparams, sizeof(*pplaces)) : NULL;
+    if (nparams && (!ptypes || !pplaces)) {
+        free(ptypes);
+        free(pplaces);
+        fg_fail(g, "out of memory classifying arm64 parameters");
+        return;
+    }
+    for (uint32_t k = 0; k < nparams; k++) ptypes[k] = ir_val_type(f, k);
+    (void)arm64_abi_classify_args(ptypes, nparams, nparams, false, pplaces);
+    for (uint32_t k = 0; k < nparams; k++) {
+        if (pplaces[k].cls == ARM64_ARG_STACK) {
+            uint32_t off = 16u + pplaces[k].stack_off;
+            uint32_t w = 0;
+            if (ptypes[k] == IR_T_F64) {
+                bool ok = arm64_ldr_f64(&w, ARM64_D0, ARM64_X29, (int64_t)off);
+                fg_fixed(g, ok, w, "ldr d0, [x29, #%u]", off);
+                emit_fp_slot_store(g, ARM64_D0, g->slot[k]);
+            } else {
+                bool ok = arm64_ldr(&w, ARM64_X9, ARM64_X29, (int64_t)off, 8);
+                fg_fixed(g, ok, w, "ldr x9, [x29, #%u]", off);
+                emit_slot_store(g, ARM64_X9, g->slot[k]);
             }
-            emit_fp_slot_store(g, (Arm64VReg)(ARM64_D0 + nfp), g->slot[k]);
-            nfp++;
+        } else if (pplaces[k].cls == ARM64_ARG_FPR) {
+            emit_fp_slot_store(g, (Arm64VReg)(ARM64_D0 + pplaces[k].reg), g->slot[k]);
         } else {
-            if (nint >= 8) {
-                fg_fail(g, "arm64 call convention supports at most 8 integer arguments");
-                return;
-            }
-            emit_slot_store(g, (Arm64Reg)(ARM64_X0 + nint), g->slot[k]);
-            nint++;
+            emit_slot_store(g, (Arm64Reg)(ARM64_X0 + pplaces[k].reg), g->slot[k]);
         }
     }
+    free(ptypes);
+    free(pplaces);
 
     for (uint32_t bi = 0; bi < f->nblocks; bi++) {
         const IrBlock *b = f->blocks[bi];
@@ -766,6 +888,7 @@ static void emit_function_body(FnGen *g, const IrFunc *f, PendingReloc **relocs,
                         else
                             emit_slot_load(g, ARM64_X0, g->slot[i->u.ret.val], true);
                     }
+                    emit_callee_restores(g);
                     int en = arm64_epilogue(out, g->frame_bytes);
                     if (en == 0) {
                         fg_fail(g, "arm64 epilogue refused the frame size");

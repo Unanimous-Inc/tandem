@@ -26,6 +26,7 @@ bad() {
 if ! $cc -O2 -g -std=c11 -Wall -Wextra -Wno-unused-parameter -I "$root/compiler" \
     -o "$work/arm64_macho_test" "$here/arm64_macho_test.c" \
     "$root/compiler/arm64_macho.c" "$root/compiler/arm64_gen.c" \
+    "$root/compiler/arm64_abi.c" "$root/compiler/arm64_rt.c" \
     "$root/compiler/arm64.c" "$root/compiler/ir.c" "$root/compiler/macho.c" \
     "$root/compiler/util.c"; then
     bad "compile arm64_macho_test"
