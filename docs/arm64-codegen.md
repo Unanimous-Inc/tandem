@@ -59,3 +59,19 @@ external definitions, then undefined symbols.
 `tests/arm64-macho.sh` lowers a fixed hello module end to end, writes the
 object and checks its sections, symbols, symbol order and relocations through
 `tandem objdump`; `tests/arm64_macho_test.c` checks the same data in memory.
+
+## Mach-O executables
+
+`compiler/macho_exec.c` takes the arm64 object model and writes a small
+`MH_EXECUTE`: `__PAGEZERO`, `__TEXT` with the headers and `__text`, `__DATA`
+with `__const`/`__data`, and `__LINKEDIT` with the symbol table and an ad-hoc
+`LC_CODE_SIGNATURE`. `LC_MAIN` points at the requested entry offset, segments
+are page aligned, and internal `BRANCH26`, `PAGE21`, `PAGEOFF12` and pointer
+relocations are resolved while external references are refused until dynamic
+binding is implemented. `tandem build --target arm64-darwin <module.ir> -o
+<out>` writes the same executable from canonical IR text.
+
+`tests/arm64-macho-exec.sh` pins the byte layout with
+`tests/arm64_macho_exec_test.c` (130 checks) and verifies the written file
+through `tandem objdump`: load commands, segments, sections, symbols, entry
+offset, code-signature slot and zero relocations.
