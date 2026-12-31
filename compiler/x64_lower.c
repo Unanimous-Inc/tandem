@@ -2811,7 +2811,7 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     install_globals(l);
 
     IrVal methodClosure = IR_NOVAL;
-    if (fn->owner) {
+    if (fn->owner && fn->captures.len > 0) {
         const char *mname = fn->name ? fn->name : "constructor";
         IrVal ma[2] = {(IrVal)0, cstring_ptr(l, mname)};
         IrType mp[2] = {IR_T_I64, IR_T_PTR};
