@@ -3200,8 +3200,21 @@ if wanted own-parity; then
         bad own-parity-control "could not create the shallow fixture repository"
     fi
 
-    sed 's/| coroutines .* | PASS | PASS | 23\/23 | green |/| coroutines | PASS | PASS | 19\/23 | open |/' \
-        "$ledger" > "$pw/badcap.md"
+    # Change the first capability row whose own status is FAIL to PASS while
+    # leaving its state open: the guard must reject the inconsistency whatever
+    # the row's current counts are.
+    awk -F'|' -v OFS='|' '
+        function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+        /^## / { in_cap = ($0 ~ /^## Capabilities/); print; next }
+        in_cap && /^\|/ {
+            name = trim($2)
+            if (!done && name != "" && name != "capability" && name !~ /^-+$/ && trim($4) == "FAIL") {
+                $4 = " PASS "
+                done = 1
+            }
+        }
+        { print }
+    ' "$ledger" > "$pw/badcap.md"
     if bash "$here/own-parity-check.sh" --ledger "$pw/badcap.md" \
             >"$pw/badcap.out" 2>&1; then
         bad own-parity-control "a capability row ticked PASS without green was accepted"
