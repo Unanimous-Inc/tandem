@@ -14,6 +14,9 @@ if ! command -v "${TANDEM_LLD:-ld.lld}" >/dev/null 2>&1; then
     echo "skip  link (no ld.lld on PATH)"
     exit 0
 fi
+# Pin the linker this file is named for: link.c defaults to GNU ld now.
+TANDEM_LLD=$(command -v "${TANDEM_LLD:-ld.lld}")
+export TANDEM_LLD
 
 work=$(cd "$(mktemp -d)" && pwd -P)
 trap 'rm -rf "$work"' EXIT

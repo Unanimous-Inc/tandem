@@ -614,7 +614,10 @@ static char *runtime_objects(bool debug) {
 #endif
     int slot = want_debug ? 1 : 0;
     if (joined[slot]) return joined[slot];
-    char *pre = prebuilt_runtime_objects(false, want_debug);
+    // Prebuilt objects stand in for the C compiler on the own backend, which
+    // does not compile C. The LLVM backend compiles the runtime itself so its
+    // IR is merged and its debug info survives.
+    char *pre = build_backend() == 1 ? prebuilt_runtime_objects(false, want_debug) : NULL;
     if (pre) { joined[slot] = pre; return joined[slot]; }
 
     const char *dir = runtime_dir();
@@ -695,7 +698,7 @@ static char *alloc_runtime_objects(bool debug) {
 #endif
     int slot = want_debug ? 1 : 0;
     if (joined[slot]) return joined[slot];
-    char *pre = prebuilt_runtime_objects(true, want_debug);
+    char *pre = build_backend() == 1 ? prebuilt_runtime_objects(true, want_debug) : NULL;
     if (pre) { joined[slot] = pre; return joined[slot]; }
 
     const char *dir = runtime_dir();
@@ -772,15 +775,6 @@ static const char *runtime_ir_variant(bool debug, bool hidden) {
     int slot = hidden ? 1 : 0;
     if (tried[slot]) return joined[slot];
     tried[slot] = true;
-    // With prebuilt objects in the archive there is nothing to compile: the
-    // build links those objects directly instead of rebuilding the runtime's
-    // IR with clang.
-    bool want_debug = false;
-#ifdef __APPLE__
-    want_debug = debug;
-#endif
-    if (prebuilt_runtime_objects(false, want_debug)) return NULL;
-
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
     const char *files[RUNTIME_MAX_FILES];
@@ -897,19 +891,31 @@ static int prebuilt_compile(const char *key_dir, const char *name, const char *v
     return run(argv);
 }
 
-// `tandem runtime-prebuilt <dir> [cc flags...]`: write the runtime's prebuilt
-// object set under `<dir>`, for this platform. The release workflow runs it
-// before packaging so the archive carries the objects and a machine without a
-// C compiler never compiles the runtime. Extra arguments go to every cc call
-// (on macOS, `-arch arm64` for the cross-compiled slice).
+// `tandem runtime-prebuilt <dir> [--no-tdm] [cc flags...]`: write the runtime's
+// prebuilt object set under `<dir>`, for this platform. The release workflow
+// runs it before packaging so the archive carries the objects and a machine
+// without a C compiler never compiles the runtime. Extra arguments go to every
+// cc call (on macOS, `-arch arm64` for the cross-compiled slice). `--no-tdm`
+// leaves the Tandem runtime module objects out, for a tree whose build lets the
+// own backend compile them on demand instead of a C compiler compiling their
+// IR.
 int runtime_prebuilt_command(int argc, char **argv) {
     if (argc < 1 || !argv[0] || !*argv[0]) {
-        fprintf(stderr, "usage: tandem runtime-prebuilt <dir> [cc flags...]\n");
+        fprintf(stderr, "usage: tandem runtime-prebuilt <dir> [--no-tdm] [cc flags...]\n");
         return 2;
     }
     const char *out = argv[0];
-    char **extra = argv + 1;
-    int nextra = argc - 1;
+    char *extra_buf[64];
+    char **extra = extra_buf;
+    int nextra = 0;
+    bool with_tdm = true;
+    for (int i = 1; i < argc && nextra < 63; i++) {
+        if (strcmp(argv[i], "--no-tdm") == 0) {
+            with_tdm = false;
+            continue;
+        }
+        extra[nextra++] = argv[i];
+    }
     uint64_t std_key = prebuilt_key(false, false);
     char *std_dir = str_fmt("%s/%016" PRIx64, out, std_key);
     mkdir_p(std_dir);
@@ -928,7 +934,7 @@ int runtime_prebuilt_command(int argc, char **argv) {
             return 1;
         }
     }
-    for (int i = 0; RUNTIME_TDM_MODULES[i]; i++) {
+    for (int i = 0; with_tdm && RUNTIME_TDM_MODULES[i]; i++) {
         const char *name = RUNTIME_TDM_MODULES[i];
         compile_runtime_tdm_module(name, str_fmt("%s/tdm/%s.tdm", runtime_dir(), name),
                                    str_fmt("%s/tdm_%s.o", std_dir, name), extra, nextra);
@@ -1613,7 +1619,7 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     }
     free(asm_text.data);
 
-    // Link with ld.lld directly: no clang driver for the program.
+    // Link directly through compiler/link.c: no clang driver for the program.
     char *objects[RUNTIME_MAX_FILES];
     int nobjects = 0;
     objects[nobjects++] = obj_path;
@@ -1667,7 +1673,7 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     spec.nflags = nflags;
     char lerr[256] = "";
     int status = lld_link(&spec, lerr, sizeof lerr);
-    if (status != 0) fprintf(stderr, "tandem: own link failed: %s\n", lerr[0] ? lerr : "ld.lld");
+    if (status != 0) fprintf(stderr, "tandem: own link failed: %s\n", lerr[0] ? lerr : lld_link_tool());
     if (!keep) { unlink(asm_path); unlink(obj_path); }
     return status;
 }

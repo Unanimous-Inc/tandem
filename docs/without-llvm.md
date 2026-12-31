@@ -406,12 +406,18 @@ refusal arrives with the stage that adds the diagnosis command.
   `DT_NEEDED` with `objdump -p` (or `otool -L` on Darwin) and fails if any
   `libLLVM*`, `libclang*` or `liblld*` is needed. It runs as
   `make test-no-toolchain` and in the `test` target; it joins
-  `tests/tooling.sh` once the stage lands and the gate is green.
+  `tests/tooling.sh` once the stage lands and the gate is green. The gate
+  starts no stub for the runtime either: `make` writes the prebuilt runtime
+  objects into `runtime/prebuilt/` with the host C compiler, the Tandem
+  runtime modules are compiled by the own backend during the build, and the
+  own link drives GNU `ld` from binutils, which is not a stub, as its default
+  tool.
 - **CI job `no-toolchain`.** In `.github/workflows/no-toolchain.yml`, a
   `debian:trixie-slim` container with only `make` and `gcc` for building the
   compiler itself (plus git, CA certificates and binutils for the checkout and
-  `objdump`): no clang, no llvm, no lld package. It runs `make` then
-  `tests/no-toolchain.sh` and the core/alloc cases. Until the runtime port
+  `objdump`): no clang, no llvm, no lld package. `make` builds the compiler
+  and the prebuilt runtime objects, then `tests/no-toolchain.sh` and the
+  core/alloc cases run. Until the runtime port
   lands the workflow is dispatch-only, so the red gate blocks no pull request
   or main push; once the stage lands the job moves into `ci.yml` and goes red
   if any CI image change reintroduces clang into the path. The existing

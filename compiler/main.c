@@ -85,7 +85,7 @@ static const char *USAGE =
     "  web build  emit a deployable out dir with fingerprinted assets\n"
     "  new      create a project from a template: tandem new webapp <dir>\n"
     "  objdump  print an object file's header, sections, symbols and relocations\n"
-    "  runtime-prebuilt <dir>  write the runtime's prebuilt objects under <dir>\n"
+    "  runtime-prebuilt <dir>  write the runtime's prebuilt objects under <dir> (--no-tdm skips the Tandem modules)\n"
     "  update   install a release over this install (see `tandem update -h`)\n"
     "  version  print the version a release is tagged with\n"
     "\n"
