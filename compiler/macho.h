@@ -15,6 +15,7 @@
 enum {
     TMACH_MAGIC_64 = 0xfeedfacf,
     TMACH_MH_OBJECT = 1,
+    TMACH_MH_EXECUTE = 2,
     TMACH_CPU_TYPE_ARM64 = 0x0100000c,
     TMACH_CPU_SUBTYPE_ARM64_ALL = 0,
 };
@@ -25,6 +26,17 @@ enum {
     TMACH_LC_SYMTAB = 0x2,
     TMACH_LC_DYSYMTAB = 0xb,
     TMACH_LC_BUILD_VERSION = 0x32,
+    TMACH_LC_LOAD_DYLINKER = 0x0e,
+    TMACH_LC_MAIN = 0x80000028,
+    TMACH_LC_CODE_SIGNATURE = 0x1d,
+};
+
+// mach_header_64 file flags
+enum {
+    TMACH_MH_NOUNDEFS = 0x1,
+    TMACH_MH_DYLDLINK = 0x4,
+    TMACH_MH_TWOLEVEL = 0x80,
+    TMACH_MH_PIE = 0x200000,
 };
 
 // platform values for LC_BUILD_VERSION
