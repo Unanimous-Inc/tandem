@@ -55,10 +55,12 @@ its runtime sources in `lib/tandem/runtime`, with a launcher in `bin/tandem`.
 The release attaches the same script the repository carries.
 
 The Linux archive carries its own `clang`, `ld.lld` and the LLVM libraries they
-load, and every link `tandem` makes goes through that `ld.lld`. The macOS
-archives use the Xcode command-line tools' `clang`.
+load, and links on the LLVM backend go through that `ld.lld`. The own backend
+links with GNU `ld` from binutils unless `TANDEM_LLD` names another linker.
+The macOS archives use the Xcode command-line tools' `clang`.
 
-From a checkout, `make` builds `bin/tandem` (needs `cc`, `make` and `clang`);
+From a checkout, `make` builds `bin/tandem` and, on Linux, writes the runtime's
+prebuilt objects with the host C compiler (needs `cc`, `make` and `clang`);
 `make test` runs the suite and `make test-docs` checks the documentation
 against the compiler.
 
