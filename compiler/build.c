@@ -1649,7 +1649,7 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     }
     free(asm_text.data);
 
-    // Link with ld.lld directly: no clang driver for the program.
+    // Link directly through compiler/link.c: no clang driver for the program.
     char *objects[RUNTIME_MAX_FILES];
     int nobjects = 0;
     objects[nobjects++] = obj_path;
@@ -1703,7 +1703,7 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     spec.nflags = nflags;
     char lerr[256] = "";
     int status = lld_link(&spec, lerr, sizeof lerr);
-    if (status != 0) fprintf(stderr, "tandem: own link failed: %s\n", lerr[0] ? lerr : "ld.lld");
+    if (status != 0) fprintf(stderr, "tandem: own link failed: %s\n", lerr[0] ? lerr : lld_link_tool());
     if (!keep) { unlink(asm_path); unlink(obj_path); }
     return status;
 }
