@@ -60,7 +60,7 @@ static void test_straight_line(void) {
     CHECK(m != NULL);
     if (!m) return;
     CHECK(verifies(m));
-    int n = ir_promote_allocas(m);
+    int n = ir_promote_allocas_no_gc(m);
     CHECK(n == 1);
     CHECK(verifies(m));
     char *t = ir_module_text(m);
@@ -97,7 +97,7 @@ static void test_diamond_phi(void) {
     CHECK(m != NULL);
     if (!m) return;
     CHECK(verifies(m));
-    CHECK(ir_promote_allocas(m) == 1);
+    CHECK(ir_promote_allocas_no_gc(m) == 1);
     CHECK(verifies(m));
     char *t = ir_module_text(m);
     CHECK(t && contains(t, "phi i64"));
@@ -132,7 +132,7 @@ static void test_loop_carried(void) {
     CHECK(m != NULL);
     if (!m) return;
     CHECK(verifies(m));
-    CHECK(ir_promote_allocas(m) == 1);
+    CHECK(ir_promote_allocas_no_gc(m) == 1);
     CHECK(verifies(m));
     char *t = ir_module_text(m);
     CHECK(t && contains(t, "phi i64"));
@@ -159,7 +159,7 @@ static void test_escape_stays(void) {
     CHECK(m != NULL);
     if (!m) return;
     CHECK(verifies(m));
-    CHECK(ir_promote_allocas(m) == 0);
+    CHECK(ir_promote_allocas_no_gc(m) == 0);
     CHECK(verifies(m));
     char *t = ir_module_text(m);
     CHECK(t && contains(t, "alloca 8"));
@@ -184,7 +184,7 @@ static void test_gep_escape_stays(void) {
     CHECK(m != NULL);
     if (!m) return;
     CHECK(verifies(m));
-    CHECK(ir_promote_allocas(m) == 0);
+    CHECK(ir_promote_allocas_no_gc(m) == 0);
     CHECK(verifies(m));
     char *t = ir_module_text(m);
     CHECK(t && contains(t, "alloca 8"));
@@ -208,7 +208,7 @@ static void test_mixed_types_stay(void) {
     CHECK(m != NULL);
     if (!m) return;
     CHECK(verifies(m));
-    CHECK(ir_promote_allocas(m) == 0);
+    CHECK(ir_promote_allocas_no_gc(m) == 0);
     CHECK(verifies(m));
     char *t = ir_module_text(m);
     CHECK(t && contains(t, "alloca 8"));
@@ -239,7 +239,7 @@ static void test_uninitialised_path_stays(void) {
     CHECK(m != NULL);
     if (!m) return;
     CHECK(verifies(m));
-    CHECK(ir_promote_allocas(m) == 0);
+    CHECK(ir_promote_allocas_no_gc(m) == 0);
     CHECK(verifies(m));
     char *t = ir_module_text(m);
     CHECK(t && contains(t, "alloca 8"));
@@ -313,11 +313,65 @@ static void test_mixed_slots_one_escapes(void) {
     CHECK(m != NULL);
     if (!m) return;
     CHECK(verifies(m));
-    CHECK(ir_promote_allocas(m) == 1);
+    CHECK(ir_promote_allocas_no_gc(m) == 1);
     CHECK(verifies(m));
     char *t = ir_module_text(m);
     CHECK(t && contains(t, "alloca 8"));
     CHECK(t && contains(t, "ret i64 %0"));
+    free(t);
+    ir_module_free(m);
+}
+
+
+static void test_gc_root_slot_stays(void) {
+    const char *src =
+        "module {\n"
+        "  func @f(i64) -> i64 {\n"
+        "  entry:\n"
+        "    %1 = alloca 8 align 8\n"
+        "    store %0, %1 align 8\n"
+        "    %2 = load i64 %1 align 8\n"
+        "    ret i64 %2\n"
+        "  }\n"
+        "}\n";
+    IrModule *m = parse(src);
+    CHECK(m != NULL);
+    if (!m) return;
+    CHECK(ir_promote_allocas(m) == 0);
+    CHECK(verifies(m));
+    char *t = ir_module_text(m);
+    CHECK(t && contains(t, "alloca 8"));
+    free(t);
+    ir_module_free(m);
+}
+
+static void test_self_phi_arm_refused(void) {
+    const char *src =
+        "module {\n"
+        "  func @f(i64) -> void {\n"
+        "  entry:\n"
+        "    %1 = alloca 8 align 8\n"
+        "    store %0, %1 align 8\n"
+        "    br loop\n"
+        "  loop:\n"
+        "    %2 = load i64 %1 align 8\n"
+        "    %3 = const i1 1\n"
+        "    condbr %3, then, loop\n"
+        "  then:\n"
+        "    %4 = const i64 5\n"
+        "    store %4, %1 align 8\n"
+        "    br loop\n"
+        "  }\n"
+        "}\n";
+    IrModule *m = parse(src);
+    CHECK(m != NULL);
+    if (!m) return;
+    CHECK(verifies(m));
+    CHECK(ir_promote_allocas_no_gc(m) == 0);
+    CHECK(verifies(m));
+    char *t = ir_module_text(m);
+    CHECK(t && contains(t, "alloca 8"));
+    CHECK(t && !contains(t, "phi"));
     free(t);
     ir_module_free(m);
 }
@@ -333,6 +387,8 @@ int main(void) {
     test_dead_slot_removed();
     test_f64_slot();
     test_mixed_slots_one_escapes();
+    test_gc_root_slot_stays();
+    test_self_phi_arm_refused();
     if (failures) {
         fprintf(stderr, "opt_promote_tests: %d of %d checks failed\n", failures, checks);
         return 1;

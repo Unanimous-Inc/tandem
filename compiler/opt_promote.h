@@ -13,7 +13,13 @@
 #include "ir.h"
 
 // Promotes every promovable alloca in every defined function of `m`. Returns
-// how many allocas were removed (promoted or dead).
+// how many allocas were removed (promoted or dead). In a module whose runtime
+// has the collector (std/alloc tiers), slots whose scalar type can hold a
+// reference (i64 tagged values and ptr) are left as memory slots so their
+// frame slot stays a GC root.
 int ir_promote_allocas(IrModule *m);
+
+// Core tier: there is no collector, so reference-typed slots are promoted too.
+int ir_promote_allocas_no_gc(IrModule *m);
 
 #endif

@@ -520,7 +520,7 @@ static void rename_block(Rename *r, uint32_t bi, IrVal cur) {
     for (uint32_t k = 0; k < r->cfg->nsucc[bi]; k++) {
         uint32_t s = r->cfg->succ[bi][k];
         if (r->phi_of[s]) {
-            if (cur == IR_NOVAL) {
+            if (cur == IR_NOVAL || cur == r->phi_of[s]->id) {
                 r->failed = true;
                 return;
             }
@@ -550,13 +550,19 @@ static IrVal resolve_repl(const Repl *repls, uint32_t n, IrVal v) {
     return v;
 }
 
-static bool promote_one(IrFunc *f, const Cfg *cfg, Cand *cand) {
+static bool promote_one(IrFunc *f, const Cfg *cfg, Cand *cand, bool preserve_gc_roots) {
     if (cand->escape || cand->bad_type || cand->unreachable_use) return false;
 
     if (!cand->touched) {
         ir_inst_remove(cand->alloca_inst);
         return true;
     }
+
+    // The collector's precise stack maps know an SSA value's frame slot, not
+    // the bytes of an alloca region. A slot that may hold a tagged reference
+    // stays in memory so the alloca remains a root the map covers.
+    if (preserve_gc_roots && (cand->type == IR_T_I64 || cand->type == IR_T_PTR))
+        return false;
 
     if (!candidate_initialised(cfg, cand)) return false;
 
@@ -691,7 +697,7 @@ static bool promote_one(IrFunc *f, const Cfg *cfg, Cand *cand) {
     return true;
 }
 
-static int promote_func(IrFunc *f) {
+static int promote_func(IrFunc *f, bool preserve_gc_roots) {
     if (!f || f->is_decl || f->nblocks == 0) return 0;
     IrBlock *entry = f->blocks[0];
     uint32_t orig_nvals = f->nvalues;
@@ -786,7 +792,7 @@ static int promote_func(IrFunc *f) {
 
     int promoted = 0;
     for (uint32_t k = 0; k < ncands; k++) {
-        if (promote_one(f, &cfg, &cands[k])) promoted++;
+        if (promote_one(f, &cfg, &cands[k], preserve_gc_roots)) promoted++;
         if (!f->values) break;
     }
 
@@ -795,9 +801,14 @@ static int promote_func(IrFunc *f) {
     return promoted;
 }
 
-int ir_promote_allocas(IrModule *m) {
+static int promote_module(IrModule *m, bool preserve_gc_roots) {
     if (!m) return 0;
     int total = 0;
-    for (IrFunc *f = m->funcs; f; f = f->next) total += promote_func(f);
+    for (IrFunc *f = m->funcs; f; f = f->next)
+        total += promote_func(f, preserve_gc_roots);
     return total;
 }
+
+int ir_promote_allocas(IrModule *m) { return promote_module(m, true); }
+
+int ir_promote_allocas_no_gc(IrModule *m) { return promote_module(m, false); }
