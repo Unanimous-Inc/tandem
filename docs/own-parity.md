@@ -56,7 +56,7 @@ TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tm
 
 | suite | LLVM path | own backend | passed | failed | state |
 | --- | --- | --- | ---: | ---: | --- |
-| run.sh | PASS | FAIL | 1012 | 149 | open |
+| run.sh | PASS | FAIL | 1035 | 126 | open |
 | negative.sh | PASS | PASS | 82 | 0 | green |
 | differential.sh | PASS | PASS | 96 | 0 | green |
 | cabi.sh | PASS | PASS | 1 | 0 | green |
@@ -75,7 +75,7 @@ backend at the same commit.
 | --- | --- | --- | ---: | --- |
 | core tier (`--no-std`, `#![no_std]`) | PASS | FAIL | 18/19 | open |
 | alloc tier (`--tier alloc`) | PASS | FAIL | — | open |
-| std tier and full std library | PASS | FAIL | 1012/1161 | open |
+| std tier and full std library | PASS | FAIL | 1035/1161 | open |
 | `--shared` loadable libraries (`tests/plugins.sh`) | PASS | FAIL | — | open |
 | `--c-shared` C-ABI modules (`tests/cabi.sh`) | PASS | PASS | 14/14 | green |
 | C-ABI import (`extern`, `extern module`) | PASS | FAIL | 6/8 | open |
