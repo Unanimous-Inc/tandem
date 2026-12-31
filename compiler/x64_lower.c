@@ -1792,6 +1792,15 @@ static IrVal emit_expr(L *l, Node *n) {
                 return IR_NOVAL;
             }
             if (l->std_tier) {
+                if (n->as.member.memberKind == MK_GETTER && n->as.member.fn &&
+                    n->as.member.fn->isStatic) {
+                    IrVal fnv = emit_closure_value(l, n->as.member.fn);
+                    IrVal argv = emit_inst(l, ir_const_null(&l->b));
+                    IrVal args[5] = {fnv, i32_const(l, 0), argv,
+                                     i32_const(l, n->line), i32_const(l, n->col)};
+                    IrType pt[5] = {IR_T_I64, IR_T_I32, IR_T_PTR, IR_T_I32, IR_T_I32};
+                    return rt_call(l, "tandem_call", IR_T_I64, pt, args, 5);
+                }
                 Node *o = n->as.member.object;
                 IrVal ov = as_type(l, emit_expr(l, o), ast_type(o), IR_T_I64);
                 IrVal args[4] = {ov, cstring_ptr(l, n->as.member.prop ? n->as.member.prop : ""),
