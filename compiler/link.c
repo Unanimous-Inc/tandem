@@ -33,6 +33,8 @@ static const char *const interp_paths[] = {
 
 static bool is_file(const char *path) { return access(path, R_OK) == 0; }
 
+#endif
+
 // GNU ld from binutils is the default because a build without clang must not
 // start an LLVM linker either: `ld` is not an LLVM tool. `TANDEM_LLD` names
 // ld.lld, the bundled linker the release still ships until the own linker (S7).
@@ -41,8 +43,6 @@ const char *lld_link_tool(void) {
     if (env && *env) return env;
     return "ld";
 }
-
-#endif
 
 int lld_link(const LldLink *spec, char *err, size_t errcap) {
 #ifdef __APPLE__
