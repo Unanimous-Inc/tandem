@@ -446,6 +446,9 @@ static const char *macho_cmd_name(uint32_t c) {
     case TMACH_LC_SYMTAB: return "LC_SYMTAB";
     case TMACH_LC_DYSYMTAB: return "LC_DYSYMTAB";
     case TMACH_LC_BUILD_VERSION: return "LC_BUILD_VERSION";
+    case TMACH_LC_LOAD_DYLINKER: return "LC_LOAD_DYLINKER";
+    case TMACH_LC_MAIN: return "LC_MAIN";
+    case TMACH_LC_CODE_SIGNATURE: return "LC_CODE_SIGNATURE";
     default: return "LC_UNKNOWN";
     }
 }
@@ -493,7 +496,10 @@ static int macho_dump_object(const char *path, const unsigned char *buf, size_t 
     printf("file: %s\n", path);
     printf("format: Mach-O 64\n");
     printf("machine: %s\n", macho_cpu_name(cputype));
-    printf("type: %s\n", filetype == TMACH_MH_OBJECT ? "OBJECT" : "other");
+    printf("type: %s\n",
+           filetype == TMACH_MH_OBJECT   ? "OBJECT"
+           : filetype == TMACH_MH_EXECUTE ? "EXECUTE"
+                                           : "other");
     printf("subtype: 0x%x flags=0x%x reserved=%u\n", cpusubtype, hflags, reserved);
     printf("commands: %u sizeofcmds=%u\n", ncmds, sizeofcmds);
     if (32 + (uint64_t)sizeofcmds > len) {
@@ -606,6 +612,44 @@ static int macho_dump_object(const char *path, const unsigned char *buf, size_t 
             printf("  %s platform=%s minos=%u.%u sdk=%u.%u ntools=%u\n",
                    macho_cmd_name(cmd), platform == TMACH_PLATFORM_MACOS ? "macOS" : "other",
                    minos >> 16, (minos >> 8) & 0xff, sdk >> 16, (sdk >> 8) & 0xff, ntools);
+        } else if (cmd == TMACH_LC_LOAD_DYLINKER) {
+            if (cmdsize < 12) {
+                fprintf(stderr, "tandem objdump: %s: short LC_LOAD_DYLINKER\n", path);
+                free(secs);
+                return 1;
+            }
+            uint32_t stroff_cmd;
+            rd_u32(&f, at + 8, &stroff_cmd);
+            if (stroff_cmd < 12 || stroff_cmd >= cmdsize) {
+                fprintf(stderr, "tandem objdump: %s: bad LC_LOAD_DYLINKER string offset\n",
+                        path);
+                free(secs);
+                return 1;
+            }
+            const char *dname = (const char *)(buf + at + stroff_cmd);
+            printf("  %s name=%.*s\n", macho_cmd_name(cmd), (int)(cmdsize - stroff_cmd), dname);
+        } else if (cmd == TMACH_LC_MAIN) {
+            if (cmdsize < 24) {
+                fprintf(stderr, "tandem objdump: %s: short LC_MAIN\n", path);
+                free(secs);
+                return 1;
+            }
+            uint64_t entryoff, stacksize;
+            rd_u64(&f, at + 8, &entryoff);
+            rd_u64(&f, at + 16, &stacksize);
+            printf("  %s entryoff=0x%" PRIx64 " stacksize=0x%" PRIx64 "\n",
+                   macho_cmd_name(cmd), entryoff, stacksize);
+        } else if (cmd == TMACH_LC_CODE_SIGNATURE) {
+            if (cmdsize < 16) {
+                fprintf(stderr, "tandem objdump: %s: short LC_CODE_SIGNATURE\n", path);
+                free(secs);
+                return 1;
+            }
+            uint32_t dataoff, datasize;
+            rd_u32(&f, at + 8, &dataoff);
+            rd_u32(&f, at + 12, &datasize);
+            printf("  %s dataoff=0x%x datasize=%u\n", macho_cmd_name(cmd), dataoff,
+                   datasize);
         } else {
             printf("  %s cmd=0x%x cmdsize=%u\n", macho_cmd_name(cmd), cmd, cmdsize);
         }
