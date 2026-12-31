@@ -1663,10 +1663,15 @@ static IrVal emit_expr(L *l, Node *n) {
             if (l->std_tier && t->kind == N_MEMBER) {
                 IrVal ov = as_type(l, emit_expr(l, t->as.member.object),
                                    ast_type(t->as.member.object), IR_T_I64);
-                const char *prop = t->as.member.prop ? t->as.member.prop : "";
-                IrVal ga[4] = {ov, cstring_ptr(l, prop), i32_const(l, t->line), i32_const(l, t->col)};
-                IrType gp[4] = {IR_T_I64, IR_T_PTR, IR_T_I32, IR_T_I32};
-                IrVal old = rt_call(l, "tandem_member_get", IR_T_I64, gp, ga, 4);
+                IrVal old;
+                if (t->as.member.memberKind == MK_FIELD) {
+                    old = field_load(l, ov, t->as.member.fieldIndex);
+                } else {
+                    const char *prop = t->as.member.prop ? t->as.member.prop : "";
+                    IrVal ga[4] = {ov, cstring_ptr(l, prop), i32_const(l, t->line), i32_const(l, t->col)};
+                    IrType gp[4] = {IR_T_I64, IR_T_PTR, IR_T_I32, IR_T_I32};
+                    old = rt_call(l, "tandem_member_get", IR_T_I64, gp, ga, 4);
+                }
                 double d = 1.0;
                 uint64_t bits = 0;
                 memcpy(&bits, &d, 8);
@@ -1675,9 +1680,19 @@ static IrVal emit_expr(L *l, Node *n) {
                 IrType bp[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
                 IrVal nv = rt_call(l, n->as.postfix.op == OP_INC ? "tandem_add" : "tandem_sub",
                                    IR_T_I64, bp, ba, 4);
-                IrVal sa[5] = {ov, cstring_ptr(l, prop), nv, i32_const(l, t->line), i32_const(l, t->col)};
-                IrType sp[5] = {IR_T_I64, IR_T_PTR, IR_T_I64, IR_T_I32, IR_T_I32};
-                rt_call_void(l, "tandem_obj_set", sp, sa, 5);
+                if (t->as.member.memberKind == MK_FIELD) {
+                    field_store(l, ov, t->as.member.fieldIndex, nv);
+                } else if (t->as.member.memberKind == MK_STATIC_FIELD) {
+                    IrVal owner = static_owner_value(l, t, ov);
+                    IrVal a3[3] = {owner, i32_const(l, t->as.member.fieldIndex), nv};
+                    IrType p3[3] = {IR_T_I64, IR_T_I32, IR_T_I64};
+                    rt_call_void(l, "tandem_class_static_set", p3, a3, 3);
+                } else {
+                    const char *prop = t->as.member.prop ? t->as.member.prop : "";
+                    IrVal sa[5] = {ov, cstring_ptr(l, prop), nv, i32_const(l, t->line), i32_const(l, t->col)};
+                    IrType sp[5] = {IR_T_I64, IR_T_PTR, IR_T_I64, IR_T_I32, IR_T_I32};
+                    rt_call_void(l, "tandem_obj_set", sp, sa, 5);
+                }
                 return old;
             }
             if (l->std_tier && t->kind == N_INDEX) {
@@ -1755,6 +1770,17 @@ static IrVal emit_expr(L *l, Node *n) {
                                    ast_type(t->as.member.object), IR_T_I64);
                 IrVal val = as_type(l, emit_expr(l, n->as.assign.value),
                                     ast_type(n->as.assign.value), IR_T_I64);
+                if (t->as.member.memberKind == MK_FIELD) {
+                    field_store(l, ov, t->as.member.fieldIndex, val);
+                    return val;
+                }
+                if (t->as.member.memberKind == MK_STATIC_FIELD) {
+                    IrVal owner = static_owner_value(l, t, ov);
+                    IrVal a3[3] = {owner, i32_const(l, t->as.member.fieldIndex), val};
+                    IrType p3[3] = {IR_T_I64, IR_T_I32, IR_T_I64};
+                    rt_call_void(l, "tandem_class_static_set", p3, a3, 3);
+                    return val;
+                }
                 IrVal args[5] = {ov, cstring_ptr(l, t->as.member.prop ? t->as.member.prop : ""),
                                  val, i32_const(l, n->line), i32_const(l, n->col)};
                 IrType pt[5] = {IR_T_I64, IR_T_PTR, IR_T_I64, IR_T_I32, IR_T_I32};
