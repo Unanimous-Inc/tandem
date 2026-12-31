@@ -564,6 +564,7 @@ static void declare_locals(L *l, Node *n) {
 // ---- expressions ----------------------------------------------------------
 
 static IrVal emit_expr(L *l, Node *n);
+static void emit_here(L *l, Node *n);
 static void emit_stmt(L *l, Node *n);
 static bool cur_block_terminated(L *l);
 static IrFunc *ensure_closure_fn(L *l, FnNode *fn);
@@ -744,6 +745,7 @@ static IrVal emit_builtin_call(L *l, Node *n, int bid) {
             vals[2 + k] = undef;
         }
     }
+    if (strcmp(nm, "assert") == 0) emit_here(l, n);
     IrType pt[8] = {IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64,
                     IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64};
     return rt_call(l, fnname, IR_T_I64, pt, vals, 8);
