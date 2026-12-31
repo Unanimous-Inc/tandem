@@ -2298,7 +2298,7 @@ static void emit_stmt(L *l, Node *n) {
             return;
         }
         case N_FOR_OF: {
-            if (!l->std_tier || n->as.forOf.isAwait) {
+            if (!l->std_tier) {
                 compile_error(n->line, n->col, "this statement is not lowered by the own backend yet");
                 return;
             }
@@ -2306,21 +2306,41 @@ static void emit_stmt(L *l, Node *n) {
             IrVal itv = as_type(l, emit_expr(l, iterNode), ast_type(iterNode), IR_T_I64);
             IrVal a3[3] = {itv, i32_const(l, n->line), i32_const(l, n->col)};
             IrType p3[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
-            IrVal state = rt_call(l, "tandem_iter_begin", IR_T_I64, p3, a3, 3);
             IrBlock *lcond = ir_block_new(l->f, NULL);
             IrBlock *lbody = ir_block_new(l->f, NULL);
             IrBlock *lend = ir_block_new(l->f, NULL);
+            IrVal state = rt_call(l, n->as.forOf.isAwait ? "tandem_async_iter_begin" : "tandem_iter_begin",
+                                  IR_T_I64, p3, a3, 3);
             ir_br(&l->b, lcond);
             l->terminated = true;
             ir_builder_at(&l->b, lcond);
             l->terminated = false;
             IrType p1[1] = {IR_T_I64};
-            IrVal item = rt_call(l, "tandem_iter_step", IR_T_I64, p1, &state, 1);
-            IrVal done = rt_call(l, "tandem_iter_done", IR_T_I1, p1, &state, 1);
-            ir_condbr(&l->b, done, lend, lbody);
-            l->terminated = true;
-            ir_builder_at(&l->b, lbody);
-            l->terminated = false;
+            IrVal item;
+            if (n->as.forOf.isAwait) {
+                IrVal promise = rt_call(l, "tandem_async_iter_next", IR_T_I64, p1, &state, 1);
+                IrVal aw[3] = {promise, i32_const(l, n->line), i32_const(l, n->col)};
+                IrType apt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+                IrVal res = rt_call(l, "tandem_await", IR_T_I64, apt, aw, 3);
+                IrVal ptr = x64_closure_env(&l->b, res);
+                IrVal doneSlot = emit_inst(l, ir_gep_const(&l->b, ptr, OFF_RESULT_DONE));
+                IrVal done = emit_inst(l, ir_load(&l->b, doneSlot, IR_T_I32, 4));
+                IrVal zero = i32_const(l, 0);
+                IrVal isDone = emit_inst(l, ir_icmp(&l->b, IR_ICMP_NE, done, zero));
+                ir_condbr(&l->b, isDone, lend, lbody);
+                l->terminated = true;
+                ir_builder_at(&l->b, lbody);
+                l->terminated = false;
+                IrVal valSlot = emit_inst(l, ir_gep_const(&l->b, ptr, OFF_RESULT_VALUE));
+                item = emit_inst(l, ir_load(&l->b, valSlot, IR_T_I64, 8));
+            } else {
+                item = rt_call(l, "tandem_iter_step", IR_T_I64, p1, &state, 1);
+                IrVal done = rt_call(l, "tandem_iter_done", IR_T_I1, p1, &state, 1);
+                ir_condbr(&l->b, done, lend, lbody);
+                l->terminated = true;
+                ir_builder_at(&l->b, lbody);
+                l->terminated = false;
+            }
             Sym *sym = n->as.forOf.sym;
             Var *v = sym ? var_find(l, sym->id) : NULL;
             if (v && v->is_cell) {
