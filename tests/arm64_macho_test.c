@@ -21,8 +21,8 @@ static void check(bool ok, const char *what, int line) {
 
 static const char HELLO_IR[] =
     "module {\n"
-    "  const global @hello_msg align 1 size 6 data 104 101 108 108 111 10\n"
-    "  const global @hello_descriptor align 8 size 8 ptr @hello_msg\n"
+    "  internal const global @hello_msg align 1 size 6 data 104 101 108 108 111 10\n"
+    "  internal const global @hello_descriptor align 8 size 8 ptr @hello_msg\n"
     "  declare @write(i32, ptr, i64) -> i64\n"
     "  declare @exit(i32) -> void\n"
     "  func @hello() -> i64 {\n"

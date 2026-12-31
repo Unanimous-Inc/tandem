@@ -188,7 +188,7 @@ bool arm64_macho_build(const IrModule *m, const Arm64Code *code, MachObject *out
     }
 
     for (size_t i = 0; i < code->nrelocs; i++) {
-        const Arm64Reloc *r = &code->relocs[i];
+        const struct Arm64Reloc *r = &code->relocs[i];
         int si = ensure_undefined(out, &names, &nnames, &capnames, r->symbol,
                                   TMACH_BIND_GLOBAL, err, errcap);
         if (si < 0) goto fail;
