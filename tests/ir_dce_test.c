@@ -210,6 +210,39 @@ static void test_phi_arms_pruned(void) {
     ir_module_free(m);
 }
 
+// ---- switch successors keep every case arm live ---------------------------
+
+static void test_switch_successors_kept(void) {
+    IrModule *m = parse_and_verify(
+        "module {\n"
+        "  func @sw(i64) -> i64 {\n"
+        "  entry:\n"
+        "    switch %0, def [ 0 -> zero ]\n"
+        "  zero:\n"
+        "    br merge\n"
+        "  def:\n"
+        "    br merge\n"
+        "  merge:\n"
+        "    %1 = phi i64 [%0, zero], [%0, def]\n"
+        "    ret i64 %1\n"
+        "  dead:\n"
+        "    %2 = const i64 9\n"
+        "    ret i64 %2\n"
+        "  }\n"
+        "}\n",
+        __LINE__);
+    if (!m) return;
+    uint32_t removed = opt_dce_func(ir_module_find_func(m, "sw"));
+    CHECK(removed == 2);
+    post_verify(m, __LINE__);
+    IrFunc *f = ir_module_find_func(m, "sw");
+    CHECK(f && f->nblocks == 4);
+    CHECK(ir_block_find(f, "zero") != NULL);
+    CHECK(ir_block_find(f, "def") != NULL);
+    CHECK(ir_block_find(f, "dead") == NULL);
+    ir_module_free(m);
+}
+
 // ---- unused pure value instructions inside live blocks are removed --------
 
 static void test_dead_values_in_live_block(void) {
@@ -243,6 +276,7 @@ int main(void) {
     test_effects_kept();
     test_unreachable_blocks();
     test_phi_arms_pruned();
+    test_switch_successors_kept();
     test_dead_values_in_live_block();
     if (failures) {
         fprintf(stderr, "ir_dce_tests: %d of %d checks failed\n", failures,
