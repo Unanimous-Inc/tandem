@@ -16,8 +16,8 @@ This file is a ledger, not a status note. Every row below is a gate. The
 default backend stays LLVM until every row is green.
 
 At `f9b12ca6` (31 December 2026), 5 of 8 suites are green and 4 of 23
-capability rows are green; the closures and generators rows are green at this
-branch's head, 6 of 23. The default stays LLVM.
+capability rows are green; the exceptions, closures, generators and coroutines
+rows are green at this branch's head, 7 of 23. The default stays LLVM.
 
 ## The rules
 
@@ -80,7 +80,7 @@ backend at the same commit.
 | C-ABI import (`extern`, `extern module`) | PASS | FAIL | 6/8 | open |
 | C-ABI export (plain C functions and manifest) | PASS | FAIL | 0/1 | open |
 | exceptions (`try`, `catch`, `finally`, `defer`, `throw`) | PASS | PASS | 26/26 | green |
-| coroutines (`async`/`await`, generator stacks) | PASS | FAIL | 19/23 | open |
+| coroutines (`async`/`await`, generator stacks) | PASS | PASS | 23/23 | green |
 | closures and captures | PASS | PASS | 12/12 | green |
 | regex | PASS | FAIL | 27/30 | open |
 | classes (methods, inheritance, statics) | PASS | FAIL | 25/27 | open |
@@ -108,6 +108,12 @@ The exceptions row was re-run at commit
 `15c6baec3ec8bafd002cae7f3657ebdd6d98290bfbb5bcd533fc18ad23da4269` (the
 `exception`/`throw`/`try`/`catch`/`finally`/`defer` cases through
 `TANDEM_BACKEND=own`): 26/26 passed.
+
+The coroutines row was re-run at commit
+`655d8147a1dc335faa88aabadf914b1e4a3920c467f08ac4a33a94a99d9d0735` (the
+`coroutine`/`async`/`await` cases through `TANDEM_BACKEND=own`): 23/23
+passed. The `generator`/`yield` cases stay green (6/6) at the same head, and
+the exception set still passes 26/26 there.
 
 ## Where the gaps are at `f9b12ca6`
 
