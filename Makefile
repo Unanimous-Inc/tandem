@@ -58,6 +58,7 @@ test: bin/tandem
 	./tests/tiny.sh
 	./tests/elf-writer.sh
 	./tests/macho-writer.sh
+	./tests/arm64-macho.sh
 	./tests/link.sh
 	./tests/guard-tests.sh
 	./tests/gc-tests.sh
@@ -88,6 +89,7 @@ test-tools: bin/tandem
 	./tests/elf.sh
 	./tests/elf-writer.sh
 	./tests/macho-writer.sh
+	./tests/arm64-macho.sh
 	./tests/link.sh
 
 # The own-IR unit tests on their own.
