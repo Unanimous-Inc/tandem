@@ -981,9 +981,6 @@ static IrVal emit_call(L *l, Node *n) {
         IrType pt[5] = {IR_T_I64, IR_T_I32, IR_T_PTR, IR_T_I32, IR_T_I32};
         return rt_call(l, "tandem_call", IR_T_I64, pt, args, 5);
     }
-    FnMap *fm = fn_find(l, target);
-    if (!fm && target && target->recvParam)
-        fm = NULL;
     if (!fm) {
         if (target && target->recvParam) {
             compile_error(n->line, n->col, "the own backend cannot resolve '%s'", target->name);
