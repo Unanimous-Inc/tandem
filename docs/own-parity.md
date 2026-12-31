@@ -78,7 +78,7 @@ backend at the same commit.
 | `--c-shared` C-ABI modules (`tests/cabi.sh`) | PASS | FAIL | 0/1 | open |
 | C-ABI import (`extern`, `extern module`) | PASS | FAIL | 6/8 | open |
 | C-ABI export (plain C functions and manifest) | PASS | FAIL | 0/1 | open |
-| exceptions (`try`, `catch`, `finally`, `defer`, `throw`) | PASS | FAIL | 16/26 | open |
+| exceptions (`try`, `catch`, `finally`, `defer`, `throw`) | PASS | PASS | 26/26 | green |
 | coroutines (`async`/`await`, generator stacks) | PASS | FAIL | 19/23 | open |
 | closures and captures | PASS | FAIL | 7/12 | open |
 | regex | PASS | FAIL | 27/30 | open |
@@ -102,6 +102,11 @@ the `extern`/`extern module` files for C-ABI import; the no-std, cabi,
 differential and plugin rows are their suites, and the runtime-port,
 no-toolchain, own-elf and arm64 rows are their named scripts. Where a
 capability has no case count the refusal or probe is named below.
+
+The exceptions row was re-run at commit
+`15c6baec3ec8bafd002cae7f3657ebdd6d98290bfbb5bcd533fc18ad23da4269` (the
+`exception`/`throw`/`try`/`catch`/`finally`/`defer` cases through
+`TANDEM_BACKEND=own`): 26/26 passed.
 
 ## Where the gaps are at `f9b12ca6`
 
