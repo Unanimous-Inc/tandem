@@ -3159,6 +3159,25 @@ static void lower_fn(L *l, FnNode *fn) {
 }
 
 // Globals the runtime and the full IR generator expect the program to define.
+static bool value_global_name(const char *name) {
+    if (!name) return false;
+    if (strcmp(name, "ns_0") == 0) return true;
+    if (strcmp(name, "tandem_exception_value") == 0) return true;
+    if (strncmp(name, ".Lg", 3) == 0) return true;
+    if (strncmp(name, "cls_", 4) == 0) return true;
+    return false;
+}
+
+static void emit_gc_roots(L *l) {
+    IrType pt[1] = {IR_T_PTR};
+    for (IrGlobal *g = l->mod->globals; g; g = g->next) {
+        if (g->size != 8 || g->is_const || g->is_extern) continue;
+        if (!value_global_name(g->name)) continue;
+        IrVal addr = emit_inst(l, ir_global_addr(&l->b, g->name));
+        rt_call_void(l, "tandem_gc_add_root", pt, &addr, 1);
+    }
+}
+
 static void emit_runtime_globals(IrModule *mod) {
     ir_module_global(mod, "tandem_exception_flag", 4, 4, false, false, NULL, 0);
     uint64_t undef = V_UNDEF_V;
@@ -3437,6 +3456,7 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
     l.frame_pushed = false;
     install_globals(&l);
     eh_begin_path(&l, prog->mainModule ? prog->mainModule->path : NULL);
+    if (!core && !runtime) emit_gc_roots(&l);
 
     for (int mi = 0; mi < prog->initOrder.len; mi++) {
         Module *mm = prog->initOrder.data[mi];
