@@ -1,0 +1,15 @@
+//! stdout: ^unreachable loop update ok$
+// The update block of an endless loop whose body always returns is also
+// unreachable. Pruning it keeps its arithmetic from using entry values in a
+// block the verifier cannot reach.
+fn firstPositive(limit: f64): f64 {
+  for (let i = 0; ; i++) {
+    if (i >= limit) return -1;
+    if (i > 3) return i;
+  }
+  return -1;
+}
+
+assert(firstPositive(10) === 4);
+assert(firstPositive(2) === -1);
+println("unreachable loop update ok");
