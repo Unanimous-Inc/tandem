@@ -4,7 +4,8 @@
 // arithmetic and comparisons, branches, direct and indirect calls, returns,
 // loads/stores, and frames shaped by arm64_prologue/arm64_epilogue. It emits
 // instruction words plus a textual listing and records symbol calls and global
-// addresses as relocations. Object writing and linking stay for later S6 units.
+// addresses as relocations. `arm64_macho.c` turns that output into a Mach-O
+// object; linking stays for a later S6 unit.
 
 #ifndef TANDEM_ARM64_GEN_H
 #define TANDEM_ARM64_GEN_H
