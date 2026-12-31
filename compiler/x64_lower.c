@@ -2807,7 +2807,6 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     ir_builder_init(&l->b, l->mod, irf);
     IrBlock *entry = ir_func_entry(irf);
     ir_builder_at(&l->b, entry);
-    emit_here_file(l, fn->mod ? fn->mod->path : NULL);
     install_globals(l);
 
     IrVal methodClosure = IR_NOVAL;
