@@ -61,10 +61,13 @@ static void test_fadd(void) {
     arm64_code_init(&code);
     CHECK(arm64_emit_module(m, &code));
     const uint32_t want[] = {
-        0xA9BF7BFDu, 0x910003FDu, 0xD10083FFu,
-        0xFD0003E0u, 0xFD0007E1u,
-        0xFD4003E0u, 0xFD4007E1u, 0x1E612800u, 0xFD000BE0u,
-        0xFD400BE0u, 0x910083FFu, 0xA8C17BFDu, 0xD65F03C0u,
+        0xA9BF7BFDu,     0x910003FDu,     0xD101C3FFu,     0xF9000FF3u,     0xF90013F4u,
+        0xF90017F5u,     0xF9001BF6u,     0xF9001FF7u,     0xF90023F8u,     0xF90027F9u,
+        0xF9002BFAu,     0xF9002FFBu,     0xF90033FCu,     0xFD0003E0u,     0xFD0007E1u,
+        0xFD4003E0u,     0xFD4007E1u,     0x1E612800u,     0xFD000BE0u,     0xFD400BE0u,
+        0xF9400FF3u,     0xF94013F4u,     0xF94017F5u,     0xF9401BF6u,     0xF9401FF7u,
+        0xF94023F8u,     0xF94027F9u,     0xF9402BFAu,     0xF9402FFBu,     0xF94033FCu,
+        0x9101C3FFu,     0xA8C17BFDu,     0xD65F03C0u,
     };
     words_eq("dadd", &code, want, sizeof want / sizeof want[0]);
     CHECK(code.listing.data && strstr(code.listing.data, "fadd d0, d0, d1") != NULL);
@@ -88,11 +91,14 @@ static void test_fcmp_words(void) {
     arm64_code_init(&code);
     CHECK(arm64_emit_module(m, &code));
     const uint32_t want[] = {
-        0xA9BF7BFDu, 0x910003FDu, 0xD10083FFu,
-        0xFD0003E0u, 0xFD0007E1u,
-        0xFD4003E0u, 0xFD4007E1u, 0x1E612000u,
-        0x54000060u, 0xD2800009u, 0x14000002u, 0xD2800029u,
-        0xF9000BE9u, 0xF9400BE0u, 0x910083FFu, 0xA8C17BFDu, 0xD65F03C0u,
+        0xA9BF7BFDu,     0x910003FDu,     0xD101C3FFu,     0xF9000FF3u,     0xF90013F4u,
+        0xF90017F5u,     0xF9001BF6u,     0xF9001FF7u,     0xF90023F8u,     0xF90027F9u,
+        0xF9002BFAu,     0xF9002FFBu,     0xF90033FCu,     0xFD0003E0u,     0xFD0007E1u,
+        0xFD4003E0u,     0xFD4007E1u,     0x1E612000u,     0x54000060u,     0xD2800009u,
+        0x14000002u,     0xD2800029u,     0xF9000BE9u,     0xF9400BE0u,     0xF9400FF3u,
+        0xF94013F4u,     0xF94017F5u,     0xF9401BF6u,     0xF9401FF7u,     0xF94023F8u,
+        0xF94027F9u,     0xF9402BFAu,     0xF9402FFBu,     0xF94033FCu,     0x9101C3FFu,
+        0xA8C17BFDu,     0xD65F03C0u,
     };
     words_eq("fcmp_oeq", &code, want, sizeof want / sizeof want[0]);
     arm64_code_free(&code);
@@ -155,9 +161,13 @@ static void test_conversions(void) {
             arm64_code_init(&code);
             CHECK(arm64_emit_module(m, &code));
             const uint32_t want[] = {
-                0xA9BF7BFDu, 0x910003FDu, 0xD10043FFu,
-                0xF90003E0u, 0xF94003E9u, 0x9E620120u, 0xFD0007E0u,
-                0xFD4007E0u, 0x910043FFu, 0xA8C17BFDu, 0xD65F03C0u,
+                0xA9BF7BFDu,     0x910003FDu,     0xD10183FFu,     0xF9000BF3u,     0xF9000FF4u,
+                0xF90013F5u,     0xF90017F6u,     0xF9001BF7u,     0xF9001FF8u,     0xF90023F9u,
+                0xF90027FAu,     0xF9002BFBu,     0xF9002FFCu,     0xF90003E0u,     0xF94003E9u,
+                0x9E620120u,     0xFD0007E0u,     0xFD4007E0u,     0xF9400BF3u,     0xF9400FF4u,
+                0xF94013F5u,     0xF94017F6u,     0xF9401BF7u,     0xF9401FF8u,     0xF94023F9u,
+                0xF94027FAu,     0xF9402BFBu,     0xF9402FFCu,     0x910183FFu,     0xA8C17BFDu,
+                0xD65F03C0u,
             };
             words_eq("sitofp_i64", &code, want, sizeof want / sizeof want[0]);
             arm64_code_free(&code);
@@ -179,9 +189,13 @@ static void test_conversions(void) {
             arm64_code_init(&code);
             CHECK(arm64_emit_module(m, &code));
             const uint32_t want[] = {
-                0xA9BF7BFDu, 0x910003FDu, 0xD10043FFu,
-                0xFD0003E0u, 0xFD4003E0u, 0x9E780009u, 0xF90007E9u,
-                0xF94007E0u, 0x910043FFu, 0xA8C17BFDu, 0xD65F03C0u,
+                0xA9BF7BFDu,     0x910003FDu,     0xD10183FFu,     0xF9000BF3u,     0xF9000FF4u,
+                0xF90013F5u,     0xF90017F6u,     0xF9001BF7u,     0xF9001FF8u,     0xF90023F9u,
+                0xF90027FAu,     0xF9002BFBu,     0xF9002FFCu,     0xFD0003E0u,     0xFD4003E0u,
+                0x9E780009u,     0xF90007E9u,     0xF94007E0u,     0xF9400BF3u,     0xF9400FF4u,
+                0xF94013F5u,     0xF94017F6u,     0xF9401BF7u,     0xF9401FF8u,     0xF94023F9u,
+                0xF94027FAu,     0xF9402BFBu,     0xF9402FFCu,     0x910183FFu,     0xA8C17BFDu,
+                0xD65F03C0u,
             };
             words_eq("fptosi_i64", &code, want, sizeof want / sizeof want[0]);
             arm64_code_free(&code);
@@ -205,9 +219,13 @@ static void test_unsigned_conversion(void) {
     arm64_code_init(&code);
     CHECK(arm64_emit_module(m, &code));
     const uint32_t want[] = {
-        0xA9BF7BFDu, 0x910003FDu, 0xD10043FFu,
-        0xF90003E0u, 0xF94003E9u, 0x1E630120u, 0xFD0007E0u,
-        0xFD4007E0u, 0x910043FFu, 0xA8C17BFDu, 0xD65F03C0u,
+        0xA9BF7BFDu,     0x910003FDu,     0xD10183FFu,     0xF9000BF3u,     0xF9000FF4u,
+        0xF90013F5u,     0xF90017F6u,     0xF9001BF7u,     0xF9001FF8u,     0xF90023F9u,
+        0xF90027FAu,     0xF9002BFBu,     0xF9002FFCu,     0xF90003E0u,     0xF94003E9u,
+        0x1E630120u,     0xFD0007E0u,     0xFD4007E0u,     0xF9400BF3u,     0xF9400FF4u,
+        0xF94013F5u,     0xF94017F6u,     0xF9401BF7u,     0xF9401FF8u,     0xF94023F9u,
+        0xF94027FAu,     0xF9402BFBu,     0xF9402FFCu,     0x910183FFu,     0xA8C17BFDu,
+        0xD65F03C0u,
     };
     words_eq("uitofp_i32", &code, want, sizeof want / sizeof want[0]);
     arm64_code_free(&code);
@@ -230,10 +248,13 @@ static void test_call_f64(void) {
     arm64_code_init(&code);
     CHECK(arm64_emit_module(m, &code));
     const uint32_t want[] = {
-        0xA9BF7BFDu, 0x910003FDu, 0xD10043FFu,
-        0xFD0003E0u, 0xFD4003E0u, 0x94000000u,
-        0xFD0007E0u, 0xFD4007E0u,
-        0x910043FFu, 0xA8C17BFDu, 0xD65F03C0u,
+        0xA9BF7BFDu,     0x910003FDu,     0xD10183FFu,     0xF9000BF3u,     0xF9000FF4u,
+        0xF90013F5u,     0xF90017F6u,     0xF9001BF7u,     0xF9001FF8u,     0xF90023F9u,
+        0xF90027FAu,     0xF9002BFBu,     0xF9002FFCu,     0xFD0003E0u,     0xFD4003E0u,
+        0x94000000u,     0xFD0007E0u,     0xFD4007E0u,     0xF9400BF3u,     0xF9400FF4u,
+        0xF94013F5u,     0xF94017F6u,     0xF9401BF7u,     0xF9401FF8u,     0xF94023F9u,
+        0xF94027FAu,     0xF9402BFBu,     0xF9402FFCu,     0x910183FFu,     0xA8C17BFDu,
+        0xD65F03C0u,
     };
     words_eq("call_f64", &code, want, sizeof want / sizeof want[0]);
     CHECK(code.nrelocs == 1 && strcmp(code.relocs[0].symbol, "callee") == 0);
