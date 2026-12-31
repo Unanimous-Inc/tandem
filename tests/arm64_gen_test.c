@@ -150,6 +150,46 @@ static void test_call_symbol(void) {
     ir_module_free(m);
 }
 
+static void test_global_addr(void) {
+    IrModule *m = parse(
+        "module {\n"
+        "  const global @msg align 1 size 2 data 104 105\n"
+        "  func @addr() -> ptr {\n"
+        "  entry:\n"
+        "    %0 = global @msg\n"
+        "    ret ptr %0\n"
+        "  }\n"
+        "}\n");
+    CHECK(m != NULL);
+    if (!m) return;
+    Arm64Code code;
+    arm64_code_init(&code);
+    CHECK(arm64_emit_module(m, &code));
+    const uint32_t want[] = {
+        0xA9BF7BFDu, 0x910003FDu, 0xD10043FFu,
+        0x90000009u, 0x91000129u, 0xF90003E9u,
+        0xF94003E0u, 0x910043FFu, 0xA8C17BFDu, 0xD65F03C0u,
+    };
+    words_eq("global_addr", &code, want, sizeof want / sizeof want[0]);
+    CHECK(code.nrelocs == 2);
+    if (code.nrelocs == 2) {
+        CHECK(code.relocs[0].word == 3);
+        CHECK(code.relocs[0].kind == ARM64_RELOC_PAGE21);
+        CHECK(strcmp(code.relocs[0].symbol, "msg") == 0);
+        CHECK(code.relocs[1].word == 4);
+        CHECK(code.relocs[1].kind == ARM64_RELOC_PAGEOFF12);
+        CHECK(strcmp(code.relocs[1].symbol, "msg") == 0);
+    }
+    CHECK(code.nfuncs == 1);
+    if (code.nfuncs == 1) {
+        CHECK(strcmp(code.funcs[0].name, "addr") == 0);
+        CHECK(code.funcs[0].word == 0);
+        CHECK(code.funcs[0].nwords == 10);
+    }
+    arm64_code_free(&code);
+    ir_module_free(m);
+}
+
 static void test_branch32(void) {
     IrModule *m = parse(
         "module {\n"
@@ -188,6 +228,7 @@ int main(void) {
     test_const64();
     test_load64();
     test_call_symbol();
+    test_global_addr();
     test_branch32();
     if (failures) {
         fprintf(stderr, "arm64_gen_tests: %d of %d checks failed\n", failures, checks);

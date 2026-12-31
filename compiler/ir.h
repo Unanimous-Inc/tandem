@@ -193,6 +193,7 @@ typedef struct IrGlobal {
     bool is_internal; // internal linkage
     const uint8_t *init; // NULL -> zero-initialised; otherwise init_len bytes
     uint32_t init_len;
+    const char *ptr_init; // pointer slot initialised to this symbol, or NULL
     struct IrGlobal *next;
 } IrGlobal;
 

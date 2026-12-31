@@ -56,6 +56,7 @@ typedef struct {
 typedef struct {
     size_t word_index;
     char *symbol;
+    Arm64RelocKind kind;
 } PendingReloc;
 
 static void *xmalloc(size_t n) {
@@ -491,6 +492,35 @@ static void emit_store(FnGen *g, const IrInst *i) {
     fg_fixed(g, ok, w, "str %s, [%s]", size == 8 ? "x10" : "w10", "x9");
 }
 
+static void add_pending_reloc(PendingReloc **relocs, size_t *nrelocs,
+                               size_t *caprelocs, size_t word_index,
+                               const char *symbol, Arm64RelocKind kind) {
+    if (*nrelocs == *caprelocs) {
+        *caprelocs = *caprelocs ? *caprelocs * 2 : 16;
+        *relocs = (PendingReloc *)realloc(*relocs, *caprelocs * sizeof(PendingReloc));
+        if (!*relocs) abort();
+    }
+    (*relocs)[*nrelocs].word_index = word_index;
+    (*relocs)[*nrelocs].symbol = xstrdup(symbol);
+    (*relocs)[*nrelocs].kind = kind;
+    (*nrelocs)++;
+}
+
+static void emit_global(FnGen *g, const IrInst *i, PendingReloc **relocs,
+                        size_t *nrelocs, size_t *caprelocs) {
+    size_t adrp_index = g->ninsns;
+    fg_raw(g, 0x90000009u, "adrp x9, @%s@PAGE", i->u.global.name);
+    add_pending_reloc(relocs, nrelocs, caprelocs, adrp_index, i->u.global.name,
+                      ARM64_RELOC_PAGE21);
+    size_t add_index = g->ninsns;
+    uint32_t w = 0;
+    bool ok = arm64_add_imm(&w, ARM64_X9, ARM64_X9, 0, false, true);
+    fg_fixed(g, ok, w, "add x9, x9, @%s@PAGEOFF", i->u.global.name);
+    add_pending_reloc(relocs, nrelocs, caprelocs, add_index, i->u.global.name,
+                      ARM64_RELOC_PAGEOFF12);
+    emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+}
+
 static void emit_call(FnGen *g, const IrInst *i, PendingReloc **relocs,
                       size_t *nrelocs, size_t *caprelocs) {
     if (i->u.call.nargs > 8) {
@@ -508,14 +538,8 @@ static void emit_call(FnGen *g, const IrInst *i, PendingReloc **relocs,
         uint32_t w = 0;
         bool ok = arm64_bl(&w, 0);
         fg_fixed(g, ok, w, "bl %s", i->u.call.callee);
-        if (*nrelocs == *caprelocs) {
-            *caprelocs = *caprelocs ? *caprelocs * 2 : 16;
-            *relocs = (PendingReloc *)realloc(*relocs, *caprelocs * sizeof(PendingReloc));
-            if (!*relocs) abort();
-        }
-        (*relocs)[*nrelocs].word_index = g->ninsns - 1;
-        (*relocs)[*nrelocs].symbol = xstrdup(i->u.call.callee);
-        (*nrelocs)++;
+        add_pending_reloc(relocs, nrelocs, caprelocs, g->ninsns - 1,
+                          i->u.call.callee, ARM64_RELOC_BRANCH26);
     }
     if (i->type != IR_T_VOID && i->id != IR_NOVAL)
         emit_slot_store(g, ARM64_X0, g->slot[i->id]);
@@ -627,6 +651,9 @@ static void emit_function_body(FnGen *g, const IrFunc *f, PendingReloc **relocs,
                 case IR_STORE:
                     emit_store(g, i);
                     break;
+                case IR_GLOBAL:
+                    emit_global(g, i, relocs, nrelocs, caprelocs);
+                    break;
                 case IR_GEP: {
                     emit_slot_load(g, ARM64_X9, g->slot[i->u.gep.base], true);
                     emit_slot_load(g, ARM64_X10, g->slot[i->u.gep.off], true);
@@ -683,8 +710,19 @@ static void append_code(Arm64Code *out, FnGen *g, PendingReloc *relocs, size_t n
         }
         out->relocs[out->nrelocs].word = base + relocs[i].word_index;
         out->relocs[out->nrelocs].symbol = relocs[i].symbol;
+        out->relocs[out->nrelocs].kind = relocs[i].kind;
         out->nrelocs++;
     }
+    if (out->nfuncs == out->capfuncs) {
+        out->capfuncs = out->capfuncs ? out->capfuncs * 2 : 8;
+        out->funcs = (Arm64Func *)realloc(out->funcs, out->capfuncs * sizeof(*out->funcs));
+        if (!out->funcs) abort();
+    }
+    Arm64Func *af = &out->funcs[out->nfuncs++];
+    af->name = xstrdup(g->f->name);
+    af->word = base;
+    af->nwords = g->ninsns;
+    af->is_internal = g->f->is_internal;
 }
 
 static bool finalize_fn(FnGen *g) {
@@ -761,5 +799,7 @@ void arm64_code_free(Arm64Code *c) {
     if (c->listing.data) free(c->listing.data);
     for (size_t i = 0; i < c->nrelocs; i++) free(c->relocs[i].symbol);
     free(c->relocs);
+    for (size_t i = 0; i < c->nfuncs; i++) free(c->funcs[i].name);
+    free(c->funcs);
     memset(c, 0, sizeof *c);
 }

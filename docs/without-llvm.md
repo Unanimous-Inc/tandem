@@ -243,7 +243,12 @@ ELF path uses (`tandem objdump --write-macho-fixture <path>` writes the
 built-in fixture), and `tests/macho-writer.sh` checks every header field,
 command, section, symbol and relocation of that object byte for byte. The
 fixture uses `__TEXT,__text`, `__DATA,__const` and `__DATA,__data` with local,
-global, weak and undefined symbols.
+global, weak and undefined symbols. `compiler/arm64_macho.c` connects the arm64
+code generator to this writer: function words go to `__TEXT,__text`, IR
+globals to `__DATA,__const` or `__DATA,__data`, call and page operands become
+`BRANCH26`/`PAGE21`/`PAGEOFF12` relocations, and symbolic data pointers become
+`UNSIGNED` entries; `tests/arm64-macho.sh` checks the hello object through
+`tandem objdump`.
 
 **Mach-O relocations.** Each section carries its own relocation entries at
 `reloff`, sorted by address (stable, so a `SUBTRACTOR` keeps its place before
