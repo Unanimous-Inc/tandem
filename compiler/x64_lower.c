@@ -1319,6 +1319,33 @@ static void emit_class_decl(L *l, ClassDecl *cls) {
     }
 }
 
+static IrVal field_slot(L *l, IrVal obj, int idx) {
+    IrVal mask = emit_inst(l, ir_const_int(&l->b, IR_T_I64, 0x0000FFFFFFFFFFFFLL));
+    IrVal raw = emit_inst(l, ir_bin(&l->b, IR_AND, obj, mask));
+    IrVal ptr = emit_inst(l, ir_inttoptr(&l->b, raw));
+    return emit_inst(l, ir_gep_const(&l->b, ptr, OFF_INST_FIELDS + 8 * idx));
+}
+
+static IrVal field_load(L *l, IrVal obj, int idx) {
+    IrVal slot = field_slot(l, obj, idx);
+    return emit_inst(l, ir_load(&l->b, slot, IR_T_I64, 8));
+}
+
+static void field_store(L *l, IrVal obj, int idx, IrVal val) {
+    IrVal slot = field_slot(l, obj, idx);
+    ir_store(&l->b, slot, val, 8);
+}
+
+static IrVal static_owner_value(L *l, Node *member, IrVal obj) {
+    Node *o = member->as.member.object;
+    if (o && o->kind == N_THIS) return obj;
+    ClassDecl *owner = member->as.member.owner;
+    if (owner && owner->isNative && owner->nativeGlobal)
+        return extern_global_load(l, owner->nativeGlobal);
+    IrVal addr = class_global_addr(l, owner);
+    return emit_inst(l, ir_load(&l->b, addr, IR_T_I64, 8));
+}
+
 static IrVal emit_expr(L *l, Node *n) {
     if (!n) return IR_NOVAL;
     switch (n->kind) {
@@ -1811,6 +1838,17 @@ static IrVal emit_expr(L *l, Node *n) {
         }
         case N_MEMBER: {
             Node *obj = n->as.member.object;
+            if (l->std_tier && n->as.member.memberKind == MK_FIELD) {
+                IrVal ov = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
+                return field_load(l, ov, n->as.member.fieldIndex);
+            }
+            if (l->std_tier && n->as.member.memberKind == MK_STATIC_FIELD) {
+                IrVal ov = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
+                IrVal owner = static_owner_value(l, n, ov);
+                IrVal a2[2] = {owner, i32_const(l, n->as.member.fieldIndex)};
+                IrType p2[2] = {IR_T_I64, IR_T_I32};
+                return rt_call(l, "tandem_class_static_get", IR_T_I64, p2, a2, 2);
+            }
             if (n->as.member.memberKind == MK_LENGTH) {
                 const char *cs;
                 size_t cl;
