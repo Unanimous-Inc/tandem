@@ -618,7 +618,10 @@ static char *runtime_objects(bool debug) {
 #endif
     int slot = want_debug ? 1 : 0;
     if (joined[slot]) return joined[slot];
-    char *pre = prebuilt_runtime_objects(false, want_debug);
+    // Prebuilt objects stand in for the C compiler on the own backend, which
+    // does not compile C. The LLVM backend compiles the runtime itself so its
+    // IR is merged and its debug info survives.
+    char *pre = build_backend() == 1 ? prebuilt_runtime_objects(false, want_debug) : NULL;
     if (pre) { joined[slot] = pre; return joined[slot]; }
 
     const char *dir = runtime_dir();
@@ -699,7 +702,7 @@ static char *alloc_runtime_objects(bool debug) {
 #endif
     int slot = want_debug ? 1 : 0;
     if (joined[slot]) return joined[slot];
-    char *pre = prebuilt_runtime_objects(true, want_debug);
+    char *pre = build_backend() == 1 ? prebuilt_runtime_objects(true, want_debug) : NULL;
     if (pre) { joined[slot] = pre; return joined[slot]; }
 
     const char *dir = runtime_dir();
@@ -776,15 +779,6 @@ static const char *runtime_ir_variant(bool debug, bool hidden) {
     int slot = hidden ? 1 : 0;
     if (tried[slot]) return joined[slot];
     tried[slot] = true;
-    // With prebuilt objects in the archive there is nothing to compile: the
-    // build links those objects directly instead of rebuilding the runtime's
-    // IR with clang.
-    bool want_debug = false;
-#ifdef __APPLE__
-    want_debug = debug;
-#endif
-    if (prebuilt_runtime_objects(false, want_debug)) return NULL;
-
     const char *dir = runtime_dir();
     uint64_t h = 1469598103934665603ULL;
     const char *files[RUNTIME_MAX_FILES];
