@@ -259,12 +259,33 @@ static IrVal cstring_ptr(L *l, const char *s) {
 
 // truthiness of a boxed value, as an i1 the branch instruction can read.
 static void exc_check(L *l) {
-    if (l->ncatch <= 0) return;
     IrVal flag = extern_global_load32(l, "tandem_exception_flag");
     IrVal zero = i32_const(l, 0);
     IrVal set = emit_inst(l, ir_icmp(&l->b, IR_ICMP_NE, flag, zero));
     IrBlock *ok = ir_block_new(l->f, NULL);
-    ir_condbr(&l->b, set, l->catch_blocks[l->ncatch - 1], ok);
+    if (l->ncatch > 0) {
+        ir_condbr(&l->b, set, l->catch_blocks[l->ncatch - 1], ok);
+        l->terminated = true;
+        ir_builder_at(&l->b, ok);
+        l->terminated = false;
+        return;
+    }
+    IrBlock *fail = ir_block_new(l->f, NULL);
+    ir_condbr(&l->b, set, fail, ok);
+    l->terminated = true;
+    ir_builder_at(&l->b, fail);
+    l->terminated = false;
+    if (l->is_entry) {
+        IrType pt0[1] = {IR_T_I64};
+        IrSig *sig = ir_sig(l->mod, IR_T_VOID, 0, pt0, false);
+        rt_declare(l, "tandem_uncaught", sig);
+        ir_call(&l->b, "tandem_uncaught", sig, NULL, 0, 0);
+        ir_unreachable(&l->b);
+    } else if (l->ret == IR_T_VOID) {
+        ir_ret_void(&l->b);
+    } else {
+        ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, l->ret, 0)));
+    }
     l->terminated = true;
     ir_builder_at(&l->b, ok);
     l->terminated = false;
