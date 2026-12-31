@@ -1177,12 +1177,21 @@ static IrVal name_table_ptr(L *l, StrVec *names) {
     return buf;
 }
 
+static IrVal class_global_addr(L *l, ClassDecl *cls) {
+    char nm[32];
+    snprintf(nm, sizeof nm, "cls_%d", cls->classId);
+    if (!ir_module_find_global(l->mod, nm))
+        ir_module_global(l->mod, ir_strdup(l->mod, nm), 8, 8, false, false, NULL, 0);
+    return emit_inst(l, ir_global_addr(&l->b, ir_strdup(l->mod, nm)));
+}
+
 static IrVal class_value(L *l, ClassDecl *cls) {
     if (!cls) return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
     if (cls->isNative && cls->nativeGlobal) return extern_global_load(l, cls->nativeGlobal);
     Var *v = cls->sym ? var_find(l, cls->sym->id) : NULL;
     if (v) return var_read(l, v);
-    return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+    IrVal addr = class_global_addr(l, cls);
+    return emit_inst(l, ir_load(&l->b, addr, IR_T_I64, 8));
 }
 
 static void emit_class_decl(L *l, ClassDecl *cls) {
