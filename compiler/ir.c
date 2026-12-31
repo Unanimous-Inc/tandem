@@ -435,6 +435,91 @@ static bool block_targets(const IrBlock *p, const IrBlock *b) {
     }
 }
 
+static int func_block_index(const IrFunc *f, const IrBlock *b) {
+    if (!b) return -1;
+    for (uint32_t i = 0; i < f->nblocks; i++)
+        if (f->blocks[i] == b) return (int)i;
+    return -1;
+}
+
+uint32_t ir_remove_unreachable_blocks(IrFunc *f) {
+    if (!f || f->is_decl || f->nblocks <= 1) return 0;
+    uint32_t n = f->nblocks;
+    bool *reach = (bool *)calloc(n, sizeof *reach);
+    uint32_t *stack = (uint32_t *)malloc((size_t)n * sizeof *stack);
+    if (!reach || !stack) {
+        free(reach);
+        free(stack);
+        return 0;
+    }
+    uint32_t sp = 0;
+    reach[0] = true;
+    stack[sp++] = 0;
+    while (sp) {
+        uint32_t bi = stack[--sp];
+        uint32_t ns = ir_block_succs(f->blocks[bi], NULL, 0);
+        if (!ns) continue;
+        IrBlock **succ = (IrBlock **)malloc((size_t)ns * sizeof *succ);
+        if (!succ) {
+            free(reach);
+            free(stack);
+            return 0;
+        }
+        ir_block_succs(f->blocks[bi], succ, ns);
+        for (uint32_t i = 0; i < ns; i++) {
+            int di = func_block_index(f, succ[i]);
+            if (di >= 0 && !reach[di]) {
+                reach[di] = true;
+                stack[sp++] = (uint32_t)di;
+            }
+        }
+        free(succ);
+    }
+    bool any_gone = false;
+    for (uint32_t i = 0; i < n; i++)
+        if (!reach[i]) any_gone = true;
+    if (!any_gone) {
+        free(reach);
+        free(stack);
+        return 0;
+    }
+    uint32_t removed = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (reach[i]) continue;
+        IrBlock *b = f->blocks[i];
+        while (b->first) {
+            ir_inst_remove(b->first);
+            removed++;
+        }
+        b->func = NULL;
+        b->id = -1;
+    }
+    uint32_t w = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!reach[i]) continue;
+        f->blocks[w++] = f->blocks[i];
+    }
+    f->nblocks = w;
+    for (uint32_t i = 0; i < w; i++) f->blocks[i]->id = (int)i;
+    for (uint32_t i = 0; i < w; i++) {
+        IrBlock *b = f->blocks[i];
+        for (IrInst *in = b->first; in; in = in->next) {
+            if (in->op != IR_PHI) continue;
+            uint32_t m = 0;
+            for (uint32_t k = 0; k < in->u.phi.narms; k++) {
+                IrBlock *pb = in->u.phi.arms[k].block;
+                if (pb && pb->func == f && pb->id >= 0 &&
+                    (uint32_t)pb->id < w)
+                    in->u.phi.arms[m++] = in->u.phi.arms[k];
+            }
+            in->u.phi.narms = m;
+        }
+    }
+    free(reach);
+    free(stack);
+    return removed;
+}
+
 uint32_t ir_block_preds(const IrFunc *f, const IrBlock *b, IrBlock **out,
                         uint32_t cap) {
     uint32_t total = 0;
