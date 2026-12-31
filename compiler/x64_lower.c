@@ -10,6 +10,7 @@
 #include "ast.h"
 #include "builtins.h"
 #include "x64_closure.h"
+#include "../runtime/layout.h"
 
 #include <stdarg.h>
 #include <stdlib.h>
