@@ -75,6 +75,10 @@ struct EhHost {
     // continue out of a finally.
     int (*loop_depth)(void *ud, bool is_continue);
     IrBlock *(*loop_target)(void *ud, bool is_continue);
+    // Pop the shadow-stack frame the function keeps, if any. Every return
+    // this unit emits calls it, so an unwind or a finally keeps the chain
+    // balanced.
+    void (*frame_pop)(void *ud);
 };
 
 // Declares the exception and location globals once per module. The runtime
