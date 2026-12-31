@@ -16,8 +16,8 @@ This file is a ledger, not a status note. Every row below is a gate. The
 default backend stays LLVM until every row is green.
 
 At `f9b12ca6` (31 December 2026), 5 of 8 suites are green and 4 of 23
-capability rows are green; the closures and generators rows are green at this
-branch's head, 6 of 23. The default stays LLVM.
+capability rows are green; the closures, generators, exceptions, classes and
+regex rows are green at this branch's head, 9 of 23. The default stays LLVM.
 
 ## The rules
 
@@ -82,8 +82,8 @@ backend at the same commit.
 | exceptions (`try`, `catch`, `finally`, `defer`, `throw`) | PASS | PASS | 26/26 | green |
 | coroutines (`async`/`await`, generator stacks) | PASS | FAIL | 19/23 | open |
 | closures and captures | PASS | PASS | 12/12 | green |
-| regex | PASS | FAIL | 27/30 | open |
-| classes (methods, inheritance, statics) | PASS | FAIL | 25/27 | open |
+| regex | PASS | PASS | 30/30 | green |
+| classes (methods, inheritance, statics) | PASS | PASS | 27/27 | green |
 | generators (`yield`) | PASS | PASS | 6/6 | green |
 | own IR for every construct (`tandem ir`) | PASS | FAIL | — | open |
 | same program semantics (`tests/differential.sh`) | PASS | PASS | 96/96 | green |
