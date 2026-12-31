@@ -167,7 +167,7 @@ static void test_global_addr(void) {
     CHECK(arm64_emit_module(m, &code));
     const uint32_t want[] = {
         0xA9BF7BFDu, 0x910003FDu, 0xD10043FFu,
-        0x90000009u, 0x91000009u, 0xF90003E9u,
+        0x90000009u, 0x91000129u, 0xF90003E9u,
         0xF94003E0u, 0x910043FFu, 0xA8C17BFDu, 0xD65F03C0u,
     };
     words_eq("global_addr", &code, want, sizeof want / sizeof want[0]);
