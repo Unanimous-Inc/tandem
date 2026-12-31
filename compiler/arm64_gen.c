@@ -262,6 +262,18 @@ static void emit_slot_store(FnGen *g, Arm64Reg rt, uint32_t off) {
     fg_fixed(g, ok, w, "str %s, [sp, #%u]", reg_name(rt, true, rb, sizeof rb), off);
 }
 
+static void emit_fp_slot_load(FnGen *g, Arm64VReg rt, uint32_t off) {
+    uint32_t w = 0;
+    bool ok = arm64_ldr_f64(&w, rt, ARM64_SP, (int64_t)off);
+    fg_fixed(g, ok, w, "ldr d%u, [sp, #%u]", (unsigned)rt, off);
+}
+
+static void emit_fp_slot_store(FnGen *g, Arm64VReg rt, uint32_t off) {
+    uint32_t w = 0;
+    bool ok = arm64_str_f64(&w, rt, ARM64_SP, (int64_t)off);
+    fg_fixed(g, ok, w, "str d%u, [sp, #%u]", (unsigned)rt, off);
+}
+
 static void emit_mov_imm(FnGen *g, Arm64Reg rd, uint64_t imm, bool is64) {
     uint32_t out[4];
     int n = arm64_mov_imm(out, rd, imm, is64);
@@ -453,6 +465,10 @@ static void emit_icmp(FnGen *g, const IrInst *i) {
 static void emit_const(FnGen *g, const IrInst *i) {
     if (i->type == IR_T_PTR && i->u.c.is_null) {
         emit_mov_imm(g, ARM64_X9, 0, true);
+    } else if (i->type == IR_T_F64) {
+        uint64_t bits;
+        memcpy(&bits, &i->u.c.f, sizeof bits);
+        emit_mov_imm(g, ARM64_X9, bits, true);
     } else if (i->type == IR_T_I32) {
         emit_mov_imm(g, ARM64_X9, (uint64_t)(uint32_t)i->u.c.i, false);
     } else if (i->type == IR_T_I64 || i->type == IR_T_PTR || i->type == IR_T_I1 ||
@@ -466,6 +482,14 @@ static void emit_const(FnGen *g, const IrInst *i) {
 }
 
 static void emit_load(FnGen *g, const IrInst *i) {
+    if (i->type == IR_T_F64) {
+        emit_slot_load(g, ARM64_X9, g->slot[i->u.load.ptr], true);
+        uint32_t w = 0;
+        bool ok = arm64_ldr_f64(&w, ARM64_D0, ARM64_X9, 0);
+        fg_fixed(g, ok, w, "ldr d0, [x9]");
+        emit_fp_slot_store(g, ARM64_D0, g->slot[i->id]);
+        return;
+    }
     int size = ir_mem_size(i->type);
     if (size == 0) {
         fg_fail(g, "unsupported arm64 load type");
@@ -480,6 +504,14 @@ static void emit_load(FnGen *g, const IrInst *i) {
 
 static void emit_store(FnGen *g, const IrInst *i) {
     IrType vt = ir_val_type(g->f, i->u.store.val);
+    if (vt == IR_T_F64) {
+        emit_fp_slot_load(g, ARM64_D0, g->slot[i->u.store.val]);
+        emit_slot_load(g, ARM64_X9, g->slot[i->u.store.ptr], true);
+        uint32_t w = 0;
+        bool ok = arm64_str_f64(&w, ARM64_D0, ARM64_X9, 0);
+        fg_fixed(g, ok, w, "str d0, [x9]");
+        return;
+    }
     int size = ir_mem_size(vt);
     if (size == 0) {
         fg_fail(g, "unsupported arm64 store type");
@@ -521,14 +553,134 @@ static void emit_global(FnGen *g, const IrInst *i, PendingReloc **relocs,
     emit_slot_store(g, ARM64_X9, g->slot[i->id]);
 }
 
+static void emit_fp_bin(FnGen *g, const IrInst *i) {
+    emit_fp_slot_load(g, ARM64_D0, g->slot[i->u.bin.a]);
+    emit_fp_slot_load(g, ARM64_D1, g->slot[i->u.bin.b]);
+    uint32_t w = 0;
+    bool ok = false;
+    const char *mn = "fadd";
+    switch (i->op) {
+        case IR_FADD: mn = "fadd"; ok = arm64_fadd(&w, ARM64_D0, ARM64_D0, ARM64_D1); break;
+        case IR_FSUB: mn = "fsub"; ok = arm64_fsub(&w, ARM64_D0, ARM64_D0, ARM64_D1); break;
+        case IR_FMUL: mn = "fmul"; ok = arm64_fmul(&w, ARM64_D0, ARM64_D0, ARM64_D1); break;
+        case IR_FDIV: mn = "fdiv"; ok = arm64_fdiv(&w, ARM64_D0, ARM64_D0, ARM64_D1); break;
+        default:
+            fg_fail(g, "unsupported arm64 floating-point operation");
+            return;
+    }
+    fg_fixed(g, ok, w, "%s d0, d0, d1", mn);
+    emit_fp_slot_store(g, ARM64_D0, g->slot[i->id]);
+}
+
+static void emit_fneg(FnGen *g, const IrInst *i) {
+    emit_fp_slot_load(g, ARM64_D0, g->slot[i->u.bin.a]);
+    uint32_t w = 0;
+    bool ok = arm64_fneg(&w, ARM64_D0, ARM64_D0);
+    fg_fixed(g, ok, w, "fneg d0, d0");
+    emit_fp_slot_store(g, ARM64_D0, g->slot[i->id]);
+}
+
+static void emit_fcmp(FnGen *g, const IrInst *i) {
+    emit_fp_slot_load(g, ARM64_D0, g->slot[i->u.cmp.a]);
+    emit_fp_slot_load(g, ARM64_D1, g->slot[i->u.cmp.b]);
+    uint32_t w = 0;
+    bool ok = arm64_fcmp(&w, ARM64_D0, ARM64_D1);
+    fg_fixed(g, ok, w, "fcmp d0, d1");
+    Arm64Cond conds[2];
+    int ncond = 0;
+    switch (i->u.cmp.pred) {
+        case IR_FCMP_OEQ: conds[ncond++] = ARM64_COND_EQ; break;
+        case IR_FCMP_ONE: conds[ncond++] = ARM64_COND_GT; conds[ncond++] = ARM64_COND_MI; break;
+        case IR_FCMP_OLT: conds[ncond++] = ARM64_COND_MI; break;
+        case IR_FCMP_OLE: conds[ncond++] = ARM64_COND_LS; break;
+        case IR_FCMP_OGT: conds[ncond++] = ARM64_COND_GT; break;
+        case IR_FCMP_OGE: conds[ncond++] = ARM64_COND_GE; break;
+        case IR_FCMP_UEQ: conds[ncond++] = ARM64_COND_EQ; conds[ncond++] = ARM64_COND_VS; break;
+        case IR_FCMP_UNE: conds[ncond++] = ARM64_COND_NE; break;
+        case IR_FCMP_ULT: conds[ncond++] = ARM64_COND_LT; break;
+        case IR_FCMP_ULE: conds[ncond++] = ARM64_COND_LE; break;
+        case IR_FCMP_UGT: conds[ncond++] = ARM64_COND_HI; break;
+        case IR_FCMP_UGE: conds[ncond++] = ARM64_COND_CS; break;
+        case IR_FCMP_ORD: conds[ncond++] = ARM64_COND_VC; break;
+        case IR_FCMP_UNO: conds[ncond++] = ARM64_COND_VS; break;
+        default:
+            fg_fail(g, "unsupported arm64 floating-point comparison");
+            return;
+    }
+    int ltrue = fg_new_label(g);
+    int lend = fg_new_label(g);
+    char ln[64];
+    for (int k = 0; k < ncond; k++) {
+        char lb[64];
+        snprintf(lb, sizeof lb, "b.%s %s", cond_name(conds[k]),
+                 label_name(g, ltrue, ln, sizeof ln));
+        fg_branch(g, FIX_BCOND, ltrue, (int)conds[k], ARM64_XZR, true, "%s", lb);
+    }
+    ok = arm64_movz(&w, ARM64_X9, 0, 0, true);
+    fg_fixed(g, ok, w, "movz x9, #0");
+    char ln2[64];
+    fg_branch(g, FIX_B, lend, 0, ARM64_XZR, true, "b %s", label_name(g, lend, ln2, sizeof ln2));
+    fg_place_label(g, ltrue);
+    ok = arm64_movz(&w, ARM64_X9, 1, 0, true);
+    fg_fixed(g, ok, w, "movz x9, #1");
+    fg_place_label(g, lend);
+    emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+}
+
+static void emit_int_to_fp(FnGen *g, const IrInst *i, bool is_unsigned) {
+    IrType from = ir_val_type(g->f, i->u.conv.v);
+    if (from != IR_T_I32 && from != IR_T_I64) {
+        fg_fail(g, "arm64 floating-point conversion does not support this integer type");
+        return;
+    }
+    bool is64 = from == IR_T_I64;
+    emit_slot_load(g, ARM64_X9, g->slot[i->u.conv.v], true);
+    uint32_t w = 0;
+    bool ok = is_unsigned ? arm64_ucvtf(&w, ARM64_D0, ARM64_X9, is64)
+                          : arm64_scvtf(&w, ARM64_D0, ARM64_X9, is64);
+    fg_fixed(g, ok, w, "%s d0, %s", is_unsigned ? "ucvtf" : "scvtf", is64 ? "x9" : "w9");
+    emit_fp_slot_store(g, ARM64_D0, g->slot[i->id]);
+}
+
+static void emit_fp_to_int(FnGen *g, const IrInst *i, bool is_unsigned) {
+    if (i->type != IR_T_I32 && i->type != IR_T_I64) {
+        fg_fail(g, "arm64 floating-point conversion does not support this integer type");
+        return;
+    }
+    bool is64 = i->type == IR_T_I64;
+    emit_fp_slot_load(g, ARM64_D0, g->slot[i->u.conv.v]);
+    uint32_t w = 0;
+    bool ok = is_unsigned ? arm64_fcvtzu(&w, ARM64_X9, ARM64_D0, is64)
+                          : arm64_fcvtzs(&w, ARM64_X9, ARM64_D0, is64);
+    fg_fixed(g, ok, w, "%s %s, d0", is_unsigned ? "fcvtzu" : "fcvtzs", is64 ? "x9" : "w9");
+    emit_slot_store(g, ARM64_X9, g->slot[i->id]);
+}
+
 static void emit_call(FnGen *g, const IrInst *i, PendingReloc **relocs,
                       size_t *nrelocs, size_t *caprelocs) {
     if (i->u.call.nargs > 8) {
         fg_fail(g, "arm64 core call convention supports at most 8 arguments");
         return;
     }
-    for (uint32_t k = 0; k < i->u.call.nargs; k++)
-        emit_slot_load(g, (Arm64Reg)(ARM64_X0 + k), g->slot[i->u.call.args[k]], true);
+    int nint = 0, nfp = 0;
+    for (uint32_t k = 0; k < i->u.call.nargs; k++) {
+        IrType at = ir_val_type(g->f, i->u.call.args[k]);
+        if (at == IR_T_F64) {
+            if (nfp >= 8) {
+                fg_fail(g, "arm64 call convention supports at most 8 floating-point arguments");
+                return;
+            }
+            emit_fp_slot_load(g, (Arm64VReg)(ARM64_D0 + nfp), g->slot[i->u.call.args[k]]);
+            nfp++;
+        } else {
+            if (nint >= 8) {
+                fg_fail(g, "arm64 call convention supports at most 8 integer arguments");
+                return;
+            }
+            emit_slot_load(g, (Arm64Reg)(ARM64_X0 + nint), g->slot[i->u.call.args[k]], true);
+            nint++;
+        }
+    }
     if (i->op == IR_CALLI) {
         emit_slot_load(g, ARM64_X9, g->slot[i->u.call.callee_val], true);
         uint32_t w = 0;
@@ -541,8 +693,10 @@ static void emit_call(FnGen *g, const IrInst *i, PendingReloc **relocs,
         add_pending_reloc(relocs, nrelocs, caprelocs, g->ninsns - 1,
                           i->u.call.callee, ARM64_RELOC_BRANCH26);
     }
-    if (i->type != IR_T_VOID && i->id != IR_NOVAL)
-        emit_slot_store(g, ARM64_X0, g->slot[i->id]);
+    if (i->type != IR_T_VOID && i->id != IR_NOVAL) {
+        if (i->type == IR_T_F64) emit_fp_slot_store(g, ARM64_D0, g->slot[i->id]);
+        else emit_slot_store(g, ARM64_X0, g->slot[i->id]);
+    }
 }
 
 static void emit_function_body(FnGen *g, const IrFunc *f, PendingReloc **relocs,
@@ -559,12 +713,23 @@ static void emit_function_body(FnGen *g, const IrFunc *f, PendingReloc **relocs,
         else fg_raw(g, out[k], "sub sp, sp, #%u", g->frame_bytes);
     }
 
+    int nint = 0, nfp = 0;
     for (uint32_t k = 0; k < f->nparams; k++) {
-        if (k >= 8) {
-            fg_fail(g, "arm64 core call convention supports at most 8 arguments");
-            return;
+        if (ir_val_type(f, k) == IR_T_F64) {
+            if (nfp >= 8) {
+                fg_fail(g, "arm64 call convention supports at most 8 floating-point arguments");
+                return;
+            }
+            emit_fp_slot_store(g, (Arm64VReg)(ARM64_D0 + nfp), g->slot[k]);
+            nfp++;
+        } else {
+            if (nint >= 8) {
+                fg_fail(g, "arm64 call convention supports at most 8 integer arguments");
+                return;
+            }
+            emit_slot_store(g, (Arm64Reg)(ARM64_X0 + nint), g->slot[k]);
+            nint++;
         }
-        emit_slot_store(g, (Arm64Reg)(ARM64_X0 + k), g->slot[k]);
     }
 
     for (uint32_t bi = 0; bi < f->nblocks; bi++) {
@@ -595,8 +760,12 @@ static void emit_function_body(FnGen *g, const IrFunc *f, PendingReloc **relocs,
                     fg_branch(g, FIX_B, i->u.condbr.f->id, 0, ARM64_XZR, true,
                               "b %s", label_name(g, i->u.condbr.f->id, lf, sizeof lf));
                 } else if (i->op == IR_RET) {
-                    if (i->u.ret.val != IR_NOVAL)
-                        emit_slot_load(g, ARM64_X0, g->slot[i->u.ret.val], true);
+                    if (i->u.ret.val != IR_NOVAL) {
+                        if (ir_val_type(f, i->u.ret.val) == IR_T_F64)
+                            emit_fp_slot_load(g, ARM64_D0, g->slot[i->u.ret.val]);
+                        else
+                            emit_slot_load(g, ARM64_X0, g->slot[i->u.ret.val], true);
+                    }
                     int en = arm64_epilogue(out, g->frame_bytes);
                     if (en == 0) {
                         fg_fail(g, "arm64 epilogue refused the frame size");
@@ -634,6 +803,27 @@ static void emit_function_body(FnGen *g, const IrFunc *f, PendingReloc **relocs,
                     emit_slot_store(g, ARM64_X9, g->slot[i->id]);
                     break;
                 }
+                case IR_FADD: case IR_FSUB: case IR_FMUL: case IR_FDIV:
+                    emit_fp_bin(g, i);
+                    break;
+                case IR_FNEG:
+                    emit_fneg(g, i);
+                    break;
+                case IR_FCMP:
+                    emit_fcmp(g, i);
+                    break;
+                case IR_SITOFP:
+                    emit_int_to_fp(g, i, false);
+                    break;
+                case IR_UITOFP:
+                    emit_int_to_fp(g, i, true);
+                    break;
+                case IR_FPTOSI:
+                    emit_fp_to_int(g, i, false);
+                    break;
+                case IR_FPTOUI:
+                    emit_fp_to_int(g, i, true);
+                    break;
                 case IR_ICMP:
                     emit_icmp(g, i);
                     break;
@@ -668,6 +858,7 @@ static void emit_function_body(FnGen *g, const IrFunc *f, PendingReloc **relocs,
                     emit_call(g, i, relocs, nrelocs, caprelocs);
                     break;
                 case IR_TRUNC:
+                case IR_BITCAST:
                     // In the frame-slot model a narrow value is already the low
                     // bits of its 8-byte slot; copying keeps those bits.
                     emit_slot_load(g, ARM64_X9, g->slot[i->u.conv.v], true);
