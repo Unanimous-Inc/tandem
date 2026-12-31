@@ -48,7 +48,8 @@ exited zero with no failing case; a row is green only on that condition.
 Counts recorded at commit `87636864edcc319c86ca7fdb754069ccae10a8f74cfebae902162285c24a27a2`
 (main, 31 December 2026), from a run on `beasted`, with the `cabi.sh`,
 C-ABI export and coroutines rows updated for the own `--c-shared` and
-coroutine units:
+coroutine units, and the `run.sh` and debug-info rows updated for this
+unit's own host-method, assertion and runtime fixes:
 
 ```
 TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tmp/own-suite.md
@@ -56,7 +57,7 @@ TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tm
 
 | suite | LLVM path | own backend | passed | failed | state |
 | --- | --- | --- | ---: | ---: | --- |
-| run.sh | PASS | FAIL | 1035 | 126 | open |
+| run.sh | PASS | FAIL | 1065 | 96 | open |
 | negative.sh | PASS | PASS | 82 | 0 | green |
 | differential.sh | PASS | PASS | 96 | 0 | green |
 | cabi.sh | PASS | PASS | 1 | 0 | green |
@@ -75,7 +76,7 @@ backend at the same commit.
 | --- | --- | --- | ---: | --- |
 | core tier (`--no-std`, `#![no_std]`) | PASS | FAIL | 18/19 | open |
 | alloc tier (`--tier alloc`) | PASS | FAIL | — | open |
-| std tier and full std library | PASS | FAIL | 1035/1161 | open |
+| std tier and full std library | PASS | FAIL | 1065/1161 | open |
 | `--shared` loadable libraries (`tests/plugins.sh`) | PASS | FAIL | — | open |
 | `--c-shared` C-ABI modules (`tests/cabi.sh`) | PASS | PASS | 14/14 | green |
 | C-ABI import (`extern`, `extern module`) | PASS | FAIL | 6/8 | open |
@@ -88,7 +89,7 @@ backend at the same commit.
 | generators (`yield`) | PASS | PASS | 6/6 | green |
 | own IR for every construct (`tandem ir`) | PASS | FAIL | — | open |
 | same program semantics (`tests/differential.sh`) | PASS | PASS | 96/96 | green |
-| debug info (`-g`) | PASS | FAIL | 0/1 | open |
+| debug info (`-g`) | PASS | PASS | 1/1 | green |
 | wasm target (`tandem wasm`) | PASS | FAIL | — | open |
 | assembly listing (`tandem asm`) | PASS | FAIL | — | open |
 | runtime port differentials (`tests/runtime-port.sh`) | PASS | FAIL | 0/10 | open |
@@ -102,6 +103,9 @@ the coroutines row at `655d8147a1dc335faa88aabadf914b1e4a3920c467f08ac4a33a94a99
 (the `coroutine`/`async`/`await` cases through `TANDEM_BACKEND=own`): 23/23
 passed.
 
+The debug-info row was re-run at this unit's head (case 239 through
+`TANDEM_BACKEND=own`): 1/1 passed.
+
 The case sets for the construct rows are the `tests/cases` files that name the
 construct (`regex`, `class`, `closure`/`capture`, `coroutine`/`async`/`await`,
 `generator`/`yield`, `exception`/`throw`/`try`/`catch`/`finally`/`defer`) plus
@@ -114,13 +118,10 @@ capability has no case count the refusal or probe is named below.
 
 The buckets the lowering lanes close, from the same run's grouped failures:
 
-- `run.sh` 1012/1161: 70 IR-verifier dominance failures, 23
-  `cannot capture 'recv'` (UI), 18 assertion failures, 10 `unknown method`,
-  7 cases that expect an error where the own build succeeded, 6 unexpected
-  type errors, 4 not lowered, 3 `has no storage`, 2 exit-status failures
-  (arena limit, undefined label), 2 uncaught exceptions, and 1 each of a range
-  error mismatch, a property read, an FFI f64 argument, an alloca-block
-  verifier refusal and a pinned digest mismatch.
+- `run.sh` 1065/1161: the 10 `unknown method` cases and the 18 assertion
+  failures are closed; the remaining 96 failures are led by IR-verifier
+  dominance refusals, with isolated cases for optional chains, labeled
+  break/continue, constructor checks, and a TUI viewport assertion.
 - `no-std.sh` 18/19: one failure: "the core binary has the program's own
   main". The alloc tier now builds a basic alloc program, but
   `tests/collections.sh` is 2/3 (the collections example segfaults the
