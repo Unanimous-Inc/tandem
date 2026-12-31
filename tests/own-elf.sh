@@ -43,11 +43,12 @@ skip_group() {
     printf 'skip  %s (%s)\n' "$1" "$2"
 }
 
-# The own link drives ld.lld. Find it the way the release build does: the
-# TANDEM_LLD override, the bundled toolchain beside the compiler, then PATH.
-# A runner with no linker skips the link-dependent std groups instead of
-# reporting red; the v5 path allows LLD as the scaffold until the own linker
-# lands.
+# The own link drives the linker TANDEM_LLD names, or GNU ld when it is unset;
+# this suite pins ld.lld while it is the scaffold. Find it the way the release
+# build does: the TANDEM_LLD override, the bundled toolchain beside the
+# compiler, then PATH. A runner with no linker skips the link-dependent std
+# groups instead of reporting red; the v5 path allows LLD as the scaffold until
+# the own linker lands.
 find_lld() {
     if [ -n "${TANDEM_LLD:-}" ]; then
         if [ -x "$TANDEM_LLD" ]; then printf '%s\n' "$TANDEM_LLD"; return 0; fi
