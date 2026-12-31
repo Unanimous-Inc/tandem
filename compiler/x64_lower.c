@@ -1002,7 +1002,7 @@ static IrVal emit_call(L *l, Node *n) {
     (void)pt;
     if ((uint32_t)argc != sig->nparams) {
         for (uint32_t k = (uint32_t)argc; k < sig->nparams && k < 32; k++)
-            args[k] = emit_inst(l, ir_const_int(&l->b, sig->params[k], 0));
+            args[k] = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
         argc = (int)sig->nparams;
     }
     IrVal callv = emit_inst(l, ir_call(&l->b, fm->name, sig, args, (uint32_t)argc, 0));
