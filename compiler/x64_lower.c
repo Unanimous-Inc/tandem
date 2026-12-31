@@ -890,6 +890,47 @@ static IrVal own_ffi_call(L *l, FnNode *fn, NodeVec *args, int line, int col) {
     return own_ffi_result(l, fn->cRet, r, line, col);
 }
 
+// A call into a declared C-ABI module. The generated host shim owns the C
+// calling convention and the conversions; the own IR only passes Tandem values
+// and receives one back.
+static IrVal emit_cabi_module_call(L *l, FnNode *target, NodeVec *args, int line,
+                                   int col) {
+    ExternModule *em = target->cabi;
+    if (!em || !em->fns) {
+        compile_error(line, col, "the own backend cannot resolve an extern module call");
+        return IR_NOVAL;
+    }
+    int fnidx = -1;
+    for (int j = 0; j < em->nfns; j++)
+        if (em->fns[j] == target) {
+            fnidx = j;
+            break;
+        }
+    if (fnidx < 0) {
+        compile_error(line, col, "the own backend cannot resolve '%s' in its extern module",
+                      target->name);
+        return IR_NOVAL;
+    }
+    for (uint32_t i = 0; i < (uint32_t)args->len; i++)
+        if (args->data[i]->kind == N_SPREAD) {
+            compile_error(line, col, "the own backend cannot spread into a C ABI module call yet");
+            return IR_NOVAL;
+        }
+    IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+    IrVal vals[6];
+    for (uint32_t i = 0; i < 6; i++) {
+        if (i < (uint32_t)args->len)
+            vals[i] = as_type(l, emit_expr(l, args->data[i]),
+                              ast_type(args->data[i]), IR_T_I64);
+        else
+            vals[i] = undef;
+    }
+    char name[96];
+    snprintf(name, sizeof name, "own_cabi_call_%d_%d", em->id, fnidx);
+    IrType pt[6] = {IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64};
+    return rt_call(l, name, IR_T_I64, pt, vals, 6);
+}
+
 static IrVal emit_call(L *l, Node *n) {
     int bid = n->as.call.builtinId;
     if (bid == B_PRINTLN) return emit_builtin_print(l, n, true);
@@ -922,6 +963,8 @@ static IrVal emit_call(L *l, Node *n) {
         if (s && (s->kind == SYM_FN || s->constFn))
             target = s->fn ? s->fn : s->constFn;
     }
+    if (target && target->cabi)
+        return emit_cabi_module_call(l, target, &n->as.call.args, n->line, n->col);
     if (target && target->isExtern && !target->cabi) {
         if (target->externLazy) {
             compile_error(n->line, n->col, "the own backend cannot resolve lazy symbol '%s'",
@@ -3226,7 +3269,7 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
         for (int i = 0; i < mm->body.len; i++) {
             Node *st = mm->body.data[i];
             if (st->kind == N_FN_DECL || st->kind == N_DECL ||
-                st->kind == N_EXTERN_DECL)
+                st->kind == N_EXTERN_DECL || st->kind == N_EXTERN_MODULE)
                 continue;
             declare_locals(&l, st);
         }
@@ -3235,7 +3278,9 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
         Module *mm = prog->initOrder.data[mi];
         for (int i = 0; i < mm->body.len && !l.terminated; i++) {
             Node *st = mm->body.data[i];
-            if (st->kind == N_FN_DECL || st->kind == N_EXTERN_DECL) continue;
+            if (st->kind == N_FN_DECL || st->kind == N_EXTERN_DECL ||
+                st->kind == N_EXTERN_MODULE)
+                continue;
             emit_stmt(&l, st);
         }
     }

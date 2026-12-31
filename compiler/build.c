@@ -14,6 +14,7 @@
 #include "ir_verify.h"
 #include "tiny.h"
 #include "macho_exec.h"
+#include "cabi_own.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
@@ -688,6 +689,78 @@ static char *runtime_objects(bool debug) {
     joined[slot] = arena_strdup(paths.data ? paths.data : "");
     free(paths.data);
     return joined[slot];
+}
+
+// The full runtime compiled as hidden PIC objects for an own-backend C-ABI
+// shared object. The ordinary runtime objects are not position independent and
+// keep their symbols visible, which is wrong for a module embedded in another
+// process.
+static char *runtime_objects_pic(void) {
+    const char *dir = runtime_dir();
+    uint64_t h = 1469598103934665603ULL;
+    const char *files[RUNTIME_MAX_FILES];
+    int nfiles = 0;
+    for (int i = 0; RUNTIME_SOURCES[i]; i++) files[nfiles++] = RUNTIME_SOURCES[i];
+    for (int i = 0; RUNTIME_HEADERS[i]; i++) files[nfiles++] = RUNTIME_HEADERS[i];
+    for (int i = 0; i < nfiles; i++) {
+        size_t len = 0;
+        char *text = read_whole(str_fmt("%s/%s", dir, files[i]), &len);
+        if (!text) fatal_error("cannot read runtime/%s", files[i]);
+        hash_bytes(&h, files[i], strlen(files[i]));
+        hash_bytes(&h, text, len);
+        free(text);
+    }
+    hash_bytes(&h, "runtime-pic-hidden-v1", 20);
+    hash_bytes(&h, runtime_level, strlen(runtime_level));
+    const char *sqlite_key = have_sqlite() ? "sqlite=1" : "sqlite=0";
+    hash_bytes(&h, sqlite_key, strlen(sqlite_key));
+
+    char *root = cache_root();
+    mkdir_p(root);
+    char *out_dir = str_fmt("%s/runtime-pic-%016" PRIx64, root, h);
+    mkdir(out_dir, 0755);
+
+    Buf paths;
+    buf_init(&paths);
+    for (int i = 0; RUNTIME_SOURCES[i]; i++) {
+        const char *name = RUNTIME_SOURCES[i];
+        char *obj = str_fmt("%s/%.*s.o", out_dir, (int)(strlen(name) - 2), name);
+        if (i) buf_char(&paths, ' ');
+        buf_str(&paths, obj);
+        if (access(obj, F_OK) == 0) continue;
+        char *tmp = str_fmt("%s.%d", obj, (int)getpid());
+        char *src = str_fmt("%s/%s", dir, name);
+        char *argv[24];
+        int n = 0;
+        argv[n++] = (char *)cc_name();
+        argv[n++] = (char *)runtime_level;
+        argv[n++] = (char *)"-c";
+        argv[n++] = (char *)"-fPIC";
+        argv[n++] = (char *)"-fvisibility=hidden";
+        argv[n++] = (char *)"-fno-strict-aliasing";
+        argv[n++] = (char *)"-fno-omit-frame-pointer";
+        argv[n++] = (char *)"-pthread";
+        if (!have_sqlite()) argv[n++] = (char *)"-DTANDEM_NO_SQLITE";
+        if (!have_zstd()) argv[n++] = (char *)"-DTANDEM_NO_ZSTD";
+        if (!have_lzma()) argv[n++] = (char *)"-DTANDEM_NO_LZMA";
+        argv[n++] = (char *)"-I";
+        argv[n++] = (char *)dir;
+        argv[n++] = src;
+        argv[n++] = (char *)"-o";
+        argv[n++] = tmp;
+        argv[n] = NULL;
+        if (run(argv) != 0) {
+            unlink(tmp);
+            fatal_error("failed to compile PIC runtime/%s", name);
+        }
+        if (rename(tmp, obj) != 0) {
+            unlink(tmp);
+            fatal_error("cannot cache PIC runtime/%s: %s", name, strerror(errno));
+        }
+    }
+    char *joined = arena_strdup(paths.data ? paths.data : "");
+    free(paths.data);
+    return joined;
 }
 
 static char *alloc_runtime_objects(bool debug) {
@@ -1373,16 +1446,145 @@ int build_library(const char *path, const char *out_path, const char *opt, bool 
     return status;
 }
 
+// The own-backend C-ABI module: the Tandem code is lowered to own IR and
+// assembled by our assembler, while a generated C boundary unit supplies the
+// System V entry points (aggregate returns, callbacks) and the runtime's
+// hidden PIC objects. The result is linked directly as a shared object.
+static int build_c_library_own(Analyzed *analyzed, CAbiSurface *surface,
+                               const char *out_path, const char *opt, bool keep) {
+    IrModule *mod = x64_lower_program(analyzed, TIER_STD);
+    if (!mod) return 1;
+    IrVerifyError verr;
+    if (!ir_verify(mod, &verr)) {
+        ir_verify_report(stderr, &verr);
+        ir_module_free(mod);
+        return 1;
+    }
+    opt_optimize(mod, opt);
+    if (!ir_verify(mod, &verr)) {
+        ir_verify_report(stderr, &verr);
+        ir_module_free(mod);
+        return 1;
+    }
+    Buf asm_text;
+    buf_init(&asm_text);
+    bool ok = x64_emit_module(mod, &asm_text);
+    ir_module_free(mod);
+    if (!ok) {
+        fprintf(stderr, "tandem: the own backend could not lower this C ABI module\n");
+        free(asm_text.data);
+        return 1;
+    }
+
+    char *asm_path = str_fmt("%s.cabi.s", out_path);
+    write_file(asm_path, asm_text.data ? asm_text.data : "", asm_text.len);
+    char *prog_obj = str_fmt("%s.cabi.o", out_path);
+    char aerr[256] = "";
+    if (!own_assemble_object(asm_text.data ? asm_text.data : "", prog_obj, aerr, sizeof aerr)) {
+        fprintf(stderr, "tandem: own assembler: %s\n", aerr);
+        free(asm_text.data);
+        if (!keep) unlink(asm_path);
+        return 1;
+    }
+    free(asm_text.data);
+
+    const char *modname = cabi_surface_module(surface);
+    char *wrap_header = str_fmt("%s.cabi.wrap.h", out_path);
+    if (cabi_write_header(surface, wrap_header) != 0) {
+        fprintf(stderr, "tandem: cannot write %s\n", wrap_header);
+        if (!keep) { unlink(asm_path); unlink(prog_obj); }
+        return 1;
+    }
+    Buf shim;
+    buf_init(&shim);
+    cabi_own_generate_shim(surface, wrap_header, &shim);
+    char *shim_c = str_fmt("%s.cabi.wrap.c", out_path);
+    write_file(shim_c, shim.data ? shim.data : "", shim.len);
+    free(shim.data);
+
+    char *shim_obj = str_fmt("%s.cabi.wrap.o", out_path);
+    char *cargv[16];
+    int cn = 0;
+    cargv[cn++] = (char *)cc_name();
+    cargv[cn++] = (char *)opt;
+    cargv[cn++] = (char *)"-fPIC";
+    cargv[cn++] = (char *)"-fvisibility=hidden";
+    cargv[cn++] = (char *)"-fno-strict-aliasing";
+    cargv[cn++] = (char *)"-c";
+    cargv[cn++] = shim_c;
+    cargv[cn++] = (char *)"-o";
+    cargv[cn++] = shim_obj;
+    cargv[cn] = NULL;
+    int status = run(cargv);
+
+    char *objects[RUNTIME_MAX_FILES + 20];
+    int nobjects = 0;
+    if (status == 0) {
+        objects[nobjects++] = prog_obj;
+        objects[nobjects++] = shim_obj;
+        char *joined = runtime_objects_pic();
+        char *rt[RUNTIME_MAX_FILES];
+        split_paths(joined, rt, RUNTIME_MAX_FILES - 2);
+        for (int i = 0; rt[i] && nobjects < RUNTIME_MAX_FILES + 2; i++) objects[nobjects++] = rt[i];
+        char *tdm_joined = runtime_tdm_objects();
+        char *tdm_objs[RUNTIME_MAX_FILES];
+        split_paths(tdm_joined, tdm_objs, RUNTIME_MAX_FILES - 1);
+        for (int i = 0; tdm_objs[i] && nobjects < RUNTIME_MAX_FILES + 18; i++)
+            objects[nobjects++] = tdm_objs[i];
+    }
+
+    char *version_script = str_fmt("%s.cabi.ver", out_path);
+    if (status == 0) {
+        char *vs = str_fmt("{\n  global: tdm_%s_*; tdm_manifest;\n  local: *;\n};\n", modname);
+        write_file(version_script, vs, strlen(vs));
+    }
+
+    if (status == 0) {
+        const char *libs[16];
+        int nlibs = 0;
+        libs[nlibs++] = "-lc";
+        libs[nlibs++] = "-lm";
+        libs[nlibs++] = "-ldl";
+        libs[nlibs++] = "-lpthread";
+        libs[nlibs++] = "-lgcc";
+        if (have_sqlite()) libs[nlibs++] = "-lsqlite3";
+        if (have_zstd()) libs[nlibs++] = "-lzstd";
+        if (have_lzma()) libs[nlibs++] = "-llzma";
+        const char *flags[] = {"-z", "notext", "-z", "nodelete"};
+        LldLink spec;
+        memset(&spec, 0, sizeof spec);
+        spec.out_path = out_path;
+        spec.objects = (const char *const *)objects;
+        spec.nobjects = nobjects;
+        spec.libs = libs;
+        spec.nlibs = nlibs;
+        spec.flags = flags;
+        spec.nflags = 4;
+        spec.shared = true;
+        spec.version_script = version_script;
+        char lerr[256] = "";
+        status = lld_link(&spec, lerr, sizeof lerr);
+        if (status != 0)
+            fprintf(stderr, "tandem: own shared link failed: %s\n",
+                    lerr[0] ? lerr : lld_link_tool());
+    }
+    if (!keep) {
+        unlink(asm_path);
+        unlink(prog_obj);
+        unlink(wrap_header);
+        unlink(shim_c);
+        unlink(shim_obj);
+        unlink(version_script);
+    }
+    return status;
+}
+
 // Build `path` into a C-ABI module: the entry module's exports as plain C
 // functions, a TDMCAB1 manifest, the fixed init/free/last_error entries, and
 // the runtime itself linked in, hidden, so any process can load the object.
 // Returns the clang status.
 int build_c_library(const char *path, const char *out_path, const char *opt, bool keep,
                     const char *header_path) {
-    if (build_backend() == 1) {
-        fprintf(stderr, "tandem: the own backend does not support --c-shared yet\n");
-        return 1;
-    }
     build_set_level(opt);
     Program prog;
     memset(&prog, 0, sizeof prog);
@@ -1398,6 +1600,8 @@ int build_c_library(const char *path, const char *out_path, const char *opt, boo
     CAbiSurface *surface = cabi_surface(&analyzed);
     if (header_path && cabi_write_header(surface, header_path) != 0)
         fatal_error("cannot write %s: %s", header_path, strerror(errno));
+    if (build_backend() == 1)
+        return build_c_library_own(&analyzed, surface, out_path, opt, keep);
     Buf ir;
     buf_init(&ir);
     generate_cabi_library_ir(&analyzed, surface, &ir);
@@ -1615,10 +1819,43 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     }
     free(asm_text.data);
 
+    char *host_shim_c = NULL, *host_shim_obj = NULL;
+    Buf host_shim;
+    buf_init(&host_shim);
+    if (cabi_own_generate_host_shim(analyzed, &host_shim)) {
+        host_shim_c = str_fmt("%s.cabi-host.c", out_path);
+        write_file(host_shim_c, host_shim.data ? host_shim.data : "", host_shim.len);
+        host_shim_obj = str_fmt("%s.cabi-host.o", out_path);
+        char *cargv[16];
+        int cn = 0;
+        cargv[cn++] = (char *)cc_name();
+        cargv[cn++] = (char *)opt;
+        cargv[cn++] = (char *)"-fPIC";
+        cargv[cn++] = (char *)"-fno-strict-aliasing";
+        cargv[cn++] = (char *)"-c";
+        cargv[cn++] = host_shim_c;
+        cargv[cn++] = (char *)"-o";
+        cargv[cn++] = host_shim_obj;
+        cargv[cn] = NULL;
+        if (run(cargv) != 0) {
+            fprintf(stderr, "tandem: the own backend could not compile the extern module shim\n");
+            if (!keep) {
+                unlink(asm_path);
+                unlink(obj_path);
+                unlink(host_shim_c);
+                unlink(host_shim_obj);
+            }
+            free(host_shim.data);
+            return 1;
+        }
+    }
+    free(host_shim.data);
+
     // Link directly through compiler/link.c: no clang driver for the program.
     char *objects[RUNTIME_MAX_FILES];
     int nobjects = 0;
     objects[nobjects++] = obj_path;
+    if (host_shim_obj) objects[nobjects++] = host_shim_obj;
     if (tier == TIER_ALLOC) {
         char *joined = arena_strdup(alloc_runtime_objects(debug));
         char *rt[RUNTIME_MAX_FILES];
@@ -1681,7 +1918,12 @@ static int build_own(const char *out_path, const char *opt, bool keep, bool debu
     char lerr[256] = "";
     int status = lld_link(&spec, lerr, sizeof lerr);
     if (status != 0) fprintf(stderr, "tandem: own link failed: %s\n", lerr[0] ? lerr : lld_link_tool());
-    if (!keep) { unlink(asm_path); unlink(obj_path); }
+    if (!keep) {
+        unlink(asm_path);
+        unlink(obj_path);
+        if (host_shim_c) unlink(host_shim_c);
+        if (host_shim_obj) unlink(host_shim_obj);
+    }
     return status;
 }
 

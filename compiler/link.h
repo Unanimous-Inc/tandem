@@ -22,6 +22,8 @@ typedef struct {
     int nlibs;
     const char *const *flags;    // extra linker flags, placed after -o
     int nflags;
+    bool shared;                 // link a relocatable shared object instead of a PIE
+    const char *version_script;  // optional --version-script file
 } LldLink;
 
 // Link an x86-64 ELF64 PIE executable by driving the linker directly.
