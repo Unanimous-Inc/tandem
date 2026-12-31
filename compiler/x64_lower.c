@@ -2807,21 +2807,31 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     ir_builder_init(&l->b, l->mod, irf);
     IrBlock *entry = ir_func_entry(irf);
     ir_builder_at(&l->b, entry);
+    emit_here_file(l, fn->mod ? fn->mod->path : NULL);
     install_globals(l);
 
+    IrVal methodClosure = IR_NOVAL;
+    if (fn->owner) {
+        const char *mname = fn->name ? fn->name : "constructor";
+        IrVal ma[2] = {(IrVal)0, cstring_ptr(l, mname)};
+        IrType mp[2] = {IR_T_I64, IR_T_PTR};
+        methodClosure = rt_call(l, "tandem_method_closure", IR_T_I64, mp, ma, 2);
+    }
     for (int i = 0; i < fn->captures.len; i++) {
         Sym *cs = fn->captures.data[i];
         Var *gv = cs ? var_find(l, cs->id) : NULL;
         if (gv && gv->is_global) continue;
-        if (cs && (cs->kind == SYM_FN || cs->constFn || cs->kind == SYM_CLASS))
+        if (cs && (cs->kind == SYM_FN || cs->constFn))
             continue;
-        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
-        IrVal cell = x64_closure_get_cell(&l->b, 0, (uint32_t)i);
+        IrVal slot = entry_alloca(l, 8, 8);
+        IrVal cell = x64_closure_get_cell(&l->b,
+                                          fn->owner ? methodClosure : (IrVal)0,
+                                          (uint32_t)i);
         ir_store(&l->b, slot, cell, 8);
         var_add_cell(l, cs ? cs->id : -1, slot);
     }
     if (fn->recvParam && fn->recvParam->sym && !var_find(l, fn->recvParam->sym->id)) {
-        IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+        IrVal slot = entry_alloca(l, 8, 8);
         int sid = fn->recvParam->sym->id;
         if (fn->recvParam->sym->captured) {
             IrVal cell = x64_closure_cell_new(&l->b, 0);
