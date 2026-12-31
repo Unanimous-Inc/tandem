@@ -1175,6 +1175,18 @@ static IrVal emit_closure_value(L *l, FnNode *fn) {
                             : 0xffffffffu;
     IrVal closure = x64_closure_new(&l->b, irf->name, (uint32_t)fn->params.len,
                                     flags, ncap, min_args, max_args);
+    if (fn->info) {
+        IrVal mask = emit_inst(l, ir_const_int(&l->b, IR_T_I64, 0x0000FFFFFFFFFFFFLL));
+        IrVal raw = emit_inst(l, ir_bin(&l->b, IR_AND, closure, mask));
+        IrVal ptr = emit_inst(l, ir_inttoptr(&l->b, raw));
+        IrVal slot = emit_inst(l, ir_gep_const(&l->b, ptr, OFF_FN_LENGTH));
+        ir_store(&l->b, slot, i32_const(l, fn->info->jsLength), 4);
+    }
+    if (fn->name) {
+        IrVal nargs[2] = {closure, cstring_ptr(l, fn->name)};
+        IrType npt[2] = {IR_T_I64, IR_T_PTR};
+        rt_call_void(l, "tandem_closure_set_name", npt, nargs, 2);
+    }
     for (uint32_t k = 0; k < ncap; k++) {
         Sym *cs = fn->captures.data[k];
         Var *v = cs ? var_find(l, cs->id) : NULL;
