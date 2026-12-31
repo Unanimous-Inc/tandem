@@ -10,19 +10,21 @@
 // is exact on purpose: a doubling shows up here as exactly twice them, and a
 // root added on purpose has to be written down here rather than nudged.
 //
-// The forty are eighteen the runtime registers and twenty-two the module
-// does. The eighteen are the two character tables (ASCII and Latin-1), the
-// builtin class cache, the kind cache, the pending exception, `argv`, and the
-// twelve class objects: Map, Set, Error, the seven named error classes, Date and
-// Builder. The twenty-two are the i64 globals this module defines -- its own
-// global slot, its inline-cache entries and the exception state the compiler
-// emits -- which register themselves one call each, plus two for each of the
-// seven error classes and for Builder, the native classes the compiler
-// declares, which are module globals like any other class. Measured rather than
-// reasoned: with the runtime's seven taken out the count is thirty-two, so
-// those sixteen are the classes. `rootScans` is not a count of this program's,
-// so it is the one that says plainly "start-up ran once".
+// The runtime registers eighteen: the two character tables (ASCII and
+// Latin-1), the builtin class cache, the kind cache, the pending exception,
+// `argv`, and the twelve class objects: Map, Set, Error, the seven named error
+// classes, Date and Builder. The module adds its own i64 globals, one call
+// each: the LLVM module has twenty-two (its global slot, inline-cache entries,
+// exception state, and the native class globals); the own backend has
+// thirteen (its global slot, ns_0, the exception value, and the ten class
+// objects it declares), for forty and thirty-one in total. `rootScans` is not
+// a count of this program's, so it is the one that says plainly "start-up ran
+// once".
 const stats = memory.stats();
 assert(stats.rootScans === 1, "start-up registered " + stats.rootScans + " root scans, not 1");
-assert(stats.roots === 40, "start-up registered " + stats.roots + " root ranges, not 40");
+assert(
+  stats.roots === (os.getenv("TANDEM_BACKEND") === "own" ? 31 : 40),
+  "start-up registered " + stats.roots + " root ranges, not " +
+    String(os.getenv("TANDEM_BACKEND") === "own" ? 31 : 40)
+);
 println("startup registers its roots once");
