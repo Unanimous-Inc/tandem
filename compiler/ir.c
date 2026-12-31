@@ -325,6 +325,7 @@ IrGlobal *ir_module_global(IrModule *m, const char *name, uint64_t size,
     g->align = align ? align : 1;
     g->is_const = is_const;
     g->is_extern = is_extern;
+    g->ptr_init = NULL;
     if (init && init_len) {
         uint8_t *copy = (uint8_t *)ir_alloc(m, init_len);
         memcpy(copy, init, init_len);
@@ -1317,6 +1318,7 @@ static void print_global(Pbuf *b, const IrGlobal *g, const char *ind) {
     if (g->is_internal) pb_str(b, "internal ");
     pb_printf(b, "global @%s align %u size %llu", g->name, g->align,
               (unsigned long long)g->size);
+    if (g->ptr_init) pb_printf(b, " ptr @%s", g->ptr_init);
     if (g->init && g->init_len) {
         pb_str(b, " data");
         for (uint32_t i = 0; i < g->init_len; i++) pb_printf(b, " %u", g->init[i]);
@@ -2354,6 +2356,13 @@ static bool parse_global(Parser *ps, bool is_extern, bool is_const, bool is_inte
     }
     uint64_t size = (uint64_t)ps->cur.ival;
     advance(ps);
+    char *ptr_init = NULL;
+    if (is_ident(ps, "ptr")) {
+        advance(ps);
+        char target[128];
+        if (!parse_symbol(ps, target, sizeof target)) return false;
+        ptr_init = ir_strdup(ps->mod, target);
+    }
     uint8_t *data = NULL;
     uint32_t dlen = 0, dcap = 0;
     if (is_ident(ps, "data")) {
@@ -2381,6 +2390,7 @@ static bool parse_global(Parser *ps, bool is_extern, bool is_const, bool is_inte
     IrGlobal *g = ir_module_global(ps->mod, name, size, align, is_const, is_extern,
                                    data, dlen);
     g->is_internal = is_internal;
+    g->ptr_init = ptr_init;
     return true;
 }
 
