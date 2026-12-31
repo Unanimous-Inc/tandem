@@ -124,7 +124,9 @@ the object layouts it shares with the runtime do not change.
 
 **What changes.** The IR is not LLVM text, and it drops LLVM's machinery:
 alloca-based locals are promoted in our own local-promotion pass
-(`compiler/opt_promote.c`) instead of mem2reg; TBAA metadata, `noundef`/`nocapture`-style attributes, opaque-pointer
+(`compiler/opt_promote.c`) instead of mem2reg; reference-capable slots stay
+memory so the collector's stack map keeps their root, and a slot whose
+promotion would need a self-referential phi arm stays a slot; TBAA metadata, `noundef`/`nocapture`-style attributes, opaque-pointer
 GEP chains and `-O3`-level LLVM passes are gone. The passes are ours, each
 optional and separately measured, in this order:
 
