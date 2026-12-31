@@ -475,7 +475,7 @@ static void declare_locals(L *l, Node *n) {
     if (n->kind == N_DECL) {
         Sym *s = n->as.decl.sym;
         if (s && !var_find(l, s->id)) {
-            IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+            IrVal slot = entry_alloca(l, 8, 8);
             IrType ty = ast_type(n->as.decl.init);
             if (l->std_tier) ty = IR_T_I64;
             if (s->captured) var_add_cell(l, s->id, slot);
@@ -499,7 +499,7 @@ static void declare_locals(L *l, Node *n) {
     if (n->kind == N_FOR_OF) {
         Sym *s = n->as.forOf.sym;
         if (s && !var_find(l, s->id)) {
-            IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+            IrVal slot = entry_alloca(l, 8, 8);
             if (s->captured) var_add_cell(l, s->id, slot);
             else var_add(l, s->id, slot, IR_T_I64, false, NULL);
         }
@@ -509,7 +509,7 @@ static void declare_locals(L *l, Node *n) {
     if (n->kind == N_CLASS_DECL) {
         ClassDecl *cls = n->as.classDecl.cls;
         if (cls && cls->sym && !var_find(l, cls->sym->id)) {
-            IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+            IrVal slot = entry_alloca(l, 8, 8);
             if (cls->sym->captured) var_add_cell(l, cls->sym->id, slot);
             else var_add(l, cls->sym->id, slot, IR_T_I64, false, NULL);
         }
@@ -523,7 +523,7 @@ static void declare_locals(L *l, Node *n) {
     if (n->kind == N_TRY) {
         Sym *cs = n->as.tryStmt.sym;
         if (cs && !var_find(l, cs->id)) {
-            IrVal slot = emit_inst(l, ir_alloca(&l->b, 8, 8));
+            IrVal slot = entry_alloca(l, 8, 8);
             if (cs->captured) var_add_cell(l, cs->id, slot);
             else var_add(l, cs->id, slot, IR_T_I64, false, NULL);
         }
