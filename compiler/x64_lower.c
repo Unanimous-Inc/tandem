@@ -2585,6 +2585,27 @@ static bool cur_block_terminated(L *l) {
     return b && b->last && ir_op_is_terminator(b->last->op);
 }
 
+static IrVal resolve_param_default(L *l, Param *p, IrVal arg) {
+    if (!p->def || !l->std_tier) return arg;
+    IrVal slot = entry_alloca(l, 8, 8);
+    ir_store(&l->b, slot, arg, 8);
+    IrVal undef = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+    IrVal isnull = emit_inst(l, ir_icmp(&l->b, IR_ICMP_EQ, arg, undef));
+    IrBlock *defb = ir_block_new(l->f, NULL);
+    IrBlock *join = ir_block_new(l->f, NULL);
+    ir_condbr(&l->b, isnull, defb, join);
+    l->terminated = true;
+    ir_builder_at(&l->b, defb);
+    l->terminated = false;
+    IrVal dv = as_type(l, emit_expr(l, p->def), ast_type(p->def), IR_T_I64);
+    ir_store(&l->b, slot, dv, 8);
+    if (!cur_block_terminated(l)) ir_br(&l->b, join);
+    l->terminated = true;
+    ir_builder_at(&l->b, join);
+    l->terminated = false;
+    return emit_inst(l, ir_load(&l->b, slot, IR_T_I64, 8));
+}
+
 static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     FnMap *fm = fn_find(l, fn);
     if (fm) return fm->irf;
