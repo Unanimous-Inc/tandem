@@ -1254,6 +1254,8 @@ static void emit_class_decl(L *l, ClassDecl *cls) {
             ir_store(&l->b, slot, cv, 8);
             var_add(l, cls->sym->id, slot, IR_T_I64, false, NULL);
         }
+        IrVal ca = class_global_addr(l, cls);
+        ir_store(&l->b, ca, cv, 8);
     }
     if (cls->statics.len && cls->staticInitFn) {
         IrFunc *sif = ensure_closure_fn(l, cls->staticInitFn);
