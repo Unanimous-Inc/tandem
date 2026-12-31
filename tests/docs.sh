@@ -472,8 +472,8 @@ group_flags() {
     while IFS= read -r f; do
         [ -n "$f" ] || continue
         grep -qxF -- "$f" "$work/doc-flags-set.txt" && continue
-        bad "flags: \`$f\` is printed by \`tandem --help\` and README.md does not document it" \
-            "the help text lists $f; add it to the table under \`### Flags\` in README.md"
+        bad "flags: \`$f\` is printed by \`tandem --help\` and SPEC.md does not document it" \
+            "the help text lists $f; add it to the table under \`### Flags\` in SPEC.md"
     done < "$work/help-flags-set.txt"
 }
 
