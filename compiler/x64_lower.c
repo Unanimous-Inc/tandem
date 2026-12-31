@@ -955,7 +955,24 @@ static IrVal emit_call(L *l, Node *n) {
                 : emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
         return emit_inst(l, ir_call(&l->b, mf->name, mf->sig, vals, 8, 0));
     }
-    if (l->std_tier && target && !target->isDecl) {
+    FnMap *fm = target ? fn_find(l, target) : NULL;
+    bool rest_call = fm && target && target->isDecl && target->info && target->info->isMem;
+    for (int i = 0; rest_call && i < (int)target->params.len; i++)
+        if (!target->params.data[i]->rest) rest_call = false;
+    if (l->std_tier && rest_call) {
+        IrVal argc = IR_NOVAL;
+        IrVal argv = emit_argv_ptr(l, &n->as.call.args, &argc);
+        IrVal zero = emit_inst(l, ir_const_int(&l->b, IR_T_I32, 0));
+        IrVal rargs[3] = {argv, zero, argc};
+        IrType rpt[3] = {IR_T_PTR, IR_T_I32, IR_T_I32};
+        IrVal arr = rt_call(l, "tandem_array_from_range", IR_T_I64, rpt, rargs, 3);
+        IrSig *sig = fm->irf->sig;
+        IrVal callv = emit_inst(l, ir_call(&l->b, fm->name, sig, &arr, 1, 0));
+        exc_check(l);
+        return callv;
+    }
+    bool coroutine_fn = target && (target->isGenerator || target->isAsync);
+    if (l->std_tier && target && (!target->isDecl || !fm || coroutine_fn)) {
         IrVal fnv = as_type(l, emit_expr(l, callee), ast_type(callee), IR_T_I64);
         IrVal argc = IR_NOVAL;
         IrVal argv = emit_argv_ptr(l, &n->as.call.args, &argc);
