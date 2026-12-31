@@ -2008,6 +2008,30 @@ static IrVal emit_expr(L *l, Node *n) {
             IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
             return rt_call(l, "tandem_iter_begin", IR_T_I64, pt, args, 3);
         }
+        case N_REST: {
+            IrVal src = as_type(l, emit_expr(l, n->as.rest.source),
+                                ast_type(n->as.rest.source), IR_T_I64);
+            if (!n->as.rest.object) {
+                if (n->as.rest.iter) {
+                    IrVal args[3] = {src, i32_const(l, n->line), i32_const(l, n->col)};
+                    IrType pt[3] = {IR_T_I64, IR_T_I32, IR_T_I32};
+                    return rt_call(l, "tandem_spread", IR_T_I64, pt, args, 3);
+                }
+                IrVal args[2] = {src, i32_const(l, n->as.rest.from)};
+                IrType pt[2] = {IR_T_I64, IR_T_I32};
+                return rt_call(l, "tandem_array_rest", IR_T_I64, pt, args, 2);
+            }
+            IrVal obj = rt_call(l, "tandem_objmap_new", IR_T_I64, NULL, NULL, 0);
+            IrVal args[4] = {obj, src, i32_const(l, n->line), i32_const(l, n->col)};
+            IrType p4[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+            rt_call_void(l, "tandem_objmap_spread", p4, args, 4);
+            for (int i = 0; i < n->as.rest.keys.len; i++) {
+                IrVal da[2] = {obj, cstring_ptr(l, n->as.rest.keys.data[i])};
+                IrType dp[2] = {IR_T_I64, IR_T_PTR};
+                rt_call(l, "tandem_objmap_delete", IR_T_I1, dp, da, 2);
+            }
+            return obj;
+        }
         case N_PAT_SLOT: {
             IrVal it = as_type(l, emit_expr(l, n->as.patSlot.iter),
                                ast_type(n->as.patSlot.iter), IR_T_I64);
