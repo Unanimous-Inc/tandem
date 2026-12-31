@@ -85,6 +85,7 @@ test-tools: bin/tandem
 	./tests/opt-promote.sh
 	./tests/ir-dce.sh
 	./tests/opt-bounds-tests.sh
+	./tests/opt-tests.sh
 	./tests/own-elf.sh
 	./tests/tiny.sh
 	./tests/elf.sh
@@ -103,6 +104,10 @@ test-ir:
 # Bounds-check elision end to end through the own backend.
 test-opt-bounds: bin/tandem
 	./tests/opt-bounds.sh
+
+# The own-IR optimization pipeline: pass order, switching, record and trace.
+test-opt:
+	./tests/opt-tests.sh
 
 # The IR verifier refusal suite (tests/ir, cases 2500-2519).
 test-ir-verify: bin/tandem
@@ -256,4 +261,4 @@ clean:
 
 -include $(DEPS)
 
-.PHONY: all test test-tools test-no-toolchain test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-x64-abi test-pool test-pool-tsan test-guard test-gc test-eh examples bench bench-legacy bench-suite bench-22 clean
+.PHONY: all test test-tools test-opt test-no-toolchain test-docs test-site-docs test-negative test-differential test-leaks test-leaks-stress test-fuzz test-x64-abi test-pool test-pool-tsan test-guard test-gc test-eh examples bench bench-legacy bench-suite bench-22 clean

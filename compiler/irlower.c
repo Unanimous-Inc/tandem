@@ -1023,6 +1023,7 @@ IrModule *ir_lower_core(Analyzed *a, int tier) {
     c.tier = tier;
     c.mod = c.prog->mainModule;
     c.m = ir_module_new();
+    c.m->core_tier = true;
     if (tier != TIER_CORE)
         compile_error(0, 0,
                       "the alloc tier is not implemented in this build: only core and std "

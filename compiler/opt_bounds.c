@@ -1,4 +1,5 @@
 #include "opt_bounds.h"
+#include "opt.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -714,4 +715,14 @@ int opt_bounds_run(IrModule *m) {
         free(c.reach);
     }
     return total;
+}
+
+// Pipeline hook (compiler/opt.h): the pass reports how many bounds checks it
+// removed, which is the count the driver's pass record carries.
+OptPassResult opt_bounds(IrModule *m) {
+    OptPassResult r = {false, 0};
+    int removed = opt_bounds_run(m);
+    r.changed = removed > 0;
+    r.edits = removed > 0 ? (uint32_t)removed : 0;
+    return r;
 }

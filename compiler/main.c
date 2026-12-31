@@ -24,7 +24,7 @@
 #include "ir_verify.h"
 
 void compile_to_ir(const char *path, Buf *out);
-int compile_ir_command(const char *path, Buf *out);
+int compile_ir_command(const char *path, const char *opt, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 int build_cached(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 int build_macho_exec(const char *path, const char *out_path);
@@ -428,7 +428,7 @@ int main(int argc, char **argv) {
         } else {
             Buf ir;
             buf_init(&ir);
-            status = compile_ir_command(file, &ir);
+            status = compile_ir_command(file, opt, &ir);
             if (status == 0) fwrite(ir.data ? ir.data : "", 1, ir.len, stdout);
         }
     } else if (strcmp(command, "asm") == 0) {

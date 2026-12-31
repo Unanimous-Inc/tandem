@@ -2,10 +2,11 @@
 # Differential test for the IR constant-folding pass (compiler/opt_fold.c).
 #
 # Every case in tests/cases is compiled twice through the own backend -- once
-# unoptimized, once with TANDEM_OPT_FOLD=1 -- and the two compile results and
-# program outcomes must agree: same compile verdict, same exit status, same
-# stdout, same stderr. The unoptimized run is the reference, so a case the own
-# backend already rejects must reject identically on both sides.
+# with no IR pass (TANDEM_OPT_PASSES=none), once with the fold pass alone
+# (TANDEM_OPT_PASSES=fold) -- and the two compile results and program outcomes
+# must agree: same compile verdict, same exit status, same stdout, same stderr.
+# The unoptimized run is the reference, so a case the own backend already
+# rejects must reject identically on both sides.
 #
 #   ./tests/opt-fold-diff.sh                 every case
 #   ./tests/opt-fold-diff.sh FILE...         selected cases
@@ -42,10 +43,10 @@ now_ms() {
 compile_one() {
     local file=$1 out=$2 errout=$3 mode=$4
     if [ "$mode" = on ]; then
-        env TANDEM_BACKEND=own TANDEM_OPT_FOLD=1 "$tandem" build "$file" -o "$out" -O1 \
+        env TANDEM_BACKEND=own TANDEM_OPT_PASSES=fold "$tandem" build "$file" -o "$out" -O1 \
             >/dev/null 2>"$errout"
     else
-        env TANDEM_BACKEND=own "$tandem" build "$file" -o "$out" -O1 \
+        env TANDEM_BACKEND=own TANDEM_OPT_PASSES=none "$tandem" build "$file" -o "$out" -O1 \
             >/dev/null 2>"$errout"
     fi
 }

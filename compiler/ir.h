@@ -293,6 +293,7 @@ struct IrModule {
     IrGlobal *globals_tail;
     IrFunc *funcs;
     IrFunc *funcs_tail;
+    bool core_tier; // lowered for the core tier: no collector, so slots hold no GC root
     void *arena; // chunk list, private to ir.c
 };
 

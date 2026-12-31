@@ -11,6 +11,7 @@
 //   0               the pass is off (the -O0 column)
 //   N > 0           the pass runs with N as the cost threshold
 #include "opt_inline.h"
+#include "opt.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -263,6 +264,29 @@ static bool inline_call(IrModule *m, IrFunc *caller, IrInst *call, IrFunc *calle
     uint32_t narms = 0;
     IrBlock *entry = caller->blocks[0];
 
+    // Two phases: create every cloned instruction and assign its fresh value
+    // id first, then fill the operands. A phi arm can name a value defined in
+    // a later block (promotion puts loop-header phis in front of their
+    // back-edge values), so the value map has to be complete before any
+    // operand is mapped.
+    uint32_t ncallee_insts = 0;
+    for (uint32_t bi = 0; bi < callee->nblocks; bi++)
+        for (const IrInst *src = callee->blocks[bi]->first; src; src = src->next)
+            ncallee_insts++;
+    typedef struct {
+        const IrInst *src;
+        IrInst *clone;
+        uint32_t block_index;
+    } PendingClone;
+    PendingClone *pending = (PendingClone *)malloc(
+        (size_t)(ncallee_insts ? ncallee_insts : 1) * sizeof *pending);
+    if (!pending) {
+        free(arms);
+        free(bmap);
+        free(vmap);
+        return false;
+    }
+    uint32_t npending = 0;
     for (uint32_t bi = 0; bi < callee->nblocks; bi++) {
         const IrBlock *cb = callee->blocks[bi];
         IrBlock *dest = bmap[bi];
@@ -277,32 +301,43 @@ static bool inline_call(IrModule *m, IrFunc *caller, IrInst *call, IrFunc *calle
                 place_entry_alloca(entry, c);
                 continue;
             }
-            if (src->op == IR_RET) {
-                IrInst *c = inst_new(m, IR_BR, IR_T_VOID, dest);
-                c->u.br.dest = cont;
-                ir_inst_append(dest, c);
-                if (src->u.ret.val != IR_NOVAL) {
-                    arms[narms].val = map_val(vmap, callee->nvalues, src->u.ret.val);
-                    arms[narms].block = dest;
-                    narms++;
-                }
-                continue;
-            }
             IrInst *c = inst_new(m, src->op, src->type, dest);
-            if (src->op == IR_BR)
-                c->u.br.dest = bmap[src->u.br.dest->id];
-            else if (src->op == IR_UNREACHABLE)
-                ;
-            else
-                clone_operands(m, c, src, vmap, callee->nvalues, bmap, callee->nblocks);
             if (src->id != IR_NOVAL) {
                 IrVal id = add_value(m, caller, src->type, c, dest);
                 c->id = id;
                 vmap[src->id] = id;
             }
-            ir_inst_append(dest, c);
+            pending[npending].src = src;
+            pending[npending].clone = c;
+            pending[npending].block_index = bi;
+            npending++;
         }
     }
+    for (uint32_t k = 0; k < npending; k++) {
+        const IrInst *src = pending[k].src;
+        IrInst *c = pending[k].clone;
+        IrBlock *dest = bmap[pending[k].block_index];
+        if (src->op == IR_RET) {
+            c->op = IR_BR;
+            c->type = IR_T_VOID;
+            c->u.br.dest = cont;
+            ir_inst_append(dest, c);
+            if (src->u.ret.val != IR_NOVAL) {
+                arms[narms].val = map_val(vmap, callee->nvalues, src->u.ret.val);
+                arms[narms].block = dest;
+                narms++;
+            }
+            continue;
+        }
+        if (src->op == IR_BR)
+            c->u.br.dest = bmap[src->u.br.dest->id];
+        else if (src->op == IR_UNREACHABLE)
+            ;
+        else
+            clone_operands(m, c, src, vmap, callee->nvalues, bmap, callee->nblocks);
+        ir_inst_append(dest, c);
+    }
+    free(pending);
 
     // Successors of the split block now see `cont` as their predecessor.
     for (uint32_t bi = 0; bi < caller->nblocks; bi++) {
@@ -322,13 +357,20 @@ static bool inline_call(IrModule *m, IrFunc *caller, IrInst *call, IrFunc *calle
         }
     }
 
-    // Move the remainder of the split block into the continuation.
+    // Move the remainder of the split block into the continuation. An alloca
+    // in that tail (the lowering can place one after the call in the entry
+    // block) has to stay in the entry block, so it moves there instead.
     IrInst *cur = call->next;
     while (cur) {
         IrInst *next = cur->next;
         ir_inst_remove(cur);
-        ir_inst_append(cont, cur);
-        if (cur->id != IR_NOVAL) caller->values[cur->id].block = cont;
+        if (cur->op == IR_ALLOCA) {
+            cur->block = entry;
+            place_entry_alloca(entry, cur);
+        } else {
+            ir_inst_append(cont, cur);
+            if (cur->id != IR_NOVAL) caller->values[cur->id].block = cont;
+        }
         cur = next;
     }
     ir_inst_remove(call);
@@ -427,4 +469,14 @@ int opt_inline_module(IrModule *m) {
     }
     free(cands);
     return inlined;
+}
+
+// Pipeline hook (compiler/opt.h): the pass reports how many call sites it
+// inlined, which is the count the driver's pass record carries.
+OptPassResult opt_inline(IrModule *m) {
+    OptPassResult r = {false, 0};
+    int inlined = opt_inline_module(m);
+    r.changed = inlined > 0;
+    r.edits = inlined > 0 ? (uint32_t)inlined : 0;
+    return r;
 }
