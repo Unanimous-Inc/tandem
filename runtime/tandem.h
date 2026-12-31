@@ -1329,6 +1329,8 @@ static inline bool method_is_host(int id) {
            (id >= M_HOST2_MIN && id <= M_HOST2_MAX) ||
            (id >= M_HOST3_MIN && id <= M_HOST3_MAX) ||
            (id >= M_PROMISE2_MIN && id <= M_PROMISE2_MAX) ||
+           id == M_PROMISE_TRY || id == M_PROMISE_WITH_RESOLVERS ||
+           id == M_ARR_FROM_ASYNC ||
            (id >= M_NET_MIN && id <= M_NET_MAX) ||
            (id >= M_NET2_MIN && id <= M_NET2_MAX) ||
            (id >= M_HTTP_MIN && id <= M_HTTP_MAX) ||

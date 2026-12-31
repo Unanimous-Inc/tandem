@@ -10,6 +10,7 @@
 #include "ast.h"
 #include "builtins.h"
 #include "x64_closure.h"
+#include "x64_eh.h"
 #include "../runtime/layout.h"
 
 #include <stdarg.h>
@@ -78,6 +79,9 @@ typedef struct {
     char **cstr_vals;
     char **cstr_names;
     int ncstrs, capcstrs;
+    // Exception lowering for the function being lowered (x64_eh.c).
+    EhHost ehhost;
+    EhState *eh;
 } L;
 
 static void init_add(L *l, int sym_id, Node *init) {
@@ -259,6 +263,11 @@ static IrVal cstring_ptr(L *l, const char *s) {
 
 // truthiness of a boxed value, as an i1 the branch instruction can read.
 static void exc_check(L *l) {
+    if (l->eh) {
+        eh_check(l->eh);
+        return;
+    }
+    if (l->ncatch <= 0) return;
     IrVal flag = extern_global_load32(l, "tandem_exception_flag");
     IrVal zero = i32_const(l, 0);
     IrVal set = emit_inst(l, ir_icmp(&l->b, IR_ICMP_NE, flag, zero));
@@ -913,6 +922,26 @@ static IrVal emit_call(L *l, Node *n) {
         if (s && (s->kind == SYM_FN || s->constFn))
             target = s->fn ? s->fn : s->constFn;
     }
+    if (l->std_tier && target && target->body &&
+        (target->isAsync || target->isGenerator)) {
+        // An async function or generator runs on its own stack: the call makes
+        // the coroutine and returns its promise or iterator. The body is the
+        // closure's code; it is lowered on demand here.
+        IrVal fnv = emit_closure_value(l, target);
+        uint32_t ac = (uint32_t)n->as.call.args.len;
+        IrVal vals[8];
+        vals[0] = fnv;
+        vals[1] = i32_const(l, (int)ac);
+        for (uint32_t k = 0; k < 6; k++)
+            vals[2 + k] = k < ac
+                ? as_type(l, emit_expr(l, n->as.call.args.data[k]),
+                          ast_type(n->as.call.args.data[k]), IR_T_I64)
+                : emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+        IrType pt[8] = {IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64, IR_T_I64,
+                        IR_T_I64, IR_T_I64, IR_T_I64};
+        const char *rt = target->isGenerator ? "tandem_coro_new" : "tandem_async_new";
+        return rt_call(l, rt, IR_T_I64, pt, vals, 8);
+    }
     if (target && target->isExtern && !target->cabi) {
         if (target->externLazy) {
             compile_error(n->line, n->col, "the own backend cannot resolve lazy symbol '%s'",
@@ -982,10 +1011,6 @@ static IrVal emit_call(L *l, Node *n) {
         return rt_call(l, "tandem_call", IR_T_I64, pt, args, 5);
     }
     if (!fm) {
-        if (target && target->recvParam) {
-            compile_error(n->line, n->col, "the own backend cannot resolve '%s'", target->name);
-            return IR_NOVAL;
-        }
         compile_error(n->line, n->col, "the own backend cannot resolve '%s'", target->name);
         return IR_NOVAL;
     }
@@ -2117,8 +2142,108 @@ static void emit_decl(L *l, Node *n) {
 }
 
 
+// ---- exception lowering host ---------------------------------------------
+//
+// x64_eh.c owns throw, try, finally and defer, and the pending-exception
+// check after a call; these callbacks let it drive this lowerer's builder,
+// blocks and variables.
+
+static IrVal eh_host_expr(void *ud, Node *e) {
+    L *l = ud;
+    if (!e) return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+    IrVal v = emit_expr(l, e);
+    return as_type(l, v, ast_type(e), IR_T_I64);
+}
+
+static void eh_host_stmt(void *ud, Node *st) { emit_stmt((L *)ud, st); }
+
+static bool eh_host_terminated(void *ud) { return ((L *)ud)->terminated; }
+
+static void eh_host_set_terminated(void *ud, bool v) { ((L *)ud)->terminated = v; }
+
+static IrBlock *eh_host_block_new(void *ud, const char *hint) {
+    (void)hint;
+    return ir_block_new(((L *)ud)->f, NULL);
+}
+
+static void eh_host_use_block(void *ud, IrBlock *blk) {
+    L *l = ud;
+    ir_builder_at(&l->b, blk);
+    l->terminated = false;
+}
+
+static void eh_host_bind_catch(void *ud, Sym *sym, IrVal value) {
+    L *l = ud;
+    Var *v = sym ? var_find(l, sym->id) : NULL;
+    if (v) var_write(l, v, value);
+}
+
+static int eh_host_loop_depth(void *ud, bool is_continue) {
+    (void)is_continue;
+    return ((L *)ud)->nloops;
+}
+
+static IrBlock *eh_host_loop_target(void *ud, bool is_continue) {
+    L *l = ud;
+    if (l->nloops <= 0) return NULL;
+    return is_continue ? l->cont[l->nloops - 1] : l->brk[l->nloops - 1];
+}
+
+// Starts exception lowering for the function now open in l->f. The source path
+// becomes an interned string global: throws and panics name that file, and the
+// function stores it into tandem_here_file before its body runs.
+static void eh_begin_path(L *l, const char *path) {
+    l->eh = NULL;
+    if (!l->std_tier) return;
+    const char *file_sym = NULL;
+    if (path) file_sym = intern_cstring(l, path);
+    memset(&l->ehhost, 0, sizeof l->ehhost);
+    l->ehhost.ud = l;
+    l->ehhost.mod = l->mod;
+    l->ehhost.b = &l->b;
+    l->ehhost.fn = l->f;
+    l->ehhost.file_sym = file_sym;
+    l->ehhost.expr = eh_host_expr;
+    l->ehhost.stmt = eh_host_stmt;
+    l->ehhost.terminated = eh_host_terminated;
+    l->ehhost.set_terminated = eh_host_set_terminated;
+    l->ehhost.block_new = eh_host_block_new;
+    l->ehhost.use_block = eh_host_use_block;
+    l->ehhost.bind_catch = eh_host_bind_catch;
+    l->ehhost.loop_depth = eh_host_loop_depth;
+    l->ehhost.loop_target = eh_host_loop_target;
+    l->eh = eh_state_new(&l->ehhost);
+    if (file_sym) {
+        IrVal dst = emit_inst(l, ir_global_addr(&l->b, "tandem_here_file"));
+        IrVal src = emit_inst(l, ir_global_addr(&l->b, file_sym));
+        ir_store(&l->b, dst, src, 8);
+    }
+}
+
+static void eh_begin(L *l, FnNode *fn) {
+    eh_begin_path(l, fn && fn->mod ? fn->mod->path : NULL);
+}
+
+static void eh_end(L *l) {
+    if (l->eh) eh_state_free(l->eh);
+    l->eh = NULL;
+}
+
+// The span of the statement about to run: a panic with no span of its own
+// reads tandem_here_line/col, and a frame trace records them at a call.
+static void emit_here(L *l, Node *n) {
+    if (l->eh && n->line > 0) {
+        extern_global_store32(l, "tandem_here_line", i32_const(l, n->line));
+        extern_global_store32(l, "tandem_here_col", i32_const(l, n->col));
+    }
+}
+
 static void emit_stmt(L *l, Node *n) {
     if (!n || l->terminated) return;
+    emit_here(l, n);
+    if (l->eh && (n->kind == N_THROW || n->kind == N_TRY || n->kind == N_DEFER)) {
+        if (eh_stmt(l->eh, n)) return;
+    }
     switch (n->kind) {
         case N_EMPTY:
         case N_FN_DECL:
@@ -2132,6 +2257,10 @@ static void emit_stmt(L *l, Node *n) {
             NodeVec *items = &n->as.block.items;
             for (int i = 0; i < items->len; i++) {
                 if (cur_block_terminated(l)) break;
+                if (l->eh && items->data[i]->kind == N_DEFER) {
+                    eh_defer(l->eh, items, i);
+                    return;
+                }
                 emit_stmt(l, items->data[i]);
             }
             return;
@@ -2144,22 +2273,29 @@ static void emit_stmt(L *l, Node *n) {
         case N_EXPR_STMT:
             emit_expr(l, n->as.exprStmt.expr);
             return;
+        case N_ASSIGN:
+            emit_expr(l, n);
+            return;
         case N_DECL:
             emit_decl(l, n);
             return;
         case N_RETURN: {
-            if (l->ret == IR_T_VOID) {
-                ir_ret_void(&l->b);
-            } else {
-                IrVal v = IR_NOVAL;
+            IrVal v = IR_NOVAL;
+            if (l->ret != IR_T_VOID) {
                 if (n->as.ret.arg) {
                     v = as_type(l, emit_expr(l, n->as.ret.arg),
                                 ast_type(n->as.ret.arg), l->ret);
                 } else {
                     v = emit_inst(l, ir_const_int(&l->b, l->ret, 0));
                 }
-                ir_ret(&l->b, v);
             }
+            if (l->eh && eh_exit_pending(l->eh)) {
+                eh_exit(l->eh, EH_REASON_RETURN, v);
+                l->terminated = true;
+                return;
+            }
+            if (l->ret == IR_T_VOID) ir_ret_void(&l->b);
+            else ir_ret(&l->b, v);
             l->terminated = true;
             return;
         }
@@ -2514,6 +2650,12 @@ static void emit_stmt(L *l, Node *n) {
                 compile_error(n->line, n->col, "'break'/'continue' outside a loop");
                 return;
             }
+            if (l->eh && eh_exit_pending(l->eh)) {
+                eh_exit(l->eh, n->kind == N_BREAK ? EH_REASON_BREAK : EH_REASON_CONTINUE,
+                        IR_NOVAL);
+                l->terminated = true;
+                return;
+            }
             IrBlock *dest = n->kind == N_BREAK ? l->brk[l->nloops - 1]
                                                : l->cont[l->nloops - 1];
             ir_br(&l->b, dest);
@@ -2625,6 +2767,8 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     bool sav_term = l->terminated;
     int sav_ncatch = l->ncatch;
     bool sav_is_entry = l->is_entry;
+    EhState *sav_eh = l->eh;
+    EhHost sav_ehhost = l->ehhost;
 
     l->f = irf;
     l->vars = NULL;
@@ -2727,7 +2871,9 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
         var_add(l, fn->sym->id, slot, IR_T_I64, false, NULL);
     }
     declare_locals(l, fn->body);
+    eh_begin(l, fn);
     emit_stmt(l, fn->body);
+    eh_end(l);
     if (!cur_block_terminated(l))
         ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V)));
 
@@ -2742,6 +2888,8 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
     l->this_val = sav_this_val;
     l->ncatch = sav_ncatch;
     l->is_entry = sav_is_entry;
+    l->eh = sav_eh;
+    l->ehhost = sav_ehhost;
     l->ret = sav_ret;
     l->terminated = sav_term;
     return irf;
@@ -2779,7 +2927,9 @@ static void lower_fn(L *l, FnNode *fn) {
         }
     }
     declare_locals(l, fn->body);
+    eh_begin(l, fn);
     emit_stmt(l, fn->body);
+    eh_end(l);
     if (!cur_block_terminated(l)) {
         if (l->ret == IR_T_VOID) ir_ret_void(&l->b);
         else if (l->ret == IR_T_F64)
@@ -2843,6 +2993,8 @@ static void lower_runtime_export_wrappers(L *l, DynSurface *surface, const char 
         bool sav_has_this = l->has_this;
         int sav_ncatch = l->ncatch;
         bool sav_is_entry = l->is_entry;
+        EhState *sav_eh = l->eh;
+        EhHost sav_ehhost = l->ehhost;
 
         l->f = wf;
         l->vars = NULL;
@@ -2889,6 +3041,8 @@ static void lower_runtime_export_wrappers(L *l, DynSurface *surface, const char 
         l->has_this = sav_has_this;
         l->ncatch = sav_ncatch;
         l->is_entry = sav_is_entry;
+        l->eh = sav_eh;
+        l->ehhost = sav_ehhost;
     }
 }
 
@@ -2916,6 +3070,8 @@ static void lower_runtime_loader(L *l, const char *tag, const char *init_name,
     bool sav_has_this = l->has_this;
     int sav_ncatch = l->ncatch;
     bool sav_is_entry = l->is_entry;
+    EhState *sav_eh = l->eh;
+    EhHost sav_ehhost = l->ehhost;
 
     l->f = lf;
     l->vars = NULL;
@@ -2955,6 +3111,8 @@ static void lower_runtime_loader(L *l, const char *tag, const char *init_name,
     l->has_this = sav_has_this;
     l->ncatch = sav_ncatch;
     l->is_entry = sav_is_entry;
+    l->eh = sav_eh;
+    l->ehhost = sav_ehhost;
 }
 
 static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
@@ -3047,6 +3205,7 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
     l.ret = IR_T_VOID;
     l.is_entry = true;
     install_globals(&l);
+    eh_begin_path(&l, prog->mainModule ? prog->mainModule->path : NULL);
 
     for (int mi = 0; mi < prog->initOrder.len; mi++) {
         Module *mm = prog->initOrder.data[mi];
@@ -3066,6 +3225,7 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
             emit_stmt(&l, st);
         }
     }
+    eh_end(&l);
     if (!cur_block_terminated(&l)) {
         if (core || runtime) ir_ret_void(&l.b);
         else ir_ret(&l.b, emit_inst(&l, ir_const_int(&l.b, IR_T_I64, (int64_t)V_UNDEF_V)));
