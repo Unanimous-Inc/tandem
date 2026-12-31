@@ -20,6 +20,7 @@ are slower or noisier.
 | tdm runtime | `tests/tdm-runtime.sh` | the Tandem-written fs/os/process modules match their C twins under `TANDEM_RUNTIME_TDM` |
 | own backend | `tests/own-suite.sh` | the eight suites under `TANDEM_BACKEND=own`, and the tally of which pass and the named reason for each failure (`docs/without-llvm.md`) |
 | arm64 Mach-O | `tests/arm64-macho.sh` | IR -> arm64 codegen -> Mach-O object for a hello function: `__TEXT,__text`, `__DATA,__const`, symbol order and BRANCH26/PAGE21/PAGEOFF12/UNSIGNED relocations through `tandem objdump` |
+| arm64 f64 | `tests/arm64_fp_test.c` via `tests/ir-tests.sh` | expected arm64 words for f64 frame traffic, arithmetic, NaN comparison predicates, conversions, and f64 call arguments |
 | local promotion | `tests/opt-promote.sh` | `compiler/opt_promote.c`: non-escaping entry-block allocas become SSA values and phis; escaping, mixed-type and uninitialised slots stay memory |
 | own parity ledger | `tests/own-parity-check.sh` | `docs/own-parity.md` lists every suite the own-suite runner knows, names the commit its counts came from, and matches a run tally when one is passed (`tests/tooling.sh own-parity`) |
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
