@@ -243,6 +243,35 @@ static void test_switch_successors_kept(void) {
     ir_module_free(m);
 }
 
+// ---- unreachable cycles are removed without spinning ----------------------
+
+static void test_unreachable_cycle(void) {
+    IrModule *m = parse_and_verify(
+        "module {\n"
+        "  func @cyc(i64) -> i64 {\n"
+        "  entry:\n"
+        "    br live\n"
+        "  live:\n"
+        "    ret i64 %0\n"
+        "  cycle:\n"
+        "    br cycle2\n"
+        "  cycle2:\n"
+        "    br cycle\n"
+        "  }\n"
+        "}\n",
+        __LINE__);
+    if (!m) return;
+    uint32_t removed = opt_dce_func(ir_module_find_func(m, "cyc"));
+    CHECK(removed == 2);
+    post_verify(m, __LINE__);
+    IrFunc *f = ir_module_find_func(m, "cyc");
+    CHECK(f && f->nblocks == 2);
+    CHECK(ir_block_find(f, "cycle") == NULL);
+    CHECK(ir_block_find(f, "cycle2") == NULL);
+    CHECK(f && f->blocks[0]->id == 0 && f->blocks[1]->id == 1);
+    ir_module_free(m);
+}
+
 // ---- unused pure value instructions inside live blocks are removed --------
 
 static void test_dead_values_in_live_block(void) {
@@ -277,6 +306,7 @@ int main(void) {
     test_unreachable_blocks();
     test_phi_arms_pruned();
     test_switch_successors_kept();
+    test_unreachable_cycle();
     test_dead_values_in_live_block();
     if (failures) {
         fprintf(stderr, "ir_dce_tests: %d of %d checks failed\n", failures,
