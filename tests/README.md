@@ -19,6 +19,7 @@ are slower or noisier.
 | tiny | `tests/tiny.sh` | the v5.1 tiny writer: the 80-byte constant-exit floor, a write+exit hello, a core program beside its normal build, the own-backend default, `--tiny` compatibility and the std-tier fallback |
 | tdm runtime | `tests/tdm-runtime.sh` | the Tandem-written fs/os/process modules match their C twins under `TANDEM_RUNTIME_TDM` |
 | own backend | `tests/own-suite.sh` | the eight suites under `TANDEM_BACKEND=own`, and the tally of which pass and the named reason for each failure (`docs/without-llvm.md`) |
+| arm64 Mach-O | `tests/arm64-macho.sh` | IR -> arm64 codegen -> Mach-O object for a hello function: `__TEXT,__text`, `__DATA,__const`, symbol order and BRANCH26/PAGE21/PAGEOFF12/UNSIGNED relocations through `tandem objdump` |
 | local promotion | `tests/opt-promote.sh` | `compiler/opt_promote.c`: non-escaping entry-block allocas become SSA values and phis; escaping, mixed-type and uninitialised slots stay memory |
 | own parity ledger | `tests/own-parity-check.sh` | `docs/own-parity.md` lists every suite the own-suite runner knows, names the commit its counts came from, and matches a run tally when one is passed (`tests/tooling.sh own-parity`) |
 | leaks | `tests/leaks.sh` | a bounded amount of allocation does not grow `live` |
