@@ -3200,7 +3200,7 @@ if wanted own-parity; then
         bad own-parity-control "could not create the shallow fixture repository"
     fi
 
-    sed 's/| regex | PASS | FAIL | 27\/30 | open |/| regex | PASS | PASS | 27\/30 | open |/' \
+    sed 's/| coroutines .* | PASS | FAIL | 19\/23 | open |/| coroutines | PASS | PASS | 19\/23 | open |/' \
         "$ledger" > "$pw/badcap.md"
     if bash "$here/own-parity-check.sh" --ledger "$pw/badcap.md" \
             >"$pw/badcap.out" 2>&1; then
