@@ -1392,7 +1392,10 @@ static inline bool method_is_host(int id) {
            id == M_FS_SCAN_FILES_ASYNC ||
            id == M_FS_RMDIR_ASYNC ||
            (id >= M_MATH_ASIN && id <= M_MATH_EXT_LAST) ||
-           (id >= M_PATH_JOIN && id <= M_PATH_DELIMITER);
+           (id >= M_PATH_JOIN && id <= M_PATH_DELIMITER) ||
+           id == M_MEM_STATS ||
+           (id >= M_URL_PARSE && id <= M_URL_SEARCH_PARAMS) ||
+           (id >= M_DYN_MIN && id <= M_DYN_MAX);
 }
 static inline bool method_is_regex(int id) {
     return id >= M_REGEX_MIN && id <= M_REGEX_MAX;
