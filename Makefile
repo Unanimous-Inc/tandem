@@ -29,6 +29,21 @@ DEPS := $(COMPILER_OBJS:.o=.d)
 
 all: bin/tandem
 
+# The runtime objects a program would otherwise compile on its first build,
+# built here by the host C compiler so a compiler built from source starts no C
+# compiler of its own when it builds an own-backend program. The Tandem runtime
+# modules are left out: the own backend compiles them on demand, and a build
+# with the LLVM backend has a C compiler for their IR. Linux only: macOS keeps
+# compiling the runtime on demand.
+ifeq ($(shell uname -s),Linux)
+PREBUILT_STAMP := bin/.runtime-prebuilt
+all: $(PREBUILT_STAMP)
+
+$(PREBUILT_STAMP): bin/tandem VERSION $(wildcard runtime/*.c runtime/*.h runtime/tdm/*.tdm)
+	@TANDEM_CC="$(CC)" ./bin/tandem runtime-prebuilt runtime/prebuilt --no-tdm >/dev/null
+	@touch $@
+endif
+
 # Generated, not committed: a checkout that has never been built has no version
 # header to be stale. Both are rewritten only when VERSION changes, and the
 # runtime's is part of the runtime sources' content hash, so a version bump
