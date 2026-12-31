@@ -3410,6 +3410,8 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
     }
     free(l.cstr_vals);
     free(l.cstr_names);
+    for (IrFunc *fn = mod->funcs; fn; fn = fn->next)
+        if (!fn->is_decl) ir_remove_unreachable_blocks(fn);
     return mod;
 }
 
