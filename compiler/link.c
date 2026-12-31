@@ -58,6 +58,103 @@ int lld_link(const LldLink *spec, char *err, size_t errcap) {
     if (!spec || !spec->out_path || spec->nobjects <= 0)
         FAIL("nothing to link");
 
+    if (spec->shared) {
+        char crti[512] = "", crtn[512] = "", crtbegin[512] = "", crtend[512] = "";
+        char gccdir[512] = "";
+        for (int i = 0; crt_dirs[i]; i++) {
+            snprintf(crti, sizeof(crti), "%s/crti.o", crt_dirs[i]);
+            snprintf(crtn, sizeof(crtn), "%s/crtn.o", crt_dirs[i]);
+            if (is_file(crti) && is_file(crtn)) break;
+            crti[0] = 0;
+        }
+        glob_t sg;
+        if (glob("/usr/lib/gcc/x86_64-*/*/crtbeginS.o", 0, NULL, &sg) == 0 &&
+            sg.gl_pathc > 0) {
+            const char *path = sg.gl_pathv[sg.gl_pathc - 1];
+            snprintf(crtbegin, sizeof(crtbegin), "%s", path);
+            const char *slash = strrchr(path, '/');
+            if (slash) {
+                size_t dl = (size_t)(slash - path);
+                if (dl >= sizeof(crtend)) dl = sizeof(crtend) - 1;
+                memcpy(crtend, path, dl);
+                crtend[dl] = 0;
+                if (dl < sizeof(gccdir)) {
+                    memcpy(gccdir, path, dl);
+                    gccdir[dl] = 0;
+                }
+                snprintf(crtend + dl, sizeof(crtend) - dl, "/crtendS.o");
+                if (!is_file(crtend)) crtbegin[0] = 0;
+            }
+        }
+        globfree(&sg);
+        size_t cap = (size_t)spec->nobjects + (size_t)spec->nlibs +
+                     (size_t)spec->nlib_dirs * 2 + (size_t)spec->nflags + 24;
+        char **argv = calloc(cap, sizeof(char *));
+        if (!argv) FAIL("out of memory");
+        int n = 0;
+        const char *tool = lld_link_tool();
+        argv[n++] = (char *)tool;
+        argv[n++] = (char *)"-shared";
+        argv[n++] = (char *)"-o";
+        argv[n++] = (char *)spec->out_path;
+        if (spec->version_script) {
+            char *vs = malloc(strlen(spec->version_script) + 18);
+            if (!vs) { free(argv); FAIL("out of memory"); }
+            sprintf(vs, "--version-script=%s", spec->version_script);
+            argv[n++] = vs;
+        }
+        if (crti[0]) argv[n++] = crti;
+        if (crtbegin[0]) argv[n++] = crtbegin;
+        for (int i = 0; i < spec->nflags && (size_t)n + 1 < cap; i++)
+            argv[n++] = (char *)spec->flags[i];
+        for (int i = 0; i < spec->nobjects && (size_t)n + 1 < cap; i++)
+            argv[n++] = (char *)spec->objects[i];
+        for (int i = 0; i < spec->nlib_dirs && (size_t)n + 3 < cap; i++) {
+            char *dash_L = malloc(strlen(spec->lib_dirs[i]) + 3);
+            if (!dash_L) FAIL("out of memory");
+            sprintf(dash_L, "-L%s", spec->lib_dirs[i]);
+            argv[n++] = dash_L;
+        }
+        if (gccdir[0]) {
+            char *dash_L = malloc(strlen(gccdir) + 3);
+            if (!dash_L) FAIL("out of memory");
+            sprintf(dash_L, "-L%s", gccdir);
+            argv[n++] = dash_L;
+        }
+        for (int i = 0; i < spec->nlibs && (size_t)n + 1 < cap; i++)
+            argv[n++] = (char *)spec->libs[i];
+        if (crtend[0]) argv[n++] = crtend;
+        if (crtn[0]) argv[n++] = crtn;
+        argv[n] = NULL;
+        if ((size_t)n + 1 > cap) FAIL("link argument list overflowed");
+
+        pid_t pid = fork();
+        if (pid < 0) {
+            int e = errno;
+            free(argv);
+            FAIL("cannot start %s: %s", tool, strerror(e));
+        }
+        if (pid == 0) {
+            execvp(tool, argv);
+            _exit(127);
+        }
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0) {
+            if (errno != EINTR) {
+                int e = errno;
+                free(argv);
+                FAIL("waiting for %s failed: %s", tool, strerror(e));
+            }
+        }
+        free(argv);
+        if (WIFEXITED(status)) {
+            int code = WEXITSTATUS(status);
+            if (code == 127) FAIL("%s did not start (not on PATH)", tool);
+            return code;
+        }
+        return -1;
+    }
+
     // The startup objects come from one directory so their layout agrees. A
     // PIE executable starts through Scrt1.o; the non-PIE crt1.o is the fallback.
     char crt1[512], crti[512], crtn[512], crtdir[512] = "";
