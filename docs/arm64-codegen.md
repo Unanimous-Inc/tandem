@@ -13,6 +13,15 @@ codegen slice covers the integer core:
 - `br`, `condbr` and `ret` with parallel phi copies;
 - direct calls (recorded as `BRANCH26` symbol relocations), indirect `calli`,
   and `global` address materialisation as `PAGE21`/`PAGEOFF12` pairs;
+- the Darwin arm64 call ABI: integer/pointer arguments in `x0`-`x7`, f64
+  arguments in `d0`-`d7`, overflow arguments in an 8-byte-slot outgoing stack
+  area rounded to 16 bytes, and variadic anonymous arguments on the stack;
+- callee-saved `x19`-`x28` saved in the prologue and restored before every
+  return (a conservative 80-byte frame area while the frame-slot lowering
+  still uses only temporary registers);
+- C runtime (`write`, `exit`, `printf`) and Tandem runtime
+  (`tandem_*`) calls validated against `compiler/arm64_rt.c`, whose table
+  mirrors the small x64 runtime-call surface;
 - `alloca`, `gep`, loads and stores;
 - a textual listing, one line per word, with addresses, encoded words and
   mnemonics.
@@ -21,14 +30,19 @@ The frame-slot model mirrors the x86-64 oracle in `compiler/x64.c`: every IR
 value gets an 8-byte stack slot, scratch registers are `x9`/`x10`/`x11`, f64
 values move through `d0`/`d1`, and both `d0`-`d7` and `x0`-`x7` participate in
 the call ABI. The frame is allocated with `arm64_prologue` and released by
-`arm64_epilogue`. The core subset does not yet lower `frem`, memory intrinsics,
-`switch`, or runtime-specific hooks; those return a lowering error instead of
-silently emitting wrong code.
+`arm64_epilogue`; it also carries an 80-byte save area for `x19`-`x28`.
+`compiler/arm64_abi.c` classifies call arguments by Darwin's rules, and
+`compiler/arm64_rt.c` pins the small runtime call table. The core subset does
+not yet lower `frem`, memory intrinsics, `switch`, or runtime-specific hooks;
+those return a lowering error instead of silently emitting wrong code.
 
-`tests/arm64_gen_test.c` and `tests/arm64_fp_test.c` (both run from
-`tests/ir-tests.sh`) parse small canonical IR modules and compare the emitted
-words with expected encodings, including branch label offsets, symbolic calls,
-f64 arithmetic, the full NaN predicate table and int<->double conversions.
+`tests/arm64_gen_test.c`, `tests/arm64_fp_test.c`, `tests/arm64_abi_test.c`
+and `tests/arm64_rt_test.c` (all run from `tests/ir-tests.sh`) parse small
+canonical IR modules and compare the emitted words with expected encodings,
+including branch label offsets, symbolic calls, f64 arithmetic, the full NaN
+predicate table, int<->double conversions, calls with more than eight integer
+or floating-point arguments, variadic `printf`-style calls, external symbol
+page relocations and callee-saved frame traffic.
 
 ## Mach-O objects
 
