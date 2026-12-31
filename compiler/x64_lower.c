@@ -2477,6 +2477,8 @@ static void emit_stmt(L *l, Node *n) {
                 if (n->as.ret.arg) {
                     v = as_type(l, emit_expr(l, n->as.ret.arg),
                                 ast_type(n->as.ret.arg), l->ret);
+                } else if (l->std_tier) {
+                    v = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
                 } else {
                     v = emit_inst(l, ir_const_int(&l->b, l->ret, 0));
                 }
@@ -3148,6 +3150,8 @@ static void lower_fn(L *l, FnNode *fn) {
     if (!cur_block_terminated(l)) {
         emit_frame_pop(l);
         if (l->ret == IR_T_VOID) ir_ret_void(&l->b);
+        else if (l->std_tier)
+            ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V)));
         else if (l->ret == IR_T_F64)
             ir_ret(&l->b, emit_inst(l, ir_const_f64(&l->b, 0.0)));
         else ir_ret(&l->b, emit_inst(l, ir_const_int(&l->b, l->ret, 0)));
