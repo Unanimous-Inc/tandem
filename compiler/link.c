@@ -1,4 +1,5 @@
-// Direct linking with ld.lld: the linker's argv is built here, not by clang.
+// Direct linking without a C driver: the linker's argv is built here, not by
+// clang. GNU ld is the default tool; `TANDEM_LLD` names ld.lld instead.
 
 #include "link.h"
 
@@ -32,10 +33,13 @@ static const char *const interp_paths[] = {
 
 static bool is_file(const char *path) { return access(path, R_OK) == 0; }
 
+// GNU ld from binutils is the default because a build without clang must not
+// start an LLVM linker either: `ld` is not an LLVM tool. `TANDEM_LLD` names
+// ld.lld, the bundled linker the release still ships until the own linker (S7).
 const char *lld_link_tool(void) {
     const char *env = getenv("TANDEM_LLD");
     if (env && *env) return env;
-    return "ld.lld";
+    return "ld";
 }
 
 #endif
@@ -43,7 +47,7 @@ const char *lld_link_tool(void) {
 int lld_link(const LldLink *spec, char *err, size_t errcap) {
 #ifdef __APPLE__
     (void)spec;
-    if (err && errcap) snprintf(err, errcap, "the own link is ELF/ld.lld; Mach-O lands with S6");
+    if (err && errcap) snprintf(err, errcap, "the own link is an x86-64 ELF link; Mach-O lands with S6");
     return -1;
 #else
 #define FAIL(...)                                                             \
