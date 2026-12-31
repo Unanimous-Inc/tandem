@@ -27,6 +27,7 @@ void compile_to_ir(const char *path, Buf *out);
 int compile_ir_command(const char *path, Buf *out);
 int build(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
 int build_cached(const char *path, const char *out_path, const char *opt, bool keep, bool debug);
+int build_macho_exec(const char *path, const char *out_path);
 void build_add_lib(const char *item);
 void build_add_lib_dir(const char *dir);
 void build_set_tier(int tier);
@@ -107,6 +108,8 @@ static const char *USAGE =
     "  --tier <t>    runtime tier: core, alloc or std (default: std)\n"
     "  --backend <b> code generator: llvm (default) or own (x86-64 frame slots)\n"
     "                (TANDEM_BACKEND sets the same switch)\n"
+    "  --target arm64-darwin  (build) emit an arm64 Mach-O executable from\n"
+    "                canonical IR input instead of building source\n"
     "  -h, --help    show this message\n";
 
 static char *strip_extension(const char *file) {
@@ -129,6 +132,7 @@ static struct {
     const char *file;
     const char *out;
     const char *opt;
+    const char *target;
     bool keep;
     bool debug;
     bool verify;
@@ -138,7 +142,7 @@ static struct {
     // The program's own arguments, after the file (or after `--`), for `run`.
     char **prog_argv;
     int prog_argc;
-} opts = {false, false, false, false, NULL, NULL, NULL, NULL, "-O3",
+} opts = {false, false, false, false, NULL, NULL, NULL, NULL, "-O3", NULL,
           false, false, false, false, -1, -1, NULL, 0};
 
 // Returns an exit status, or -1 to continue.
@@ -200,6 +204,22 @@ static int parse_args(int argc, char **argv) {
             opts.tier = TIER_CORE;
         } else if (strcmp(arg, "--tiny") == 0) {
             opts.tiny = true;
+        } else if (strcmp(arg, "--target") == 0 || strncmp(arg, "--target=", 9) == 0) {
+            const char *t;
+            if (strcmp(arg, "--target") == 0) {
+                if (i + 1 >= argc) {
+                    fprintf(stderr, "tandem: --target needs a target name\n\n%s", USAGE);
+                    return 2;
+                }
+                t = argv[++i];
+            } else {
+                t = arg + 9;
+            }
+            if (strcmp(t, "arm64-darwin") != 0 && strcmp(t, "arm64-apple-macos") != 0) {
+                fprintf(stderr, "tandem: unknown target '%s': use arm64-darwin\n", t);
+                return 2;
+            }
+            opts.target = "arm64-darwin";
         } else if (strcmp(arg, "--backend") == 0 || strncmp(arg, "--backend=", 10) == 0) {
             const char *b;
             if (strcmp(arg, "--backend") == 0) {
@@ -372,6 +392,7 @@ int main(int argc, char **argv) {
     const char *file = opts.file;
     const char *out = opts.out;
     const char *opt = opts.opt;
+    const char *target = opts.target;
     bool keep = opts.keep;
     bool debug = opts.debug;
     bool keep_shared = opts.shared;
@@ -427,13 +448,14 @@ int main(int argc, char **argv) {
         status = build_wasm(file, target, opt, keep);
         if (status != 0) fprintf(stderr, "tandem: wasm build failed\n");
     } else if (strcmp(command, "build") == 0) {
-        char *target = out ? arena_strdup(out) : strip_extension(file);
-        if (keep_shared && !out) target = str_fmt("%s.so", target);
-        if (c_shared && !out) target = str_fmt("%s.so", target);
-        status = c_shared ? build_c_library(file, target, opt, keep, c_header)
-                 : keep_shared ? build_library(file, target, opt, keep)
-                               : build_cached(file, target, opt, keep, debug);
-        if (status != 0)
+        char *out_name = out ? arena_strdup(out) : strip_extension(file);
+        if (keep_shared && !out) out_name = str_fmt("%s.so", out_name);
+        if (c_shared && !out) out_name = str_fmt("%s.so", out_name);
+        status = target ? build_macho_exec(file, out_name)
+                 : c_shared ? build_c_library(file, out_name, opt, keep, c_header)
+                 : keep_shared ? build_library(file, out_name, opt, keep)
+                               : build_cached(file, out_name, opt, keep, debug);
+        if (status != 0 && !target)
             fprintf(stderr, build_backend() == 1 ? "tandem: own backend failed\n"
                                                  : "tandem: clang failed\n");
     } else if (strcmp(command, "run") == 0) {

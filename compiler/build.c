@@ -16,6 +16,7 @@
 #include "opt_bounds.h"
 #include "opt_narrow.h"
 #include "tiny.h"
+#include "macho_exec.h"
 #include "opt_fold.h"
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
@@ -1128,6 +1129,64 @@ int check_source(const char *path) {
         validate_alloc_tier(&analyzed);
     }
     ann_table_free(&analyzed.anns);
+    return 0;
+}
+
+// Write a canonical IR module as a small arm64 Darwin Mach-O executable.
+// This is the first executable path for the own arm64 backend; it accepts the
+// canonical IR text directly so the output can be inspected before the arm64
+// backend is wired into the normal source pipeline.
+int build_macho_exec(const char *path, const char *out_path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        fprintf(stderr, "tandem: cannot read %s: %s\n", path, strerror(errno));
+        return 1;
+    }
+    if (fseek(f, 0, SEEK_END) != 0) {
+        fclose(f);
+        fprintf(stderr, "tandem: cannot read %s\n", path);
+        return 1;
+    }
+    long n = ftell(f);
+    if (n < 0 || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        fprintf(stderr, "tandem: cannot read %s\n", path);
+        return 1;
+    }
+    char *text = malloc((size_t)n + 1);
+    if (!text) {
+        fclose(f);
+        fatal_error("out of memory");
+    }
+    size_t got = fread(text, 1, (size_t)n, f);
+    fclose(f);
+    if (got != (size_t)n) {
+        free(text);
+        fprintf(stderr, "tandem: cannot read %s\n", path);
+        return 1;
+    }
+    text[n] = 0;
+    IrParseError perr;
+    memset(&perr, 0, sizeof perr);
+    IrModule *m = ir_parse_module(text, &perr);
+    free(text);
+    if (!m) {
+        fprintf(stderr, "%s:%d:%d: %s\n", path, perr.line, perr.col, perr.msg);
+        return 1;
+    }
+    IrVerifyError verr;
+    if (!ir_verify(m, &verr)) {
+        ir_verify_report(stderr, &verr);
+        ir_module_free(m);
+        return 1;
+    }
+    char err[256] = {0};
+    bool ok = arm64_macho_exec_write(m, "main", out_path, err, sizeof err);
+    ir_module_free(m);
+    if (!ok) {
+        fprintf(stderr, "tandem: %s\n", err[0] ? err : "Mach-O executable emission failed");
+        return 1;
+    }
     return 0;
 }
 

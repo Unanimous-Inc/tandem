@@ -248,7 +248,11 @@ code generator to this writer: function words go to `__TEXT,__text`, IR
 globals to `__DATA,__const` or `__DATA,__data`, call and page operands become
 `BRANCH26`/`PAGE21`/`PAGEOFF12` relocations, and symbolic data pointers become
 `UNSIGNED` entries; `tests/arm64-macho.sh` checks the hello object through
-`tandem objdump`.
+`tandem objdump`. `compiler/macho_exec.c` writes the matching arm64
+`MH_EXECUTE` layout (`__PAGEZERO`, `__TEXT`, `__DATA`, `__LINKEDIT`, `LC_MAIN`,
+internal relocation resolution and an ad-hoc `LC_CODE_SIGNATURE` stub), and
+`tandem build --target arm64-darwin` emits it from canonical IR;
+`tests/arm64-macho-exec.sh` checks the bytes and the `tandem objdump` view.
 
 **Mach-O relocations.** Each section carries its own relocation entries at
 `reloff`, sorted by address (stable, so a `SUBTRACTOR` keeps its place before

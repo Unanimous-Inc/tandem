@@ -1,0 +1,19 @@
+module {
+  internal const global @hello_msg align 1 size 6 data 104 101 108 108 111 10
+  internal const global @hello_descriptor align 8 size 8 ptr @hello_msg
+  internal global @hello_count align 8 size 8 data 0 0 0 0 0 0 0 0
+  func @helper(i64) -> i64 {
+  entry:
+    %1 = const i64 1
+    %2 = add i64 %0, %1
+    ret i64 %2
+  }
+  func @main() -> i64 {
+  entry:
+    %0 = const i64 41
+    %1 = call @helper(i64 %0) -> i64
+    %2 = global @hello_msg
+    %3 = global @hello_count
+    ret i64 %1
+  }
+}
