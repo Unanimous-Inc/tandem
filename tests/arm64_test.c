@@ -121,6 +121,23 @@ int main(void) {
     CHECK_ONE("ldp x29, x30, [sp], #16", 0xA8C17BFDu, arm64_ldp(&w, ARM64_X29, ARM64_X30, ARM64_SP, 16, ARM64_PAIR_POST, true));
     CHECK_ONE("stp x19, x20, [sp, #16]", 0xA90153F3u, arm64_stp(&w, ARM64_X19, ARM64_X20, ARM64_SP, 16, ARM64_PAIR_OFFSET, true));
     CHECK_ONE("ldp x19, x20, [sp, #16]", 0xA94153F3u, arm64_ldp(&w, ARM64_X19, ARM64_X20, ARM64_SP, 16, ARM64_PAIR_OFFSET, true));
+
+    CHECK_ONE("fadd d0, d1, d2", 0x1E622820u, arm64_fadd(&w, ARM64_D0, ARM64_D1, ARM64_D2));
+    CHECK_ONE("fsub d0, d1, d2", 0x1E623820u, arm64_fsub(&w, ARM64_D0, ARM64_D1, ARM64_D2));
+    CHECK_ONE("fmul d0, d1, d2", 0x1E620820u, arm64_fmul(&w, ARM64_D0, ARM64_D1, ARM64_D2));
+    CHECK_ONE("fdiv d0, d1, d2", 0x1E621820u, arm64_fdiv(&w, ARM64_D0, ARM64_D1, ARM64_D2));
+    CHECK_ONE("fneg d0, d1", 0x1E614020u, arm64_fneg(&w, ARM64_D0, ARM64_D1));
+    CHECK_ONE("fcmp d0, d1", 0x1E612000u, arm64_fcmp(&w, ARM64_D0, ARM64_D1));
+    CHECK_ONE("scvtf d0, x9", 0x9E620120u, arm64_scvtf(&w, ARM64_D0, ARM64_X9, true));
+    CHECK_ONE("scvtf d0, w9", 0x1E620120u, arm64_scvtf(&w, ARM64_D0, ARM64_X9, false));
+    CHECK_ONE("ucvtf d0, x9", 0x9E630120u, arm64_ucvtf(&w, ARM64_D0, ARM64_X9, true));
+    CHECK_ONE("fcvtzs x9, d0", 0x9E780009u, arm64_fcvtzs(&w, ARM64_X9, ARM64_D0, true));
+    CHECK_ONE("fcvtzs w9, d0", 0x1E780009u, arm64_fcvtzs(&w, ARM64_X9, ARM64_D0, false));
+    CHECK_ONE("fcvtzu x9, d0", 0x9E790009u, arm64_fcvtzu(&w, ARM64_X9, ARM64_D0, true));
+    CHECK_ONE("ldr d0, [sp, #8]", 0xFD4007E0u, arm64_ldr_f64(&w, ARM64_D0, ARM64_SP, 8));
+    CHECK_ONE("str d0, [sp, #8]", 0xFD0007E0u, arm64_str_f64(&w, ARM64_D0, ARM64_SP, 8));
+    CHECK_ONE("ldr d0, [x9]", 0xFD400120u, arm64_ldr_f64(&w, ARM64_D0, ARM64_X9, 0));
+    CHECK_ONE("str d0, [x9]", 0xFD000120u, arm64_str_f64(&w, ARM64_D0, ARM64_X9, 0));
     CHECK_ONE("nop", 0xD503201Fu, arm64_nop(&w));
 
     {
@@ -173,6 +190,9 @@ int main(void) {
     refused("mov_imm 32 high bits", arm64_mov_imm(out, ARM64_X0, 0x100000000ULL, false) != 0);
     refused("prologue frame misaligned", arm64_prologue(out, 8) != 0);
     refused("prologue frame too large", arm64_prologue(out, 4096) != 0);
+    refused("ldr d0 misaligned", arm64_ldr_f64(&w, ARM64_D0, ARM64_X1, 4));
+    refused("str d0 negative", arm64_str_f64(&w, ARM64_D0, ARM64_SP, -8));
+    refused("fadd invalid vreg", arm64_fadd(&w, (Arm64VReg)32, ARM64_D0, ARM64_D1));
 
     if (failures) {
         fprintf(stderr, "arm64_tests: %d of %d checks failed\n", failures, checks);

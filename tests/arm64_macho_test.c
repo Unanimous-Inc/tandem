@@ -37,6 +37,15 @@ static const char HELLO_IR[] =
     "  }\n"
     "}\n";
 
+static const char FP_IR[] =
+    "module {\n"
+    "  func @dadd(f64, f64) -> f64 {\n"
+    "  entry:\n"
+    "    %2 = fadd f64 %0, %1\n"
+    "    ret f64 %2\n"
+    "  }\n"
+    "}\n";
+
 int main(int argc, char **argv) {
     IrParseError pe;
     IrModule *m = ir_parse_module(HELLO_IR, &pe);
@@ -127,6 +136,21 @@ int main(int argc, char **argv) {
     }
     arm64_code_free(&code);
     ir_module_free(m);
+
+    IrParseError fpe;
+    IrModule *fpm = ir_parse_module(FP_IR, &fpe);
+    CHECK(fpm != NULL);
+    if (fpm) {
+        MachObject fpobj;
+        char fperr[256] = {0};
+        CHECK(arm64_macho_emit(fpm, &fpobj, fperr, sizeof fperr));
+        if (fperr[0]) fprintf(stderr, "arm64_macho_test: %s\n", fperr);
+        CHECK(fpobj.sections.len == 1);
+        CHECK(fpobj.symbols.len == 1);
+        if (fpobj.sections.len == 1)
+            CHECK(fpobj.sections.data[0].data.len > 0);
+        ir_module_free(fpm);
+    }
 
     if (failures) {
         fprintf(stderr, "arm64_macho_tests: %d of %d checks failed\n", failures, checks);

@@ -1,8 +1,9 @@
 // Tandem's own arm64 code generator over the instruction encoder.
 //
 // This is the core-subset lowering from canonical IR: functions, i32/i64/word
-// arithmetic and comparisons, branches, direct and indirect calls, returns,
-// loads/stores, and frames shaped by arm64_prologue/arm64_epilogue. It emits
+// arithmetic and comparisons, f64 arithmetic/comparisons and int<->double
+// conversions, branches, direct and indirect calls, returns, loads/stores, and
+// frames shaped by arm64_prologue/arm64_epilogue. It emits
 // instruction words plus a textual listing and records symbol calls and global
 // addresses as relocations. `arm64_macho.c` turns that output into a Mach-O
 // object; linking stays for a later S6 unit.

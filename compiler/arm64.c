@@ -359,6 +359,100 @@ int arm64_epilogue(uint32_t out[4], uint32_t frame_bytes) {
     return n;
 }
 
+static bool vreg_ok(Arm64VReg r) {
+    int v = (int)r;
+    return v >= 0 && v <= 31;
+}
+
+static uint32_t vreg_field(Arm64VReg r) {
+    return (uint32_t)r;
+}
+
+static bool fp2src(uint32_t *out, uint32_t base, Arm64VReg rd, Arm64VReg rn,
+                   Arm64VReg rm) {
+    if (!vreg_ok(rd) || !vreg_ok(rn) || !vreg_ok(rm)) return false;
+    *out = base | (vreg_field(rm) << 16) | (vreg_field(rn) << 5) | vreg_field(rd);
+    return true;
+}
+
+bool arm64_fadd(uint32_t *out, Arm64VReg rd, Arm64VReg rn, Arm64VReg rm) {
+    return fp2src(out, 0x1E602800u, rd, rn, rm);
+}
+
+bool arm64_fsub(uint32_t *out, Arm64VReg rd, Arm64VReg rn, Arm64VReg rm) {
+    return fp2src(out, 0x1E603800u, rd, rn, rm);
+}
+
+bool arm64_fmul(uint32_t *out, Arm64VReg rd, Arm64VReg rn, Arm64VReg rm) {
+    return fp2src(out, 0x1E600800u, rd, rn, rm);
+}
+
+bool arm64_fdiv(uint32_t *out, Arm64VReg rd, Arm64VReg rn, Arm64VReg rm) {
+    return fp2src(out, 0x1E601800u, rd, rn, rm);
+}
+
+bool arm64_fneg(uint32_t *out, Arm64VReg rd, Arm64VReg rn) {
+    if (!vreg_ok(rd) || !vreg_ok(rn)) return false;
+    *out = 0x1E614000u | (vreg_field(rn) << 5) | vreg_field(rd);
+    return true;
+}
+
+bool arm64_fcmp(uint32_t *out, Arm64VReg rn, Arm64VReg rm) {
+    if (!vreg_ok(rn) || !vreg_ok(rm)) return false;
+    *out = 0x1E602000u | (vreg_field(rm) << 16) | (vreg_field(rn) << 5);
+    return true;
+}
+
+static bool int_to_fp(uint32_t *out, uint32_t base64, uint32_t base32,
+                      Arm64VReg rd, Arm64Reg rn, bool is64) {
+    if (!vreg_ok(rd) || !reg_ok(rn, false)) return false;
+    *out = (is64 ? base64 : base32) | (reg_field(rn) << 5) | vreg_field(rd);
+    return true;
+}
+
+bool arm64_scvtf(uint32_t *out, Arm64VReg rd, Arm64Reg rn, bool is64) {
+    return int_to_fp(out, 0x9E620000u, 0x1E620000u, rd, rn, is64);
+}
+
+bool arm64_ucvtf(uint32_t *out, Arm64VReg rd, Arm64Reg rn, bool is64) {
+    return int_to_fp(out, 0x9E630000u, 0x1E630000u, rd, rn, is64);
+}
+
+static bool fp_to_int(uint32_t *out, uint32_t base64, uint32_t base32,
+                      Arm64Reg rd, Arm64VReg rn, bool is64) {
+    if (!reg_ok(rd, false) || !vreg_ok(rn)) return false;
+    *out = (is64 ? base64 : base32) | (vreg_field(rn) << 5) | reg_field(rd);
+    return true;
+}
+
+bool arm64_fcvtzs(uint32_t *out, Arm64Reg rd, Arm64VReg rn, bool is64) {
+    return fp_to_int(out, 0x9E780000u, 0x1E780000u, rd, rn, is64);
+}
+
+bool arm64_fcvtzu(uint32_t *out, Arm64Reg rd, Arm64VReg rn, bool is64) {
+    return fp_to_int(out, 0x9E790000u, 0x1E790000u, rd, rn, is64);
+}
+
+static bool fp_load_store(uint32_t *out, Arm64VReg rt, Arm64Reg rn,
+                          int64_t byte_offset, bool load) {
+    if (!vreg_ok(rt) || !reg_ok(rn, true)) return false;
+    if (byte_offset < 0 || (byte_offset % 8) != 0) return false;
+    int64_t scaled = byte_offset / 8;
+    if (scaled > 4095) return false;
+    *out = (load ? 0xFD400000u : 0xFD000000u) |
+           ((uint32_t)scaled << 10) |
+           (reg_field(rn) << 5) | vreg_field(rt);
+    return true;
+}
+
+bool arm64_ldr_f64(uint32_t *out, Arm64VReg rt, Arm64Reg rn, int64_t byte_offset) {
+    return fp_load_store(out, rt, rn, byte_offset, true);
+}
+
+bool arm64_str_f64(uint32_t *out, Arm64VReg rt, Arm64Reg rn, int64_t byte_offset) {
+    return fp_load_store(out, rt, rn, byte_offset, false);
+}
+
 bool arm64_nop(uint32_t *out) {
     *out = 0xD503201Fu;
     return true;

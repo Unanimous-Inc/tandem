@@ -40,6 +40,9 @@ addressing for LDP/STP.
   `add sp, sp, #frame; ldp x29, x30, [sp], #16; ret`. The frame size must be a
   multiple of 16 and fit in the 12-bit immediate (at most 4095 bytes).
 - `arm64_nop` encodes the canonical NOP word.
+- Scalar f64: `arm64_fadd`/`fsub`/`fmul`/`fdiv`, `arm64_fneg`, `arm64_fcmp`,
+  signed/unsigned int<->double conversions (`scvtf`, `ucvtf`, `fcvtzs`,
+  `fcvtzu`) and D-register `ldr`/`str` forms for frame and memory traffic.
 
 Every encoder returns `false` (or a zero word count for the sequence helpers)
 when an operand is out of range, misaligned, or a register is not accepted by
@@ -48,11 +51,11 @@ different one.
 
 ## Tests
 
-`tests/arm64_test.c` pins 83 checks against words assembled by `llvm-mc
+`tests/arm64_test.c` pins the encoder forms against words assembled by `llvm-mc
 -triple=aarch64`: every form above, the multi-word immediate and frame
 sequences, and the refusal paths. `tests/ir-tests.sh` compiles and runs it with
 the other own-IR unit tests; the hard-coded expected words are the cross-check,
 not a dependency on `llvm-mc` at test time.
 
 The encoder is the arm64 half of the S6 row in `docs/without-llvm.md`; the
-Mach-O writer and code generator will build on these word encoders.
+Mach-O writer and code generator build on these word encoders.
