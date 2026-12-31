@@ -405,7 +405,10 @@ static const char *intern_string(L *l, const char *s, size_t len) {
             return l->str_names[i];
     char name[64];
     snprintf(name, sizeof name, ".Lstr%d", l->strseq++);
-    uint32_t cplen = utf8_cp_len(s, len);
+    bool ascii = true;
+    for (size_t i = 0; i < len; i++)
+        if ((unsigned char)s[i] & 0x80) ascii = false;
+    uint32_t cplen = ascii ? (uint32_t)len : utf8_cp_len(s, len);
     uint32_t size = (uint32_t)((32 + len + 1 + 7) & ~(size_t)7);
     uint8_t *init = (uint8_t *)calloc(size, 1);
     uint32_t tag = 1; // T_STR
@@ -413,7 +416,7 @@ static const char *intern_string(L *l, const char *s, size_t len) {
     memcpy(init + 4, &size, 4);
     uint32_t ulen = (uint32_t)len;
     memcpy(init + 8, &ulen, 4);
-    uint32_t cap = cplen == ulen ? (0x40000000u) : 0u; // STR_ASCII only
+    uint32_t cap = ascii ? 0x40000000u : 0u; // STR_ASCII only when every byte is ASCII
     memcpy(init + 12, &cap, 4);
     memcpy(init + 24, &cplen, 4);
     memcpy(init + 32, s, len);
@@ -426,7 +429,10 @@ static const char *intern_string(L *l, const char *s, size_t len) {
         l->str_lens = (size_t *)realloc(l->str_lens, (size_t)l->capstrs * sizeof(size_t));
         l->str_names = (char **)realloc(l->str_names, (size_t)l->capstrs * sizeof(char *));
     }
-    l->str_vals[l->nstrs] = strdup(s);
+    char *copy = (char *)malloc(len + 1);
+    memcpy(copy, s, len);
+    copy[len] = 0;
+    l->str_vals[l->nstrs] = copy;
     l->str_lens[l->nstrs] = len;
     l->str_names[l->nstrs] = strdup(name);
     l->nstrs++;
