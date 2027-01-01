@@ -131,6 +131,7 @@ static void compute_doms(Ctx *c) {
                 const uint64_t *prow = c->dom + (size_t)pi * c->nw;
                 for (int j = 0; j < c->nw; j++) tmp[j] &= prow[j];
             }
+            free(preds);
             uint64_t *row = c->dom + (size_t)b * c->nw;
             if (!any) {
                 memset(tmp, 0, (size_t)c->nw * sizeof(uint64_t));
