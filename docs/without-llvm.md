@@ -153,7 +153,12 @@ of its pass units: a pass whose unit is not linked in is recorded as not
 implemented and skipped.
 
 **The verifier.** `verify()` runs after emission and before any pass or code
-generator, and `tandem ir --verify` runs it on text input. It refuses with a
+generator, and `tandem ir --verify` runs it on text input. Lowering prunes
+blocks unreachable from the entry before that first verification: a loop whose
+body always returns can still leave update and exit blocks behind, and their
+operands would otherwise fail the dominance check in code that can never run.
+The shared `ir_remove_unreachable_blocks` helper also backs the fold and DCE
+passes. It refuses with a
 named diagnostic when: a value is used before its definition or outside its
 dominance; a `phi`'s incoming count does not match the predecessor list; a
 block does not end in exactly one terminator or has instructions after it; an

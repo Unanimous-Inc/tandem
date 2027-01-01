@@ -338,6 +338,11 @@ uint32_t ir_block_preds(const IrFunc *f, const IrBlock *b, IrBlock **out,
 // A repeated target in a switch is listed once.
 uint32_t ir_block_succs(const IrBlock *b, IrBlock **out, uint32_t cap);
 
+// Drops every block unreachable from the entry block, prunes phi arms that
+// named them, renumbers the remaining blocks, and returns the number of
+// instructions removed with the dead blocks.
+uint32_t ir_remove_unreachable_blocks(IrFunc *f);
+
 // ---- value queries -------------------------------------------------------
 
 IrType ir_val_type(const IrFunc *f, IrVal v);
