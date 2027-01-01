@@ -878,9 +878,11 @@ static IrVal own_ffi_arg(L *l, Node *arg, CType *ct, int line, int col) {
             IrVal args[1] = {as_type(l, v, ast_type(arg), IR_T_I64)};
             return rt_call(l, "tandem_ffi_ptr_value", IR_T_PTR, pt, args, 1);
         }
-        case CT_F64:
-            compile_error(line, col, "the own backend does not lower a C f64 argument yet");
-            return IR_NOVAL;
+        case CT_F64: {
+            IrType pt[1] = {IR_T_I64};
+            IrVal args[1] = {as_type(l, v, ast_type(arg), IR_T_I64)};
+            return rt_call(l, "tandem_cabi_f64_from_value", IR_T_F64, pt, args, 1);
+        }
         case CT_F32:
             compile_error(line, col, "the own backend does not lower a C f32 argument yet");
             return IR_NOVAL;
@@ -918,7 +920,11 @@ static IrVal own_ffi_result(L *l, CType *ct, IrVal r, int line, int col) {
             IrVal args[1] = {r};
             return rt_call(l, "tandem_ffi_ptr_view", IR_T_I64, pt, args, 1);
         }
-        case CT_F64:
+        case CT_F64: {
+            IrType pt[1] = {IR_T_F64};
+            IrVal args[1] = {r};
+            return rt_call(l, "tandem_cabi_value_from_f64", IR_T_I64, pt, args, 1);
+        }
         case CT_F32:
             compile_error(line, col, "the own backend does not lower a C floating result yet");
             return IR_NOVAL;
@@ -1426,6 +1432,18 @@ static IrVal static_owner_value(L *l, Node *member, IrVal obj) {
         return extern_global_load(l, owner->nativeGlobal);
     IrVal addr = class_global_addr(l, owner);
     return emit_inst(l, ir_load(&l->b, addr, IR_T_I64, 8));
+}
+
+// A member access inspects the value without letting the buffer escape, so a
+// string variable with amortised appending is not frozen for it: `s.length` in
+// a loop must not turn every `s += x` into a fresh allocation.
+static IrVal emit_readonly_object(L *l, Node *o) {
+    if (o && o->kind == N_NAME && o->as.name.sym && o->as.name.sym->strAppend) {
+        Sym *s = o->as.name.sym;
+        Var *v = var_find(l, s->id);
+        if (v && !v->is_cell) return var_read(l, v);
+    }
+    return as_type(l, emit_expr(l, o), ast_type(o), IR_T_I64);
 }
 
 static IrVal emit_expr(L *l, Node *n) {
@@ -1975,12 +1993,12 @@ static IrVal emit_expr(L *l, Node *n) {
         case N_MEMBER: {
             Node *obj = n->as.member.object;
             if (l->std_tier && n->as.member.memberKind == MK_FIELD) {
-                IrVal ov = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
+                IrVal ov = emit_readonly_object(l, obj);
                 if (n->as.member.optional) emit_chain_check(l, ov);
                 return field_load(l, ov, n->as.member.fieldIndex);
             }
             if (l->std_tier && n->as.member.memberKind == MK_STATIC_FIELD) {
-                IrVal ov = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
+                IrVal ov = emit_readonly_object(l, obj);
                 if (n->as.member.optional) emit_chain_check(l, ov);
                 IrVal owner = static_owner_value(l, n, ov);
                 IrVal a2[2] = {owner, i32_const(l, n->as.member.fieldIndex)};
@@ -2001,7 +2019,7 @@ static IrVal emit_expr(L *l, Node *n) {
                 }
                 if (l->std_tier) {
                     Node *o = n->as.member.object;
-                    IrVal ov = as_type(l, emit_expr(l, o), ast_type(o), IR_T_I64);
+                    IrVal ov = emit_readonly_object(l, o);
                     if (n->as.member.lengthOf == 3) {
                         IrVal args[3] = {ov, i32_const(l, n->line),
                                          i32_const(l, n->col)};
@@ -2031,7 +2049,7 @@ static IrVal emit_expr(L *l, Node *n) {
                     return rt_call(l, "tandem_call", IR_T_I64, pt, args, 5);
                 }
                 Node *o = n->as.member.object;
-                IrVal ov = as_type(l, emit_expr(l, o), ast_type(o), IR_T_I64);
+                IrVal ov = emit_readonly_object(l, o);
                 if (n->as.member.optional) emit_chain_check(l, ov);
                 IrVal args[4] = {ov, cstring_ptr(l, n->as.member.prop ? n->as.member.prop : ""),
                                  i32_const(l, n->line), i32_const(l, n->col)};
