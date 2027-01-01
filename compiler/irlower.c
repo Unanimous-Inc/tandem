@@ -105,6 +105,23 @@ static IrVal make_slot(CL *c, IrType ty) {
     return iv(i);
 }
 
+// Every alloca lives in the entry block (the verifier requires it); a slot
+// needed while lowering a nested expression is placed there and the builder
+// returns to the block it was in.
+static IrVal entry_slot(CL *c, IrType ty) {
+    IrBlock *entry = ir_func_entry(c->fn);
+    IrBlock *saved_block = c->b.block;
+    IrInst *saved_before = c->b.before;
+    if (entry && entry->last && ir_op_is_terminator(entry->last->op))
+        ir_builder_before(&c->b, entry->last);
+    else
+        ir_builder_at(&c->b, entry);
+    IrVal slot = make_slot(c, ty);
+    c->b.block = saved_block;
+    c->b.before = saved_before;
+    return slot;
+}
+
 static IrVal const_i64(CL *c, int64_t v) {
     return iv(ir_const_int(&c->b, IR_T_I64, v));
 }
@@ -579,7 +596,7 @@ static Val emit_expr(CL *c, Node *n) {
             if (op != OP_AND && op != OP_OR)
                 tier_error_l(c, n, TIER_ALLOC, "this logical operator");
             Val l = as_bool(c, emit_expr(c, n->as.logical.left));
-            IrVal slot = make_slot(c, IR_T_I1);
+            IrVal slot = entry_slot(c, IR_T_I1);
             store_slot(c, IR_T_I1, l.v, slot);
             IrBlock *rhs = new_block(c);
             IrBlock *end = new_block(c);
@@ -595,7 +612,7 @@ static Val emit_expr(CL *c, Node *n) {
         case N_TERNARY: {
             Val cond = as_bool(c, emit_expr(c, n->as.ternary.cond));
             IrType rt = type_of_l(c, n, "a conditional expression");
-            IrVal slot = make_slot(c, rt);
+            IrVal slot = entry_slot(c, rt);
             IrBlock *lthen = new_block(c);
             IrBlock *lelse = new_block(c);
             IrBlock *lend = new_block(c);

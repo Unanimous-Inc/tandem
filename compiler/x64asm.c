@@ -117,7 +117,8 @@ X64Insn x64_insn3(X64Mnem op, X64Op a, X64Op b, X64Op c) {
 
 enum {
     SH_NONE = 0,
-    SH_REG, // a register
+    SH_REG, // a general-purpose register
+    SH_XMM, // an SSE register
     SH_RM,  // register or memory
     SH_MEM, // memory only
     SH_IMM,
@@ -150,6 +151,7 @@ typedef struct {
     int8_t plus_reg_op;
     uint8_t imm;
     uint8_t w; // 0 none, 1 REX.W when an operand is 8 bytes, 2 forced REX.W
+    uint8_t prefix; // mandatory legacy prefix (F2/F3/66), 0 when none
 } X64Form;
 
 #pragma GCC diagnostic push
@@ -157,7 +159,7 @@ typedef struct {
 #define SB(w) (1u << (w))
 #define BASE                                                                   \
     .digit = 0, .reg_op = -1, .rm_op = -1, .imm_op = -1, .plus_reg_op = -1,    \
-    .imm = IMM_NONE
+    .imm = IMM_NONE, .prefix = 0
 
 #define ALU_ROWS(m, base, digit_)                                              \
     { BASE, .op = m, .nops = 2, .kind = {SH_REG, SH_RM},                       \
@@ -396,6 +398,47 @@ static const X64Form forms[] = {
       .opbytes = {0x6A}, .nop = 1, .imm_op = 0, .imm = IMM_8 },
     { BASE, .op = X64_PUSH, .nops = 1, .kind = {SH_IMM},
       .opbytes = {0x68}, .nop = 1, .imm_op = 0, .imm = IMM_32 },
+    // SSE2 scalar doubles, as compiler/x64_sse.c emits them.
+    { BASE, .op = X64_MOVSD, .nops = 2, .kind = {SH_MEM, SH_XMM},
+      .sz = {SB(8), SB(8)}, .tied = 1, .opbytes = {0x0F, 0x10}, .nop = 2,
+      .prefix = 0xF2, .reg_op = 1, .rm_op = 0 },
+    { BASE, .op = X64_MOVSD, .nops = 2, .kind = {SH_XMM, SH_MEM},
+      .sz = {SB(8), SB(8)}, .tied = 1, .opbytes = {0x0F, 0x11}, .nop = 2,
+      .prefix = 0xF2, .reg_op = 0, .rm_op = 1 },
+    { BASE, .op = X64_MOVSD, .nops = 2, .kind = {SH_XMM, SH_XMM},
+      .sz = {SB(8), SB(8)}, .tied = 1, .opbytes = {0x0F, 0x10}, .nop = 2,
+      .prefix = 0xF2, .reg_op = 1, .rm_op = 0 },
+    { BASE, .op = X64_MOV, .nops = 2, .kind = {SH_REG, SH_XMM},
+      .sz = {SB(8), SB(8)}, .opbytes = {0x0F, 0x6E}, .nop = 2,
+      .prefix = 0x66, .reg_op = 1, .rm_op = 0, .w = 2 },
+    { BASE, .op = X64_MOV, .nops = 2, .kind = {SH_XMM, SH_REG},
+      .sz = {SB(8), SB(8)}, .opbytes = {0x0F, 0x7E}, .nop = 2,
+      .prefix = 0x66, .reg_op = 0, .rm_op = 1, .w = 2 },
+    { BASE, .op = X64_ADDSD, .nops = 2, .kind = {SH_XMM, SH_XMM},
+      .sz = {SB(8), SB(8)}, .tied = 1, .opbytes = {0x0F, 0x58}, .nop = 2,
+      .prefix = 0xF2, .reg_op = 1, .rm_op = 0 },
+    { BASE, .op = X64_SUBSD, .nops = 2, .kind = {SH_XMM, SH_XMM},
+      .sz = {SB(8), SB(8)}, .tied = 1, .opbytes = {0x0F, 0x5C}, .nop = 2,
+      .prefix = 0xF2, .reg_op = 1, .rm_op = 0 },
+    { BASE, .op = X64_MULSD, .nops = 2, .kind = {SH_XMM, SH_XMM},
+      .sz = {SB(8), SB(8)}, .tied = 1, .opbytes = {0x0F, 0x59}, .nop = 2,
+      .prefix = 0xF2, .reg_op = 1, .rm_op = 0 },
+    { BASE, .op = X64_DIVSD, .nops = 2, .kind = {SH_XMM, SH_XMM},
+      .sz = {SB(8), SB(8)}, .tied = 1, .opbytes = {0x0F, 0x5E}, .nop = 2,
+      .prefix = 0xF2, .reg_op = 1, .rm_op = 0 },
+    { BASE, .op = X64_UCOMISD, .nops = 2, .kind = {SH_XMM, SH_XMM},
+      .sz = {SB(8), SB(8)}, .tied = 1, .opbytes = {0x0F, 0x2E}, .nop = 2,
+      .prefix = 0x66, .reg_op = 1, .rm_op = 0 },
+    { BASE, .op = X64_CVTSI2SDQ, .nops = 2, .kind = {SH_REG, SH_XMM},
+      .sz = {SB(8), SB(8)}, .opbytes = {0x0F, 0x2A}, .nop = 2,
+      .prefix = 0xF2, .reg_op = 1, .rm_op = 0, .w = 1 },
+    { BASE, .op = X64_CVttSD2SIQ, .nops = 2, .kind = {SH_XMM, SH_REG},
+      .sz = {SB(8), SB(8)}, .opbytes = {0x0F, 0x2C}, .nop = 2,
+      .prefix = 0xF2, .reg_op = 1, .rm_op = 0, .w = 1 },
+    { BASE, .op = X64_CVttSD2SIL, .nops = 2, .kind = {SH_XMM, SH_REG},
+      .sz = {SB(8), SB(4)}, .opbytes = {0x0F, 0x2C}, .nop = 2,
+      .prefix = 0xF2, .reg_op = 1, .rm_op = 0 },
+
 };
 
 #pragma GCC diagnostic pop
@@ -414,7 +457,16 @@ static const char *const reg_names_q[16] = {
     "rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
     "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"};
 
+static bool is_xmm_reg(X64Reg r) {
+    return (int)r >= X64_XMM0 && (int)r <= X64_XMM15;
+}
+
+static const char *const xmm_names[16] = {
+    "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+    "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15"};
+
 const char *x64_reg_name(X64Reg r, int size) {
+    if (is_xmm_reg(r)) return size == 8 ? xmm_names[(int)r - X64_XMM0] : NULL;
     if (r < 0 || r > 15) return NULL;
     if (size == 1) return reg_names_b[r];
     if (size == 4) return reg_names_d[r];
@@ -423,6 +475,13 @@ const char *x64_reg_name(X64Reg r, int size) {
 }
 
 static bool reg_from_name(const char *s, X64Reg *out, int *size) {
+    for (int r = 0; r < 16; r++) {
+        if (strcmp(s, xmm_names[r]) == 0) {
+            *out = (X64Reg)(X64_XMM0 + r);
+            *size = 8;
+            return true;
+        }
+    }
     for (int r = 0; r < 16; r++) {
         if (strcmp(s, reg_names_b[r]) == 0) {
             *out = (X64Reg)r;
@@ -477,10 +536,14 @@ static bool form_matches(const X64Form *f, const X64Insn *in, int *dataw) {
         case SH_NONE:
             break;
         case SH_REG:
-            if (o->kind != X64_OP_REG) return false;
+            if (o->kind != X64_OP_REG || is_xmm_reg(o->reg)) return false;
+            break;
+        case SH_XMM:
+            if (o->kind != X64_OP_REG || !is_xmm_reg(o->reg)) return false;
             break;
         case SH_RM:
             if (o->kind != X64_OP_REG && o->kind != X64_OP_MEM) return false;
+            if (o->kind == X64_OP_REG && is_xmm_reg(o->reg)) return false;
             break;
         case SH_MEM:
             if (o->kind != X64_OP_MEM) return false;
@@ -501,8 +564,8 @@ static bool form_matches(const X64Form *f, const X64Insn *in, int *dataw) {
     if (f->tied) {
         for (int i = 0; i < f->nops; i++) {
             const X64Op *o = &in->ops[i];
-            if (f->kind[i] != SH_REG && f->kind[i] != SH_RM &&
-                f->kind[i] != SH_MEM)
+            if (f->kind[i] != SH_REG && f->kind[i] != SH_XMM &&
+                f->kind[i] != SH_RM && f->kind[i] != SH_MEM)
                 continue;
             if (o->kind == X64_OP_REG || o->kind == X64_OP_MEM) {
                 if (!o->size) {
@@ -517,8 +580,8 @@ static bool form_matches(const X64Form *f, const X64Insn *in, int *dataw) {
     } else {
         for (int i = 0; i < f->nops; i++) {
             const X64Op *o = &in->ops[i];
-            if (f->kind[i] != SH_REG && f->kind[i] != SH_RM &&
-                f->kind[i] != SH_MEM)
+            if (f->kind[i] != SH_REG && f->kind[i] != SH_XMM &&
+                f->kind[i] != SH_RM && f->kind[i] != SH_MEM)
                 continue;
             if (o->kind == X64_OP_REG || o->kind == X64_OP_MEM) {
                 if (f->sz[i] && !(f->sz[i] & SB(o->size))) return false;
@@ -599,9 +662,15 @@ static bool encode_core(const X64Insn *in, uint8_t out[15], int *out_len, EncFix
             snprintf(err, errsz, "expected a register in the /r field");
             return false;
         }
-        if (o->size == 1 && o->reg >= X64_RSP) need_rex = true;
-        if (o->reg & 8) rex |= 4;
-        reg_field = (int)o->reg & 7;
+        if (is_xmm_reg(o->reg)) {
+            int xr = (int)o->reg - X64_XMM0;
+            if (xr & 8) rex |= 4;
+            reg_field = xr & 7;
+        } else {
+            if (o->size == 1 && o->reg >= X64_RSP) need_rex = true;
+            if (o->reg & 8) rex |= 4;
+            reg_field = (int)o->reg & 7;
+        }
     } else {
         reg_field = digit & 7;
     }
@@ -609,13 +678,19 @@ static bool encode_core(const X64Insn *in, uint8_t out[15], int *out_len, EncFix
         rm = in->ops[f->rm_op];
         have_rm = 1;
         if (rm.kind == X64_OP_REG) {
-            if (rm.size == 1 && rm.reg >= X64_RSP) need_rex = true;
-            if (rm.size != 1 && rm.size != 4 && rm.size != 8 &&
-                rm.size != 2) {
-                snprintf(err, errsz, "bad register width %d", rm.size);
-                return false;
+            if (is_xmm_reg(rm.reg)) {
+                int xr = (int)rm.reg - X64_XMM0;
+                if (xr & 8) rex |= 1;
+                rm.reg = (X64Reg)(xr & 7);
+            } else {
+                if (rm.size == 1 && rm.reg >= X64_RSP) need_rex = true;
+                if (rm.size != 1 && rm.size != 4 && rm.size != 8 &&
+                    rm.size != 2) {
+                    snprintf(err, errsz, "bad register width %d", rm.size);
+                    return false;
+                }
+                if (rm.reg & 8) rex |= 1;
             }
-            if (rm.reg & 8) rex |= 1;
         } else if (rm.kind == X64_OP_MEM) {
             if (rm.rip) {
                 if (rm.base != X64_REG_NONE || rm.index != X64_REG_NONE) {
@@ -679,13 +754,14 @@ static bool encode_core(const X64Insn *in, uint8_t out[15], int *out_len, EncFix
         for (int i = 0; i < in->nops; i++) {
             const X64Op *o = &in->ops[i];
             if ((o->kind == X64_OP_REG || o->kind == X64_OP_MEM) &&
-                o->size == 8)
+                o->size == 8 && !(o->kind == X64_OP_REG && is_xmm_reg(o->reg)))
                 any8 = true;
         }
         if (any8) rex |= 8;
     }
 
     int n = 0;
+    if (f->prefix) out[n++] = f->prefix;
     if (rex || need_rex) out[n++] = (uint8_t)(0x40 | rex);
     for (int i = 0; i < f->nop; i++) out[n++] = f->opbytes[i];
     if (f->plus_reg_op >= 0) {
@@ -1846,6 +1922,10 @@ static const MnemAlias mnem_aliases[] = {
     {"leave", X64_LEAVE}, {"push", X64_PUSH}, {"pop", X64_POP},
     {"nop", X64_NOP}, {"syscall", X64_SYSCALL}, {"ud2", X64_UD2},
     {"int3", X64_INT3},
+    {"movsd", X64_MOVSD}, {"addsd", X64_ADDSD}, {"subsd", X64_SUBSD},
+    {"mulsd", X64_MULSD}, {"divsd", X64_DIVSD}, {"ucomisd", X64_UCOMISD},
+    {"cvtsi2sdq", X64_CVTSI2SDQ},
+    {"cvttsd2siq", X64_CVttSD2SIQ}, {"cvttsd2sil", X64_CVttSD2SIL},
 };
 
 static bool mnem_from_name(const char *name, X64Mnem *out, int *suffix_size) {
