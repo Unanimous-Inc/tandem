@@ -87,15 +87,17 @@ static void compute_doms(Ctx *c) {
     }
     while (sp) {
         int bi = stack[--sp];
-        IrBlock *succ[64];
-        uint32_t ns = ir_block_succs(c->f->blocks[bi], succ, 64);
-        for (uint32_t k = 0; k < ns; k++) {
+        uint32_t nsucc = ir_block_succs(c->f->blocks[bi], NULL, 0);
+        IrBlock **succ = nsucc ? (IrBlock **)malloc((size_t)nsucc * sizeof *succ) : NULL;
+        if (nsucc) ir_block_succs(c->f->blocks[bi], succ, nsucc);
+        for (uint32_t k = 0; k < nsucc; k++) {
             int si = block_idx(c, succ[k]);
             if (si >= 0 && !c->reach[si]) {
                 c->reach[si] = 1;
                 stack[sp++] = si;
             }
         }
+        free(succ);
     }
     free(stack);
     uint64_t *all = calloc((size_t)c->nw, sizeof(uint64_t));
