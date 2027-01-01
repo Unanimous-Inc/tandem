@@ -1101,6 +1101,10 @@ static IrVal emit_call(L *l, Node *n) {
         return emit_inst(l, ir_call(&l->b, mf->name, mf->sig, vals, 8, 0));
     }
     FnMap *fm = target ? fn_find(l, target) : NULL;
+    // Lowering an argument can add closure functions and reallocate l->fns,
+    // so snapshot the callee data before emitting the arguments.
+    const char *fname = fm ? fm->name : NULL;
+    IrSig *sig = fm ? fm->irf->sig : NULL;
     bool rest_call = fm && target && target->isDecl && target->info && target->info->isMem;
     for (int i = 0; rest_call && i < (int)target->params.len; i++)
         if (!target->params.data[i]->rest) rest_call = false;
@@ -1111,8 +1115,7 @@ static IrVal emit_call(L *l, Node *n) {
         IrVal rargs[3] = {argv, zero, argc};
         IrType rpt[3] = {IR_T_PTR, IR_T_I32, IR_T_I32};
         IrVal arr = rt_call(l, "tandem_array_from_range", IR_T_I64, rpt, rargs, 3);
-        IrSig *sig = fm->irf->sig;
-        IrVal callv = emit_inst(l, ir_call(&l->b, fm->name, sig, &arr, 1, 0));
+        IrVal callv = emit_inst(l, ir_call(&l->b, fname, sig, &arr, 1, 0));
         exc_check(l);
         return callv;
     }
@@ -1134,7 +1137,6 @@ static IrVal emit_call(L *l, Node *n) {
     int argc = n->as.call.args.len;
     IrVal args[32];
     IrType pt[32];
-    IrSig *sig = fm->irf->sig;
     for (int k = 0; k < argc && k < 32; k++) {
         Node *a = n->as.call.args.data[k];
         IrType want = (sig && (uint32_t)k < sig->nparams) ? sig->params[k] : IR_T_I64;
@@ -1147,7 +1149,7 @@ static IrVal emit_call(L *l, Node *n) {
             args[k] = emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
         argc = (int)sig->nparams;
     }
-    IrVal callv = emit_inst(l, ir_call(&l->b, fm->name, sig, args, (uint32_t)argc, 0));
+    IrVal callv = emit_inst(l, ir_call(&l->b, fname, sig, args, (uint32_t)argc, 0));
     exc_check(l);
     return callv;
 }
