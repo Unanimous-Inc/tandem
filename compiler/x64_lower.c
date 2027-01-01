@@ -2087,6 +2087,15 @@ static IrVal emit_expr(L *l, Node *n) {
             NodeVec *vals = &n->as.objectLit.values;
             for (int k = 0; k < vals->len; k++) {
                 Node *val = vals->data[k];
+                if (val->kind == N_SPREAD) {
+                    Node *src = val->as.spread.arg;
+                    IrVal sv = as_type(l, emit_expr(l, src), ast_type(src), IR_T_I64);
+                    IrVal args[4] = {obj, sv, i32_const(l, val->line),
+                                     i32_const(l, val->col)};
+                    IrType p4[4] = {IR_T_I64, IR_T_I64, IR_T_I32, IR_T_I32};
+                    rt_call_void(l, "tandem_objmap_spread", p4, args, 4);
+                    continue;
+                }
                 IrVal v = as_type(l, emit_expr(l, val), ast_type(val), IR_T_I64);
                 const char *key = n->as.objectLit.keys.data[k];
                 if (!key) {
