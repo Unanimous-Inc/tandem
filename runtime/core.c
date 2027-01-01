@@ -1346,7 +1346,9 @@ void tandem_copy_short(char *dst, const char *src, size_t len) {
 }
 
 void tandem_str_freeze(Value v) {
-    if (is_str(v) && !is_sstr(v)) ((Str *)to_ptr(v))->cap &= ~STR_OWNED;
+    if (!is_str(v) || is_sstr(v)) return;
+    Str *s = (Str *)to_ptr(v);
+    if (s->cap & STR_OWNED) s->cap &= ~STR_OWNED;
 }
 
 // A short string as a heap Str: a copy with room in its own block. Used where
