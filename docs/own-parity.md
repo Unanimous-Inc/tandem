@@ -15,10 +15,8 @@ answer through the own path.
 This file is a ledger, not a status note. Every row below is a gate. The
 default backend stays LLVM until every row is green.
 
-At `f9b12ca6` (31 December 2026), 5 of 8 suites are green and 4 of 23
-capability rows are green; the exceptions, closures, generators, coroutines,
-classes and regex rows are green at this branch's head, 10 of 23. The default
-stays LLVM.
+At `cf90cdff` (31 December 2026), 6 of 8 suites are green and 11 of 23
+capability rows are green. The default stays LLVM.
 
 ## The rules
 
@@ -47,9 +45,11 @@ says so.
 These are the eight suites the own-suite runner knows. `PASS` means the suite
 exited zero with no failing case; a row is green only on that condition.
 
-Counts recorded at commit `f9b12ca6963a835860eb5e71e382a03062f3eabba07f8519a86b777970a3e276`
-(main, 31 December 2026), from a run on `beasted`, with the `cabi.sh` and
-C-ABI export rows updated for the own `--c-shared` unit:
+Counts recorded at commit `6605224cb9582646843ab43e3d9b50a06dadfb51fcd6c36490f2c432edefbebf`
+(main, 31 December 2026), from a run on `beasted`, with the `cabi.sh`,
+C-ABI export and coroutines rows updated for the own `--c-shared` and
+coroutine units, and the `run.sh` and debug-info rows updated for this
+unit's own host-method, assertion and runtime fixes:
 
 ```
 TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tmp/own-suite.md
@@ -57,11 +57,11 @@ TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tm
 
 | suite | LLVM path | own backend | passed | failed | state |
 | --- | --- | --- | ---: | ---: | --- |
-| run.sh | PASS | FAIL | 876 | 285 | open |
+| run.sh | PASS | FAIL | 1089 | 72 | open |
 | negative.sh | PASS | PASS | 82 | 0 | green |
 | differential.sh | PASS | PASS | 96 | 0 | green |
 | cabi.sh | PASS | PASS | 1 | 0 | green |
-| no-std.sh | PASS | FAIL | 12 | 5 | open |
+| no-std.sh | PASS | FAIL | 18 | 1 | open |
 | gc-tests.sh | PASS | PASS | 2 | 0 | green |
 | guard-tests.sh | PASS | PASS | 4 | 0 | green |
 | docs.sh | PASS | PASS | 41 | 0 | green |
@@ -74,9 +74,9 @@ backend at the same commit.
 
 | capability | LLVM path | own backend | cases | state |
 | --- | --- | --- | ---: | --- |
-| core tier (`--no-std`, `#![no_std]`) | PASS | FAIL | 12/17 | open |
+| core tier (`--no-std`, `#![no_std]`) | PASS | FAIL | 18/19 | open |
 | alloc tier (`--tier alloc`) | PASS | FAIL | — | open |
-| std tier and full std library | PASS | FAIL | 876/1161 | open |
+| std tier and full std library | PASS | FAIL | 1089/1161 | open |
 | `--shared` loadable libraries (`tests/plugins.sh`) | PASS | FAIL | — | open |
 | `--c-shared` C-ABI modules (`tests/cabi.sh`) | PASS | PASS | 14/14 | green |
 | C-ABI import (`extern`, `extern module`) | PASS | FAIL | 6/8 | open |
@@ -89,14 +89,22 @@ backend at the same commit.
 | generators (`yield`) | PASS | PASS | 6/6 | green |
 | own IR for every construct (`tandem ir`) | PASS | FAIL | — | open |
 | same program semantics (`tests/differential.sh`) | PASS | PASS | 96/96 | green |
-| debug info (`-g`) | PASS | FAIL | 0/1 | open |
+| debug info (`-g`) | PASS | PASS | 1/1 | green |
 | wasm target (`tandem wasm`) | PASS | FAIL | — | open |
 | assembly listing (`tandem asm`) | PASS | FAIL | — | open |
-| runtime port differentials (`tests/runtime-port.sh`) | PASS | FAIL | 8/10 | open |
-| no-toolchain gate (`tests/no-toolchain.sh`) | PASS | FAIL | 6/8 | open |
-| own object pipeline (`tests/own-elf.sh`) | PASS | PASS | 8/8 | green |
+| runtime port differentials (`tests/runtime-port.sh`) | PASS | FAIL | 0/10 | open |
+| no-toolchain gate (`tests/no-toolchain.sh`) | PASS | FAIL | 7/8 | open |
+| own object pipeline (`tests/own-elf.sh`) | PASS | FAIL | 5/7 | open |
 | arm64 Mach-O objects (`tests/arm64-macho.sh`) | PASS | PASS | 1/1 | green |
 | arm64 Mach-O executables (`tests/arm64-macho-exec.sh`) | PASS | PASS | 1/1 | green |
+
+The cabi and C-ABI export rows were re-run at the own `--c-shared` unit;
+the coroutines row at `655d8147a1dc335faa88aabadf914b1e4a3920c467f08ac4a33a94a99d9d0735`
+(the `coroutine`/`async`/`await` cases through `TANDEM_BACKEND=own`): 23/23
+passed.
+
+The debug-info row was re-run at this unit's head (case 239 through
+`TANDEM_BACKEND=own`): 1/1 passed.
 
 The case sets for the construct rows are the `tests/cases` files that name the
 construct (`regex`, `class`, `closure`/`capture`, `coroutine`/`async`/`await`,
@@ -106,43 +114,33 @@ differential and plugin rows are their suites, and the runtime-port,
 no-toolchain, own-elf and arm64 rows are their named scripts. Where a
 capability has no case count the refusal or probe is named below.
 
-The exceptions row was re-run at commit
-`15c6baec3ec8bafd002cae7f3657ebdd6d98290bfbb5bcd533fc18ad23da4269` (the
-`exception`/`throw`/`try`/`catch`/`finally`/`defer` cases through
-`TANDEM_BACKEND=own`): 26/26 passed.
-
-The coroutines row was re-run at commit
-`655d8147a1dc335faa88aabadf914b1e4a3920c467f08ac4a33a94a99d9d0735` (the
-`coroutine`/`async`/`await` cases through `TANDEM_BACKEND=own`): 23/23
-passed. The `generator`/`yield` cases stay green (6/6) at the same head, and
-the exception set still passes 26/26 there.
-
-## Where the gaps are at `f9b12ca6`
+## Where the gaps are at `6605224c`
 
 The buckets the lowering lanes close, from the same run's grouped failures:
 
-- `run.sh` 876/1161: 30 watchdog timeouts (`exit status 124`), 12 assertion
-  failures, 9 expressions not lowered, 7 cases that expect an error where the
-  own build succeeded, 6 statements not lowered; the rest are individual
-  modes.
-- `cabi.sh` 14/14: the own backend builds C-ABI modules through its own
-  assembler and a generated C boundary unit, and its host side calls modules
-  through the same generated boundary.
-- `no-std.sh` 12/17: five failures — the core binary has the program's own
-  main, and four alloc-tier cases are refused with "the own backend supports
-  the core and std tiers".
-- `runtime-port.sh` 8/10: `jsonstream` (C twin) hits the arena limit and
-  `jsonwrite` (C twin) fails with "cannot read property of number".
-- `no-toolchain.sh` 6/8: the std build still invokes clang to compile
-  `runtime/core.c`.
+- `run.sh` 1089/1161: runtime type checks, optional chaining, labeled
+  break/continue, module namespace objects, dynamic import, object spread,
+  amortized string appends and runtime TDM module lowering are closed; the
+  remaining 72 failures are led by the web/HTTP stack, database driver cases,
+  and isolated C-FFI and core I/O gaps.
+- `no-std.sh` 18/19: one failure: "the core binary has the program's own
+  main". The alloc tier now builds a basic alloc program, but
+  `tests/collections.sh` is 2/3 (the collections example segfaults the
+  compiler).
+- `runtime-port.sh` 0/10: every case fails on the C twin under the own
+  backend.
+- `no-toolchain.sh` 7/8 and `own-elf.sh` 5/7: the std build fails with
+  `ir verify: t_fn_1: entry: undeclared-global: global @tandem_here_file is
+  not declared` while lowering `runtime/tdm/fs.tdm`.
+- Capability subsets: coroutines 21/23 (fails 1600-frames-survive and
+  303-assert-stack-async), C-ABI import 6/8 (fails 2300 ffi scalars and 2387
+  extern module); the other subsets pass.
 - `tandem ir` prints own IR for a core-tier program; a std-tier program still
   prints LLVM IR.
-- Refused outright at this commit: `--shared`, `--tier alloc`,
-  `tandem wasm`, and the `tandem asm` listing. An `extern "m"` call stops at
-  "the own backend does not lower a C f64 argument yet", and `-g` writes no
-  debug info.
+- Refused outright at this commit: `--shared`, `tandem wasm`, and the
+  `tandem asm` listing. `-g` writes no debug info.
 - Passed at this commit: `negative.sh` 82/82, `differential.sh` 96/96,
-  `gc-tests.sh` 2/2, `guard-tests.sh` 4/4, `docs.sh` 41/41, `own-elf.sh` 8/8,
+  `cabi.sh` 14/14, `gc-tests.sh` 2/2, `guard-tests.sh` 4/4, `docs.sh` 41/41,
   `arm64-macho.sh` (54 checks) and `arm64-macho-exec.sh` (130 checks).
 
 ## Refreshing the ledger

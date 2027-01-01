@@ -1379,9 +1379,10 @@ int ann_table_intern(AnnTable *t, TypeAnn *ann) {
                 AnnNode ref = {0, 0, 0, 0};
                 vec_push(t->nodes, ref);
             }
-            for (int i = 0; i < ann->as.uni.n; i++)
-                t->nodes.data[first + i].a =
-                    ann_table_intern(t, ann->as.uni.options[i]);
+            for (int i = 0; i < ann->as.uni.n; i++) {
+                int idx = ann_table_intern(t, ann->as.uni.options[i]);
+                t->nodes.data[first + i].a = idx;
+            }
             node.kind = A_UNION;
             node.a = first;
             node.b = ann->as.uni.n;
@@ -1389,8 +1390,10 @@ int ann_table_intern(AnnTable *t, TypeAnn *ann) {
         }
         case ANN_FN: {
             int offset = t->params.len;
-            for (int i = 0; i < ann->as.fn.nparams; i++)
-                vec_push(t->params, ann_table_intern(t, ann->as.fn.params[i]));
+            for (int i = 0; i < ann->as.fn.nparams; i++) {
+                int idx = ann_table_intern(t, ann->as.fn.params[i]);
+                vec_push(t->params, idx);
+            }
             node.kind = A_FN;
             node.a = offset;
             node.b = ann->as.fn.nparams;

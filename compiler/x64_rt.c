@@ -192,6 +192,7 @@ static const X64RtSig RUNTIME_CALLS[] = {
     {"tandem_str_cp_length", IR_T_F64, 1, {IR_T_I64}, false, false},
     {"tandem_str_cp_length_at", IR_T_F64, 3, {IR_T_I64, IR_T_I32, IR_T_I32}, false, true},
     {"tandem_str_eq", IR_T_I1, 2, {IR_T_I64, IR_T_I64}, false, false},
+    {"tandem_str_freeze", IR_T_VOID, 1, {IR_T_I64}, false, false},
     {"tandem_str_from_value", IR_T_I64, 1, {IR_T_I64}, false, true},
     {"tandem_str_materialize", IR_T_I64, 1, {IR_T_I64}, false, true},
     {"tandem_str_method", IR_T_I64, 9, {IR_T_I32, IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64}, false, true},
