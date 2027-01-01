@@ -2789,6 +2789,7 @@ static StmtResult analyze_stmt_inner(Analyzer *A, Node *st) {
                     iter->line, iter->col,
                     "Type error: %s is not iterable; define iterate() on the class to walk it",
                     iter->t->cls->name);
+            if (st->as.forOf.ann) ann_table_intern(&A->anns, st->as.forOf.ann);
             Sym *sym = st->as.forOf.sym;
             Ty *item_ty = iter->t && iter->t->k == TY_STRING
                               ? T_string
