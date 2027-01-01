@@ -139,6 +139,25 @@ static IrVal var_read(L *l, Var *v) {
     return emit_inst(l, ir_load(&l->b, v->ptr, v->ty, 8));
 }
 
+static void rt_call_void(L *l, const char *name, const IrType *pt,
+                         const IrVal *args, uint32_t n);
+
+static void freeze_owned_string(L *l, IrVal v) {
+    if (!l->std_tier) return;
+    IrType pt[1] = {IR_T_I64};
+    rt_call_void(l, "tandem_str_freeze", pt, &v, 1);
+}
+
+static bool is_self_append(Node *assign) {
+    if (!assign || assign->kind != N_ASSIGN) return false;
+    Node *target = assign->as.assign.target;
+    Node *value = assign->as.assign.value;
+    if (target->kind != N_NAME || !target->as.name.sym) return false;
+    if (value->kind != N_BINARY || value->as.binary.op != OP_ADD) return false;
+    Node *left = value->as.binary.left;
+    return left->kind == N_NAME && left->as.name.sym == target->as.name.sym;
+}
+
 static void var_write(L *l, Var *v, IrVal val) {
     if (v->is_cell) {
         IrVal cell = emit_inst(l, ir_load(&l->b, v->ptr, IR_T_I64, 8));
@@ -1509,7 +1528,9 @@ static IrVal emit_expr(L *l, Node *n) {
                 compile_error(n->line, n->col, "'%s' has no storage in the own backend", s->name);
                 return IR_NOVAL;
             }
-            return var_read(l, v);
+            IrVal rv = var_read(l, v);
+            if (s->strAppend) freeze_owned_string(l, rv);
+            return rv;
         }
         case N_BINARY: {
             BinOp op = n->as.binary.op;
@@ -1829,6 +1850,13 @@ static IrVal emit_expr(L *l, Node *n) {
                 Sym *s = t->as.name.sym;
                 Var *v = var_find(l, s->id);
                 if (!v) { compile_error(n->line, n->col, "no storage for '%s'", s->name); return IR_NOVAL; }
+                if (l->std_tier && s->strAppend && !v->is_cell && is_self_append(n)) {
+                    Node *add = n->as.assign.value->as.binary.right;
+                    IrVal rhs = as_type(l, emit_expr(l, add), ast_type(add), IR_T_I64);
+                    IrType pt[2] = {IR_T_PTR, IR_T_I64};
+                    IrVal args[2] = {v->ptr, rhs};
+                    return rt_call(l, "tandem_str_append", IR_T_I64, pt, args, 2);
+                }
                 IrVal val = emit_expr(l, n->as.assign.value);
                 IrType vt = ast_type(n->as.assign.value);
                 IrVal conv = as_type(l, val, vt, v->ty);
