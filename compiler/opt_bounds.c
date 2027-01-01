@@ -87,15 +87,17 @@ static void compute_doms(Ctx *c) {
     }
     while (sp) {
         int bi = stack[--sp];
-        IrBlock *succ[64];
-        uint32_t ns = ir_block_succs(c->f->blocks[bi], succ, 64);
-        for (uint32_t k = 0; k < ns; k++) {
+        uint32_t nsucc = ir_block_succs(c->f->blocks[bi], NULL, 0);
+        IrBlock **succ = nsucc ? (IrBlock **)malloc((size_t)nsucc * sizeof *succ) : NULL;
+        if (nsucc) ir_block_succs(c->f->blocks[bi], succ, nsucc);
+        for (uint32_t k = 0; k < nsucc; k++) {
             int si = block_idx(c, succ[k]);
             if (si >= 0 && !c->reach[si]) {
                 c->reach[si] = 1;
                 stack[sp++] = si;
             }
         }
+        free(succ);
     }
     free(stack);
     uint64_t *all = calloc((size_t)c->nw, sizeof(uint64_t));
@@ -116,8 +118,9 @@ static void compute_doms(Ctx *c) {
         changed = 0;
         for (int b = 1; b < c->nb; b++) {
             if (!c->reach[b]) continue;
-            IrBlock *preds[64];
-            uint32_t np = ir_block_preds(c->f, c->f->blocks[b], preds, 64);
+            uint32_t np = ir_block_preds(c->f, c->f->blocks[b], NULL, 0);
+            IrBlock **preds = np ? (IrBlock **)malloc((size_t)np * sizeof *preds) : NULL;
+            if (np) ir_block_preds(c->f, c->f->blocks[b], preds, np);
             uint64_t *tmp = malloc((size_t)c->nw * sizeof(uint64_t));
             for (int k = 0; k < c->nw; k++) tmp[k] = ~(uint64_t)0;
             int any = 0;
@@ -128,6 +131,7 @@ static void compute_doms(Ctx *c) {
                 const uint64_t *prow = c->dom + (size_t)pi * c->nw;
                 for (int j = 0; j < c->nw; j++) tmp[j] &= prow[j];
             }
+            free(preds);
             uint64_t *row = c->dom + (size_t)b * c->nw;
             if (!any) {
                 memset(tmp, 0, (size_t)c->nw * sizeof(uint64_t));
