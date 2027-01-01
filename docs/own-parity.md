@@ -15,7 +15,7 @@ answer through the own path.
 This file is a ledger, not a status note. Every row below is a gate. The
 default backend stays LLVM until every row is green.
 
-At `568537f7` (31 December 2026), 5 of 8 suites are green and 12 of 23
+At `33d7c1fc` (1 January 2027), 7 of 8 suites are green and 17 of 23
 capability rows are green. The default stays LLVM.
 
 ## The rules
@@ -45,8 +45,8 @@ says so.
 These are the eight suites the own-suite runner knows. `PASS` means the suite
 exited zero with no failing case; a row is green only on that condition.
 
-Counts recorded at commit `568537f76b0eab62c7bef7e9072613cf1c856c98bec918406fd61cbd2c7038d4`
-(main, 31 December 2026), from a run on `beasted`:
+Counts recorded at commit `33d7c1fc4bbea0610133ade8bff0e57538e51852ce9aeba541d1bfb2e434e6d4`
+(main, 1 January 2027), from a run on `beasted`:
 
 ```
 TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tmp/own-suite.md
@@ -54,11 +54,11 @@ TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tm
 
 | suite | LLVM path | own backend | passed | failed | state |
 | --- | --- | --- | ---: | ---: | --- |
-| run.sh | PASS | FAIL | 1154 | 9 | open |
+| run.sh | PASS | PASS | 1165 | 0 | green |
 | negative.sh | PASS | PASS | 82 | 0 | green |
 | differential.sh | PASS | PASS | 96 | 0 | green |
-| cabi.sh | PASS | FAIL | 13 | 1 | open |
-| no-std.sh | PASS | FAIL | 17 | 2 | open |
+| cabi.sh | PASS | PASS | 14 | 0 | green |
+| no-std.sh | PASS | FAIL | 18 | 1 | open |
 | gc-tests.sh | PASS | PASS | 2 | 0 | green |
 | guard-tests.sh | PASS | PASS | 4 | 0 | green |
 | docs.sh | PASS | PASS | 41 | 0 | green |
@@ -71,16 +71,16 @@ backend at the same commit.
 
 | capability | LLVM path | own backend | cases | state |
 | --- | --- | --- | ---: | --- |
-| core tier (`--no-std`, `#![no_std]`) | PASS | FAIL | 17/19 | open |
+| core tier (`--no-std`, `#![no_std]`) | PASS | FAIL | 18/19 | open |
 | alloc tier (`--tier alloc`) | PASS | FAIL | — | open |
-| std tier and full std library | PASS | FAIL | 1154/1163 | open |
+| std tier and full std library | PASS | PASS | 1165/1165 | green |
 | `--shared` loadable libraries (`tests/plugins.sh`) | PASS | FAIL | — | open |
-| `--c-shared` C-ABI modules (`tests/cabi.sh`) | PASS | FAIL | 13/14 | open |
-| C-ABI import (`extern`, `extern module`) | PASS | FAIL | 7/8 | open |
-| C-ABI export (plain C functions and manifest) | PASS | FAIL | 13/14 | open |
+| `--c-shared` C-ABI modules (`tests/cabi.sh`) | PASS | PASS | 14/14 | green |
+| C-ABI import (`extern`, `extern module`) | PASS | PASS | 8/8 | green |
+| C-ABI export (plain C functions and manifest) | PASS | PASS | 14/14 | green |
 | exceptions (`try`, `catch`, `finally`, `defer`, `throw`) | PASS | PASS | 26/26 | green |
 | coroutines (`async`/`await`, generator stacks) | PASS | PASS | 23/23 | green |
-| closures and captures | PASS | PASS | 12/12 | green |
+| closures and captures | PASS | PASS | 14/14 | green |
 | regex | PASS | PASS | 30/30 | green |
 | classes (methods, inheritance, statics) | PASS | PASS | 27/27 | green |
 | generators (`yield`) | PASS | PASS | 6/6 | green |
@@ -89,7 +89,7 @@ backend at the same commit.
 | debug info (`-g`) | PASS | PASS | 1/1 | green |
 | wasm target (`tandem wasm`) | PASS | FAIL | — | open |
 | assembly listing (`tandem asm`) | PASS | FAIL | — | open |
-| runtime port differentials (`tests/runtime-port.sh`) | PASS | FAIL | 0/10 | open |
+| runtime port differentials (`tests/runtime-port.sh`) | PASS | PASS | 10/10 | green |
 | no-toolchain gate (`tests/no-toolchain.sh`) | PASS | PASS | 10/10 | green |
 | own object pipeline (`tests/own-elf.sh`) | PASS | PASS | 8/8 | green |
 | arm64 Mach-O objects (`tests/arm64-macho.sh`) | PASS | PASS | 1/1 | green |
@@ -103,34 +103,23 @@ differential and plugin rows are their suites, and the runtime-port,
 no-toolchain, own-elf and arm64 rows are their named scripts. Where a
 capability has no case count the refusal or probe is named below.
 
-## Where the gaps are at `568537f7`
+## Where the gaps are at `33d7c1fc`
 
-The remaining failures from this run's grouped output:
+The remaining failure from this run's grouped output:
 
-- `run.sh` 1154/1163, 9 failures:
-  - 1 compile error (2240-router-matches-params-and-runs-middleware-in-order)
-  - 1 `the own backend does not lower a C f64 argument yet`
-    (2300-ffi-scalars-and-cstrings)
-  - 1 `alloca-block` IR verifier refusal (2359-core-io-transforms-stdin-bytes)
-  - 5 web-build cases (4 deploy/serve plus the watch build, e.g. 2384, 2385,
-    2600, 2601)
-  - 1 watchdog timeout `exit status 124`
-    (2623-sse-writer-applies-backpressure-to-a-slow-reader)
-- `cabi.sh` 13/14: "the Tandem host builds" fails — the compiler segfaults on
-  `examples/cabi/host.tdm`.
-- `no-std.sh` 17/19: "the core binary has the program's own main" and "an
-  alloc program imports an alloc module".
-- `runtime-port.sh` 0/10: every C-twin case fails under the own backend.
-- C-ABI import 7/8: 2300-ffi-scalars-and-cstrings fails; every other
-  capability subset passes.
+- `no-std.sh` 18/19: "the core binary has the program's own main" fails.
+- The alloc tier (`--tier alloc`) has no suite of its own and stays open.
 - `tandem ir` prints own IR for a core-tier program; a std-tier program still
   prints LLVM IR.
 - Refused outright at this commit: `--shared`, `tandem wasm`, and the
   `tandem asm` listing.
-- Passed at this commit: `negative.sh` 82/82, `differential.sh` 96/96,
-  `gc-tests.sh` 2/2, `guard-tests.sh` 4/4, `docs.sh` 41/41,
+- Passed at this commit: `run.sh` 1165/1165, `negative.sh` 82/82,
+  `differential.sh` 96/96, `cabi.sh` 14/14, `gc-tests.sh` 2/2,
+  `guard-tests.sh` 4/4, `docs.sh` 41/41, `runtime-port.sh` 10/10,
   `no-toolchain.sh` 10/10, `own-elf.sh` 8/8, `arm64-macho.sh` (54 checks),
-  `arm64-macho-exec.sh` (130 checks), and `-g` debug info 1/1.
+  `arm64-macho-exec.sh` (130 checks), `-g` debug info 1/1, and every
+  capability subset: regex 30/30, classes 27/27, closures 14/14,
+  coroutines 23/23, generators 6/6, exceptions 26/26, C-ABI import 8/8.
 
 ## Refreshing the ledger
 
