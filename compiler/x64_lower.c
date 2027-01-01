@@ -3928,10 +3928,15 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
     l.terminated = false;
     l.ret = IR_T_VOID;
     l.is_entry = true;
+    l.runtime_module = runtime;
     l.frame_pushed = false;
     install_globals(&l);
     eh_begin_path(&l, prog->mainModule ? prog->mainModule->path : NULL);
-    if (!core && !runtime) emit_gc_roots(&l);
+    if (!core && !runtime) {
+        emit_gc_roots(&l);
+        emit_check_tables(&l);
+        emit_ns_placeholders(&l);
+    }
 
     for (int mi = 0; mi < prog->initOrder.len; mi++) {
         Module *mm = prog->initOrder.data[mi];
@@ -3952,6 +3957,7 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
                 continue;
             emit_stmt(&l, st);
         }
+        if (l.std_tier && !l.runtime_module && !l.terminated) emit_ns_fill(&l, mm);
     }
     eh_end(&l);
     if (!cur_block_terminated(&l)) {
