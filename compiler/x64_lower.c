@@ -60,6 +60,9 @@ typedef struct {
     int ninits, capinits;
     IrBlock *brk[64];
     IrBlock *cont[64];
+    const char *brk_name[64];
+    const char *cont_name[64];
+    const char *pending_label;
     int nloops;
     IrType ret;
     bool terminated;
@@ -554,6 +557,10 @@ static void declare_locals(L *l, Node *n) {
     if (n->kind == N_IF) {
         declare_locals(l, n->as.ifs.then);
         declare_locals(l, n->as.ifs.els);
+        return;
+    }
+    if (n->kind == N_LABEL) {
+        declare_locals(l, n->as.label.stmt);
         return;
     }
     if (n->kind == N_WHILE) { declare_locals(l, n->as.whileLoop.body); return; }
@@ -2609,6 +2616,7 @@ static void emit_stmt(L *l, Node *n) {
             return;
         }
         case N_WHILE: {
+            const char *lbl = l->pending_label; l->pending_label = NULL;
             IrBlock *lcond = ir_block_new(l->f, NULL);
             IrBlock *lbody = ir_block_new(l->f, NULL);
             IrBlock *lend = ir_block_new(l->f, NULL);
@@ -2624,6 +2632,8 @@ static void emit_stmt(L *l, Node *n) {
             l->terminated = false;
             l->brk[l->nloops] = lend;
             l->cont[l->nloops] = lcond;
+            l->brk_name[l->nloops] = lbl;
+            l->cont_name[l->nloops] = lbl;
             l->nloops++;
             emit_stmt(l, n->as.whileLoop.body);
             l->nloops--;
@@ -2633,6 +2643,7 @@ static void emit_stmt(L *l, Node *n) {
             return;
         }
         case N_DO_WHILE: {
+            const char *lbl = l->pending_label; l->pending_label = NULL;
             IrBlock *lbody = ir_block_new(l->f, NULL);
             IrBlock *lcond = ir_block_new(l->f, NULL);
             IrBlock *lend = ir_block_new(l->f, NULL);
@@ -2642,6 +2653,8 @@ static void emit_stmt(L *l, Node *n) {
             l->terminated = false;
             l->brk[l->nloops] = lend;
             l->cont[l->nloops] = lcond;
+            l->brk_name[l->nloops] = lbl;
+            l->cont_name[l->nloops] = lbl;
             l->nloops++;
             emit_stmt(l, n->as.doWhile.body);
             l->nloops--;
@@ -2657,6 +2670,7 @@ static void emit_stmt(L *l, Node *n) {
             return;
         }
         case N_FOR: {
+            const char *lbl = l->pending_label; l->pending_label = NULL;
             IrBlock *linit = ir_block_new(l->f, NULL);
             IrBlock *lcond = ir_block_new(l->f, NULL);
             IrBlock *lbody = ir_block_new(l->f, NULL);
@@ -2683,6 +2697,8 @@ static void emit_stmt(L *l, Node *n) {
             l->terminated = false;
             l->brk[l->nloops] = lend;
             l->cont[l->nloops] = lupd;
+            l->brk_name[l->nloops] = lbl;
+            l->cont_name[l->nloops] = lbl;
             l->nloops++;
             emit_stmt(l, n->as.forLoop.body);
             l->nloops--;
@@ -2708,6 +2724,7 @@ static void emit_stmt(L *l, Node *n) {
             return;
         }
         case N_FOR_OF: {
+            const char *lbl = l->pending_label; l->pending_label = NULL;
             if (!l->std_tier) {
                 compile_error(n->line, n->col, "this statement is not lowered by the own backend yet");
                 return;
@@ -2771,6 +2788,8 @@ static void emit_stmt(L *l, Node *n) {
             }
             l->brk[l->nloops] = lend;
             l->cont[l->nloops] = lcond;
+            l->brk_name[l->nloops] = lbl;
+            l->cont_name[l->nloops] = lbl;
             l->nloops++;
             emit_stmt(l, n->as.forOf.body);
             l->nloops--;
@@ -2936,16 +2955,35 @@ static void emit_stmt(L *l, Node *n) {
                 compile_error(n->line, n->col, "'break'/'continue' outside a loop");
                 return;
             }
+            int idx = l->nloops - 1;
+            if (n->as.jump.label) {
+                idx = -1;
+                for (int k = l->nloops - 1; k >= 0; k--) {
+                    const char *nm = n->kind == N_BREAK ? l->brk_name[k] : l->cont_name[k];
+                    if (nm && strcmp(nm, n->as.jump.label) == 0) { idx = k; break; }
+                }
+                if (idx < 0) {
+                    compile_error(n->line, n->col, "Unknown label '%s' for '%s'",
+                                  n->as.jump.label,
+                                  n->kind == N_BREAK ? "break" : "continue");
+                    return;
+                }
+            }
             if (l->eh && eh_exit_pending(l->eh)) {
                 eh_exit(l->eh, n->kind == N_BREAK ? EH_REASON_BREAK : EH_REASON_CONTINUE,
                         IR_NOVAL);
                 l->terminated = true;
                 return;
             }
-            IrBlock *dest = n->kind == N_BREAK ? l->brk[l->nloops - 1]
-                                               : l->cont[l->nloops - 1];
+            IrBlock *dest = n->kind == N_BREAK ? l->brk[idx] : l->cont[idx];
             ir_br(&l->b, dest);
             l->terminated = true;
+            return;
+        }
+        case N_LABEL: {
+            l->pending_label = n->as.label.name;
+            emit_stmt(l, n->as.label.stmt);
+            l->pending_label = NULL;
             return;
         }
         default:
