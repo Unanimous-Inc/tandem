@@ -45,7 +45,7 @@ says so.
 These are the eight suites the own-suite runner knows. `PASS` means the suite
 exited zero with no failing case; a row is green only on that condition.
 
-Counts recorded at commit `87636864edcc319c86ca7fdb754069ccae10a8f74cfebae902162285c24a27a2`
+Counts recorded at commit `6605224cb9582646843ab43e3d9b50a06dadfb51fcd6c36490f2c432edefbebf`
 (main, 31 December 2026), from a run on `beasted`, with the `cabi.sh`,
 C-ABI export and coroutines rows updated for the own `--c-shared` and
 coroutine units, and the `run.sh` and debug-info rows updated for this
@@ -57,7 +57,7 @@ TANDEM_CC=/usr/bin/clang-23 TANDEM_TEST_JOBS=2 bash tests/own-suite.sh --out /tm
 
 | suite | LLVM path | own backend | passed | failed | state |
 | --- | --- | --- | ---: | ---: | --- |
-| run.sh | PASS | FAIL | 1065 | 96 | open |
+| run.sh | PASS | FAIL | 1089 | 72 | open |
 | negative.sh | PASS | PASS | 82 | 0 | green |
 | differential.sh | PASS | PASS | 96 | 0 | green |
 | cabi.sh | PASS | PASS | 1 | 0 | green |
@@ -76,7 +76,7 @@ backend at the same commit.
 | --- | --- | --- | ---: | --- |
 | core tier (`--no-std`, `#![no_std]`) | PASS | FAIL | 18/19 | open |
 | alloc tier (`--tier alloc`) | PASS | FAIL | — | open |
-| std tier and full std library | PASS | FAIL | 1065/1161 | open |
+| std tier and full std library | PASS | FAIL | 1089/1161 | open |
 | `--shared` loadable libraries (`tests/plugins.sh`) | PASS | FAIL | — | open |
 | `--c-shared` C-ABI modules (`tests/cabi.sh`) | PASS | PASS | 14/14 | green |
 | C-ABI import (`extern`, `extern module`) | PASS | FAIL | 6/8 | open |
@@ -114,14 +114,15 @@ differential and plugin rows are their suites, and the runtime-port,
 no-toolchain, own-elf and arm64 rows are their named scripts. Where a
 capability has no case count the refusal or probe is named below.
 
-## Where the gaps are at `87636864`
+## Where the gaps are at `6605224c`
 
 The buckets the lowering lanes close, from the same run's grouped failures:
 
-- `run.sh` 1065/1161: the 10 `unknown method` cases and the 18 assertion
-  failures are closed; the remaining 96 failures are led by IR-verifier
-  dominance refusals, with isolated cases for optional chains, labeled
-  break/continue, constructor checks, and a TUI viewport assertion.
+- `run.sh` 1089/1161: runtime type checks, optional chaining, labeled
+  break/continue, module namespace objects, dynamic import, object spread,
+  amortized string appends and runtime TDM module lowering are closed; the
+  remaining 72 failures are led by the web/HTTP stack, database driver cases,
+  and isolated C-FFI and core I/O gaps.
 - `no-std.sh` 18/19: one failure: "the core binary has the program's own
   main". The alloc tier now builds a basic alloc program, but
   `tests/collections.sh` is 2/3 (the collections example segfaults the
