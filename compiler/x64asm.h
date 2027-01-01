@@ -39,6 +39,8 @@ typedef enum {
     X64_R13 = 13,
     X64_R14 = 14,
     X64_R15 = 15,
+    X64_XMM0 = 16,
+    X64_XMM15 = 31,
     X64_REG_NONE = -1
 } X64Reg;
 
@@ -136,6 +138,15 @@ typedef enum {
     X64_SYSCALL,
     X64_UD2,
     X64_INT3,
+    X64_MOVSD,   // movsd (SSE2 scalar double load/store)
+    X64_ADDSD,
+    X64_SUBSD,
+    X64_MULSD,
+    X64_DIVSD,
+    X64_UCOMISD,
+    X64_CVTSI2SDQ,
+    X64_CVttSD2SIQ,
+    X64_CVttSD2SIL,
     X64_MNEM_COUNT
 } X64Mnem;
 
