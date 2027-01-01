@@ -1578,6 +1578,19 @@ static IrVal emit_expr(L *l, Node *n) {
                 IrVal lb = emit_expr(l, n->as.binary.right);
                 la = as_type(l, la, ast_type(n->as.binary.left), IR_T_I64);
                 lb = as_type(l, lb, ast_type(n->as.binary.right), IR_T_I64);
+                Ty *lt = n->as.binary.left->t;
+                Ty *rt = n->as.binary.right->t;
+                if (op == OP_ADD && ((lt && lt->k == TY_STRING) ||
+                                     (rt && rt->k == TY_STRING))) {
+                    const char *fn = "tandem_str_concat";
+                    if (lt && lt->k == TY_STRING && rt && rt->k == TY_NUMBER)
+                        fn = "tandem_str_concat_text_num";
+                    else if (lt && lt->k == TY_NUMBER && rt && rt->k == TY_STRING)
+                        fn = "tandem_str_concat_num_text";
+                    IrVal a2[2] = {la, lb};
+                    IrType pt[2] = {IR_T_I64, IR_T_I64};
+                    return rt_call(l, fn, IR_T_I64, pt, a2, 2);
+                }
                 return emit_std_binary(l, n, op, la, lb);
             }
             IrVal a = emit_expr(l, n->as.binary.left);
