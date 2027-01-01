@@ -118,8 +118,9 @@ static void compute_doms(Ctx *c) {
         changed = 0;
         for (int b = 1; b < c->nb; b++) {
             if (!c->reach[b]) continue;
-            IrBlock *preds[64];
-            uint32_t np = ir_block_preds(c->f, c->f->blocks[b], preds, 64);
+            uint32_t np = ir_block_preds(c->f, c->f->blocks[b], NULL, 0);
+            IrBlock **preds = np ? (IrBlock **)malloc((size_t)np * sizeof *preds) : NULL;
+            if (np) ir_block_preds(c->f, c->f->blocks[b], preds, np);
             uint64_t *tmp = malloc((size_t)c->nw * sizeof(uint64_t));
             for (int k = 0; k < c->nw; k++) tmp[k] = ~(uint64_t)0;
             int any = 0;
