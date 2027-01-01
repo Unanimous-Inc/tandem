@@ -23,6 +23,8 @@
 #define V_TRUE_V (TAG_IMM_V | 1ULL)
 #define V_NULL_V (TAG_IMM_V | 2ULL)
 #define V_UNDEF_V (TAG_IMM_V | 3ULL)
+#define IFACE_MEM_OPTIONAL 1
+#define IFACE_MEM_METHOD 2
 
 typedef struct {
     int sym_id;
@@ -68,6 +70,7 @@ typedef struct {
     char **str_names;
     int nstrs, capstrs;
     bool std_tier;
+    bool runtime_module;
     bool has_this;
     IrVal this_val;
     IrBlock *catch_blocks[64];
@@ -86,6 +89,10 @@ typedef struct {
     // pushes it, every exit pops it, and Error.stack walks the chain.
     IrVal frame_slot;
     bool frame_pushed;
+    Analyzed *an;
+    IrBlock *chain_ends[64];
+    IrVal chain_slots[64];
+    int chain_depth;
 } L;
 
 static void init_add(L *l, int sym_id, Node *init) {
@@ -308,6 +315,47 @@ static IrVal truthy_val(L *l, IrVal v) {
     IrType pt[1] = {IR_T_I64};
     IrVal a[1] = {v};
     return rt_call(l, "tandem_truthy", IR_T_I1, pt, a, 1);
+}
+
+static void emit_chain_check(L *l, IrVal boxed) {
+    if (l->chain_depth <= 0) return;
+    int d = l->chain_depth - 1;
+    IrVal isnull = emit_inst(l, ir_icmp(&l->b, IR_ICMP_EQ, boxed,
+                                        emit_inst(l, ir_const_int(&l->b, IR_T_I64,
+                                                                  (int64_t)V_NULL_V))));
+    IrVal isundef = emit_inst(l, ir_icmp(&l->b, IR_ICMP_EQ, boxed,
+                                         emit_inst(l, ir_const_int(&l->b, IR_T_I64,
+                                                                   (int64_t)V_UNDEF_V))));
+    IrVal nullish = emit_inst(l, ir_bin(&l->b, IR_OR, isnull, isundef));
+    IrBlock *cont = ir_block_new(l->f, NULL);
+    ir_condbr(&l->b, nullish, l->chain_ends[d], cont);
+    l->terminated = true;
+    ir_builder_at(&l->b, cont);
+    l->terminated = false;
+}
+
+static IrVal emit_type_check(L *l, Node *chk, IrVal v) {
+    if (l->runtime_module) return v;
+    int idx = ann_table_intern(&l->an->anns, chk->as.check.ann);
+    IrVal args[2] = {v, i32_const(l, idx)};
+    IrType pt[2] = {IR_T_I64, IR_T_I32};
+    IrVal ok = rt_call(l, "tandem_is", IR_T_I1, pt, args, 2);
+    IrBlock *okb = ir_block_new(l->f, NULL);
+    IrBlock *badb = ir_block_new(l->f, NULL);
+    ir_condbr(&l->b, ok, okb, badb);
+    l->terminated = true;
+    ir_builder_at(&l->b, badb);
+    l->terminated = false;
+    IrVal ea[5] = {cstring_ptr(l, chk->as.check.what ? chk->as.check.what : ""),
+                   v, i32_const(l, idx), i32_const(l, chk->line),
+                   i32_const(l, chk->col)};
+    IrType ept[5] = {IR_T_PTR, IR_T_I64, IR_T_I32, IR_T_I32, IR_T_I32};
+    rt_call_void(l, "tandem_type_error", ept, ea, 5);
+    ir_unreachable(&l->b);
+    l->terminated = true;
+    ir_builder_at(&l->b, okb);
+    l->terminated = false;
+    return v;
 }
 
 // ---- compile-time constants ----------------------------------------------
@@ -745,7 +793,7 @@ static IrVal emit_builtin_call(L *l, Node *n, int bid) {
             vals[2 + k] = undef;
         }
     }
-    if (strcmp(nm, "assert") == 0) emit_here(l, n);
+    emit_here(l, n);
     IrType pt[8] = {IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64,
                     IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64};
     return rt_call(l, fnname, IR_T_I64, pt, vals, 8);
@@ -1040,6 +1088,7 @@ static IrVal emit_call(L *l, Node *n) {
         IrVal fnv = as_type(l, emit_expr(l, callee), ast_type(callee), IR_T_I64);
         IrVal argc = IR_NOVAL;
         IrVal argv = emit_argv_ptr(l, &n->as.call.args, &argc);
+        emit_here(l, n);
         IrVal args[5] = {fnv, argc, argv,
                          i32_const(l, n->line), i32_const(l, n->col)};
         IrType pt[5] = {IR_T_I64, IR_T_I32, IR_T_PTR, IR_T_I32, IR_T_I32};
@@ -2240,8 +2289,11 @@ static IrVal emit_expr(L *l, Node *n) {
             }
             return inner;
         }
-        case N_CHECK:
-            return emit_expr(l, n->as.check.expr);
+        case N_CHECK: {
+            Node *inner = n->as.check.expr;
+            IrVal v = as_type(l, emit_expr(l, inner), ast_type(inner), IR_T_I64);
+            return emit_type_check(l, n, v);
+        }
         default:
             compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
             return IR_NOVAL;
@@ -2672,6 +2724,16 @@ static void emit_stmt(L *l, Node *n) {
                 ir_builder_at(&l->b, lbody);
                 l->terminated = false;
             }
+            if (n->as.forOf.ann) {
+                Node chk;
+                memset(&chk, 0, sizeof chk);
+                chk.kind = N_CHECK;
+                chk.line = n->line;
+                chk.col = n->col;
+                chk.as.check.ann = n->as.forOf.ann;
+                chk.as.check.what = str_fmt("'%s'", n->as.forOf.name ? n->as.forOf.name : "");
+                item = emit_type_check(l, &chk, item);
+            }
             Sym *sym = n->as.forOf.sym;
             Var *v = sym ? var_find(l, sym->id) : NULL;
             if (v && v->is_cell) {
@@ -3059,6 +3121,24 @@ static IrFunc *ensure_closure_fn(L *l, FnNode *fn) {
             continue;
         }
         arg = resolve_param_default(l, p, arg);
+        if (fn->info) {
+            bool ctor_checked_at_sites = fn->isCtor && l->an && !l->an->hasDynamicNew;
+            bool checked = false;
+            for (int k = 0; k < fn->info->entryChecks.len && !ctor_checked_at_sites; k++)
+                if (fn->info->entryChecks.data[k] == p) { checked = true; break; }
+            if (checked) {
+                Node chk;
+                memset(&chk, 0, sizeof chk);
+                chk.kind = N_CHECK;
+                chk.line = p->line;
+                chk.col = p->col;
+                chk.as.check.ann = p->ann;
+                chk.as.check.what = str_fmt(
+                    "parameter '%s' of %s", param_label(p),
+                    fn->name ? str_fmt("'%s'", fn->name) : "anonymous function");
+                arg = emit_type_check(l, &chk, arg);
+            }
+        }
         IrVal slot = entry_alloca(l, 8, 8);
         int sid = p->sym ? p->sym->id : -1;
         if (p->sym && p->sym->captured) {
@@ -3130,6 +3210,24 @@ static void lower_fn(L *l, FnNode *fn) {
         Param *p = fn->params.data[i];
         IrType pt = (uint32_t)i < irf->sig->nparams ? irf->sig->params[i] : IR_T_I64;
         IrVal arg = resolve_param_default(l, p, (IrVal)i);
+        if (fn->info) {
+            bool ctor_checked_at_sites = fn->isCtor && l->an && !l->an->hasDynamicNew;
+            bool checked = false;
+            for (int k = 0; k < fn->info->entryChecks.len && !ctor_checked_at_sites; k++)
+                if (fn->info->entryChecks.data[k] == p) { checked = true; break; }
+            if (checked) {
+                Node chk;
+                memset(&chk, 0, sizeof chk);
+                chk.kind = N_CHECK;
+                chk.line = p->line;
+                chk.col = p->col;
+                chk.as.check.ann = p->ann;
+                chk.as.check.what = str_fmt(
+                    "parameter '%s' of %s", param_label(p),
+                    fn->name ? str_fmt("'%s'", fn->name) : "anonymous function");
+                arg = emit_type_check(l, &chk, arg);
+            }
+        }
         IrVal slot = entry_alloca(l, 8, 8);
         int sid = p->sym ? p->sym->id : -1;
         if (p->sym && p->sym->captured) {
@@ -3161,7 +3259,7 @@ static void lower_fn(L *l, FnNode *fn) {
 // Globals the runtime and the full IR generator expect the program to define.
 static bool value_global_name(const char *name) {
     if (!name) return false;
-    if (strcmp(name, "ns_0") == 0) return true;
+    if (strncmp(name, "ns_", 3) == 0) return true;
     if (strcmp(name, "tandem_exception_value") == 0) return true;
     if (strncmp(name, ".Lg", 3) == 0) return true;
     if (strncmp(name, "cls_", 4) == 0) return true;
@@ -3178,7 +3276,108 @@ static void emit_gc_roots(L *l) {
     }
 }
 
-static void emit_runtime_globals(IrModule *mod) {
+static IfaceDecl **ifaces_by_id(Program *prog, int nifaces) {
+    IfaceDecl **by = (IfaceDecl **)calloc((size_t)(nifaces > 0 ? nifaces : 1),
+                                         sizeof *by);
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        for (int j = 0; j < m->body.len; j++) {
+            Node *st = m->body.data[j];
+            if (st->kind != N_IFACE_DECL || !st->as.ifaceDecl.iface) continue;
+            IfaceDecl *iface = st->as.ifaceDecl.iface;
+            if (iface->id >= 0 && iface->id < nifaces) by[iface->id] = iface;
+        }
+    }
+    return by;
+}
+
+static void emit_check_tables(L *l) {
+    Analyzed *a = l->an;
+    Program *prog = a->prog;
+    int nclasses = prog->nextClassId;
+    if (nclasses > 0) {
+        IrVal refs = emit_inst(l, ir_global_addr(&l->b, "tandem_classrefs"));
+        for (int i = 0; i < nclasses; i++) {
+            char nm[32];
+            snprintf(nm, sizeof nm, "cls_%d", i);
+            IrVal cls = emit_inst(l, ir_global_addr(&l->b, ir_strdup(l->mod, nm)));
+            IrVal slot = emit_inst(l, ir_gep_const(&l->b, refs, (int64_t)i * 8));
+            ir_store(&l->b, slot, cls, 8);
+        }
+    }
+    int nmods = prog->modules.len;
+    if (nmods > 0) {
+        IrVal paths = emit_inst(l, ir_global_addr(&l->b, "tandem_modulepaths"));
+        IrVal fns = emit_inst(l, ir_global_addr(&l->b, "tandem_nsfns"));
+        for (int i = 0; i < nmods; i++) {
+            Module *m = prog->modules.data[i];
+            IrVal ps = emit_inst(l, ir_gep_const(&l->b, paths, (int64_t)i * 8));
+            ir_store(&l->b, ps, cstring_ptr(l, m && m->path ? m->path : ""), 8);
+            char nm[64];
+            snprintf(nm, sizeof nm, "t_modns_%d", m ? m->id : i);
+            IrVal fa = emit_inst(l, ir_global_addr(&l->b, ir_strdup(l->mod, nm)));
+            IrVal fs = emit_inst(l, ir_gep_const(&l->b, fns, (int64_t)i * 8));
+            ir_store(&l->b, fs, fa, 8);
+        }
+    }
+    int nifaces = prog->nextIfaceId;
+    if (nifaces <= 0) return;
+    IfaceDecl **by = ifaces_by_id(prog, nifaces);
+    IrVal names = emit_inst(l, ir_global_addr(&l->b, "tandem_ifacenames"));
+    IrVal ranges = emit_inst(l, ir_global_addr(&l->b, "tandem_ifacerange"));
+    IrVal mems = emit_inst(l, ir_global_addr(&l->b, "tandem_ifacemems"));
+    int mstart = 0;
+    for (int i = 0; i < nifaces; i++) {
+        IfaceDecl *iface = by[i];
+        IrVal nslot = emit_inst(l, ir_gep_const(&l->b, names, (int64_t)i * 8));
+        ir_store(&l->b, nslot, cstring_ptr(l, iface && iface->name ? iface->name : "?"), 8);
+        IrVal rslot = emit_inst(l, ir_gep_const(&l->b, ranges, (int64_t)i * 8));
+        ir_store(&l->b, rslot, i32_const(l, mstart), 4);
+        int count = iface ? iface->members.len : 0;
+        IrVal cslot = emit_inst(l, ir_gep_const(&l->b, rslot, 4));
+        ir_store(&l->b, cslot, i32_const(l, count), 4);
+        for (int j = 0; iface && j < iface->members.len; j++) {
+            IfaceMember *m = iface->members.data[j];
+            int flags = (m->optional ? IFACE_MEM_OPTIONAL : 0) |
+                        (m->isMethod ? IFACE_MEM_METHOD : 0);
+            int ann = m->isMethod ? -1 : (m->ann ? ann_table_intern(&a->anns, m->ann) : -1);
+            IrVal mslot = emit_inst(l, ir_gep_const(&l->b, mems, (int64_t)mstart * 16));
+            ir_store(&l->b, mslot, cstring_ptr(l, m->name ? m->name : ""), 8);
+            IrVal aslot = emit_inst(l, ir_gep_const(&l->b, mslot, 8));
+            ir_store(&l->b, aslot, i32_const(l, ann), 4);
+            IrVal fslot = emit_inst(l, ir_gep_const(&l->b, mslot, 12));
+            ir_store(&l->b, fslot, i32_const(l, flags), 4);
+            mstart++;
+        }
+    }
+    free(by);
+}
+
+static void emit_runtime_globals(IrModule *mod, Analyzed *a) {
+    Program *prog = a->prog;
+    int nclasses = prog->nextClassId;
+    int nifaces = prog->nextIfaceId;
+    IfaceDecl **by = ifaces_by_id(prog, nifaces);
+    int nmems = 0;
+    for (int i = 0; i < nifaces; i++) {
+        IfaceDecl *iface = by[i];
+        if (!iface) continue;
+        for (int j = 0; j < iface->members.len; j++) {
+            IfaceMember *m = iface->members.data[j];
+            if (!m->isMethod && m->ann) ann_table_intern(&a->anns, m->ann);
+            nmems++;
+        }
+    }
+    free(by);
+    for (int i = 0; i < a->functions.len; i++) {
+        FnNode *f = a->functions.data[i];
+        if (!f || !f->info) continue;
+        for (int k = 0; k < f->info->entryChecks.len; k++) {
+            Param *p = f->info->entryChecks.data[k];
+            if (p && p->ann) ann_table_intern(&a->anns, p->ann);
+        }
+    }
+
     ir_module_global(mod, "tandem_exception_flag", 4, 4, false, false, NULL, 0);
     uint64_t undef = V_UNDEF_V;
     ir_module_global(mod, "tandem_exception_value", 8, 8, false, false, &undef, 8);
@@ -3189,23 +3388,66 @@ static void emit_runtime_globals(IrModule *mod) {
     ir_module_global(mod, "tandem_exc_line", 4, 4, false, false, NULL, 0);
     ir_module_global(mod, "tandem_exc_col", 4, 4, false, false, NULL, 0);
     ir_module_global(mod, "tandem_exc_file", 8, 8, false, false, NULL, 0);
-    // Static tables the runtime references by name (empty shape, no classes or
-    // modules namespaces in this slice).
-    ir_module_global(mod, "tandem_modulepaths", 8, 8, false, false, NULL, 0);
-    ir_module_global(mod, "tandem_nsfns", 8, 8, false, false, NULL, 0);
-    ir_module_global(mod, "tandem_ifacenames", 8, 8, false, false, NULL, 0);
-    ir_module_global(mod, "tandem_ifacemems", 16, 8, false, false, NULL, 0);
-    ir_module_global(mod, "tandem_ifacerange", 8, 4, false, false, NULL, 0);
-    ir_module_global(mod, "tandem_classrefs", 8, 8, false, false, NULL, 0);
-    int32_t minus1 = -1;
-    ir_module_global(mod, "tandem_anns", 16, 4, false, false, NULL, 0);
-    ir_module_global(mod, "tandem_annparams", 4, 4, false, false, &minus1, 4);
-    ir_module_global(mod, "ns_0", 8, 8, false, false, NULL, 0);
-    for (int k = 0; k < 10; k++) {
+    int nmods = prog->modules.len;
+    ir_module_global(mod, "tandem_modulepaths",
+                     (uint64_t)(nmods > 0 ? nmods : 1) * 8, 8, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_nsfns",
+                     (uint64_t)(nmods > 0 ? nmods : 1) * 8, 8, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_ifacenames",
+                     (uint64_t)(nifaces > 0 ? nifaces : 1) * 8, 8, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_ifacemems",
+                     (uint64_t)(nmems > 0 ? nmems : 1) * 16, 8, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_ifacerange",
+                     (uint64_t)(nifaces > 0 ? nifaces : 1) * 8, 4, false, false, NULL, 0);
+    ir_module_global(mod, "tandem_classrefs",
+                     (uint64_t)(nclasses > 0 ? nclasses : 1) * 8, 8, false, false, NULL, 0);
+
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        char nm[32];
+        snprintf(nm, sizeof nm, "ns_%d", m ? m->id : i);
+        ir_module_global(mod, ir_strdup(mod, nm), 8, 8, false, false, NULL, 0);
+    }
+    for (int k = 0; k < nclasses; k++) {
         char nm[32];
         snprintf(nm, sizeof nm, "cls_%d", k);
         ir_module_global(mod, ir_strdup(mod, nm), 8, 8, false, false, NULL, 0);
     }
+
+}
+
+static void emit_ann_tables(IrModule *mod, Analyzed *a) {
+    int nann = a->anns.nodes.len;
+    size_t abytes = (size_t)(nann > 0 ? nann : 1) * 16;
+    uint8_t *ainit = (uint8_t *)calloc(abytes, 1);
+    if (nann == 0) {
+        AnnNode dummy = {7, 0, 0, 0};
+        memcpy(ainit, &dummy, 16);
+    } else {
+        for (int i = 0; i < nann; i++) {
+            AnnNode *n = &a->anns.nodes.data[i];
+            int32_t vals[4] = {n->kind, n->a, n->b, n->pad};
+            memcpy(ainit + (size_t)i * 16, vals, 16);
+        }
+    }
+    ir_module_global(mod, "tandem_anns", abytes, 4, true, false, ainit,
+                     (uint32_t)abytes);
+    free(ainit);
+    int nparam = a->anns.params.len;
+    size_t pbytes = (size_t)(nparam > 0 ? nparam : 1) * 4;
+    uint8_t *pinit = (uint8_t *)calloc(pbytes, 1);
+    if (nparam == 0) {
+        int32_t v = -1;
+        memcpy(pinit, &v, 4);
+    } else {
+        for (int i = 0; i < nparam; i++) {
+            int32_t v = a->anns.params.data[i];
+            memcpy(pinit + (size_t)i * 4, &v, 4);
+        }
+    }
+    ir_module_global(mod, "tandem_annparams", pbytes, 4, true, false, pinit,
+                     (uint32_t)pbytes);
+    free(pinit);
 }
 
 // One wrapper per exported function, under the name the C runtime calls. The
