@@ -405,6 +405,36 @@ static const char *loop_index_phi =
     "  declare @tandem_add(i64, i64, i32, i32) -> i64\n"
     "}\n";
 
+
+// A wide switch gives the join block more than 64 predecessors. Dominance
+// tracking must size its predecessor and successor lists for the actual
+// counts instead of overflowing a fixed 64-entry stack array.
+static void check_many_predecessors(void) {
+    const int n = 70;
+    size_t cap = 4096 + (size_t)n * 96;
+    char *ir = (char *)calloc(1, cap);
+    size_t off = 0;
+    off += (size_t)snprintf(ir + off, cap - off,
+        "module {\n"
+        "  func @main() -> i64 {\n"
+        "  entry:\n"
+        "    %%0 = const i64 0\n"
+        "    switch %%0, join [");
+    for (int i = 0; i < n; i++)
+        off += (size_t)snprintf(ir + off, cap - off, "%s %d -> case%d", i ? "," : "", i, i);
+    off += (size_t)snprintf(ir + off, cap - off, " ]\n");
+    for (int i = 0; i < n; i++)
+        off += (size_t)snprintf(ir + off, cap - off, "  case%d:\n    br join\n", i);
+    off += (size_t)snprintf(ir + off, cap - off,
+        "  join:\n"
+        "    %%1 = const i64 0\n"
+        "    ret i64 %%1\n"
+        "  }\n"
+        "}\n");
+    expect_text("many predecessors", ir, 0, "switch %0, join", NULL);
+    free(ir);
+}
+
 int main(void) {
     expect_text("loop charCodeAt", loop_charcode, 1,
                 "call @tandem_str_charcode_inbounds(", "call @tandem_method_call(");
@@ -422,6 +452,7 @@ int main(void) {
                 "call @tandem_index_get_inbounds(", "call @tandem_index_get(");
     expect_text("promoted phi counter", loop_index_phi, 1,
                 "call @tandem_index_get_inbounds(", "call @tandem_index_get(");
+    check_many_predecessors();
     if (failures) {
         fprintf(stderr, "opt_bounds_tests: %d of %d checks failed\n", failures, checks);
         return 1;
