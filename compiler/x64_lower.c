@@ -620,6 +620,8 @@ static void declare_locals(L *l, Node *n) {
 
 static IrVal emit_expr(L *l, Node *n);
 static void emit_here(L *l, Node *n);
+void mark_program_string_appends(Analyzed *a);
+static IrVal ns_global_value(L *l, Module *m);
 static void emit_stmt(L *l, Node *n);
 static bool cur_block_terminated(L *l);
 static IrFunc *ensure_closure_fn(L *l, FnNode *fn);
@@ -1452,6 +1454,12 @@ static IrVal emit_expr(L *l, Node *n) {
         case N_NAME: {
             Sym *s = n->as.name.sym;
             if (!s) return IR_NOVAL;
+            if (l->std_tier && !l->runtime_module && s->kind == SYM_MODULE && s->module) {
+                char nm[32];
+                snprintf(nm, sizeof nm, "ns_%d", s->module->id);
+                IrVal addr = emit_inst(l, ir_global_addr(&l->b, ir_strdup(l->mod, nm)));
+                return emit_inst(l, ir_load(&l->b, addr, IR_T_I64, 8));
+            }
             if (l->std_tier && s->kind == SYM_BUILTIN) {
                 IrVal id = i32_const(l, s->builtinId);
                 IrType pt[1] = {IR_T_I32};
@@ -2285,6 +2293,32 @@ static IrVal emit_expr(L *l, Node *n) {
                                ast_type(n->as.patSlot.iter), IR_T_I64);
             IrType pt[1] = {IR_T_I64};
             return rt_call(l, "tandem_iter_step", IR_T_I64, pt, &it, 1);
+        }
+        case N_IMPORT_EXPR: {
+            if (!l->std_tier) {
+                compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
+                return IR_NOVAL;
+            }
+            if (n->as.importExpr.target) {
+                IrVal ns = ns_global_value(l, n->as.importExpr.target);
+                IrType pt1[1] = {IR_T_I64};
+                return rt_call(l, "tandem_promise_resolved", IR_T_I64, pt1, &ns, 1);
+            }
+            Node *spec = n->as.importExpr.spec;
+            IrVal sv = as_type(l, emit_expr(l, spec), ast_type(spec), IR_T_I64);
+            IrType sp[1] = {IR_T_I64};
+            IrVal sstr = rt_call(l, "tandem_str_from_value", IR_T_I64, sp, &sv, 1);
+            const char *path = n->mod && n->mod->path ? n->mod->path : ".";
+            const char *slash = strrchr(path, '/');
+            char *dir = slash ? strndup(path, (size_t)(slash - path))
+                              : strdup(".");
+            IrVal args[5] = {sstr, cstring_ptr(l, dir),
+                             emit_inst(l, ir_global_addr(&l->b, "tandem_modulepaths")),
+                             emit_inst(l, ir_global_addr(&l->b, "tandem_nsfns")),
+                             i32_const(l, l->an->prog->modules.len)};
+            IrType pt[5] = {IR_T_I64, IR_T_PTR, IR_T_PTR, IR_T_PTR, IR_T_I32};
+            free(dir);
+            return rt_call(l, "tandem_dynamic_import", IR_T_I64, pt, args, 5);
         }
         case N_CALL:
             return emit_call(l, n);
@@ -3671,18 +3705,102 @@ static void lower_runtime_loader(L *l, const char *tag, const char *init_name,
     l->frame_pushed = sav_frame_pushed;
 }
 
+static IrVal ns_global_value(L *l, Module *m) {
+    char nm[32];
+    snprintf(nm, sizeof nm, "ns_%d", m ? m->id : 0);
+    IrVal addr = emit_inst(l, ir_global_addr(&l->b, ir_strdup(l->mod, nm)));
+    return emit_inst(l, ir_load(&l->b, addr, IR_T_I64, 8));
+}
+
+static void emit_ns_placeholders(L *l) {
+    Program *prog = l->an->prog;
+    for (int i = 0; i < prog->modules.len; i++) {
+        Module *m = prog->modules.data[i];
+        IrVal obj = rt_call(l, "tandem_objmap_new", IR_T_I64, NULL, NULL, 0);
+        char nm[32];
+        snprintf(nm, sizeof nm, "ns_%d", m ? m->id : i);
+        IrVal addr = emit_inst(l, ir_global_addr(&l->b, ir_strdup(l->mod, nm)));
+        ir_store(&l->b, addr, obj, 8);
+    }
+}
+
+static IrVal module_export_value(L *l, Sym *sym, Module *owner) {
+    if (!sym) return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+    if (sym->kind == SYM_MODULE && sym->module) return ns_global_value(l, sym->module);
+    if (sym->kind == SYM_FN && sym->fn) return emit_closure_value(l, sym->fn);
+    if (sym->kind == SYM_CLASS && sym->cls) {
+        if (sym->cls->isNative) {
+            if (sym->cls->nativeGlobal) return extern_global_load(l, sym->cls->nativeGlobal);
+            return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+        }
+        return class_value(l, sym->cls);
+    }
+    Var *v = var_find(l, sym->id);
+    if (v) return var_read(l, v);
+    if (sym->constFn) return emit_closure_value(l, sym->constFn);
+    (void)owner;
+    return emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V));
+}
+
+static void emit_ns_fill(L *l, Module *m) {
+    if (!m) return;
+    IrVal obj = ns_global_value(l, m);
+    for (int i = 0; i < m->nsExports.len; i++) {
+        ExportEntry *e = &m->nsExports.data[i];
+        IrVal v = module_export_value(l, e->sym, m);
+        IrVal args[3] = {obj, cstring_ptr(l, e->name ? e->name : ""), v};
+        IrType pt[3] = {IR_T_I64, IR_T_PTR, IR_T_I64};
+        rt_call_void(l, "tandem_objmap_set", pt, args, 3);
+    }
+}
+
+static void emit_ns_wrapper(L *l, Module *m) {
+    IrFunc *sav_f = l->f;
+    IrBuilder sav_b = l->b;
+    bool sav_term = l->terminated;
+    IrType sav_ret = l->ret;
+    Var *sav_vars = l->vars;
+    int sav_nvars = l->nvars, sav_capvars = l->capvars;
+    IrType pt[8] = {IR_T_I64, IR_T_I32, IR_T_I64, IR_T_I64,
+                    IR_T_I64, IR_T_I64, IR_T_I64, IR_T_I64};
+    IrSig *sig = ir_sig(l->mod, IR_T_I64, 8, pt, false);
+    char nm[64];
+    snprintf(nm, sizeof nm, "t_modns_%d", m ? m->id : 0);
+    IrFunc *wf = ir_module_func(l->mod, ir_strdup(l->mod, nm), sig, false);
+    l->f = wf;
+    l->vars = NULL;
+    l->nvars = l->capvars = 0;
+    l->terminated = false;
+    l->ret = IR_T_I64;
+    ir_builder_init(&l->b, l->mod, wf);
+    IrBlock *entry = ir_func_entry(wf);
+    ir_builder_at(&l->b, entry);
+    IrVal v = ns_global_value(l, m);
+    ir_ret(&l->b, v);
+    l->f = sav_f;
+    l->b = sav_b;
+    l->terminated = sav_term;
+    l->ret = sav_ret;
+    l->vars = sav_vars;
+    l->nvars = sav_nvars;
+    l->capvars = sav_capvars;
+}
+
 static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
                                const char *runtimeTag) {
     bool runtime = runtimeTag != NULL;
     Program *prog = a->prog;
     module_init_order(prog);
     IrModule *mod = ir_module_new();
-    if (tier != TIER_CORE && !runtime) emit_runtime_globals(mod);
+    if (tier != TIER_CORE && !runtime) emit_runtime_globals(mod, a);
     L l;
     memset(&l, 0, sizeof l);
     l.mod = mod;
+    l.an = a;
     l.tier = tier;
     l.std_tier = tier != TIER_CORE;
+    l.runtime_module = runtime;
+    if (!runtime) mark_program_string_appends(a);
 
     // Collect module-level initialisers (for constant string folding).
     for (int mi = 0; mi < prog->initOrder.len; mi++) {
@@ -3834,6 +3952,11 @@ static IrModule *lower_program(Analyzed *a, int tier, DynSurface *surface,
         ir_ret(&l.b, rv);
     }
 
+    if (!core && !runtime) {
+        for (int i = 0; i < prog->modules.len; i++)
+            emit_ns_wrapper(&l, prog->modules.data[i]);
+        emit_ann_tables(mod, a);
+    }
     free(l.vars);
     free(l.fns);
     free(l.inits);
