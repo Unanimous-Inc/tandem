@@ -1001,8 +1001,11 @@ static IrVal emit_call(L *l, Node *n) {
     if (l->std_tier && callee && callee->kind == N_MEMBER && !target) {
         Node *obj = callee->as.member.object;
         IrVal recv = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
+        if (callee->as.member.optional || n->as.call.optional)
+            emit_chain_check(l, recv);
         IrVal argc = IR_NOVAL;
         IrVal argv = emit_argv_ptr(l, &n->as.call.args, &argc);
+        emit_here(l, n);
         if (callee->as.member.methodId) {
             IrVal args[6] = {i32_const(l, callee->as.member.methodId), recv,
                              argc, argv,
@@ -1041,8 +1044,10 @@ static IrVal emit_call(L *l, Node *n) {
     if (!target) {
         if (l->std_tier && callee) {
             IrVal fnv = as_type(l, emit_expr(l, callee), ast_type(callee), IR_T_I64);
+            if (n->as.call.optional) emit_chain_check(l, fnv);
             IrVal argc = IR_NOVAL;
             IrVal argv = emit_argv_ptr(l, &n->as.call.args, &argc);
+            emit_here(l, n);
             IrVal args[5] = {fnv, argc, argv,
                              i32_const(l, n->line), i32_const(l, n->col)};
             IrType pt[5] = {IR_T_I64, IR_T_I32, IR_T_PTR, IR_T_I32, IR_T_I32};
@@ -1915,10 +1920,12 @@ static IrVal emit_expr(L *l, Node *n) {
             Node *obj = n->as.member.object;
             if (l->std_tier && n->as.member.memberKind == MK_FIELD) {
                 IrVal ov = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
+                if (n->as.member.optional) emit_chain_check(l, ov);
                 return field_load(l, ov, n->as.member.fieldIndex);
             }
             if (l->std_tier && n->as.member.memberKind == MK_STATIC_FIELD) {
                 IrVal ov = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
+                if (n->as.member.optional) emit_chain_check(l, ov);
                 IrVal owner = static_owner_value(l, n, ov);
                 IrVal a2[2] = {owner, i32_const(l, n->as.member.fieldIndex)};
                 IrType p2[2] = {IR_T_I64, IR_T_I32};
@@ -1949,8 +1956,9 @@ static IrVal emit_expr(L *l, Node *n) {
                     IrVal args[4] = {ov, cstring_ptr(l, n->as.member.prop ? n->as.member.prop : ""),
                                      i32_const(l, n->line), i32_const(l, n->col)};
                     IrType pt[4] = {IR_T_I64, IR_T_PTR, IR_T_I32, IR_T_I32};
-                    return rt_call(l, n->as.member.optional ? "tandem_member_get_optional"
-                                                            : "tandem_member_get",
+                    return rt_call(l, (n->as.member.optional || n->as.member.mayBeMissing)
+                                            ? "tandem_member_get_optional"
+                                            : "tandem_member_get",
                                    IR_T_I64, pt, args, 4);
                 }
                 compile_error(n->line, n->col, "the own backend only folds .length on a literal string");
@@ -1968,11 +1976,13 @@ static IrVal emit_expr(L *l, Node *n) {
                 }
                 Node *o = n->as.member.object;
                 IrVal ov = as_type(l, emit_expr(l, o), ast_type(o), IR_T_I64);
+                if (n->as.member.optional) emit_chain_check(l, ov);
                 IrVal args[4] = {ov, cstring_ptr(l, n->as.member.prop ? n->as.member.prop : ""),
                                  i32_const(l, n->line), i32_const(l, n->col)};
                 IrType pt[4] = {IR_T_I64, IR_T_PTR, IR_T_I32, IR_T_I32};
-                return rt_call(l, n->as.member.optional ? "tandem_member_get_optional"
-                                                        : "tandem_member_get",
+                return rt_call(l, (n->as.member.optional || n->as.member.mayBeMissing)
+                                        ? "tandem_member_get_optional"
+                                        : "tandem_member_get",
                                IR_T_I64, pt, args, 4);
             }
             compile_error(n->line, n->col, "the own backend does not lower this member access yet");
@@ -1982,6 +1992,7 @@ static IrVal emit_expr(L *l, Node *n) {
             Node *obj = n->as.index.object;
             if (l->std_tier) {
                 IrVal ov = as_type(l, emit_expr(l, obj), ast_type(obj), IR_T_I64);
+                if (n->as.index.optional) emit_chain_check(l, ov);
                 Node *idx = n->as.index.index;
                 IrVal iv = as_type(l, emit_expr(l, idx), ast_type(idx), IR_T_I64);
                 IrVal args[4] = {ov, iv, i32_const(l, n->line), i32_const(l, n->col)};
@@ -2156,8 +2167,24 @@ static IrVal emit_expr(L *l, Node *n) {
             compile_error(n->line, n->col, "this expression is not lowered by the own backend yet");
             return IR_NOVAL;
         }
-        case N_OPT_CHAIN:
-            return emit_expr(l, n->as.optChain.expr);
+        case N_OPT_CHAIN: {
+            IrVal slot = entry_alloca(l, 8, 8);
+            ir_store(&l->b, slot, emit_inst(l, ir_const_int(&l->b, IR_T_I64, (int64_t)V_UNDEF_V)), 8);
+            IrBlock *end = ir_block_new(l->f, NULL);
+            int d = l->chain_depth++;
+            l->chain_ends[d] = end;
+            l->chain_slots[d] = slot;
+            IrVal inner = emit_expr(l, n->as.optChain.expr);
+            if (!l->terminated) {
+                ir_store(&l->b, slot, inner, 8);
+                ir_br(&l->b, end);
+            }
+            l->chain_depth--;
+            l->terminated = true;
+            ir_builder_at(&l->b, end);
+            l->terminated = false;
+            return emit_inst(l, ir_load(&l->b, slot, IR_T_I64, 8));
+        }
         case N_BORROW:
             return emit_expr(l, n->as.borrow.expr);
         case N_INSTANCEOF: {
