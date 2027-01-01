@@ -1157,7 +1157,7 @@ static void mark_string_appends(Node *n, bool value_used) {
 
 // Marks every symbol in the program that some `s = s + e` assigns to, so that
 // reads of it freeze the buffer first. Runs before any code is emitted.
-static void mark_program_string_appends(Analyzed *a) {
+void mark_program_string_appends(Analyzed *a) {
     Program *prog = a->prog;
     for (int i = 0; i < a->syms.len; i++) {
         Sym *s = a->syms.data[i];
